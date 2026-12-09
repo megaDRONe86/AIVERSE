@@ -2692,6 +2692,8 @@ Visual keys of rules.json `"fogOfWar"` (game.json `"fogOfWar"` overrides key by 
   "fade": 0.3,                    // seconds for a cell to clear / fog over
   "noise": 0.0,                   // 0..1 cloudy moving edges
   "height": 1.3,                  // sheet height above the ground (covers units and low buildings)
+  "maxSlope": 0,                  // > 0: the sheet rises at most this much per world unit, so next to cliffs it is a
+                                  // slope over several cells instead of a wall (0.5..1 on maps with tall cliffs); 0 = off
   "remember": false,              // true: enemy structures seen once stay drawn as they were last seen until their
                                   // spot is in sight again (also when destroyed meanwhile); neutral objects that
                                   // cannot move (scenery, decals) are drawn wherever the map is explored
