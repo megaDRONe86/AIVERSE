@@ -5,6 +5,8 @@
 #include <exception>
 #include <string>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace aiverse::view {
 
@@ -136,6 +138,7 @@ void apply(VisibilityLook& L, const Json& j) {
     if (j.has("noise")) L.noise = std::clamp(float(j["noise"].toDouble()), 0.0f, 1.0f);
     if (j.has("remember")) L.remember = j.getBool("remember", false);
     if (j.has("height")) L.height = float(j["height"].toDouble());
+    if (j.has("maxSlope")) L.maxSlope = std::max(0.0f, float(j["maxSlope"].toDouble()));
     const Json& g = j["grid"];
     if (g.isObject()) {
         std::string show = g.getStr("show", "fog");
@@ -247,6 +250,37 @@ void VisibilityField::shutdown() {
     ++revision_;
 }
 
+namespace {
+// Raise sheet vertices (x, y, z triples on a (cw+1) x (ch+1) grid) until no edge is steeper than maxSlope:
+// next to a cliff the sheet becomes a slope over several cells instead of a wall. Heights only grow, so the
+// sheet still covers everything it covered before.
+void limitSheetSlope(std::vector<float>& v, int cw, int ch, float maxSlope) {
+    if (maxSlope <= 0 || cw <= 0 || ch <= 0) return;
+    auto y = [&](int i, int j) -> float& { return v[(size_t(j) * size_t(cw + 1) + size_t(i)) * 3 + 1]; };
+    auto relax = [&](int i, int j, int ni, int nj) {
+        if (ni < 0 || nj < 0 || ni > cw || nj > ch) return false;
+        const size_t a = (size_t(j) * size_t(cw + 1) + size_t(i)) * 3, b = (size_t(nj) * size_t(cw + 1) + size_t(ni)) * 3;
+        const float dx = v[a] - v[b], dz = v[a + 2] - v[b + 2];
+        const float floorY = v[b + 1] - maxSlope * std::sqrt(dx * dx + dz * dz);
+        if (y(i, j) >= floorY - 1e-4f) return false;
+        y(i, j) = floorY;
+        return true;
+    };
+    for (int pass = 0; pass < 8; ++pass) {              // forward + backward sweeps (chamfer distance transform)
+        bool changed = false;
+        for (int j = 0; j <= ch; ++j)
+            for (int i = 0; i <= cw; ++i)
+                for (auto [di, dj] : {std::pair{-1, 0}, std::pair{0, -1}, std::pair{-1, -1}, std::pair{1, -1}})
+                    changed |= relax(i, j, i + di, j + dj);
+        for (int j = ch; j >= 0; --j)
+            for (int i = cw; i >= 0; --i)
+                for (auto [di, dj] : {std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}, std::pair{-1, 1}})
+                    changed |= relax(i, j, i + di, j + dj);
+        if (!changed) break;
+    }
+}
+} // namespace
+
 void VisibilityField::build(gfx::Device& dev, int w, int h, const std::function<float(float, float)>& height) {
     if (!dev_ || w <= 0 || h <= 0) return;
     if (dev_ != &dev)
@@ -269,6 +303,7 @@ void VisibilityField::build(gfx::Device& dev, int w, int h, const std::function<
                 }
             v.push_back(x); v.push_back(g + look_.height); v.push_back(z);
         }
+    limitSheetSlope(v, cw, ch, look_.maxSlope);
     std::vector<uint32_t> idx;
     idx.reserve(size_t(cw) * size_t(ch) * 6);
     for (int j = 0; j < ch; ++j)
@@ -375,6 +410,7 @@ std::unique_ptr<VisibilityField::PreparedSheet> VisibilityField::prepareSheet(
             vertices.push_back(ground+look_.height);
             vertices.push_back(z);
         }
+    limitSheetSlope(vertices,cw,ch,look_.maxSlope);
     std::vector<uint32_t> indices;
     indices.reserve(size_t(cw)*size_t(ch)*6);
     for(int j=0;j<ch;++j)

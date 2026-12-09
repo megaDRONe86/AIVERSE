@@ -27,6 +27,8 @@ struct VisibilityLook {
     float noise = 0;                 // 0..1: cloudy, moving edges
     bool remember = false;           // host scene builders: keep enemy structures as last seen, scenery on explored ground
     float height = 1.3f;             // sheet height above the ground (covers units and low buildings)
+    float maxSlope = 0;              // > 0: the sheet never rises faster than this per world unit (it drapes over
+                                     // cliffs instead of standing as a wall next to them); 0 = follows the ground
     float gridColor[3] = {1, 1, 1};
     float gridAlpha = 0;             // cell grid lines (0 = none)
     bool gridEverywhere = false;     // grid over the whole map, not only under the fog
