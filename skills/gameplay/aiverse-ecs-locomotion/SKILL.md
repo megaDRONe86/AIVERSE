@@ -10,7 +10,7 @@ Read `AGENTS.md`, `docs/ecs-all-features-migration-plan.md`,
 `skills/gameplay/aiverse-character-locomotion/SKILL.md` when present.
 
 ## State and systems
-Include `<aiverselib/mechanics/EcsLocomotionSystems.h>` and link
+Include `<engine/mechanics/EcsLocomotionSystems.h>` and link
 `AIVERSE::lib_ecs_locomotion`. Attach these ECS components to any
 controllable Entity:
 - `LocomotionParametersComponent` (validated fixed-point MotionConfig)
@@ -32,7 +32,7 @@ adapter around `LocomotionModes.h` with additional optional components;
 do not create genre-specific motors or duplicate its equations.
 
 ## Tests and host adoption
-- `ecs_cross_genre_locomotion_test` checks unrelated shooter/strategy hosts,
+- `ecs_cross_host_locomotion_test` checks unrelated shooter/strategy hosts,
   shared velocity math, jump edge, no hidden state, COW and rollback.
 - Test collision and transform interactions, slope/ledge feedback,
   authoritative server reconciliation, network save/replay and native linkage

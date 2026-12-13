@@ -1,6 +1,6 @@
 // Legacy cell water -> NEREID surfaces (docs/nereid/legacy-water-migration.md).
 //
-// The legacy RTS water renderer (TerrainRenderer::buildWater) draws the map's
+// The legacy unit water renderer (TerrainRenderer::buildWater) draws the map's
 // baked water cells ('~', kCellWater) either as one sheet under the whole map
 // or as one surface per connected body at its lowest shore. This converter
 // reads exactly that layout (TerrainRenderer::legacyWaterLayout - the same
@@ -27,6 +27,19 @@
 #include <vector>
 
 namespace aiverse::game {
+
+// Explicit flat-map presentation. Grid flags continue to own traversal.
+// Exclude unrelated map components and any editor-only water previews.
+inline std::optional<Json> authoredTerrainWater(const Json& map) {
+    if (map.getStr("terrainWaterSource") != "nereidWater" || map["world"].isObject())
+        return std::nullopt;
+    if (!map["nereidWater"]["surfaces"].isArray())
+        throw JsonError("terrainWaterSource requires nereidWater.surfaces");
+    Json root = Json::object();
+    root.set("nereidWater", map["nereidWater"]);
+    (void)world::parseNereidWaterManifest(root);
+    return root;
+}
 
 struct LegacyWaterLayout {
     struct Body {

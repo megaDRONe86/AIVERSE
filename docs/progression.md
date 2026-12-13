@@ -22,7 +22,7 @@ Code: `modules/rts/RtsProgressionData.*` (parsing, bullet variants), `RtsProgres
 | xp orbs, magnet, landing, lifetime, orb budget | `XpPickups.h` |
 | summon circles, restore / recruit, charges, ally lifetime | `Summons.h` |
 | battle deck, unlock flags, choice count by tech level | `BattleDeck.h`, `readBattleDeck` (match start payload format) |
-| the hero | `topDown` heroes (docs/topdown.md) when the game has them, else the first own unit of the deck's slot-0 type |
+| the hero | `topDown` heroes (docs/direct-control.md) when the game has them, else the first own unit of the deck's slot-0 type |
 | split / ricochet / fly-through bullets | the shared projectile programs (`engine/sim/ProjectileProgram.h`, docs/projectile-programs.md) |
 | burn, stun, slow, poison on hit | the effect engine's payloads / statuses (`onHit` effects, rules `statuses`) |
 | perk hooks, offer veto, UI | Lua `callAction` (perk `hook`), `allowNamed` (`progression_can_offer`), view scripts + `view.ui_call` |
@@ -230,7 +230,7 @@ level-up VFX is the game's view script on `progression_perk`.
 
 `aiverse_tests` 9663 checks / 0 failed (7 `progression_` tests); `tests/checksums/check.sh`: every existing line
 identical, `perk_arena` added (Pilot wins seeds 1..3); `perk_arena --verify-restore-at 20`: snapshot / serialized /
-fresh restore OK. Drone Fall project (KINGSTON game main, converter draft `tools/out/progression.draft.json` + circles
+fresh restore OK. Drone Fall project (main branch, converter draft `tools/out/progression.draft.json` + circles
 from the `summon_N` areas, a few perks): Bridge loads and plays to a result; with a 30 m pickup radius the bot hero
 reaches level 3, recruits 2 robots, takes a perk, restore verification OK; with `offerAt: summonPoints` xp banks
 (770) because the standing bot hero never walks to a circle. Draft fix needed: `preferNewRecruitAtLevel` belongs in

@@ -88,11 +88,11 @@
         "physics"
       ],
       "tests": [
-        "library_genre",
-        "ecs_cross_genre_locomotion_test",
+        "library_action_bots",
+        "ecs_cross_host_locomotion_test",
         "library_policy_mechanics"
       ],
-      "gameReady": "Есть Ground/Air со склонами, Ledge, Ladder, Swim, Climb, Mantle/Vault и (0.3.0) dash с зарядами в воздухе, wall slide, wall run с запретом той же стены, grapple (подтягивание и маятник со сматыванием), планирование и односторонние платформы — всё в LocomotionModes.h; движущиеся платформы (Platforms.h), ступени Box3D-персонажа. В engine/actor режимы включаются блоком rules `locomotion` с предсказанием и сверкой на клиенте (aiverse_fps_tests). Осталось: вращающиеся опоры, камера и анимации новых режимов, уступы/лестницы/вода в отчёте хоста (нет меток в формате карты).",
+      "gameReady": "Есть Ground/Air со склонами, Ledge, Ladder, Swim, Climb, Mantle/Vault и (0.3.0) dash с зарядами в воздухе, wall slide, wall run с запретом той же стены, grapple (подтягивание и маятник со сматыванием), планирование и односторонние платформы — всё в LocomotionModes.h; движущиеся платформы (Platforms.h), ступени Box3D-персонажа. В engine/actor режимы включаются блоком rules `locomotion` с предсказанием и сверкой на клиенте (aiverse_actor_tests). Осталось: вращающиеся опоры, камера и анимации новых режимов, уступы/лестницы/вода в отчёте хоста (нет меток в формате карты).",
       "code": [
         "engine/mechanics/LocomotionModes.h",
         "libraries/include/aiverselib/mechanics/Platforms.h",
@@ -115,14 +115,14 @@
         "stealth-senses"
       ],
       "tests": [
-        "library_fps_bots",
+        "library_combatant_bots",
         "library_navmesh",
-        "library_genre",
+        "library_action_bots",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть off-mesh links (прыжок, спрыгивание, лестница, лазание, дверь, телепорт) в общем планировщике с любым навмешем и прохождение связей по тикам, генерация точек укрытий от коробок (nav-links), выбор укрытия ботом, роли отряда, слоистый навмеш. Осталось: автоматическое извлечение связей из геометрии, стриминг навмеша, задачи конкретного режима.",
       "code": [
-        "libraries/include/aiverselib/bots/ShooterBot.h",
+        "libraries/include/aiverselib/bots/RangedBot.h",
         "libraries/include/aiverselib/bots/SquadRoles.h",
         "engine/nav/NavMesh.h",
         "libraries/include/aiverselib/bots/NavLinks.h"
@@ -147,7 +147,7 @@
         "libraries/include/aiverselib/mechanics/Breakables.h",
         "engine/physis/PhysisFractureOutbox.h",
         "engine/physis/PhysisFractureDelivery.h",
-        "libraries/include/aiverselib/mechanics/StructureDestruction.h"
+        "engine/mechanics/StructureDestruction.h"
       ]
     },
     {
@@ -165,8 +165,8 @@
         "weapon-policies"
       ],
       "tests": [
-        "library_genre",
-        "ecs_cross_genre_weapon_pipeline_test",
+        "library_action_bots",
+        "ecs_cross_host_weapon_pipeline_test",
         "ecs_hitscan_resolution_test"
       ],
       "gameReady": "Есть подача боеприпасов, режимы заряда и стек модулей оружия (WeaponMods.h), баллистика (Ballistics.h), ECS-запуск снарядов и программы полёта. Осталось: полноценные модели и анимации оружия, звуковые события, проверка под конкретный арсенал.",
@@ -187,7 +187,7 @@
         "melee-combat"
       ],
       "tests": [
-        "library_genre"
+        "library_action_bots"
       ],
       "gameReady": "Есть кадровые hitbox/hurtbox, неуязвимость при уклонении, направленный блок с perfect parry, poise/stagger и выбор цели lock-on (CombatActions.h), удары по свипу кончика оружия в общем хосте персонажа (engine/actor/ActorMelee.cpp). Осталось: брать окна ударов из notifies клипов MotionWeave, тесты rollback и сети на быстрых взмахах по нескольким целям.",
       "code": [
@@ -235,7 +235,7 @@
         "motionweave"
       ],
       "tests": [
-        "library_genre",
+        "library_action_bots",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть MotionWeave: монтажи, notifies, root motion, motion warping, retargeting, инерциализация, ragdoll; таймлайны сцен с QTE; lip-sync по записанной речи или тексту для виз VIVID (lip-sync). Осталось: подключение MotionWeave к живым игровым сценам и префабам, вьюпорт HTML5 Studio, распознавание фонем.",
@@ -267,7 +267,7 @@
         "world-calendar"
       ],
       "tests": [
-        "library_genre",
+        "library_action_bots",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть квесты как данные: этапы, счётчики, ветки, требования, лимиты времени, провал и повтор, отслеживаемый квест, журнал и миграция версий (quest-journal); факты, отношения и сцены (narrative-graphs). Осталось: UI журнала и маркеры квестов на карте.",
@@ -326,13 +326,13 @@
         "wounds-disease"
       ],
       "tests": [
-        "library_genre_production_survival",
+        "library_production_survival",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть температура тела, одежда, укрытие, влажность и голод (Survival.h), раны с кровотечением, болью, заживлением, инфекцией и лечением, болезни с инкубацией, заразностью, лечением и иммунитетом (wounds-disease). Осталось: потеря функций конечностей, агрегирование дальних процессов, медицинский UI.",
       "code": [
         "libraries/include/aiverselib/mechanics/Survival.h",
-        "libraries/include/aiverselib/mechanics/WoundsDisease.h"
+        "engine/mechanics/WoundsDisease.h"
       ]
     },
     {
@@ -347,7 +347,7 @@
         "survival-ecology"
       ],
       "tests": [
-        "library_genre_production_survival",
+        "library_production_survival",
         "library_production_survival_example",
         "library_policy_mechanics"
       ],
@@ -364,16 +364,20 @@
       "area": "Постоянный большой мир",
       "scope": "Стримить авторитетную коллизию/AI/состояние, сохранять региональные изменения и переходы; нынешние FPS chunks не полноценный world streaming",
       "acceptance": "Переход через регионы без паузы/потери объектов; рестарт сервера и возвращение восстанавливают изменения",
-      "status": "partial",
+      "status": "core",
       "libraries": [
         "voxel-replication",
         "voxel-world"
       ],
       "tests": [
         "library_voxel",
-        "voxel_headless"
+        "voxel_headless",
+        "actor_region_residency_test",
+        "actor_region_lifecycle_test",
+        "region_cold_store_test",
+        "world_persistence_mcp_stdio"
       ],
-      "gameReady": "Для воксельных миров есть региональные сохранения правок (парковка, файлы регионов) и стриминг изменяемого состояния клиентам. Осталось: авторитетная подгрузка коллизии и ИИ по регионам для всех жанров, выгрузка и сохранение динамических объектов, переходы между регионами без паузы, подключение к engine/net.",
+      "gameReady": "Регионы без наблюдателей выгружают предметы и стоящий транспорт в авторитетное холодное хранилище и возвращают их до приближения игрока или бота (rules.regionOwnership.residency, MCP world_region_residency_*, Studio). Коллизия подгружается заранее, переезд через ~47 регионов идёт без пропуска такта, состояние игры совпадает с полностью загруженным миром, рестарт сервера и откат восстанавливают выгруженное (Mac, actor_region_residency_test). Для воксельных миров есть региональные сохранения правок и стриминг клиентам. Осталось: переносимый журнал авторитетного сервера (WAL) для выгруженных регионов, выгрузка типовых машин, персонажей и фоновая симуляция ИИ в выгруженных регионах.",
       "code": []
     },
     {
@@ -416,7 +420,7 @@
       "gameReady": "Есть процедурные здания с этажами, лестницами, дверями и окнами (BuildingGen.h), 3D-пещеры и руды в воксельном генераторе (VoxelGen.h), копаемые подземелья с комнатами (engine/game/Dungeon.cpp). Осталось: интерьеры сложнее коробок, островные маршруты, ограничения связности прямо в генераторах.",
       "code": [
         "engine/systems/BuildingGen.h",
-        "libraries/include/aiverselib/systems/voxelgen/VoxelGen.h",
+        "engine/systems/voxelgen/VoxelGen.h",
         "engine/game/Dungeon.cpp"
       ]
     },
@@ -435,7 +439,7 @@
         "world-calendar"
       ],
       "tests": [
-        "library_genre_production_survival",
+        "library_production_survival",
         "library_production_survival_example",
         "library_policy_mechanics"
       ],
@@ -460,14 +464,14 @@
       ],
       "tests": [
         "strategy_libraries",
-        "library_genre_production_survival",
+        "library_production_survival",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть рецепты, буферы, транспорт, электричество и простые жидкости (ColonyPower.h), трубы с давлением, насосами, клапанами и баками, теплообмен комнат с дверями и термостатами (utility-networks), поезда с блочной сигнализацией и станциями (railways). Осталось: поиск маршрутов поездов по развилкам, цепные сигналы, смешивание газов и полноценная интеграция в игру.",
       "code": [
         "libraries/include/aiverselib/mechanics/ColonyPower.h",
         "libraries/include/aiverselib/mechanics/UtilityNetworks.h",
-        "libraries/include/aiverselib/mechanics/Railways.h"
+        "engine/mechanics/Railways.h"
       ]
     },
     {
@@ -596,13 +600,13 @@
       "status": "partial",
       "libraries": [
         "abilities",
-        "battle-royale",
+        "last-standing",
         "hero-match",
         "match-rules"
       ],
       "tests": [
-        "library_genre",
-        "library_royale",
+        "library_action_bots",
+        "library_last_standing",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть цели матча, респаун волнами, способности, драфт с пиками и банами, магазин с рецептами, продажа, курьер, recall, ластхиты, денаи, ассисты, награды за серии и таймеры возрождения (hero-match). Осталось: командные роли ИИ, линии и крипы как данные шаблона, честная видимость.",
@@ -622,7 +626,7 @@
         "physical-interactions"
       ],
       "tests": [
-        "library_genre",
+        "library_action_bots",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть движущиеся платформы, wall jump, wall-slide, dash, планирование и односторонние платформы с проваливанием вниз (LocomotionModes 0.3.0). Осталось: петли и гравитация по поверхности, авторские метрики движения, 2D-камера платформера.",
@@ -644,7 +648,7 @@
         "follow-camera"
       ],
       "tests": [
-        "library_genre",
+        "library_action_bots",
         "library_policy_mechanics"
       ],
       "gameReady": "Есть камера третьего лица: орбита, плечо со сменой стороны, обход препятствий сферическим свипом владельца, возврат за спину, стек профилей с плавными переходами (follow-camera); хват за уступ и планирование (LocomotionModes). Осталось: особые гравитации и привязка камеры к хосту engine/actor.",
@@ -673,15 +677,16 @@
       "area": "Автомобильная/мотоциклетная динамика",
       "scope": "Шины/сцепление/подвеска/привод/тормоза и поверхности; отдельные модели arcade/sim/moto; выбрать authoritative или детерминированный режим",
       "acceptance": "Телеметрия торможения/заноса/подвески, устойчивость timestep и сетевой replay; для руля отдельный force feedback",
-      "status": "partial",
+      "status": "core",
       "libraries": [
         "vehicle-controllers"
       ],
       "tests": [
         "library_vehicles_sports",
-        "library_vehicles_sports_example"
+        "library_vehicles_sports_example",
+        "actor"
       ],
-      "gameReady": "Есть детерминированная кинематическая модель (vehicle-controllers): колёсная аркадно-симуляционная (кривая момента, авто/ручная КПП, сцепление по колёсам, перенос веса, ручник, дрифт), гусеничная, на воздушной подушке; используется в FPS (fps.vehicleTypes, гонки по блоку race) и в вождении вида сверху. Нет подвески, модели мотоцикла, типов покрытия в хостах (grip задаёт владелец, FPS/RTS его не передают), столкновений машин между собой в FPS.",
+      "gameReady": "Есть детерминированная кинематическая модель (vehicle-controllers): колёсная аркадно-симуляционная (кривая момента, авто/ручная КПП, сцепление по колёсам, перенос веса, ручник, дрифт), подвеска на пружинах и амортизаторах каждого колеса (крен, клевок, приседание, стабилизатор, отбойник, приземление), покрытия дорог под каждым колесом от хоста (таблица покрытий, зоны карты, метки коллайдеров в FPS, зоны в вождении вида сверху), телеметрия тормозов, блокировки колёс, заносов и подвески, общее правило столкновения машин (FPS: actor.vehicleCollisions), гусеничная, на воздушной подушке. Проверены 30/60/120 Гц и жёсткая подвеска на 20 Гц, повтор из сохранения и откат с пересчётом. Осталось: модель мотоцикла, force feedback руля (нужно устройство), покрытия от погоды PHYSIS.",
       "code": []
     },
     {
@@ -746,7 +751,7 @@
       "area": "Скрытая информация и PvP карт",
       "scope": "Раздельные клиентские представления руки/колоды, commit/reveal для одновременных решений, таймеры, reconnect, deck legality",
       "acceptance": "Пакеты наблюдателя/соперника не содержат скрытых карт; reconnect не меняет RNG и порядок колоды",
-      "status": "partial",
+      "status": "core",
       "libraries": [
         "card-games",
         "card-runtime",
@@ -757,7 +762,7 @@
         "strategy_libraries",
         "library_policy_mechanics"
       ],
-      "gameReady": "Есть приватная проекция руки (card-runtime), зоны с правилами видимости, непрозрачные дескрипторы на игрока с перешифровкой при тасовке, события раскрытия, снимки для переподключения и раунды commit/reveal (secret-state). Осталось: транспорт в engine/net и криптографический хеш при недоверии к серверу.",
+      "gameReady": "Есть приватная проекция руки (card-runtime), зоны с правилами видимости, непрозрачные дескрипторы на игрока с перешифровкой при тасовке, события раскрытия и раунды commit/reveal (secret-state). Проекция каждого места и снимок для переподключения идут дельта-снимками engine/net (SecretSeatSender/SecretSeatReceiver): пакет места содержит только его проекцию, переподключение получает полный снимок и не меняет RNG, порядок колоды и версию. Скрытые зоны и одновременные решения закрываются обязательствами SHA-256 (zone commitments, SecureCommitRound), проверка при раскрытии. Тест library_policy_mechanics (secretTransport) проверяет критерий приёмки; шифрование соединения — SecureUdp engine/net.",
       "code": [
         "libraries/include/aiverselib/mechanics/SecretState.h"
       ]
@@ -791,8 +796,8 @@
         "puzzle-solvers"
       ],
       "tests": [
-        "library_genre_puzzles",
-        "library_genre_puzzles_example"
+        "library_puzzles",
+        "library_puzzles_example"
       ],
       "gameReady": "Есть Sokoban, match-3 с каскадами, особыми фишками и подсказками, заливка, пятнашки, undo/redo и поиск решения. Осталось: падающие фигуры, цепочки, инструменты авторинга и игровые интерфейсы.",
       "code": [
@@ -815,7 +820,7 @@
       ],
       "tests": [
         "strategy_libraries",
-        "library_genre_puzzles"
+        "library_puzzles"
       ],
       "gameReady": "Есть Sokoban BFS с бюджетом, bounded integer VM, общие головоломки на ограничениях (AllDifferent, Sum, Count, Runs) с проверкой единственности решения и сборщиками судоку и японских кроссвордов (PuzzleConstraints.h). Осталось: генераторы, UI подсказок, редактор программ.",
       "code": [
@@ -834,7 +839,7 @@
         "physics"
       ],
       "tests": [
-        "library_genre",
+        "library_action_bots",
         "physics_scene"
       ],
       "gameReady": "Есть подбор, перенос и бросок с превью дуги (Carry.h), толкание (Push.h), XPBD-верёвки с разрывом (Ropes.h, без столкновений с миром), двери с замками (Doors.h). Осталось: столкновения верёвок, связка с мотором персонажа в игре, правила save и сети для конкретной игры; soft bodies и жидкости отдельно.",
@@ -897,16 +902,25 @@
       "area": "Огромные числа и многослойный prestige",
       "scope": "Decimal/log-number или big-number, детерминированная сериализация/сравнение, формулы роста и граф сбросов; не менять всю RTS-математику",
       "acceptance": "Операции за пределами int64, форматирование и сохранение проверены; reset сохраняет нужные слои и удаляет остальные",
-      "status": "partial",
+      "status": "core",
       "libraries": [
-        "big-numbers"
+        "big-numbers",
+        "prestige-layers"
       ],
       "tests": [
         "meta_liveops",
-        "strategy_libraries"
+        "strategy_libraries",
+        "prestige_layers",
+        "idle_numbers_mcp"
       ],
-      "gameReady": "Есть точные неотрицательные целые до 4104 цифр. Остались дробные/логарифмические представления, форматирование UI и графы prestige.",
-      "code": []
+      "gameReady": "BigNumber: точные целые до 4104 цифр. BigFloat: дробные числа со знаком, мантисса 18 цифр и порядок до 10^15, pow/root/log10/floor, только целочисленная арифметика (одинаково на всех платформах). formatNumber: суффиксы K/M/B, научная, инженерная, буквенная и полная запись, пресеты языков (en, ru, uk, de, fr, es, pt, it, pl, tr, ja, zh, ko) и переопределения из таблиц локализации. prestige-layers: граф слоёв престижа, сброс нижних слоёв с правилами keep (слой, значение, счётчик, после N сбросов), JSON, сохранение в NativeState. MCP number_format_preview и prestige_preview в панели Balance. Осталось: тетрация и гипероперации, UI-виджет престижа в игре.",
+      "code": [
+        "libraries/include/aiverselib/strategy/BigNumber.h",
+        "libraries/include/aiverselib/mechanics/prestige/PrestigeLayers.h",
+        "libraries/include/aiverselib/mechanics/prestige/PrestigeData.h",
+        "libraries/include/aiverselib/mechanics/prestige/Persistence.h",
+        "apps/editor/core/NumberOps.cpp"
+      ]
     },
     {
       "id": "N1",
@@ -941,6 +955,68 @@
       "gameReady": "Есть тач-управление (стики, кнопки, жесты) и настройки доступности: цветовое зрение, масштабы, субтитры, меньше движения, переназначение с конфликтами (touch-accessibility); масштаб окон QTE. Осталось: экранные виджеты, геймпад-UX меню, специализированные редакторы полей, трасс и графов.",
       "code": [
         "libraries/include/aiverselib/gameplay/TouchAccessibility.h"
+      ]
+    },
+    {
+      "id": "G1",
+      "area": "Отражения: SSR, боксовые пробы, аппаратные RT-отражения",
+      "scope": "PRISMA screenSpaceReflections на G-буфере поверхностей, боксовые reflection probes, rayTracedReflections (hybrid/full, ray query Vulkan + Metal, отскоки, денойзер) с освещением в точке попадания из растровых данных (light grid / per-pixel lights, dynamic GI, пробы, туман, теневые лучи ламп, LumaWeave, AO по TLAS); стекло до 4 слоёв и альфа-тест в отражениях; ступени Off/Hybrid/Full по GPU, авто-ограничение по времени GPU, пресеты quality; цепочка RT -> SSR -> проба -> окружение; в TLAS скиннинг/морфы/запечённая анимация/VIVID (буферы позы + refit BLAS), чанки террейна, деревья (листва alpha-tested), трава по флагу rtFoliage, хук своих рендереров",
+      "acceptance": "Отражения совпадают по яркости с растровыми объектами в пределах ±15 %, на устройствах без RT кадр тот же, что без эффекта; проверено на Vulkan и Metal",
+      "status": "partial",
+      "libraries": [],
+      "tests": [
+        "rt_reflections_params",
+        "rt_reflections_vulkan",
+        "rt_reflection_chain_vulkan",
+        "rt_denoise_vulkan",
+        "rt_hit_lighting_vulkan",
+        "rt_dynamic_geometry_vulkan",
+        "rt_terrain_vulkan",
+        "rt_gbuffer_vulkan",
+        "ssr_shader_compile",
+        "reflection_probes_unit",
+        "rt_shading_complete_vulkan",
+        "rt_quality_governor"
+      ],
+      "gameReady": "В main с интеграцией integration/rt-20261129 (museum/ssr, museum/probes, rt/accel, rt/materials, rt/reflections, rt/denoise, освещение в точке попадания). Проверено только на Linux lavapipe (Vulkan, программный ray query). MSL (RT-ядро, денойзер, пробы, 4-выходной G-буфер) не компилировался: нужен первый прогон на Mac до релиза. Нет в попаданиях: SH проб на объект, локальный туман PRISMA; в помещениях нужен shadowRays. rt/shading-complete (ветка): стекло и прозрачные в отражениях (до 4 слоёв), альфа-тест, свет LumaWeave и AO в попадании (музей зал 4 с SSAO: RT/растр 1.05), теневые лучи ламп на Metal, ступени качества с гистерезисом и пресеты; MSL не компилировался; LumaWeave в попадании проверен пакетом без экранного прохода LumaWeave. rt/dynamic-geometry: персонажи (скиннинг, морфы, baked, VIVID), террейн RTS (грубый LOD, цвет вершин), деревья и трава (rtFoliage) в TLAS, проверено на lavapipe; MSL-ядро поз не компилировалось; baked-клипы и поток VIVID (только Metal) без GPU-теста.",
+      "code": [
+        "engine/render/RtReflections.h",
+        "engine/render/RtReflectionShaders.h",
+        "engine/render/RtReflectionShadersMetal.h",
+        "engine/render/RtReflectionComposite.h",
+        "engine/render/RtDenoise.h",
+        "engine/render/RtScene.h",
+        "engine/render/RtDeform.h",
+        "engine/render/ReflectionProbes.h",
+        "engine/render/QualityGovernor.h",
+        "engine/gfx/GpuTier.h"
+      ]
+    },
+    {
+      "id": "G2",
+      "area": "Подповерхностное рассеяние и просвечивание материала (универсальный блок)",
+      "scope": "Блок subsurface в любом материале: режимы wrap / thin / volume, цвет, длина свободного пробега RGB, пропускание, оттенок, толщина и карта толщины, фазовая функция g, ior, лампы и сетка света, окружение и GI; пресеты в данных (foliage, grass, skin, wax, marble, jade, snow, ice, cloth_thin, paper, lampshade, plastic, fruit); glTF KHR_materials_diffuse_transmission / volume / transmission и extras.aiverseSubsurface; выходы Shader Graph subsurfaceColor / thickness / transmission; MCP material_subsurface_catalog, поля Studio; тот же код в RT-отражениях",
+      "acceptance": "Лист против солнца и против лампы светится цветом transmissionTint; толстый воск пропускает меньше тонкого; материалы без блока и старые поля дают кадр байт-в-байт как раньше; кожа VIVID через пресет skin без изменения кадра; GL и Vulkan; MSL синхронно",
+      "status": "partial",
+      "libraries": [],
+      "tests": [
+        "subsurface",
+        "subsurface_frame_gles3",
+        "subsurface_frame_vulkan",
+        "rt_material_tables",
+        "rt_shader_compile",
+        "vivid_human_appearance",
+        "terraweave_grass_meadow",
+        "view_appearance_authoring"
+      ],
+      "gameReady": "Ветка render/subsurface (не в main). Проверено на Linux: GLES3 llvmpipe и Vulkan lavapipe (включая RT ray query), прежние кадры байт-в-байт с main. MSL (растр и RT) не компилировался: нужен прогон на Mac. Карта толщины только через слот occlusion/MR; в RT толщина постоянная; производительность измерена только на программных растеризаторах.",
+      "code": [
+        "engine/render/SubsurfaceBlock.h",
+        "engine/render/Subsurface.h",
+        "engine/render/MaterialSubsurface.h",
+        "engine/render/SubsurfaceShaders.h",
+        "engine/assets/materials/subsurface-presets.json",
+        "engine/render/RtHitShading.h"
       ]
     }
   ],

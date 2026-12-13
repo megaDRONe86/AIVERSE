@@ -38,6 +38,9 @@ void main() {
     o_color = vec4(s-prior,1.0,1.0);
 }
 )";
+#if defined(__EMSCRIPTEN__)
+inline constexpr const char* kMSL = "";
+#else
 inline const char* kMSL = R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -71,6 +74,7 @@ fragment float4 fs_main(
     return float4(current-prior,1.0,1.0);
 }
 )";
+#endif
 
 // Batched rigid velocity program: one indexed instance per independent
 // ModelDraw rigid node. 16 copies of (current,previous) MVP fit in the
@@ -109,6 +113,9 @@ void main() {
     o_color = vec4(s-prior,1.0,1.0);
 }
 )";
+#if defined(__EMSCRIPTEN__)
+inline constexpr const char* kInstancedMSL = "";
+#else
 inline const char* kInstancedMSL = R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -142,12 +149,16 @@ fragment float4 fs_main(VOut in [[stage_in]],
     return float4(float2(s.x,1.0-s.y)-prior,1.0,1.0);
 }
 )";
+#endif
 
 // Current and previous GPU-deformed positions for palette skinned + morph
 // vertices. Baked animation uses a different source (clip texture) and is
 // intentionally excluded. Only the vertex position is deformed; the velocity
 // overlay does not need normals/tangents or the original material pipeline.
 inline const char* kDeformedVS = R"(
+// D3D11 (ANGLE/fxc) crashes the GPU process on v[i/4][i%4] with a dynamic i:
+// select the component explicitly instead.
+float aivVecPick(vec4 v, int i) { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w; }
 layout(location=0) in vec3 a_pos;
 layout(location=5) in vec4 a_joints;
 layout(location=6) in vec4 a_weights;
@@ -171,7 +182,7 @@ vec4 deformPoint(vec4 p, bool previous) {
         int base = int(info.x), textureWidth = max(int(info2.x),1);
         for (int k=0; k<8; ++k) {
             if (k >= targets) break;
-            float weight = previous ? previousMorph[k/4][k%4] : currentMorph[k/4][k%4];
+            float weight = previous ? aivVecPick(previousMorph[k/4],k%4) : aivVecPick(currentMorph[k/4],k%4);
             if (weight == 0.0) continue;
             int index = base + (k * count + vid) * 2;
             p.xyz += weight * texelFetch(tex8,
@@ -198,6 +209,9 @@ void main(){
     v_prevClip=previousMvp*deformPoint(local,true);
 }
 )";
+#if defined(__EMSCRIPTEN__)
+inline constexpr const char* kDeformedMSL = "";
+#else
 inline const char* kDeformedMSL = R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -264,11 +278,15 @@ fragment float4 fs_main(VOut in [[stage_in]],constant U0& u [[buffer(1)]],
     return float4(float2(s.x,1.0-s.y)-p,1.0,1.0);
 }
 )";
+#endif
 
 // Baked clip motion: sample the SAME immutable animation atlas for previous
 // and current pose, with distinct clip rows/interpolation. The palette maps
 // primitive joint slots to global baked joint IDs as in ModelShaders.h.
 inline const char* kBakedVS = R"(
+// D3D11 (ANGLE/fxc) crashes the GPU process on v[i/4][i%4] with a dynamic i:
+// select the component explicitly instead.
+float aivVecPick(vec4 v, int i) { return i == 0 ? v.x : i == 1 ? v.y : i == 2 ? v.z : v.w; }
 layout(location=0) in vec3 a_pos;
 layout(location=5) in vec4 a_joints;
 layout(location=6) in vec4 a_weights;
@@ -295,8 +313,8 @@ vec4 morphPoint(vec4 p, bool prior) {
     int width = max(int(morphInfo2.x),1);
     for (int k=0;k<8;++k) {
         if (k>=targets) break;
-        float w = prior ? previousMorph[k/4][k%4] :
-                          currentMorph[k/4][k%4];
+        float w = prior ? aivVecPick(previousMorph[k/4],k%4) :
+                          aivVecPick(currentMorph[k/4],k%4);
         if (w==0.0) continue;
         int index = base + (k*count+vertex)*2;
         p.xyz += w*texelFetch(tex8,ivec2(index%width,index/width),0).xyz;
@@ -311,7 +329,7 @@ vec4 bakedPoint(vec4 p, vec4 anim, bool prior) {
     for(int k=0;k<4;++k){
         if(weights[k]<=0.0)continue;
         int slot=int(a_joints[k]+0.5);
-        int joint=int(palette[slot/4][slot%4]+0.5);
+        int joint=int(aivVecPick(palette[slot/4],slot%4)+0.5);
         int ra=int(anim.x+0.5),rb=int(anim.y+0.5);
         r0 += mix(texelFetch(tex7,ivec2(joint*3,ra),0),
                   texelFetch(tex7,ivec2(joint*3,rb),0),anim.z)*weights[k];
@@ -328,6 +346,9 @@ void main() {
     v_prevClip=previousMvp*bakedPoint(local,previousAnim,true);
 }
 )";
+#if defined(__EMSCRIPTEN__)
+inline constexpr const char* kBakedMSL = "";
+#else
 inline const char* kBakedMSL = R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -402,6 +423,7 @@ fragment float4 fs_main(VOut in [[stage_in]],constant U0& u [[buffer(1)]],
     return float4(float2(s.x,1.0-s.y)-prior,1.0,1.0);
 }
 )";
+#endif
 
 // Alpha-tested rigid object velocity. Replays the base texture's alpha
 // cutoff with material UV transform rather than filling its whole triangle.
@@ -453,6 +475,9 @@ void main() {
     o_color=vec4(s-prior,1.0,1.0);
 }
 )";
+#if defined(__EMSCRIPTEN__)
+inline constexpr const char* kMaskedMSL = "";
+#else
 inline const char* kMaskedMSL = R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -494,4 +519,5 @@ fragment float4 fs_main(VOut in [[stage_in]],constant U0& u [[buffer(1)]],
     return float4(float2(s.x,1.0-s.y)-prior,1.0,1.0);
 }
 )";
+#endif
 } // namespace aiverse::render::motion_shaders

@@ -5,9 +5,9 @@ using namespace aiverse;
 int main() {
     editor::MapDoc doc;
     doc.data.extra=Json::parse(R"({"lighting":{"time":0.5},"lights":[
-      {"x":5,"z":3,"height":2,"radius":7,"intensity":3,"color":[0.1,0.5,0.9]},
+      {"x":5,"z":3,"height":2,"radius":7,"intensity":3,"shadowMode":"hybrid","color":[0.1,0.5,0.9]},
       {"x":1,"z":1,"nightOnly":true},
-      {"x":2,"z":2,"type":"spot","angle":50,"pitch":30,"yaw":45}
+      {"x":2,"z":2,"type":"spot","shadowMode":"off","angle":50,"pitch":30,"yaw":45}
     ]})");
     auto lights=studio::studioAuthoredLights(doc);
     AIVERSE_TEST_CHECK(lights.size()==2); // night-only hidden at noon
@@ -15,6 +15,18 @@ int main() {
     AIVERSE_TEST_CHECK(lights[0].radius==7 && lights[0].intensity==3);
     AIVERSE_TEST_CHECK(lights[0].color.z>.8f);
     AIVERSE_TEST_CHECK(lights[1].spot());
+    AIVERSE_TEST_CHECK(lights[0].shadowMode==render::ShadowVisibilityMode::Hybrid&&lights[1].shadowMode==render::ShadowVisibilityMode::Off);
+    auto environment = [&] { return studio::studioMapEnvironment(doc,studio::previewDocumentDay(doc)); };
+    const auto original = environment().sunDir;
+    AIVERSE_TEST_CHECK(original.x == render::Lighting{}.sunDir.x);
+    auto& block = doc.data.extra.member("lighting");
+    block.set("sunDir", Json::parse(R"([0.6,1,-0.2])"));
+    const auto noon = environment().sunDir;
+    AIVERSE_TEST_CHECK(std::abs(noon.x/noon.y-.6f) < .001f && std::abs(noon.z/noon.y+.2f) < .001f);
+    block.set("time", Json::number(.25,3));
+    AIVERSE_TEST_CHECK(environment().sunDir.z < noon.z);
+    block.set("sunDir", Json::parse(R"([1,"invalid",2])"));
+    AIVERSE_TEST_CHECK(environment().sunDir.z == original.z);
     doc.data.extra.member("lighting").set("time",Json::number(.9,3));
     lights=studio::studioAuthoredLights(doc);
     AIVERSE_TEST_CHECK(lights.size()==3);

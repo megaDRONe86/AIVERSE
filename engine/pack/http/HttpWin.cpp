@@ -38,7 +38,8 @@ std::unique_ptr<Download> fetchHttp(const std::string& url, const std::string& d
     dl->run([h, p, tls, port, destPath](ThreadDownload& d) {
         // Resume a partial file with a Range request.
         uint64_t have = 0;
-        if (std::FILE* f = std::fopen(destPath.c_str(), "rb")) { std::fseek(f, 0, SEEK_END); have = uint64_t(std::ftell(f)); std::fclose(f); }
+        // 64-bit seek/tell: long is 32-bit on Windows, so ftell fails (-1) on a partial file of 2 GiB or more.
+        if (std::FILE* f = std::fopen(destPath.c_str(), "rb")) { _fseeki64(f, 0, SEEK_END); const long long n = _ftelli64(f); have = n > 0 ? uint64_t(n) : 0; std::fclose(f); }
         HINTERNET s = WinHttpOpen(L"AIVERSE/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!s) s = WinHttpOpen(L"AIVERSE/1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         HINTERNET c = s ? WinHttpConnect(s, h.c_str(), port, 0) : nullptr;
@@ -112,6 +113,12 @@ bool httpRequest(const HttpCall& call, std::function<void(HttpReply)> done) {
             done(std::move(r));
         };
         if (!q) { fail("WinHttpOpenRequest"); return; }
+        if(call.forbidRedirects) {
+            DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            if(!WinHttpSetOption(q,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof policy)){
+                fail("redirect policy");return;
+            }
+        }
         if (!WinHttpSendRequest(q, hdr.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdr.c_str(), DWORD(-1L),
                                 call.body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(call.body.data()), DWORD(call.body.size()),
                                 DWORD(call.body.size()), 0) ||
@@ -131,6 +138,10 @@ bool httpRequest(const HttpCall& call, std::function<void(HttpReply)> done) {
             DWORD got = 0;
             if (!WinHttpReadData(q, buf.data(), DWORD(buf.size()), &got)) { fail("WinHttpReadData"); return; }
             if (got == 0) break;
+            if(call.maxReplyBytes && (r.body.size()>call.maxReplyBytes ||
+                std::size_t(got)>call.maxReplyBytes-r.body.size())) {
+                closeAll();r=HttpReply{};r.error="response limit exceeded";done(std::move(r));return;
+            }
             r.body.append(buf.data(), got);
         }
         closeAll();

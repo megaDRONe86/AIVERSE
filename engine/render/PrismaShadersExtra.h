@@ -10,6 +10,7 @@
 //   ivp0..ivp3 = columns of its inverse
 //   cam  = camera world position xyz, w = 1 when clip depth is [0,1] (Metal/Vulkan), 0 for GL [-1,1]
 #pragma once
+#include "WebShaderSource.h"
 
 namespace aiverse::render::prisma {
 
@@ -34,45 +35,69 @@ PF_FN float pxHash(vec2 p) {
 PF_FN float pxLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 )";
 
+// MACRO view-wide raster baseline: px.z = render-target Y orientation,
+// p0.xy = integer output extent, p0.z = exact integer rate (2 or 4).
+// Integer reads, not bilinear/approximate downsample. The full scene has
+// already been shaded/depth-tested at every high-resolution sample site.
+inline const char* kMacroBoxResolve = R"(
+    vec2 pixel = clamp(floor(TUV(s)*p0.xy),vec2(0.0),p0.xy-vec2(1.0));
+    vec2 origin = pixel*p0.z;
+    vec4 sum = vec4(0.0);
+    int rate = int(p0.z);
+    for(int y=0;y<4;++y)for(int x=0;x<4;++x) {
+        if(x<rate&&y<rate)sum+=FETCH0(origin+vec2(float(x),float(y)));
+    }
+    RETURN(sum/(p0.z*p0.z));
+)";
+
 // ---- Ambient occlusion buffer (size / div). TEX0 = scene device depth (full size).
 // p0 = (radius world, intensity, bias, power)
 // p1 = (directions, steps, maxDistance, maxPixels)
 // p2.xy = 1/depth width, 1/depth height
 // Output: R = visibility (1 = open), G = 1 when the pixel is sky.
-inline const char* kAo = R"(
-    vec2 uv = TUV(s);
+AIVERSE_WEB_SHADER_SOURCE(kAo,
+    R"(
+    // Match the nearest full-resolution depth sample, including the exact
+    // half-way case on a 2:1 grid. Never reconstruct from a pixel boundary.
+    vec2 center = (floor(s / p2.xy + 0.001) + 0.5) * p2.xy;
+    vec2 uv = TUV(center);
     float d = TEX0(uv).r;
     if (d >= 0.99999) RETURN(vec4(1.0, 1.0, 0.0, 1.0));
-    vec3 P = pxWorld(s, d, ivp0, ivp1, ivp2, ivp3, cam.w);
+    vec3 P = pxWorld(center, d, ivp0, ivp1, ivp2, ivp3, cam.w);
     // Normals over a 3-texel baseline: one-texel differences of a grazing
     // floor are dominated by depth quantisation (banding).
     vec2 e = p2.xy * 3.0;
     // Normal from the smaller of the two one-sided depth differences on each
     // axis: no halo of wrong normals along silhouettes.
-    float dR = TEX0(TUV(s + vec2(e.x, 0.0))).r, dL = TEX0(TUV(s - vec2(e.x, 0.0))).r;
-    float dU = TEX0(TUV(s + vec2(0.0, e.y))).r, dD = TEX0(TUV(s - vec2(0.0, e.y))).r;
-    vec3 pR = pxWorld(s + vec2(e.x, 0.0), dR, ivp0, ivp1, ivp2, ivp3, cam.w);
-    vec3 pL = pxWorld(s - vec2(e.x, 0.0), dL, ivp0, ivp1, ivp2, ivp3, cam.w);
-    vec3 pU = pxWorld(s + vec2(0.0, e.y), dU, ivp0, ivp1, ivp2, ivp3, cam.w);
-    vec3 pD = pxWorld(s - vec2(0.0, e.y), dD, ivp0, ivp1, ivp2, ivp3, cam.w);
+    float dR = TEX0(TUV(center + vec2(e.x, 0.0))).r, dL = TEX0(TUV(center - vec2(e.x, 0.0))).r;
+    float dU = TEX0(TUV(center + vec2(0.0, e.y))).r, dD = TEX0(TUV(center - vec2(0.0, e.y))).r;
+    vec3 pR = pxWorld(center + vec2(e.x, 0.0), dR, ivp0, ivp1, ivp2, ivp3, cam.w);
+    vec3 pL = pxWorld(center - vec2(e.x, 0.0), dL, ivp0, ivp1, ivp2, ivp3, cam.w);
+    vec3 pU = pxWorld(center + vec2(0.0, e.y), dU, ivp0, ivp1, ivp2, ivp3, cam.w);
+    vec3 pD = pxWorld(center - vec2(0.0, e.y), dD, ivp0, ivp1, ivp2, ivp3, cam.w);
     vec3 ddx = abs(dR - d) < abs(d - dL) ? pR - P : P - pL;
     vec3 ddy = abs(dU - d) < abs(d - dD) ? pU - P : P - pD;
-    vec3 N = normalize(cross(ddx, ddy));
+    vec3 normal = cross(ddx, ddy);
+    float normalLength = length(normal);
+    if (normalLength < 1e-12) RETURN(vec4(1.0, 0.0, 0.0, 1.0));
+    vec3 N = normal / normalLength;
     vec3 toCam = cam.xyz - P;
     float viewDist = length(toCam);
     vec3 V = toCam / max(viewDist, 0.0001);
     if (dot(N, V) < 0.0) N = -N;
     // Screen radius of the world radius at this depth.
     vec3 T = normalize(cross(V, abs(V.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    vec2 rs = pxProject(P + T * p0.x, vp0, vp1, vp2, vp3, cam.w).xy - s;
+    vec2 rs = pxProject(P + T * p0.x, vp0, vp1, vp2, vp3, cam.w).xy - center;
     float radiusPx = min(length(rs / p2.xy), p1.w);
     if (radiusPx < 1.0) RETURN(vec4(1.0, 0.0, 0.0, 1.0));
     // Lift the origin off the surface by the depth-precision error at this
     // distance: coplanar neighbours then read as open, not as banded acne on
     // grazing floors.
     P += N * (viewDist * 0.01 + p0.x * 0.02);
-    float noise = pxHash(floor(s / p2.xy) + vec2(px.w * 7.0, px.w * 3.0));
-    float noise2 = pxHash(floor(s / p2.xy) * 1.7 + vec2(19.0, 47.0));
+    // Static sample pattern, independent of the frame seed and odd viewport sizes.
+    vec2 aoTexel = floor(s / px.xy);
+    float noise = fract(52.9829189 * fract(dot(aoTexel, vec2(0.06711056, 0.00583715))));
+    float noise2 = fract(52.9829189 * fract(dot(aoTexel + vec2(5.0, 3.0), vec2(0.00583715, 0.06711056))));
     float occlusion = 0.0, samples = 0.0;
     float r2 = p0.x * p0.x;
     for (int i = 0; i < 8; i++) {
@@ -82,8 +107,13 @@ inline const char* kAo = R"(
         for (int j = 0; j < 8; j++) {
             if (float(j) >= p1.y) break;
             float t = (float(j) + 0.5 + noise2 * 0.5) / p1.y;
-            vec2 q = s + dir * p2.xy * (radiusPx * t);
+            vec2 q = center + dir * p2.xy * (radiusPx * t);
+            // Rotate each radial ring so one missed direction cannot remove
+            // a full spoke of contact shadow. No additional depth taps.
+            dir = vec2(-0.73736888 * dir.x - 0.67549029 * dir.y,
+                        0.67549029 * dir.x - 0.73736888 * dir.y);
             if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) continue;
+            q = (floor(q / p2.xy) + 0.5) * p2.xy;
             float ds = TEX0(TUV(q)).r;
             if (ds >= 0.99999) { samples += 1.0; continue; }
             vec3 v = pxWorld(q, ds, ivp0, ivp1, ivp2, ivp3, cam.w) - P;
@@ -99,7 +129,7 @@ inline const char* kAo = R"(
     // Fade out in the distance (depth precision, fog).
     ao = mix(ao, 1.0, smoothstep(p1.z * 0.7, p1.z, viewDist));
     RETURN(vec4(ao, 0.0, 0.0, 1.0));
-)";
+)");
 
 // ---- Depth-aware AO upsample + apply. TEX0 = colour, TEX1 = AO buffer, TEX2 = depth.
 // p0 = (1/ao width, 1/ao height, near, far)  p1 = (orthographic, -, -, -)
@@ -110,32 +140,65 @@ PF_FN float pxLinearDepth(float d, float n, float f, float ortho) {
     return n * f / max(f - d * (f - n), 0.0001);
 }
 )";
-inline const char* kAoApply = R"(
+AIVERSE_WEB_SHADER_SOURCE(kAoApply,
+    R"(
     vec2 uv = TUV(s);
     vec4 color = TEX0(uv);
     float d = TEX2(uv).r;
     if (d >= 0.99999) RETURN(color);
     float z = pxLinearDepth(d, p0.z, p0.w, p1.x);
     float sum = 0.0, weight = 0.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            vec2 q = s + vec2(float(x), float(y)) * p0.xy;
+    // Fetch individual AO texels before weighting. Filtering the AO first
+    // would mix across a depth edge even when the neighbour is rejected.
+    vec2 grid = s / p0.xy - 0.5;
+    vec2 base = floor(grid);
+    for (int y = -1; y <= 2; y++) {
+        for (int x = -1; x <= 2; x++) {
+            vec2 tap = base + vec2(float(x), float(y));
+            vec2 q = (tap + 0.5) * p0.xy;
+            if (q.x < 0.0 || q.y < 0.0 || q.x >= 1.0 || q.y >= 1.0) continue;
+            vec2 receiver = (floor(q / px.xy + 0.001) + 0.5) * px.xy;
             float a = TEX1(TUV(q)).r;
-            float zq = pxLinearDepth(TEX2(TUV(q)).r, p0.z, p0.w, p1.x);
-            float w = exp(-abs(zq - z) / max(z * 0.03, 0.001)) * (x == 0 && y == 0 ? 2.0 : 1.0);
+            float zq = pxLinearDepth(TEX2(TUV(receiver)).r, p0.z, p0.w, p1.x);
+            vec2 delta = (receiver - s) / p0.xy;
+            vec2 spatial = max(vec2(0.0), vec2(1.0) - 0.25 * delta * delta);
+            float w = spatial.x * spatial.y * exp(-abs(zq - z) / max(z * 0.03, 0.001));
             sum += a * w;
             weight += w;
         }
     }
-    float ao = sum / max(weight, 0.0001);
+    // A subpixel silhouette may have no matching half-resolution receiver.
+    float ao = mix(1.0, sum / max(weight, 0.0001), smoothstep(0.001, 0.05, weight));
     RETURN(vec4(mix(p2.rgb * color.rgb, color.rgb, ao), color.a));
-)";
+)");
 
-// ---- Screen-space reflections. TEX0 = colour, TEX1 = device depth.
+// ---- Screen-space reflections. TEX0 = colour (after transparents: alpha-blended glass is
+// reflected), TEX1 = device depth (transparent objects that write depth after blending included).
 // p0 = (intensity, maxDistance, thickness, steps)
 // p1 = (minNormalY, fresnel, edgeFade, refine steps)
-// p2 = (1/depth width, 1/depth height, roughness, -)
-inline const char* kSsr = R"(
+// p2 = (1/depth width, 1/depth height, roughness, jitter frame index: 0 = static pattern, set
+// per frame only while the canonical temporal resolve averages it)
+// The ray is clipped in front of the camera and to the screen, then marched in equal screen steps
+// (perspective-correct) from a static per-pixel interleaved-gradient offset (no shimmer): no slices.
+// A hit is a crossing from in front of the depth buffer to behind it, refined by bisection and
+// accepted within `thickness` behind the surface and in front of the receiver's tangent plane; rays
+// passing behind an object keep marching (no stretched columns). Uncertain hits fade out; colour is
+// read with a 2x2 footprint, roughness gathers an 8-tap cone whose taps are limited to twice the
+// centre's luma, so HDR LED strips and highlights never turn into fireflies.
+inline const char* kSsrHelpers = R"(
+PF_FN vec3 pxSsrClamp(vec3 c) {
+    c = max(c, vec3(0.0));
+    float l = pxLuma(c);
+    return l > 32.0 ? c * (32.0 / l) : c;
+}
+PF_FN float pxSsrDistance(float len, float t, float k0, float k1) { return len * t * k1 / max(mix(k0, k1, t), 0.00000001); }
+PF_FN vec3 pxSsrTapLimit(vec3 c, float lim) {
+    float l = pxLuma(c);
+    return l > lim ? c * (lim / l) : c;
+}
+)";
+AIVERSE_WEB_SHADER_SOURCE(kSsr,
+    R"(
     vec2 uv = TUV(s);
     vec4 color = TEX0(uv);
     float d = TEX1(uv).r;
@@ -152,77 +215,138 @@ inline const char* kSsr = R"(
     vec3 ddy = abs(dU - d) < abs(d - dD) ? pU - P : P - pD;
     vec3 N = normalize(cross(ddx, ddy));
     vec3 toCam = cam.xyz - P;
-    vec3 V = toCam / max(length(toCam), 0.0001);
+    float viewDist = length(toCam);
+    vec3 V = toCam / max(viewDist, 0.0001);
     if (dot(N, V) < 0.0) N = -N;
     if (N.y < p1.x) RETURN(color);
     vec3 R = reflect(-V, N);
     float cosTheta = clamp(dot(N, V), 0.0, 1.0);
     float schlick = 0.04 + 0.96 * pow(1.0 - cosTheta, 5.0);
     float reflectance = p0.x * mix(1.0, schlick, p1.y);
-    float jitter = pxHash(floor(s / e) + vec2(px.w * 5.0, px.w * 11.0));
-    P += N * (length(toCam) * 0.002);
-    vec3 prev = P;
+    // Interleaved gradient noise (not white noise): static per pixel without temporal resolve
+    // (p2.w = 0, no shimmer), per frame with it so thin bright objects average smoothly.
+    vec2 jp = floor(s / e) + vec2(p2.w * 5.588238, p2.w * 5.588238);
+    float jitter = fract(52.9829189 * fract(dot(jp, vec2(0.06711056, 0.00583715))));
+    P += N * (viewDist * 0.002);
+    // Clip in front of the camera (clip w > 0.05), then to the screen.
+    float len = p0.y;
+    float w0 = vp0.w * P.x + vp1.w * P.y + vp2.w * P.z + vp3.w;
+    float wr = vp0.w * R.x + vp1.w * R.y + vp2.w * R.z;
+    if (wr < -0.000001) len = min(len, max(w0 - 0.05, 0.0) / -wr * 0.98);
+    vec3 E = P + R * len;
+    vec4 c0 = vp0 * P.x + vp1 * P.y + vp2 * P.z + vp3;
+    vec4 c1 = vp0 * E.x + vp1 * E.y + vp2 * E.z + vp3;
+    if (len < 0.001 || c0.w <= 0.000001 || c1.w <= 0.000001) RETURN(color);
+    float k0 = 1.0 / c0.w;
+    float k1 = 1.0 / c1.w;
+    vec2 s0 = c0.xy * k0 * 0.5 + 0.5;
+    vec2 dir = c1.xy * k1 * 0.5 + 0.5 - s0;
+    float tEnd = 1.0;
+    if (dir.x > 0.000001) tEnd = min(tEnd, (1.0 - s0.x) / dir.x); else if (dir.x < -0.000001) tEnd = min(tEnd, -s0.x / dir.x);
+    if (dir.y > 0.000001) tEnd = min(tEnd, (1.0 - s0.y) / dir.y); else if (dir.y < -0.000001) tEnd = min(tEnd, -s0.y / dir.y);
+    float spanPx = length(dir / e) * max(tEnd, 0.0);
+    if (spanPx < 2.0) RETURN(color);
+    float steps = clamp(ceil(spanPx * 0.5), 4.0, max(p0.w, 4.0));
+    float dt = tEnd / steps;
     float prevT = 0.0;
-    vec3 hitUv = vec3(-1.0);
-    float hitT = 0.0;
+    float prevZ = viewDist;
+    bool front = true;
+    vec2 hitUv = vec2(-1.0);
+    float hitD = 0.0;
+    float hitConf = 0.0;
     for (int i = 0; i < 96; i++) {
-        if (float(i) >= p0.w) break;
-        // Quadratic spacing: fine steps near the surface (contact reflections),
-        // coarse ones far away.
-        float f = (float(i) + 0.5 + jitter * 0.5) / max(p0.w, 1.0);
-        float t = f * f * p0.y;
-        vec3 Q = P + R * t;
-        vec3 q = pxProject(Q, vp0, vp1, vp2, vp3, cam.w);
-        if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0 || q.z < 0.0 || q.z > 1.0) break;
-        float sd = TEX1(TUV(q.xy)).r;
-        if (sd >= 0.99999) { prev = Q; prevT = t; continue; }
-        vec3 S = pxWorld(q.xy, sd, ivp0, ivp1, ivp2, ivp3, cam.w);
-        float delta = length(Q - cam.xyz) - length(S - cam.xyz);
-        if (delta > 0.0 && delta < max(p0.z, (t - prevT) * 1.5)) {
-            // Binary refinement between the last free point and the hit.
-            vec3 a = prev, b = Q;
-            for (int k = 0; k < 6; k++) {
+        if (float(i) >= steps) break;
+        float t = (float(i) + 1.0 - jitter) * dt;
+        vec2 q = s0 + dir * t;
+        vec3 Q = P + R * pxSsrDistance(len, t, k0, k1);
+        float qz = length(Q - cam.xyz);
+        float sd = TEX1(TUV(q)).r;
+        float behind = sd >= 0.99999 ? -1.0 : qz - length(pxWorld(q, sd, ivp0, ivp1, ivp2, ivp3, cam.w) - cam.xyz);
+        if (behind <= 0.0) { front = true; prevT = t; prevZ = qz; continue; }
+        if (front) {
+            // Bisection between the last sample in front and this one behind.
+            float lo = prevT;
+            float hi = t;
+            for (int k = 0; k < 8; k++) {
                 if (float(k) >= p1.w) break;
-                vec3 m = (a + b) * 0.5;
-                vec3 mq = pxProject(m, vp0, vp1, vp2, vp3, cam.w);
-                float md = TEX1(TUV(mq.xy)).r;
-                vec3 ms = pxWorld(mq.xy, md, ivp0, ivp1, ivp2, ivp3, cam.w);
-                if (length(m - cam.xyz) - length(ms - cam.xyz) > 0.0) b = m; else a = m;
+                float m = 0.5 * (lo + hi);
+                vec2 mq = s0 + dir * m;
+                vec3 M = P + R * pxSsrDistance(len, m, k0, k1);
+                float md = TEX1(TUV(mq)).r;
+                if (md < 0.99999 && length(M - cam.xyz) > length(pxWorld(mq, md, ivp0, ivp1, ivp2, ivp3, cam.w) - cam.xyz)) hi = m; else lo = m;
             }
-            hitUv = pxProject(b, vp0, vp1, vp2, vp3, cam.w);
-            hitT = t / p0.y;
-            break;
+            vec2 hq = s0 + dir * hi;
+            vec3 H = P + R * pxSsrDistance(len, hi, k0, k1);
+            float hd = TEX1(TUV(hq)).r;
+            vec3 S = pxWorld(hq, hd, ivp0, ivp1, ivp2, ivp3, cam.w);
+            float gap = length(H - cam.xyz) - length(S - cam.xyz);
+            float thick = p0.z + abs(qz - prevZ) * exp2(-p1.w);
+            float plane = dot(S - P, N);
+            float tol = 0.002 + 0.001 * viewDist;
+            if (hd < 0.99999 && gap < thick && plane > tol) {
+                hitUv = hq;
+                hitD = length(H - P);
+                // Uncertain hits (near the thickness limit, grazing the receiver plane at contacts)
+                // fade to the scene colour instead of speckling.
+                hitConf = (1.0 - smoothstep(thick - 0.85 * p0.z, thick, gap)) * smoothstep(tol, 4.0 * tol + 0.03, plane);
+                break;
+            }
         }
-        prev = Q;
+        front = false;
         prevT = t;
+        prevZ = qz;
     }
     if (hitUv.x < 0.0) RETURN(color);
-    vec2 edge = min(hitUv.xy, vec2(1.0) - hitUv.xy);
-    float fade = smoothstep(0.0, p1.z, min(edge.x, edge.y)) * (1.0 - hitT * hitT);
-    vec3 reflected = TEX0(TUV(hitUv.xy)).rgb;
-    if (p2.z > 0.001) {
-        // Cheap roughness: four taps spread with the travelled distance.
-        vec2 spread = e * (1.0 + 24.0 * p2.z * hitT * 4.0);
-        reflected = (reflected * 2.0 +
-                     TEX0(TUV(hitUv.xy + vec2(spread.x, 0.0))).rgb + TEX0(TUV(hitUv.xy - vec2(spread.x, 0.0))).rgb +
-                     TEX0(TUV(hitUv.xy + vec2(0.0, spread.y))).rgb + TEX0(TUV(hitUv.xy - vec2(0.0, spread.y))).rgb) / 6.0;
+    vec2 edge = min(hitUv, vec2(1.0) - hitUv);
+    float fade = smoothstep(0.0, p1.z, min(edge.x, edge.y)) * (1.0 - smoothstep(0.7, 1.0, hitD / p0.y)) * hitConf;
+    // 2x2 footprint (energy preserving): thin bright lines are antialiased, not single-pixel specks.
+    vec2 hp = e * 0.75;
+    vec3 reflected = 0.25 * (pxSsrClamp(TEX0(TUV(clamp(hitUv + hp, vec2(0.0), vec2(1.0)))).rgb) +
+                             pxSsrClamp(TEX0(TUV(clamp(hitUv - hp, vec2(0.0), vec2(1.0)))).rgb) +
+                             pxSsrClamp(TEX0(TUV(clamp(hitUv + vec2(hp.x, -hp.y), vec2(0.0), vec2(1.0)))).rgb) +
+                             pxSsrClamp(TEX0(TUV(clamp(hitUv + vec2(-hp.x, hp.y), vec2(0.0), vec2(1.0)))).rgb));
+    float cone = p2.z * p2.z * hitD * 0.5;
+    if (cone > 0.001) {
+        // Glossy lobe: cone footprint at the hit, 8 taps on a golden-angle spiral; each tap is limited
+        // to twice the centre's luma, so one hot tap (LED strip, highlight) is not a firefly.
+        vec3 side = normalize(cross(V, abs(V.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        vec3 HC = P + R * hitD;
+        vec2 rs = pxProject(HC + side * cone, vp0, vp1, vp2, vp3, cam.w).xy - pxProject(HC, vp0, vp1, vp2, vp3, cam.w).xy;
+        float radFull = length(rs);
+        float rad = min(radFull, 0.03);
+        // A lobe wider than the 8-tap footprint cannot be resolved in screen space: fade toward the
+        // scene colour (its prefiltered probe / environment specular) instead of a sharp copy.
+        if (radFull > 0.03) fade *= (0.03 / radFull) * (0.03 / radFull);
+        if (rad > 1.5 * e.x) {
+            float lim = max(2.0 * pxLuma(reflected), 0.3);
+            vec3 acc = reflected * 2.0;
+            float a = jitter * 6.2831853;
+            for (int k = 0; k < 8; k++) {
+                float ang = a + float(k) * 2.3999632;
+                float rr = rad * sqrt((float(k) + 0.5) / 8.0);
+                acc += pxSsrTapLimit(pxSsrClamp(TEX0(TUV(clamp(hitUv + vec2(cos(ang), sin(ang)) * rr, vec2(0.0), vec2(1.0)))).rgb), lim);
+            }
+            reflected = acc * 0.1;
+        }
         fade *= 1.0 - 0.5 * p2.z;
     }
     RETURN(vec4(mix(color.rgb, reflected, clamp(reflectance * fade, 0.0, 1.0)), color.a));
-)";
+)");
 
 // ---- Lens flare ghosts + halo from the bright-pass image (TEX0, small size).
 // p0 = (ghosts, ghostSpacing, halo, haloWidth)
 // p1 = (chromatic, aspect, -, -)
-inline const char* kFlareHelpers = R"(
+AIVERSE_WEB_SHADER_SOURCE(kFlareHelpers,
+    R"(
 // Helpers cannot sample (MSL textures are fragment arguments): they return uvs only.
 PF_FN vec2 pxFlareUv(vec2 q, float flip) {
     vec2 c = clamp(q, vec2(0.0), vec2(1.0));
     return flip > 0.5 ? vec2(c.x, 1.0 - c.y) : c;
 }
 #define PX_FLARE(q, o) vec3(TEX0(pxFlareUv((q) + (o), px.z)).r, TEX0(pxFlareUv((q), px.z)).g, TEX0(pxFlareUv((q) - (o), px.z)).b)
-)";
-inline const char* kFlareGhost = R"(
+)");
+AIVERSE_WEB_SHADER_SOURCE(kFlareGhost,
+    R"(
     vec2 st = vec2(1.0) - s;                // flip through the lens centre
     vec2 ghostVec = (vec2(0.5) - st) * p0.y;
     vec2 dir = normalize(ghostVec + vec2(0.000001));
@@ -243,14 +367,15 @@ inline const char* kFlareGhost = R"(
     float hw = pow(max(1.0 - hr, 0.0), 5.0) * p0.z;
     acc += PX_FLARE(hq, dir * px.xy * p1.x * 12.0) * hw;
     RETURN(vec4(acc, 1.0));
-)";
+)");
 
 // ---- SMAA 1x (Jimenez et al., MIT; third_party/smaa). Texture-space version of the
 // reference passes: all coordinates below are texture uv, so the image orientation of
 // the backend does not matter. Diagonal detection is disabled (SMAA "high" preset
 // without diagonals); corner detection is kept.
 // Edges: TEX0 = colour (display-referred). p0.x = threshold.
-inline const char* kSmaaEdge = R"(
+AIVERSE_WEB_SHADER_SOURCE(kSmaaEdge,
+    R"(
     vec2 t = TUV(s);
     vec2 o = px.xy;
     vec3 W = vec3(0.2126, 0.7152, 0.0722);
@@ -270,7 +395,7 @@ inline const char* kSmaaEdge = R"(
     // Local contrast adaptation (factor 2.0 of the reference).
     edges *= step(vec2(finalDelta), 2.0 * delta);
     RETURN(vec4(edges, 0.0, 1.0));
-)";
+)");
 
 // Blend weights: TEX0 = edges, TEX1 = AreaTex (160x560 RG), TEX2 = SearchTex (64x16 R).
 // p0 = (maxSearchSteps, cornerRounding 0..1, -, -); px.xy = texel of the edges image.
@@ -289,7 +414,8 @@ PF_FN vec2 pxSmaaAreaUv(vec2 dist, float e1, float e2) {
     return tc * (1.0 / vec2(160.0, 560.0)) + 0.5 * (1.0 / vec2(160.0, 560.0));
 }
 )";
-inline const char* kSmaaWeight = R"(
+AIVERSE_WEB_SHADER_SOURCE(kSmaaWeight,
+    R"(
     vec2 t = TUV(s);
     vec2 o = px.xy;
     vec2 size = vec2(1.0) / o;
@@ -368,10 +494,11 @@ inline const char* kSmaaWeight = R"(
         weights.ba *= clamp(factor, vec2(0.0), vec2(1.0));
     }
     RETURN(weights);
-)";
+)");
 
 // Neighbourhood blending: TEX0 = colour, TEX1 = blend weights.
-inline const char* kSmaaBlend = R"(
+AIVERSE_WEB_SHADER_SOURCE(kSmaaBlend,
+    R"(
     vec2 t = TUV(s);
     vec2 o = px.xy;
     vec4 a;
@@ -387,12 +514,13 @@ inline const char* kSmaaBlend = R"(
     vec4 bc = blendingOffset * vec4(o.x, o.y, -o.x, -o.y) + vec4(t, t);
     vec4 color = blendingWeight.x * TEX0(bc.xy) + blendingWeight.y * TEX0(bc.zw);
     RETURN(color);
-)";
+)");
 
 // ---- FSR 1 EASU (AMD FidelityFX, MIT; port of the FP32 path of ffx_fsr1.h).
 // TEX0 = input (display-referred, input size). Output size = this pass.
 // p0 = (input width, input height, output width, output height)
-inline const char* kFsrHelpers = R"(
+AIVERSE_WEB_SHADER_SOURCE(kFsrHelpers,
+    R"(
 PF_FN vec2 pxFsrUv(vec2 pin, vec2 offs, vec2 rcpIn, float flip) {
     vec2 q = clamp((pin + offs + vec2(0.5)) * rcpIn, vec2(0.0), vec2(1.0));
     return flip > 0.5 ? vec2(q.x, 1.0 - q.y) : q;
@@ -427,8 +555,9 @@ PF_FN vec4 pxFsrTapW(vec2 off, vec2 dir, vec2 len, float lob, float clp, vec3 c)
     float w = wB * wA;
     return vec4(c * w, w);
 }
-)";
-inline const char* kFsrEasu = R"(
+)");
+AIVERSE_WEB_SHADER_SOURCE(kFsrEasu,
+    R"(
     // Output pixel -> input pixel position of 'f', in screen (y-up) pixels; the taps
     // apply the render-target flip once (flipping here too turned Metal upside down).
     vec2 rcpIn = vec2(1.0) / p0.xy;
@@ -482,7 +611,7 @@ inline const char* kFsrEasu = R"(
     sum += pxFsrTapW(vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
     vec3 pix = min(max4, max(min4, sum.rgb / sum.a));
     RETURN(vec4(pix, 1.0));
-)";
+)");
 
 // ---- FSR 1 RCAS: TEX0 = EASU output (same size). p0.x = sharpness (linear, exp2(-stops)).
 inline const char* kFsrRcas = R"(

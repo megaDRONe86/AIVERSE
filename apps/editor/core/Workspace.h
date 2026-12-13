@@ -6,6 +6,7 @@
 #include "engine/platform/TemplatesDir.h"
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <mutex>
 #include <memory>
@@ -84,12 +85,14 @@ struct Change {
 struct Activity { double time = 0; std::string source, text; bool error = false; };
 
 class AnimationPreviewSessions;
+struct StrategicCampaignSession;
 class Workspace {
 public:
     using OpFn = std::function<Json(const Json& params)>;
     struct Op { std::string name, description; Json schema; OpFn fn; bool guiOnly = false; bool studioLinkOnly = false; };
 
     std::shared_ptr<AnimationPreviewSessions> animationPreviews;
+    std::shared_ptr<StrategicCampaignSession> strategicCampaign; // project-lifetime scoped owner
     Workspace();
     ~Workspace();
     std::string engineDir;        // engine checkout (templates/, docs/, aiversebuild)
@@ -108,6 +111,15 @@ public:
     // Host publishes a detached owner-thread snapshot; clear on world teardown.
     // No live world provider is installed by the headless workspace itself.
     std::function<Json(uint64_t)> buildingGraphDiagnosticsProvider;
+    // Same host-owned pattern for live building functional module states.
+    std::function<Json(uint64_t)> buildingModuleProvider;
+    // Optional native Studio asset owner. Replacements and reversible
+    // first creation; headless Workspace uses the canonical graph transaction.
+    std::function<void(const ProjectFileEdit&)> aiGraphReplacementPublisher;
+    // Same Asset History owner, optional in hosts that link the CPU asset service.
+    // History navigation never accepts a caller-selected filesystem path.
+    std::function<Json(const Json&,bool step)> aiGraphHistoryHandler;
+    std::function<void(const std::string&)> recoverAssetsBeforeProjectLoad;
     // Called by the host on the Workspace owner thread, with a detached monitor.
     void attachBuildingGraphMonitor(const std::shared_ptr<building::BuildingGraphMonitor>& monitor){
         if(!monitor){buildingGraphDiagnosticsProvider={};return;}
@@ -158,6 +170,12 @@ public:
     // Any shell command streamed the same way (per-project editor build, NativeBuild.h): `shown` is
     // the first log line.
     void startCommand(const std::string& cmd, const std::string& shown, const std::string& label);
+    // Stops the running run with its whole process tree; it then ends with === CANCELLED === and exit code 143,
+    // unless the command had already exited with 0 (then the run stays OK). A second call while it still runs
+    // escalates (SIGKILL on macOS/Linux). False if nothing runs, the run already read its output to EOF, or a
+    // Cancel is already waiting for it to start; throws if this run cannot be cancelled (ShellCommand.h).
+    bool cancelBuild();
+    bool buildCancelled() { std::lock_guard<std::mutex> lk(buildMutex_); return buildCancelled_; }
     // A line in the Console's log outside a run (errors before a run could start); ignored while one runs.
     void appendBuildLog(const std::string& line);
     std::string runLabel() { std::lock_guard<std::mutex> lk(buildMutex_); return runLabel_; }   // "build-web", "estimate", "toolchain-web"
@@ -174,6 +192,9 @@ private:
     std::mutex buildMutex_;
     std::string buildLog_;
     int buildRc_ = 0;
+    bool buildCancelled_ = false;
+    bool buildReadDone_ = false;   // the run read its output to EOF: a Cancel no longer changes its result
+    std::FILE* buildPipe_ = nullptr;   // the running command's shellOpen pipe, under buildMutex_
     std::string runLabel_, logFile_;
     std::atomic<int> runCount_{0};
     std::vector<Op> ops_;

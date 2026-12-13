@@ -6,15 +6,17 @@ $projectDir = (Resolve-Path $Project).Path
 $name = (Get-Content (Join-Path $projectDir 'game.json') -Raw | ConvertFrom-Json).name
 $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $name)
-function Find-NamedControl($Parent, [string]$Label) {
+function Find-NamedControl($Parent, [string]$Label, $Type = $null) {
     $match = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Label)
+    if ($Type) { $match = [System.Windows.Automation.AndCondition]::new($match, [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type)) }
     return $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
 }
-function Wait-NamedControl($Parent, [string]$Label) {
+function Wait-NamedControl($Parent, [string]$Label, $Type = $null) {
     $until = [DateTime]::UtcNow.AddSeconds(12)
     do {
-        $element = Find-NamedControl $Parent $Label
+        $element = Find-NamedControl $Parent $Label $Type
         if ($element -and !$element.Current.IsOffscreen) { return $element }
         Start-Sleep -Milliseconds 150
     } while ([DateTime]::UtcNow -lt $until)
@@ -24,13 +26,12 @@ function Invoke-Control($Element) {
     $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 function Test-SceneDock($Root) {
-    $skip = Find-NamedControl $Root 'Skip'
-    if ($skip -and !$skip.Current.IsOffscreen) { Invoke-Control $skip }
     $dock = Wait-NamedControl $Root 'Dock dock-center'
     $width = $dock.Current.BoundingRectangle.Width
     foreach ($action in 'Maximize','Restore') {
         Invoke-Control (Wait-NamedControl $dock 'Dock area menu')
-        Invoke-Control (Wait-NamedControl $Root $action)
+        # The title bar also has a 'Maximize' button (window zoom); use the dock menu item.
+        Invoke-Control (Wait-NamedControl $Root $action ([System.Windows.Automation.ControlType]::MenuItem))
         $until = [DateTime]::UtcNow.AddSeconds(12)
         do {
             $dock = Wait-NamedControl $Root 'Dock dock-center'
@@ -85,6 +86,9 @@ try {
         if ($process.HasExited) { throw "Studio exited with code $($process.ExitCode)" }
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
             $root = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            # A fresh profile opens the welcome tour first; while it is open UIA hides the rest of Studio.
+            $skip = Find-NamedControl $root 'Skip'
+            if ($skip -and !$skip.Current.IsOffscreen) { try { Invoke-Control $skip } catch { } }
             $projectLabel = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
             if ($projectLabel) {
                 Write-Output "Packaged Studio displayed project '$name'."

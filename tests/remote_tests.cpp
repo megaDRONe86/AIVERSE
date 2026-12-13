@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -20,6 +22,7 @@
 #include "engine/net/PlainHttp.h"
 #include "engine/net/server/Server.h"
 #include "engine/net/server/ServerExtension.h"
+#include "engine/pack/Chunks.h"
 #include "engine/pack/http/HttpRequest.h"
 #include "engine/sim/Simulation.h"
 #include "engine/game/ComputerPlayer.h"
@@ -185,6 +188,22 @@ TEST(plain_http_server_and_client) {
     CHECK(net::parseUrl("https://host/x", u) && u.scheme == "https" && u.port == 443 && !net::parseUrl("host/x", u));
 }
 
+TEST(plain_http_chunk_size_overflow_is_rejected) {
+    // A chunk size near SIZE_MAX used to wrap pos + n + 2 where unsigned long is 64 bits (hang or
+    // unbounded growth). A size line that is not hex ("", "-1") was read by strtoul as 0 or a huge
+    // value. Each reply must now fail fast instead.
+    const std::string head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    for (const char* size : {"ffffffffffffffec", "fffffffffffffffe", "ffffffffffffffff", "-1", "-a", "99999999999999999999", ""}) {
+        pack::HttpReply parsed;
+        CHECK(!net::parseHttpResponse(head + size + "\r\nabcdefghijklmnopqrstuvwxyz0123456789\r\n0\r\n\r\n", parsed, true));
+        CHECK(parsed.body.size() <= 64);
+    }
+    pack::HttpReply parsed;
+    CHECK(!net::parseHttpResponse(head + "3\r\nabc", parsed, true));        // chunk without its CRLF
+    CHECK(!net::parseHttpResponse(head + "3\r\nabc\r", parsed, true));
+    CHECK(net::parseHttpResponse(head + "3\r\nabc\r\n0\r\n\r\n", parsed, false) && parsed.body == "abc");
+}
+
 TEST(platform_http_request_reaches_a_server) {
     // pack::httpRequest is the platform's HTTP stack (libcurl / NSURLSession / HttpURLConnection /
     // WinHTTP / fetch): request, headers and body out; status, headers and body back.
@@ -194,6 +213,12 @@ TEST(platform_http_request_reaches_a_server) {
         pack::HttpReply res;
         res.status = r.url == "/v/items" ? 200 : 500;
         res.body = R"({"items":[1,2,3]})";
+        if(r.url=="/redirect") {
+            res.status=302;
+            res.headers.push_back({"Location","/v/items"});
+        }else if(r.url=="/oversize") {
+            res.status=200;res.body.assign(4096,'x');
+        }
         res.headers.push_back({"E-Tag", "n1"});
         return res;
     });
@@ -223,12 +248,45 @@ TEST(platform_http_request_reaches_a_server) {
     CHECK(pack::headerValue(seen.headers, "token") == "tok-h" && pack::headerValue(seen.headers, "content-type").find("application/json") == 0);
     call.url = "http://127.0.0.1:" + std::to_string(srv.port()) + "/broken";
     CHECK(run(call, got) && got.status == 500 && !got.body.empty());   // an error status still carries its body
+    // Bridge uses these exact per-platform request options. A redirect
+    // must not be followed, and an oversized body must never be delivered.
+    call.forbidRedirects=true;call.maxReplyBytes=128;
+    call.url = "http://127.0.0.1:" + std::to_string(srv.port()) + "/redirect";
+    CHECK(run(call,got) && got.status==302 && seen.url=="/redirect");
+    call.url = "http://127.0.0.1:" + std::to_string(srv.port()) + "/oversize";
+    CHECK(run(call,got) && got.status==0 && got.body.empty() && !got.error.empty());
+    call.url = "http://127.0.0.1:" + std::to_string(srv.port()) + "/v/items";
+    CHECK(run(call,got) && got.status==200 && got.body==R"({"items":[1,2,3]})");
     // Nothing listening: a transport error, not a crash or a hang.
     uint16_t closed = 0;
     { net::HttpServer tmp([](const pack::HttpCall&) { return pack::HttpReply{}; }); if (tmp.listen(0, true)) closed = tmp.port(); }
     call.url = "http://127.0.0.1:" + std::to_string(closed) + "/x";
     call.timeoutMs = 2000;
     CHECK(run(call, got) && got.status == 0);
+}
+
+TEST(chunk_download_resumes_a_partial_file_over_2gib) {
+    // The chunk fetcher resumes a partial file with "Range: bytes=<size>-"; the size must not wrap at 2 GiB.
+    pack::HttpCall seen;
+    net::HttpServer srv([&](const pack::HttpCall& r) { seen = r; pack::HttpReply res; res.status = 416; return res; });
+    if (!srv.listen(0, true)) { std::printf("  (no loopback sockets: skipped)\n"); return; }
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path(ec) / "aiverse_remote_resume";
+    const std::filesystem::path p = dir / "chunk.part";
+    std::filesystem::create_directories(dir, ec);
+    { std::ofstream f(p, std::ios::binary); }
+    const uint64_t size = (uint64_t(1) << 31) + 4096;
+    std::filesystem::resize_file(p, size, ec);   // extends without writing data (sparse on most file systems)
+    if (ec) { std::printf("  (skipped: cannot create a %llu-byte file)\n", (unsigned long long)size); std::filesystem::remove_all(dir, ec); return; }
+    std::string err;
+    auto dl = pack::fetchHttp("http://127.0.0.1:" + std::to_string(srv.port()) + "/chunk", p.string(), err);
+    if (!dl) { std::printf("  (no platform HTTP fetcher in this build: skipped)\n"); std::filesystem::remove_all(dir, ec); return; }
+    // 30 s, not 8: creating the sparse 2 GiB file and the fetch both slow down when the suite runs tests in parallel.
+    for (uint64_t end = wallMs() + 30000; wallMs() < end && !dl->done();) { srv.update(wallMs()); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    CHECK(dl->done());
+    CHECK(pack::headerValue(seen.headers, "range") == "bytes=2147487744-");
+    dl.reset();
+    std::filesystem::remove_all(dir, ec);
 }
 
 // ---------------------------------------------------------------- matches from an external matchmaker

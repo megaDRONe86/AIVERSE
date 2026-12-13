@@ -1366,3 +1366,40 @@ Leave PR #34 Draft pending Vulkan, recycling, full CI
 and controlled A/B/A timing measurements.
 
 
+
+
+## Museum streaming stalls — sliced uploads, warm-up, persistent Vulkan caches (2026-11-30)
+
+Branch `museum/strata-stream`. Rules unchanged: no `gfx::Device` call on a worker; publication,
+GPU upload and retirement stay on the owner thread. What moved:
+
+- `engine/render/ModelUploadSlices.h`: resumable per-frame texture upload of a CPU-prepared Model
+  (`step(device, model, budgetBytes)`, at least one image per call) through `uploadStandaloneImage`;
+  `uploadModel` afterwards creates the buffers and the images it keeps for itself (shared cache,
+  VT fallback, graph, alpha-masked base images whose coverage threshold it derives). A Model
+  abandoned half way is released with `releaseModel` after its fence. Hosts: renderbench
+  `BenchStreaming` (streamed halls), `VividHumans` (MetaHuman packages), `WalkRange` (weapons).
+- CPU halves on workers: `prepareModelUpload` for range weapons, VIVID hair cards and procedural
+  heads (the head keeps it on the owner only with `AIVERSE_VIVID_FACE_STREAM=1`).
+- Retirement in those hosts never waits for idle while fences work: a fence that has not passed
+  keeps the content (logged after 600 frames), `waitForResourceIdle` only without fences or at shutdown.
+- `Device::pipelineBuildStats()`: device-thread shader / pipeline-variant build counts and ms
+  (Vulkan implements it; others report zeros) for hitch attribution.
+- Vulkan: `createShaderAsync` compiles GLSL on a worker (thread-safe `compileProgram`), the poll
+  creates the modules; `warmPipelineColorStatus(h, RGBA16F)` builds the variants for every HDR /
+  RGBA16F pass configuration drawn so far (was a no-op: variants and the HDR SPIR-V were built at the
+  first draw). Windowed desktop devices get a per-user cache folder (`AIVERSE_VK_CACHE_DIR`, `off`;
+  default `%LOCALAPPDATA%\AIVERSE\vk-cache`, `$XDG_CACHE_HOME/aiverse/vk-cache` or
+  `~/.cache/aiverse/vk-cache`) holding the SPIR-V program cache (per translator build) and the
+  `VkPipelineCache` (`pipelines-<vendor>-<device>.bin`, header checked against the GPU and driver,
+  saved at teardown).
+Handoff: `docs/handoffs/museum-strata-stream-stalls-2026-11-30.md`.
+
+## GPU BC encoder twin (compute-gpu-twins stage 3, 2026-12-12)
+
+`engine/render/TextureBcGpu.h` `GpuBcEncoder` is the all-backend GPU twin of `bc_encode::encodeLevel` and `nextMip`
+(Vulkan, GLES 3.1, Metal via `engine/spatial/GpuComputeKernel.h`). The block encoder functions are one string
+(`kGpuBcFunctions`) shared with the texture graph's Metal/Vulkan `gpuBcSource`, so there is still one GPU encoder.
+Blocks are bit-identical to the CPU. `nextMip` is `GPU-TWIN: exempt — baked texture output, not sim state;
+tolerance-verified`: it filters in float with `pow`, which GPUs do not round like the CPU; the fixture requires each
+channel within 2 units and PSNR >= 50 dB of the CPU mip. Tests: `compute_gpu_*` (docs/compute-gpu.md).

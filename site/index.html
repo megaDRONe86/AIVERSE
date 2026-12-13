@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AIVERSE — a game engine where an AI agent builds the game</title>
-<meta name="description" content="A C++20 engine for games of any genre: a game is data, an AI agent builds it through MCP. 88 mechanics libraries, ~190 MCP tools, 6 platforms.">
+<meta name="description" content="A C++20 engine for games of any genre: a game is data, an AI agent builds it through MCP. 161 mechanics libraries, ~190 MCP tools, 6 platforms.">
 <meta property="og:title" content="AIVERSE — games are described, not written from scratch">
 <meta property="og:description" content="An engine where an AI agent builds a game from data and checks it itself.">
 <meta property="og:image" content="media/docs/images/readme/sponza.jpg">
-<link rel="alternate" hreflang="ru" href="ru/index.html">
+{{HREFLANGS}}
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="alternate icon" href="favicon.ico">
@@ -22,7 +22,7 @@
 <body>
 <header class="top">
 <nav class="wrap" aria-label="Main menu">
-<a class="brand" href="./"><img src="favicon.svg" width="34" height="32" alt=""><span>AIVERSE</span></a>
+<a class="brand" href="./"><img src="favicon.svg" width="34" height="32" alt=""><img class="wordmark" src="{{B}}brand/wordmark.svg" width="126" height="19" alt="AIVERSE"></a>
 <div class="menu">
 <a href="#systems">Systems</a>
 <a href="#genres">Genres</a>
@@ -37,41 +37,35 @@
 </header>
 
 <main>
-<section class="hero wrap">
-<div class="chips">
-<span class="chip">C++20</span><span class="chip">MIT</span><span class="chip">deterministic simulation</span><span class="chip chip-ink">MCP, agents</span><!--RELEASE_CHIP-->
-</div>
-<h1>Games of any genre are <span class="mark">described</span>, not written from&nbsp;scratch</h1>
-<div class="hero-row">
-<p>AIVERSE is an engine where a game is a folder of data and an AI agent builds it through MCP: rules, levels, UI, effects, balance and builds for six platforms.</p>
+<section class="atrium" aria-labelledby="engine-title">
+<video muted loop playsinline preload="none" poster="media/docs/devlog/media/2026-12-03-terraweave-museum-oak/museum-917e18901a75.jpg" data-src="media/docs/devlog/media/2026-12-03-terraweave-museum-oak/museum-917e18901a75.mp4" aria-hidden="true"></video>
+<div class="wrap atrium-inner">
+<div class="atrium-copy">
+<div class="atrium-label">Real-time game engine <span> / </span> C++20 <span> / </span> MIT</div>
+<h1 id="engine-title"><img src="{{B}}brand/wordmark-light.svg" width="734" height="108" alt="AIVERSE"></h1>
+<p>Explore the AIVERSE Museum, from the sunlit atrium to the veins of an oak leaf.</p>
 <div class="actions">
-<a class="btn btn-ink" href="#start">Build your first game</a>
-<a class="btn btn-line" href="https://github.com/chromealex/AIVERSE">GitHub</a>
+<a class="btn btn-accent" href="releases.html">Download engine ↓</a>
+<a class="btn btn-line-light" data-standalone href="demos/museum/index.html">Play in browser ↗</a>
 </div>
+<div class="museum-downloads"><span>Download demo</span>
+<a href="https://github.com/chromealex/AIVERSE/releases/download/museum-preview-2026-12-03/AIVERSE-Museum-MACRO-macOS-arm64.zip">macOS · Apple Silicon ↓</a>
+<a href="https://github.com/chromealex/AIVERSE/releases/download/museum-preview-2026-12-03/AIVERSE-Museum-Windows-x64.zip">Windows · x64 ↓</a></div>
 </div>
-<div class="hero-visual">
-<figure><img src="media/docs/images/readme/city-roads.jpg" alt="A city with spline roads and blocks built by an agent in AIVERSE" width="1280" height="800"></figure>
-<div class="console" aria-label="Example agent session">
-<div class="console-head"><span class="dot"></span>agent, aiversemcp, example session</div>
-<div class="console-body">
-<div><b>›</b> rules_set <i>peasant.cost.gold = 75</i></div>
-<div><b>›</b> map_generate <i>2 players, 128×128</i></div>
-<div><b>›</b> rules_lint <em>ok, 0 errors</em></div>
-<div><b>›</b> scenario_run <i>tutorial</i> <em>all checks passed</em></div>
-<div><b>›</b> balance_matrix <i>bot matches</i></div>
-<div><b>›</b> build_start <i>ios, android, web</i></div>
+<div class="atrium-footer">
+<a href="devblog-terraweave.html#2026-12-03-terraweave-museum-oak"><img src="media/docs/devlog/media/2026-12-03-terraweave-museum-oak/leaf.jpg" alt="" width="80" height="48"><span><small>TerraWeave / MACRO</small>Inside the canopy ↗</span></a>
+<button type="button" data-pause="Pause" data-play="Play" aria-label="Play">▶</button>
 </div>
-</div>
-<p class="shot-caption">City built by an agent with the aiverse-roads and aiverse-city-blocks skills</p>
 </div>
 </section>
+<script src="atrium.js" defer></script>
 
 <section class="facts" aria-label="Numbers">
 <div class="wrap">
-<div class="fact"><strong>88</strong><span>mechanics libraries</span></div>
+<div class="fact"><strong>161</strong><span>mechanics libraries</span></div>
 <div class="fact"><strong>~190</strong><span>MCP tools</span></div>
 <div class="fact"><strong>30+</strong><span>playable templates</span></div>
-<div class="fact"><strong>200+</strong><span>agent skills</span></div>
+<div class="fact"><strong>300+</strong><span>agent skills</span></div>
 <div class="fact"><strong>6</strong><span>platforms, one command</span></div>
 </div>
 </section>
@@ -115,7 +109,7 @@
 </div>
 <div class="grid">
 <article class="card"><span class="tag">01 data</span><h3 class="h3">A project is text</h3><p>game.json, rules.json, levels, UI, audio and effects are readable files. No binary scenes: people and agents edit the same thing.</p></article>
-<article class="card"><span class="tag">02 mechanics</span><h3 class="h3">Gameplay is built in</h3><p>Armies, characters, vehicles and racing, combat, movement, stealth, dialogue, cards, puzzles, economy — 88 deterministic libraries that work in any project.</p></article>
+<article class="card"><span class="tag">02 mechanics</span><h3 class="h3">Gameplay is built in</h3><p>Armies, characters, vehicles and racing, combat, movement, stealth, dialogue, cards, puzzles, economy — 161 deterministic libraries that work in any project.</p></article>
 <article class="card card-ink"><span class="tag">03 agent</span><h3 class="h3">The AI checks its own work</h3><p>Bot matches, scenarios with checks, balance matrices, a rules linter and screenshots: the agent sees the result instead of working blind.</p></article>
 </div>
 </div>
@@ -265,7 +259,7 @@
 <pre>./studio_mac.command</pre>
 <span style="font-size:14px;color:var(--muted)">Prefer not to compile? <a href="releases.html">Download a prebuilt editor</a>.</span></div>
 <div><span class="tag">02 — Make a game</span><div class="box">In the hub click <strong>Make a game</strong> or create a project from a template. Play against bots right away in the Game window.</div></div>
-<div><span class="tag">03 — Connect an agent</span><div class="box accent">The editor’s <strong>Agent</strong> window shows a ready aiversemcp config — paste it into Claude Code or another MCP client. When working on AIVERSE engine code, open <code>AGENTS.md</code> in the engine root and follow the contracts linked there: connecting to the <code>aiverse</code> MCP server does not load them automatically.</div></div>
+<div><span class="tag">03 — Connect an agent</span><div class="box accent">The editor’s <strong>Agent</strong> window shows a ready aiversemcp config — paste it into Claude Code or another MCP client.</div></div>
 </div>
 </section>
 </main>
@@ -279,16 +273,8 @@
 <a class="btn btn-line-light" href="https://t.me/aiverseengine">Telegram</a>
 </div>
 </div>
-<div class="foot">
-<a class="brand" href="./" style="color:var(--on-ink)"><span>AIVERSE</span></a>
-<div class="foot-cols">
-<div><span>Engine</span><a href="#pillars">Features</a><a href="#genres">Genres</a><a href="#templates">Templates</a></div>
-<div><span>Developers</span><a href="docs.html">Docs</a><a href="devlog.html">Devlog</a><a href="roadmap.html">Roadmap</a><a href="releases.html">Releases</a></div>
-<div><span>Community</span><a href="https://github.com/chromealex/AIVERSE">GitHub</a><a href="https://t.me/aiverseengine">Telegram</a></div>
 </div>
-<small>AIVERSE, MIT License</small>
-</div>
-</div>
+<!--FOOTER: shared footer of site/_layout.html, filled in by tools/site/build.py-->
 </footer>
 </body>
 </html>

@@ -4153,7 +4153,7 @@ Inspected exact definitions: `worldInteger` and `worldVector` are implemented (n
 
 **ACTUAL user-provided macOS test evidence (on SHA `65346f91`):** `context.txt` confirms full-mode Release run on Mac Studio. `configure(5).log`: CMake configure/generate succeeded. `build-all.log`: entire build succeeded, ending `[100%] Built target aiverse_editor`. `ctest-focused.log`: **16/16 PASS**, including NEREID ECS, surface, renderer, confluence, SpectraFX and skills. `ctest-full.log`: **118/118 PASS, 0 failed, 268.32 sec**. `skill-catalog.log`: validated **219 skills**. `skill-routing.log`: passed. `skill-audit.log`: **0 errors / 0 warnings**. `summary(5).txt`: every one of seven stages returned exit=0. The logs were supplied by the owner; no need to infer CI success from pending GitHub jobs.
 
-**Warning/NOTE review:** `build-all.log` contains exactly **18 Clang warnings** (`-Wunused-variable`, `-Wunused-parameter`, `-Wunused-but-set-variable`) and **3 Clang notes** (template/lambda instantiation context, not independent defects) across six **test** translation units: `ecs_scene_hierarchy_simulation_test.cpp`, `ecs_guarded_failure_test.cpp`, `ecs_simulation_bridge_test.cpp`, `ecs_cross_genre_mechanics_test.cpp`, `ecs_projectile_composition_test.cpp` and `ecs_cow_rollback_session_test.cpp`. Cause: these tests used standard `assert(...)`, which is compiled away under `NDEBUG`/Release; variables only inspected inside assertions then trigger unused warnings and important test contracts were **not actually checked in Release**. One projectile fixture was constructed inside `assert(collision_.add(...))` and also ceased to execute in Release. These diagnostics should not be hidden by suppressing compiler warnings.
+**Warning/NOTE review:** `build-all.log` contains exactly **18 Clang warnings** (`-Wunused-variable`, `-Wunused-parameter`, `-Wunused-but-set-variable`) and **3 Clang notes** (template/lambda instantiation context, not independent defects) across six **test** translation units: `ecs_scene_hierarchy_simulation_test.cpp`, `ecs_guarded_failure_test.cpp`, `ecs_simulation_bridge_test.cpp`, `ecs_cross_host_mechanics_test.cpp`, `ecs_projectile_composition_test.cpp` and `ecs_cow_rollback_session_test.cpp`. Cause: these tests used standard `assert(...)`, which is compiled away under `NDEBUG`/Release; variables only inspected inside assertions then trigger unused warnings and important test contracts were **not actually checked in Release**. One projectile fixture was constructed inside `assert(collision_.add(...))` and also ceased to execute in Release. These diagnostics should not be hidden by suppressing compiler warnings.
 
 **Correctness repair (SHA `8f426376ecb095017cefdd313cca5dd6c2d70186`):** added `tests/AlwaysCheck.h` with `AIVERSE_TEST_CHECK(expression)` that evaluates exactly once and throws a diagnostic `std::runtime_error` containing source file, line and failed expression, regardless of `NDEBUG`. Converted all **44** standard `assert()` calls in the six above-mentioned test files; eliminated each `<cassert>` include in those files. This now executes formerly-elided collision fixture creation and verifies cross-genre checksum, rollback and ECS invariants in real Release builds. **No engine, ECS, NEREID, VFX or shipping runtime code changed.**
 
@@ -4209,7 +4209,7 @@ NereidManifestHost composes existing parser/residency/draw in renderbench and na
 
 Executed: Release arm64 editor, renderbench, landscape/vegetation exporter and new landscape test builds PASS. CTest ^terraweave 15/15 PASS (0.72s), assertion checks enabled. Strict c++20 Wall/Wextra/Werror syntax landscape PASS; skills catalog 228 PASS; diff check PASS. Exported 48 terrain tiles, 12 tree prototypes and 202 grass patches; PBR binding audit PASS (192 terrain material bindings, 24 tree bindings, 202 constant dielectric grass materials). First generic PBR audit incorrectly required textures on constant-PBR grass and raised KeyError; corrected assertion explicitly checks grass dielectric factors. First landscape run aborted due dangling Json reference, fixed above and rerun successfully. Earlier build attempts lacked native manifest link library, then fixed a namespace ambiguity and RockInstance field name before successful build. Do not repeat those failures.
 
-Real Metal renderbench capture /private/tmp/terra-nereid-final.png inspected: native river present, pipelineFailures=0, 61 pipelines. External project /Users/aleksandrfeer/Projects/AIVERSE-AlpineValley active rules use models/native-world.gltf; map NEREID points offset +24m X/Z to match asset entity. Actual editor Scene screenshot /private/tmp/terra-nereid-editor.png inspected and confirms water/terrain placement. Terrain/forest/mountains are authored by Terra, river by NEREID, sky uses existing PRISMA. The project has 935 trees and 200 rocks; counts are objects, not draw calls. Initial broad foam ribbon reduced with standard NEREID parameters, no shader fork.
+Real Metal renderbench capture /private/tmp/terra-nereid-final.png inspected: native river present, pipelineFailures=0, 61 pipelines. External project $HOME/Projects/AIVERSE-AlpineValley active rules use models/native-world.gltf; map NEREID points offset +24m X/Z to match asset entity. Actual editor Scene screenshot /private/tmp/terra-nereid-editor.png inspected and confirms water/terrain placement. Terrain/forest/mountains are authored by Terra, river by NEREID, sky uses existing PRISMA. The project has 935 trees and 200 rocks; counts are objects, not draw calls. Initial broad foam ribbon reduced with standard NEREID parameters, no shader fork.
 
 Limits: current mountains are visibly round, crowns still lack requested species/age/winter diversity; this is integration evidence, NOT final art acceptance or SpeedTree parity. Editor lighting differs from renderbench; no Game-view capture, native gameplay buoyancy/contact test, GL/Vulkan/mobile, CI or full suite run. No performance improvement claimed. Main remains unchanged. Next: refine Terra mountain composition, canopy profiles and mixed species, season/age and near/far LOD acceptance; keep native ownership and capture scene-only results before main merge.
 
@@ -4262,14 +4262,14 @@ CI/full Terra/NEREID regression/Vulkan/mobile/shadow pixel parity/runtime collis
 
 Code 1ba820ca4b34e9871439e6fb3e97797b7dc589d1, feature/aiv87_terrain_pbr. NereidUnderwaterView now resolves graded local surface/bottom before camera volume admission/priority/depth. New small NereidUnderwaterPrisma adapter maps snapshot to existing PrismaUnderwater; old WorldScene bridge delegates. Shared NereidManifestHost updates PRISMA after prepare in native editor Scene/Game, HTML5 Studio and renderbench. Studio always passes its HDR/PRISMA pipeline even with GI/direct lighting disabled; underwater no longer depends on lighting opt-in. No new water solver, authoritative simulation change or postprocess copy. Editor still respects its Scene postprocess toggle. Temporal underwater snapshot is currently one shared Prisma state; multi-camera smoothing isolation remains a limitation. Optical ray clipping uses local horizontal plane approximation of inclined water, not a full graded-plane ray equation.
 
-Executed KINGSTON: ecs_nereid_renderer_contract_test build PASS and CTest1/1 PASS0.44s, includes graded above/below regression. Full native aiverse_editor build PASS; command then stopped on wrong target aiverse_studio_html5 (actual target aiverse_studio). Corrected renderbench+Studio build RUNNING underwater-host-build.log, not yet a PASS. No GPU underwater scene capture yet. Prepared above/crossing/submerged reference configs on KINGSTON. User video /Users/aleksandrfeer/Projects/video.mp4 decoded via AVFoundation18.033s,12frames; ffprobe unavailable, Swift extraction succeeds with deprecation warnings. Reference shows moving waterline and lingering lens drops after exit. User explicitly assigns screen effects to PRISMA and requires lens film to be separate DISABLABLE/CONFIGURABLE effect, independent of underwater absorption. Next stage add opt-in PRISMA lensWater catalog effect (amount/drop size/density/refraction/drain/dry time), per-view wetness, common GLSL/MSL compositor and real frames. Do not describe current host fix as full video parity. Water tiling/current/foam,1K/4m high-detail terrain, multiple sand variants/noise underlay and final tree/grass art remain pending. Main untouched.
+Executed BUILD_VOLUME: ecs_nereid_renderer_contract_test build PASS and CTest1/1 PASS0.44s, includes graded above/below regression. Full native aiverse_editor build PASS; command then stopped on wrong target aiverse_studio_html5 (actual target aiverse_studio). Corrected renderbench+Studio build RUNNING underwater-host-build.log, not yet a PASS. No GPU underwater scene capture yet. Prepared above/crossing/submerged reference configs on BUILD_VOLUME. User video $HOME/Projects/video.mp4 decoded via AVFoundation18.033s,12frames; ffprobe unavailable, Swift extraction succeeds with deprecation warnings. Reference shows moving waterline and lingering lens drops after exit. User explicitly assigns screen effects to PRISMA and requires lens film to be separate DISABLABLE/CONFIGURABLE effect, independent of underwater absorption. Next stage add opt-in PRISMA lensWater catalog effect (amount/drop size/density/refraction/drain/dry time), per-view wetness, common GLSL/MSL compositor and real frames. Do not describe current host fix as full video parity. Water tiling/current/foam,1K/4m high-detail terrain, multiple sand variants/noise underlay and final tree/grass art remain pending. Main untouched.
 
 
 ## 2026-11-21 configurable PRISMA lensWater
 
 Code 14ac558b7e1c4bdde5749d5e654aeedf8b19b046, feature/aiv87_terrain_pbr. Optional new PrismaType appended beforeCount; old numeric effect IDs preserved. Independent lensWater catalog entry, default absent/OFF, enabled/amount disable; amount/dropSize/density/distortion/flowSpeed/dryTime/film parameters share parser/serialization/volume/catalog UI. Native setUnderwater uses bounded64 per-view wetness histories; never-wet camera stays dry, submerged camera wets and exit starts complete bounded drying. retireView/shutdown clear lens ownership; disabled/zero/tier-off clears on next input update. Underwater absorption is separate and still works with lens effect absent/disabled. Screen compositor uses bounded9-neighbour jittered variable-size drops plus draining film and two source samples; no new image/target/pass or water/ECS solver. Internal composite U0 adds32bytes, GLSL/MSL field/feature count now array-derived. Output-pixel radius/distortion/speed preserve scale under input reconstruction. Renderbench preview uses real elapsed preview time for wetness, deterministic benchmark uses1/60; captured reports record actual effect execution and camera immersion after timing interval.
 
-Actually executed on KINGSTON: Release lens/volume/NEREID contracts + renderbench build PASS; CTest prisma_lens_water + prisma_volume + ecs_nereid_renderer_contract_test3/3 PASS0.74s. Tests cover dry/no input, immersion/exit/dry interval, nonfinite delta, independent disabled parsing/roundtrip and grade. Final shader/bench source builds PASS lens-flow-build.log. Real Metal captures /Volumes/KINGSTON/AIVERSE-builds/terraweave-unified/underwater-reference: lens-on capturedPrismaEffects lensWater requested/encodedTRUE, lens-off requested/encodedFALSE reason effect disabled in camera profile, cameraUnderwaterFALSE and underwaterBlend0 in both; submerged without lensWater cameraUnderwaterTRUE, underwaterBlend0.999. Each completeTRUE/error empty, pipelineFailures0. Captures are diagnostic finite-terrain views with black horizon, not final forest/water beauty/reference acceptance.
+Actually executed on BUILD_VOLUME: Release lens/volume/NEREID contracts + renderbench build PASS; CTest prisma_lens_water + prisma_volume + ecs_nereid_renderer_contract_test3/3 PASS0.74s. Tests cover dry/no input, immersion/exit/dry interval, nonfinite delta, independent disabled parsing/roundtrip and grade. Final shader/bench source builds PASS lens-flow-build.log. Real Metal captures $BUILD_VOLUME/AIVERSE-builds/terraweave-unified/underwater-reference: lens-on capturedPrismaEffects lensWater requested/encodedTRUE, lens-off requested/encodedFALSE reason effect disabled in camera profile, cameraUnderwaterFALSE and underwaterBlend0 in both; submerged without lensWater cameraUnderwaterTRUE, underwaterBlend0.999. Each completeTRUE/error empty, pipelineFailures0. Captures are diagnostic finite-terrain views with black horizon, not final forest/water beauty/reference acceptance.
 
 Meaningful corrections: first implementation left hard-coded16feature/23uniform counts, so new pipeline key compiled without lens code. Actual pixel inspection found this; replaced with array-derived bounds, reran real GPU. First regular grid droplets looked artificial; new jitter/size+neighbour version inspected and more irregular, still screen approximation not video parity. Initial reference capture failed because glTF buffer URIs were absolute and importer prefixes directory; changed diagnostic relative paths using read-only ground symlink. System Python3.8 lacked is_relative_to; fixed diagnostic path script. ffprobe unavailable; supplied18.033s video read through AVFoundation12frames (Swift deprecation warnings only).
 
@@ -4280,7 +4280,7 @@ NOT RUN: latest full editor/Studio rebuild after adding LensWater enum, final ed
 
 Code 23dde575c0ffd9530bf7d03c480989c79213b537, feature/aiv87_terrain_pbr. Added optional fixed-point waterFootprintDistance for finite box/disc/polygon/river bounds and Terra shoreCover authoring helper. River distance is a projected centreline/width approximation, not exact tapered SDF; existing water membership/contact and authoritative state unchanged. Ground v2 shares graded sand/wet masks between native PBR baker and grass exporter. Native mask replaces the erroneous additional infinite water-plane exclusion; v1 compatibility retained. Recipe exposes bank width, sand limit and grass maximum elevation. No live erosion/moisture/fall integration or save/wire change.
 
-Executed on KINGSTON: geometry/landscape tests and both exporters built PASS (native-shore-mask-build.log); CTest ecs_nereid_geometry + terraweave_landscape 2/2 PASS 0.91s. terrain-shore-full-v1 export and four 1024/detail baker parts PASS; detail materials build PASS. Heights and waterHeight unchanged, all48 terrain.bin buffers byte-identical. Eligible ground vertices75954->107323. flora-shore-v1 exported40 prototypes/194 patches versus154. CPU audit1326768 High-LOD blade roots: terrain-height error<1.1cm, interpolated sand<=50.4875 for threshold50 with integer tolerance. Far-river tile sand channel mean43.2019->0. Python compile PASS after cache write rerun with external-drive permission; first sandbox cache write denied. diff --check PASS (CRLF warnings).
+Executed on BUILD_VOLUME: geometry/landscape tests and both exporters built PASS (native-shore-mask-build.log); CTest ecs_nereid_geometry + terraweave_landscape 2/2 PASS 0.91s. terrain-shore-full-v1 export and four 1024/detail baker parts PASS; detail materials build PASS. Heights and waterHeight unchanged, all48 terrain.bin buffers byte-identical. Eligible ground vertices75954->107323. flora-shore-v1 exported40 prototypes/194 patches versus154. CPU audit1326768 High-LOD blade roots: terrain-height error<1.1cm, interpolated sand<=50.4875 for threshold50 with integer tolerance. Far-river tile sand channel mean43.2019->0. Python compile PASS after cache write rerun with external-drive permission; first sandbox cache write denied. diff --check PASS (CRLF warnings).
 
 Review-project-v5 preserves1391 old entity IDs/transforms and adds40 grass entities;1431 total/mapdirtyfalse. Original dirty AlpineValley and user47324 unchanged. Owned editor47326 session60968. Actual Metal same-camera scene-only /private/tmp/grass-shore-before.png and grass-shore-after.png inspected: lowland grass restored, sand bank remains bare. Camera6366348 triangles, shadows554980,1433 draw calls, LOD492/218/40,729 chains,0 blocked. These are scene counters, not GPU speedup. Native grass still uniform green ribbons; water tiling/foam/flow, organic branch junctions, mountains, snow and full physics/reference/picking/site goals unfinished. No final-beauty claim, push, main merge or CI. Mouse Y/Undo NOT RUN: Mac locked. Next bounded stage improve shared native grass pigment/shape at unchanged bounded population, verify real close/mid/far and preserve tuft-root LOD correspondence.
 
@@ -4291,9 +4291,9 @@ Code ac2d3cdff66736ac884b778a7f18cf7e4529a407, feature/aiv87_terrain_pbr. Shared
 
 Replaced rapid whitewater sine-product ellipses with transported, stretched domain-warped noise (1/2/3 layers Low/Medium/High). Undistorted contact-depth foam composites after refraction; vertical band no longer changes shore-coverage fade width. Screen-depth obstacle tail uses bounded4/8/16 upstream probes by rapidDetail, overlapping average and transverse taper/downstream fade. Zero shoreFoamDepth disables contact/tail, rapidFoamStrength remains independent. This is screen-space presentation, NOT hydrodynamics/erosion; offscreen/occluded obstacles absent, steep silhouettes/large-world/performance still need QA. Editor geometry_stats appends read-only cameraMeshTriangles/opaqueSceneCapture/ssrRaymarch/nereidConfiguredSurfaces; bench separates capture from SSR. Existing counters retained.
 
-KINGSTON actual commands: final renderbench+nativeEditor+Studio+geometry contracts build PASS nereid-final-optics-build.log; CTest river_grade/surface_mesh/renderer_contract3/3 PASS0.58s. Follow-up nativeEditor diagnostic-only build PASS nereid-editor-capture-diagnostics-build.log. Earlier native-reflection-editors build also PASS but shader source changed during its later Studio dependency pass; explicit final rebuild of ALL targets above is the authoritative result. Full common Lit GLSL + real ColorSpace prefix compiles ES300/GL330 2/2 PASS with glslangValidator; actual GLES/Vulkan pixels NOT RUN. No source/temp/compiler products on internal build dirs.
+BUILD_VOLUME actual commands: final renderbench+nativeEditor+Studio+geometry contracts build PASS nereid-final-optics-build.log; CTest river_grade/surface_mesh/renderer_contract3/3 PASS0.58s. Follow-up nativeEditor diagnostic-only build PASS nereid-editor-capture-diagnostics-build.log. Earlier native-reflection-editors build also PASS but shader source changed during its later Studio dependency pass; explicit final rebuild of ALL targets above is the authoritative result. Full common Lit GLSL + real ColorSpace prefix compiles ES300/GL330 2/2 PASS with glslangValidator; actual GLES/Vulkan pixels NOT RUN. No source/temp/compiler products on internal build dirs.
 
-Actual Metal fixture water-contact-v1 uses existing Terra terrain--1--1 and a native Terra rock. Final final0/final1/reverse/foamoff/low/manual-minus/full/no-water/repeat0 reports ALL completeTRUE/error empty and pipelineFailures0. hdr+Low capturesTRUE/SSRfalse, full captureTRUE/SSRtrue, no-water captureFALSE/SSRfalse. fixed time0 repeat PPM bytes exactly identical; time0->1 mean RGBdelta0.81607 (whole frame, NOT a flow-direction metric; sky clock also changes). Opposite manual1.8m/s vectors produce tail on opposite sides, PNGs inspected. Nine reports retained on KINGSTON/water-contact-v1; /private/tmp/water-final0.png, water-reverse.png, water-full.png, water-graph.png. Grid of white ellipses reproduced strongly with reverse1.8 before the rapid-noise fix, absent in final render. First4probe prototype made detached ghost-rock foam; next8max version made comb tips; rejected, replaced with overlapping4/8/16 average and taper. Source remains procedural with no new texture allocations.
+Actual Metal fixture water-contact-v1 uses existing Terra terrain--1--1 and a native Terra rock. Final final0/final1/reverse/foamoff/low/manual-minus/full/no-water/repeat0 reports ALL completeTRUE/error empty and pipelineFailures0. hdr+Low capturesTRUE/SSRfalse, full captureTRUE/SSRtrue, no-water captureFALSE/SSRfalse. fixed time0 repeat PPM bytes exactly identical; time0->1 mean RGBdelta0.81607 (whole frame, NOT a flow-direction metric; sky clock also changes). Opposite manual1.8m/s vectors produce tail on opposite sides, PNGs inspected. Nine reports retained on $BUILD_VOLUME/water-contact-v1; /private/tmp/water-final0.png, water-reverse.png, water-full.png, water-graph.png. Grid of white ellipses reproduced strongly with reverse1.8 before the rapid-noise fix, absent in final render. First4probe prototype made detached ghost-rock foam; next8max version made comb tips; rejected, replaced with overlapping4/8/16 average and taper. Source remains procedural with no new texture allocations.
 
 Important NOT FINAL: full native forest still looks too bottom-dominant/brown with weak contact foam, despite actual water geometry2048triangles, captureTRUE/SSRtrue/configured1. ShaderGraph terrain bench reproduces stronger bottom appearance: graph.json/report completeTRUE, pipelineFailures0, shows correct scene-colour/detail involvement. This is a remaining optical/art/composition investigation, not missing surface or disabled capture. Need isolate actual depth/thickness and soil-detail colour before claiming reference-quality water. Review-project-v7 retains1431entities/all poses; only NEREID style .16m shore depth, absorption2, tint1, refraction.24 and existing autoLOD55/170m hysteresis8 tuned. Original user app47324, baseline47325 and dirty AlpineValley files untouched. Owned47326 session12108, screenshots forest-water-native-v7[-hdr|-diag].png. Transform Y+2.5 test through canonical entity:@water-1 succeeded; Undo restored position but MapDoc dirty flag stayedTRUE by its existing contract. Restarted from unchanged disk afterward; no map_save. Invalid initial unprefixed scene entity/component calls rejected with no mutation.
 
@@ -4310,7 +4310,7 @@ Explicit read-only AIVERSE_NEREID_DIAGNOSTIC env selects depth,coefficients,base
 
 Investigation actual Metal water-contact-v1: depth-scene-v2 and depth-graph both centreRGB205,0,0, matching1.58m known ground snapshot; coefficient graph211,131,239; basecolor0,50,58; transmission46gray; coverage231gray. All7 inspection reports completeTRUE/error empty/pipelineFailures0. This excluded missing depth/parameters/source albedo and located excessive background mixing rather than moving river height. Final optical-new/minimum/no-water reports3/3 completeTRUE/error empty/pipelineFailures0, source terrain ShaderGraph13samples/4textures actually enabled. Minimum opacity.001 versus no water: final meanRGBdelta0.0631963, P99=1,max=1; ordinary.88 vs absent has a substantial colour difference (previous iteration47.5261mean), no fake screenshots. First test tried opacity0; existing manifest rejected it as expected, corrected to documented minimum. No widening of valid save/style input.
 
-KINGSTON builds: nereid-optical-alpha-final-build.log all nativeEditor/Studio/renderbench/contracts PASS; contact-final-editors buildPASS with narrowercoverage, CTest river_grade/surface_mesh/renderer_contract3/3PASS0.34s. Last guard-only source build all four targets PASS nereid-default-diagnostic-guard-build.log; renderer_contract1/1PASS0.20s. Actual12 GLSL ES300/GL330 mode0..5 variants PASS before contact constant change; final RAW/default ES300/GL330 PASS with final guards. Raw ES initially FAILED because undefined macro in #if is illegal in GLES (the matrix had explicitly defined0); added #ifndef default0 to BOTH shader bodies, reran raw compile and all nativehosts. Commit attempt stopped on failure before Git mutation. No default-WebGL failure left. Other GPU pixels/CI/performance NOTRUN. Updating a header during an earlier build meant explicit final rebuilds, not relying on partial source snapshots.
+BUILD_VOLUME builds: nereid-optical-alpha-final-build.log all nativeEditor/Studio/renderbench/contracts PASS; contact-final-editors buildPASS with narrowercoverage, CTest river_grade/surface_mesh/renderer_contract3/3PASS0.34s. Last guard-only source build all four targets PASS nereid-default-diagnostic-guard-build.log; renderer_contract1/1PASS0.20s. Actual12 GLSL ES300/GL330 mode0..5 variants PASS before contact constant change; final RAW/default ES300/GL330 PASS with final guards. Raw ES initially FAILED because undefined macro in #if is illegal in GLES (the matrix had explicitly defined0); added #ifndef default0 to BOTH shader bodies, reran raw compile and all nativehosts. Commit attempt stopped on failure before Git mutation. No default-WebGL failure left. Other GPU pixels/CI/performance NOTRUN. Updating a header during an earlier build meant explicit final rebuilds, not relying on partial source snapshots.
 
 Actual owned nativeEditor47326/session52132 review-project-v7: forest-water-optical-alpha.png and final forest-water-contact-final.png show water now blue/green and coast foam line visible with same terrain/poses; inspected Scene-only903x605. Final screenshot prior to guard-only recompilation, which changes default macro preprocessing only. MapdirtyFALSE1431entities. Same camera921748modeltris +2048water/meshtris,372drawcalls, captureTRUE, SSRtrue, configuredWater1; no FPS claim. Original user47324/baseline47325/dirtyAlpineValley untouched. /private/tmp/water-optical-contact-final.png actualMetal standalone diagnostic scene (black finite-ground horizon), NOT final beauty hero. Full forest still has synthetic foliage, repeated sand ripples and flat mountain/composition gaps. No main merge/push/gallery publication yet.
 
@@ -4320,7 +4320,7 @@ Next bounded work returns to native Arbor organic branch anatomy: current conife
 
 Code87ea8c294, feature/aiv87_terrain_pbr. Newengine/world/NereidFlowMap.h snapshots EXISTING gradedWaterBody +waterCurrentWithVortices atlocalgraded surfaceY-.1m. NereidFlowMapSource borrowscanonicalbody/geometry/grade/current/vortexcomponents onlyduringbuild; outputownsfloattexels, noWorld/GPUhandles/RNG/save state. Finiteboundsindependentofcamera/meshLOD, default2mworldlattice, max256axis/16384texels, power-of-two spacing growthunderbudget. Infinitewaterrequiresboundedexplicitpatch; overlappingequal-scale patches sampleidenticalworldcentres. RGworldXZvelocitym/s,Blocalrapidintensity,Avalid. CPUclamp+bilinearsampler, rebasedrecthelper, invalidnonfinite/budget/boundsreject ordisabledsourceempty. Headeruses Fixed::fromRaw roundedcanonicalpositions (no nonexistentfromDouble); floatneverfeedsphysics. No canonicalwatermembershipreplacement.
 
-KINGSTONflow-map-configure.log CMakePASS; flow-map-build/final-build/guards-build PASSnewtargetaiverse_nereid_flow_map_tests. Final CTestnereid_flow_map1/1PASS.53s. Testsmanualconstantflow/rapidintensity/clamp/nonfiniteinput, gradeprojectionfollows31degreebend(nearp0X0,p1XnegativewithXZratio.6), manualoverrideunchanged, additiveexistingcurrentnodes/vortexincludingcanonicaltexelcompare, copiedsnapshotunchangedaftersourcemutation, overlappinginfinitepatchsamplingidentical, boundedenlargedgrid, invalidbudget/NaN/disable. NoGPU/editorintegrationclaimed. CMakeonlytesttarget, nopackagedclientdependency/moduledefaultchange. Architecture explicitlystatesCPUreadinessandmissingrendererhook.
+BUILD_VOLUMEflow-map-configure.log CMakePASS; flow-map-build/final-build/guards-build PASSnewtargetaiverse_nereid_flow_map_tests. Final CTestnereid_flow_map1/1PASS.53s. Testsmanualconstantflow/rapidintensity/clamp/nonfiniteinput, gradeprojectionfollows31degreebend(nearp0X0,p1XnegativewithXZratio.6), manualoverrideunchanged, additiveexistingcurrentnodes/vortexincludingcanonicaltexelcompare, copiedsnapshotunchangedaftersourcemutation, overlappinginfinitepatchsamplingidentical, boundedenlargedgrid, invalidbudget/NaN/disable. NoGPU/editorintegrationclaimed. CMakeonlytesttarget, nopackagedclientdependency/moduledefaultchange. Architecture explicitlystatesCPUreadinessandmissingrendererhook.
 
 NEXT REQUIRED GPUstage: currentNereidWaterScene drawstillonehydraulicsvectorpertile/observer-dependentuntiledfallback; userbugNOTyetfixedinvisiblewater. UploadthisCPUfield asboundedlinearRGBA16F (reusehdr_detail::toHalf), texslot6freeinlitMeshshader(existing0shadow1lights2reflection3height4opaque5depth); increaseShaderDesc.textureSlots6->7andbindwhite6fornonwater/reflection. AddwaterFlowRectvec4 toDrawUniforms+DrawUniformsR andALLmatchingGLSL/MSLU0blocks; appendborrowedflowTexture/rect toCameraGeometryCommand+DrawItemandpreservecapture/replayinCameraModelSnapshot. SampleflowatfragmentWORLDXZ, useitforbasewaveadvection/rapidfoam/obstacletails. Keepmanual/grade controlscanonical, legacyuntaggedwaterunchanged. Avoidunboundedworld-flow*time shearingforvariableflow: boundeddual-phaseflowmapadvectionwithsmoothresetmayberequired. Fixed renderer.setPresentationTime /bench.freeze-time alreadyexists, doNOTinventanotherclock.
 
@@ -4367,7 +4367,7 @@ zero-current temporary edit was Undo-restored, no save. Final fresh QA launch ha
 original disk state and the automatic inclined river. Do not rotate absolute
 world X/Z into a per-fragment tangent frame again.
 
-ACTUALLY EXECUTED on KINGSTON root terraweave-unified:
+ACTUALLY EXECUTED on BUILD_VOLUME root terraweave-unified:
 - flow-world-foam-build.log: aiverse_editor, aiverse_studio, aiverse_renderbench,
   aiverse_renderbench_gl, aiverse_ecs_nereid_renderer_contract_test PASS. Earlier
   flow-final-editors-build/final-relink also PASS; final source is world-foam build.
@@ -4387,7 +4387,7 @@ ACTUALLY EXECUTED on KINGSTON root terraweave-unified:
   rerun above is required evidence. Bench revision metadata predates commits:
   binaries were built from the working source now committed as ff84b6648.
 - check-nereid-final-glsl.py PASS14linked GLSL330/GLES300 mode0..6 variants.
-  Compilation/generated shader/temp/module artifacts all on KINGSTON.
+  Compilation/generated shader/temp/module artifacts all on BUILD_VOLUME.
 - aiverse_tests buildPASS flow-lens-build.log; native/aiverse_tests lens_ PASS
   440checks0failed flow-lens-tests.log. No retained-camera Metal GPU test, Vulkan,
   WebGL device, mobile acceptance, full suite or CI executed. GLES compile is not
@@ -4403,7 +4403,7 @@ and was rejected without capture ->corrected. No failed command counted asPASS.
 
 Owned unique AiverseTerraQA.app on47326 opened review-project-v24; actual clean
 1280x720 scene captures /private/tmp/forest-local-current-final.png and
-forest-local-current-close.png (also KINGSTON/flow-native-final). Final native
+forest-local-current-close.png (also $BUILD_VOLUME/flow-native-final). Final native
 water bends smoothly without old foam chevrons; these are water-fix evidence,
 NOT final art/website hero acceptance. Native source/entities/assets preserved;
 all final scene state readbacks are native-flow-final-* JSON. User editor47325
@@ -4477,3 +4477,205 @@ Legacy water: `TerrainRenderer::legacyWaterLayout` + `RtsWaterNereid.h` converte
 switched to NEREID (tiles2d no-op, lastcolony unverified). `aiverse_client` builds. Web,
 Studio HTML5, LENS secondary cameras, played-match captures NOT RUN. Details:
 `docs/nereid/legacy-water-migration.md`.
+
+
+## 2026-12-04 Planetary current transport
+
+codex/planet-drift-dec03 at 85a0410663f59c7770c89eedef6aaff4b622bc32 on e9002c89780adf1fb8d0b2629b4a9d819b56132c.
+NEREID advectSphereCurrent uses the existing fixed flow. The GameCore adapter selects pure mobile naval units and non-unit WaterDrifterComponent debris only on opt-in seas. The marker is persisted only when drift is installed. Maps without drift keep their old pipeline. No new shader or fluid solver. Kinematic only, one adjacent cell per tick, no independent rigid-body integration or wave matching.
+
+Initial 100-step test failed radial precision. Corrected truncation on the dominant axis and reran with the original threshold. Both sphere and GameCore CTests passed. Tested six faces, reversed speed, pause, barriers, a face crossing, a second body, rollback and disk replay. Release tests/checksums/check.sh matched 96 fixtures. Studio --planet-current passed map_set, metadata lookup, map JSON and undo. MCP audit passed 495 registrations, 18 families. Skill catalog and strict audit passed. Site validation failed for missing completion date. See docs/evidence/planet-drift-20261204.json and its log. Next correct the date, repeat verification and run the Mac quick suite. Other platforms and visual waves untested.
+
+Paths
+- apps/studio-native/tests/StudioSessionTests.cpp
+- docs/agent-handoffs/planet-drift-initial-2026-12-03.md
+- docs/agents/feature-policy.json
+- docs/devlog/systems.json
+- docs/features/planet-current-drift.json
+- docs/planets.md
+- engine/game/Planets.cpp
+- engine/world/nereid/NereidSphereDrift.h
+- skills/world/aiverse-planets/SKILL.md
+- tests/ecs_nereid_sphere_water_test.cpp
+- tests/world_processes_gamecore_native_test.cpp
+
+## 2026-12-04 Planetary swell
+
+Implementation 9c37bbed06978c1c0ba1e075dcfcc329b168b153 on ee432de232fdc455bdf3cc0719c80b1cd3a0ccd1.
+Body-local NEREID phase and amplitude drive ocean displacement, normals and naval placement.
+No serialization or dependency changes. Existing waves now move the visible ocean.
+Calm default, ground clamp and independent cosmetic detail remain. Coarse meshes
+interpolate point heights. No additional pitch, roll or drag solver.
+
+Mac Debug game view and RTS pose build and test passed. NEREID sphere tests passed
+including pause and rollback. Metal compiled 48 variants and verified 240 heights.
+Release Studio --planet-current passed including waves, sibling preservation and undo.
+Headless Chrome WebGL 2 with SwiftShader passed cold and repeat at desktop and mobile sizes,
+10 samples each within 0.06 mm. First mobile pause screenshot was taken before paint.
+After waiting for animation frames both pause captures matched. Site build 729 pages,
+122 entries, brandbook test, four web demo tests and skill checks passed. Other
+platforms untested. Next record reproducible checks, run full Mac quick, squash
+only a passing tree, then verify Pages.
+
+## 2026-12-04 · Planet swell web runtime
+
+Implementation 532056cb7634cbca2beb5f6f333f2f2f5593ee41. Changed demos/planet-swell/{README.md,check.cjs,web/{build.sh,index.html,swell.cpp,viewer.js}}, docs/devlog/systems.json, docs/devlog/entries/2026-12-04-planets-swell.json, docs/devlog/media/2026-12-04-planets-swell/wave-{90,270}.jpg, docs/features/planet-wave-sync.json and site/manifest.json.
+
+First Emscripten build hit an ambiguous remainder symbol. Renamed it and linked the AIVERSE web client libraries successfully. Headless Chrome WebGL 2 SwiftShader, 1120x810 cold and 375x770 repeat, passed 10 samples each, nonzero planet draws and triangles, pause image equality, scrub, zero and 2 m amplitude, resume and overflow checks. Maximum absolute difference 0.006 mm between fixed sample and SwellFrame calculation. Reviewed screenshots and disabled the optional atmosphere that intersected the crest, then rebuilt and repeated both passes successfully.
+
+Same URL and controls. Second value now describes renderer inputs, not GPU readback. No library, persistence, shader or Studio interface change. Next verify combined tree on Mac and check deployed demo.
+
+
+## 2026-12-04 — Character map contacts
+
+Implementation 4c93fb123cb8acb43e3bcccf744fe0123f601e2e. [Changed paths, verification, compatibility and next step](../agent-handoffs/locomotion-map-contacts-2026-12-04.md). Movement sanitizer tests passed. Studio and MCP acceptance pending.
+
+## 2026-12-04 • Runtime and authoring acceptance
+
+Roadmap update f82b75b4735942141728f52372c230ff10113bf1 in docs/devlog/systems.json on codex/locomotion-map-contacts-dec04. Runtime and editor files unchanged since 4c93fb123cb8acb43e3bcccf744fe0123f601e2e. No save, map default or protocol changes in this stage.
+
+- Debug ASan and UBSan CTest 7/7 passed: fps, authority_world_persistence, library_action_bots, ecs_nereid_river_grade_test, ecs_nereid_water_test, ecs_cross_host_locomotion_test and locomotion_map_mcp. An initial direct library test invocation missed its required root argument. Reran with the correct CTest command successfully.
+- Real tools/list and mcp_registry audit matched all 502 tools in 20 required families. actor_get and actor_set tested with rollback on invalid input, Undo/Redo, save and reopen. Native aiverse_studio_session_tests --scene-contacts passed. Both tests/libraries/run.py and tests/libraries/native_consumer.py passed.
+- Built aiverse_studio. In the real macOS WebView and Metal scene (1440 × 900), Hierarchy selection showed Allow ledge grab off for the ground and on for the marked box. Unchecked it, observed unsaved state, pressed Cmd-Z, reselected, verified checked, Cmd-S saved with zero errors. Verified true on disk. Narrow dock and other operating systems not exercised.
+
+Next run the merged-tree quick gate, regenerate portable evidence and publish only on success.
+
+## 2026-12-04 • Ocean LOD acceptance scope
+
+Baseline 64f73028aa7d216999c13d27bb86d6d294db8970. Extend the existing renderbench regression with submerged markers, depth bounds and a snap boundary. Verify the same ring configuration in an Android WorldScene and inspect the terrain seam in the editor. No new authoring surface or simulation owner. Keep open until all views have evidence.
+
+## 2026-12-04 • Ocean LOD Metal and Studio
+
+Head ea9bfcfef7a643ae39ffc039aef4a019db326011. Paths tests/render/verify_nereid_{ocean_lod,studio_shore}.py, docs/nereid/{ocean-lod,HANDOFF}.md, docs/devlog/systems.json and docs/features/nereid-ocean-acceptance.json. Recorded docs/evidence/nereid-ocean-accept-20261204.{json,log.txt}.
+
+The exploratory Studio camera used degrees where radians were required and showed the underside. The first generated minimal project had no unit type and Studio rejected it. Corrected the camera and fixture. Repeated CTest ecs_nereid_ocean_lod_test passed, all seven renderbench checks passed on Metal, submerged crossing delta 0.3405/255. Paired Studio 1280 × 800 captures covered 520 sampled rows with no gaps and zero land delta. No engine, save, editor API or asset format changes. Next inspect Android GLES frames with the same 6 km rings and hold the roadmap open until confirmed.
+
+## 2026-12-04 • Android scene comparison
+
+Initial APK launch entered the menu. Excluded its timing. Used map 0 in spectator mode with GLES for both comparisons. In the second pair captured the screen after four five-second windows, both displays at 0:20. Galaxy A05s SM-A057F, 1200 × 540, arm64 libmain.so SHA-256 prefix 1d266080a2b73d09, classes.dex 99105b64a2eaa6fc for both. Map streamedWorld.nereidWater used a 6 km ring ocean at Y=2 over the same valley with a river. Dry control omitted that block. Application windows 54.2/56.5/56.3/56.0 vs 14.5/14.0/13.9/14.0 fps. Roofs remained visible above the flooded ground. No performance acceptance. Earlier evidence at ea9bfcfef became stale after the mandatory update to this log. Record again after the roadmap change and use the separate agent handoff for subsequent evidence-only notes.
+
+## 2026-12-04 • Mobile shading investigation
+
+Baseline 018000ea8b0abf3ac7aeb33e9187388ad1cfb561. GLES single-compare requires low shadows, whereas terrain ray shadows and screen-space reflection tracing require high shadows. Evaluate removing statically unreachable work while retaining captured depth, refraction, all wave trains, ripple support and current advection. Use the original Android ocean pack, screen scale and camera. Compare against the production shader and discard any regression. Diagnostics use a different pipeline and are not production timings.
+
+Low-shadow trace exclusion alone measured 68.1–68.7 ms median, down from 71.7 ms. Next isolate tiles without current or ripple contributions. Keep waves and depth optics. Require dynamic tiles, diagnostics and unavailable optional pipelines to retain the complete shader.
+
+The optional wave-only program gave 67.9–68.4 ms vs 68.1–68.7 ms without it. This alone is insufficient to justify a new program. Probe statically indexed wave terms in the mobile variant, keeping all six inputs and their order, before selecting changes for integration.
+
+## 2026-12-04 • Fixed frame GLES validation
+
+Compare production GLSL before and after the six-term change in an offscreen GLES3 context. Use a real GPU, identical uniforms and textures, fixed time, mobile shadows, optical depth and moving water. Exercise both HDR and LDR. Require meaningful nonuniform pictures and independent time variation. Keep the GPU speed experiment separate from the published baseline until the comparison and integrated gate pass.
+
+## 2026-12-04 • Final APK repeats
+
+Compared to the published branch, the final candidate retains only low-quality trace exclusion and constant indexing of all six terms. Two runs on Galaxy A05s returned 15.2/15.3/15.2 and 14.9/14.9/14.9 fps in the last three five-second windows. The first launch included compilation stalls and the first window was 1.2 fps. Removed test APK. The original game data and Java payload match. Keep the roadmap in progress. Test files tests/render/nereid_gles_parity.cpp and tests/render/sun_shadow_slope_glsl_test.cpp. No new render backend, settings, mesh or ABI.
+
+## 2026-12-04 • Fragment timing harness (pending device run)
+
+Source bea4ef96bf79a68c3bb394266149bbf1c44dee3d, branch codex/nereid-fragment-profile-dec04, based on e171e29dcbd07ed2e21d6877d579ba1faf78cbf7. Existing opt-in GLES parity executable now has --profile with 60 synchronized-wall-time rows across coverage, optics, wakes, local current and shader encoding/comparison modes. No production code change; no device timing or Mac quick run. See [stage handoff](../agent-handoffs/nereid-fragment-profile-2026-12-04.md) for reproduction and limits. Next execute on the device and separately measure the live opaque capture.
+
+## 2026-12-04 • Capture CPU attribution and redundant flow queries
+
+Source abd0c7dcf959b427ed68fae927a75ca66efd077e on codex/nereid-fragment-profile-dec04. Added CPU-only section timings for opaque capture and transparent mesh submission, kept GPU encoder labels stable, and bypassed per-tile CPU current sampling when a matching flow texture supplies hydraulic XYZ. Retained fallback sampling and noise scale. Extracted Python aggregation and isolated C++ policy with stub graphics/math types passed; full engine build, CTest, GPU parity and performance not run. See [stage handoff](../agent-handoffs/nereid-capture-flow-2026-12-04.md). Roadmap stays in progress; next validate actual rendering and measure capture GPU cost.
+
+## 2026-12-04 • Controlled opaque capture experiment
+
+Implementation cc52d2c3deec85822cda0ee37aef68158e48236c. Added a renderbench-only opt-in flag and per-frame water draw/skip counters; dry, capture-only and full water runs validate actual paths. No change to production render quality or shader. Copied Python counter-validation self-test passed. Native build, full script, GPU and Mac gate not run. See [stage handoff](../agent-handoffs/nereid-capture-control-2026-12-04.md). Whole-frame comparisons are indicative, not per-pass GPU timestamps; keep roadmap open.
+
+## 2026-12-04 • Conservative per-view ring range culling
+
+Source ee59906c506e2fb06cb43607d732dacce48ef533. Exact indexed bounds are cached on resident infinite ring uploads, forwarded by value through LENS geometry capture/replay and checked only in the main translucent pass against the current camera. The shared clipmap homogeneous test is reused. Capture demand and reflection selection remain unchanged; outer whole-ring ranges may remain visible. Isolated copied CPU math (stub mat4, ASan/UBSan, 100000 randomized boxes) and nine copied Python counter checks passed. Engine build, CTest, GPU A/B and Mac gate not run. See [stage handoff](../agent-handoffs/nereid-range-culling-2026-12-04.md). Roadmap stays in progress.
+
+## 2026-12-04 • Outer ring sectors
+
+Source a6cba760ac7ce735bfdc7e0ae71b148b5f67859a. Tiled outer ocean rings partition into four strips sharing the original whole-ring ripple/wind/flow sample. Grid=1 remains a single draw. Exact resident indexed bounds are reused per camera; reactive mask replays actual index ranges rather than repeating the entire mesh per tile. Copied sector emitter isolated C++20 ASan/UBSan: 135 combinations plus budget rejection PASS, including 1e8 m origin. Default 6 km: 6689 vertices, 13248 triangles, 44 submitted ranges, 23 material sample groups. Full engine, CTest, GPU parity/performance and Mac quick not run. See [stage handoff](../agent-handoffs/nereid-ring-sectors-2026-12-04.md). Roadmap stays in progress.
+
+## 2026-12-04 • Adjacent visible range batching
+
+Source 8327e8e874b26b39cb1537b978b0cdfc859ff457. Main translucent NEREID pass coalesces consecutive surviving indexed ranges with exact state/lease compatibility; no gaps filled, no packet mutation. Stats retain source ranges and additionally report encoded draw/triangle counts; debug IDs bypass batching. Isolated copied header C++20 ASan/UBSan: 100000 randomized interval comparisons (41822 valid), five fixed interval and 12 state/lease checks PASS; copied Python A/B validator PASS. Native engine build, CTest, full script, GPU image parity and Mac gate not run. See [stage handoff](../agent-handoffs/nereid-range-batching-2026-12-04.md). Roadmap stays in progress.
+
+## 2026-12-04 • Experimental mobile screen-space wave LOD
+
+Source a44d76e26a2af32cb45e264a85fd9345e5768aa1. Explicit AIVERSE_NEREID_WAVE_LOD=1 requests GLES low-shadow ring-wave filtering, default unchanged. Shared legacy GLSL expansion and MSL verified byte-identical; numerical sweep of 10001 footprint values and 21 isolated GLSL gradient readback comparisons on actual Mesa EGL/llvmpipe passed. Near/unmarked exact; distant marked changes expected. Full production lit shader, physical device, performance and Mac gate not run. See [stage handoff](../agent-handoffs/nereid-wave-lod-2026-12-04.md). Roadmap stays in progress.
+
+## 2026-12-04 • Automatic Shader LOD policy (user requirement)
+
+Canonical NEREID skill now requires automatic GPU-tier and per-camera screen-space wave detail selection, diagnostic-only overrides, fallback and real-device acceptance before default promotion. Current GLES candidate remains opt-in; no runtime change in this documentation stage. See [policy handoff](../agent-handoffs/nereid-auto-wave-lod-policy-2026-12-04.md).
+
+## 2026-12-04 • Automatic wave LOD selection
+
+Source b6126187309f7915615f0f2a3d0762621e27d27f. Auto/ForceOn/ForceOff uses shared weak-GPU classification, exact native device approval entries and existing runtime quality gates. Approval table intentionally empty pending native evidence. Separate reason/requested/status/active telemetry added. Copied C++20 policy harness with UBSan passed 64 decisions, 256 status combinations, 9 parser and 5 device/approval checks. Actual repository build, CTest, catalog and GPU/Mac gates not run. See [stage handoff](../agent-handoffs/nereid-auto-wave-lod-selection-2026-12-04.md). Roadmap stays in progress.
+
+## 2026-12-04 • Adaptive optics LOD
+
+Source 24e3a9b35fcedd54e856b60a1535006a0ca3ed5b. Independent optics candidate attenuates contact-wake probes, foam breakup and refraction distortion by per-view screen footprint; reuses undistorted depth at zero distortion. Core optical absorption, shoreline coverage, planar reflection and Metal unchanged. Shared mobile program attempts combined, wave-only, optics-only and full fallback as permitted by independent and combined approval gates; all approval lists empty. Isolated checks: 64 fallback and 32 combined gate combinations UBSan, 20001 weights, 72 software EGL readback pairs (60 unchanged, 12 expected distant differences, all isolated shore masks and cache equivalence) PASS. Full engine, CTest, full-lit shader, physical device, Mac quick and compliance not run. See [stage handoff](../agent-handoffs/nereid-optics-lod-2026-12-04.md).
+
+## 2026-12-04 • Full-resolution adaptive scene capture
+
+Source a0b197dac26fe7d34728a5ba38c7238de61de78f. Independently gated GLES Low native color+depth transfer retains full current-view resolution, with fullscreen fallback; optional conservative invisible-water capture demand rejection. GL texture metadata reports actual samples and renderbuffer readability. Six isolated Mesa GLES transfers (three sizes, RGBA8/RGBA16F and Depth24) preserved color bytes and sampled depth bits. Copied C++20 UBSan policy PASS: 64 device decisions, 16 range policies, 256 masks; copied Python A/B validators PASS. Full RHI/renderer build, native final-scene parity, CTest, physical FPS and Mac gate not run. Auto approval list empty. See [stage handoff](../agent-handoffs/nereid-adaptive-capture-2026-12-04.md). Roadmap stays in progress.
+
+
+## 2026-12-05 • Adaptive water governor acceptance checkpoint
+
+Code 56d9cf4b7aaab4a61ed78a7aac1648289a731237. GitHub standalone policy run [47434300973](https://github.com/chromealex/AIVERSE/actions/runs/47434300973) PASS: C++20 warnings-as-errors, UBSan, governor/ordered timing/transition/ripple/reflection policy and synthetic Python audit. Native GLES run [47434300851](https://github.com/chromealex/AIVERSE/actions/runs/47434300851) in progress at inspection; earlier superseded runs cancelled. No physical GPU, Metal or merged Mac acceptance claimed. Reconciled existing feature manifest changed-path coverage, left roadmap and full gates open. See [checkpoint](../agent-handoffs/nereid-governor-acceptance-2026-12-05.md). Documentation only; no native CI restart requested.
+
+
+## 2026-12-05 • Governor native acceptance and HDR replay parity
+
+Native CI 47436527736 on d3eae93b: 18/19 CTest, all builds and scripted fade capture PASS; HDR LENS same-camera parity FAIL. Platform timing candidate 11664327 standalone run 47436922613 PASS. Candidate fixes deterministic PRISMA sampling for captures and adds ordinary host evidence gate, preserves exact parity assertions. Native rerun, Metal and merged-tree Mac quick gate pending. [Stage handoff](../agent-handoffs/nereid-governor-hdr-parity-2026-12-05.md).
+
+
+## 2026-12-05 • Exact GLES restore candidate
+
+Full-cycle native run 47485164712 on c36ff5ae: 36/36 capture samples, zero endpoint/recovery mean RGB difference, 48/48 actual timing submissions PASS; CTest 18/19, remaining HDR native/shader parity FAIL. Candidate uses exact same-size GLES color/depth pixel fetch in production shader and replaces the separate fallback test shader. Strict equality retained. Native rerun required; [handoff](../agent-handoffs/nereid-hdr-exact-restore-2026-12-05.md).
+
+
+## 2026-12-05 • Native GLES acceptance
+
+Source fd50b6e1, CI 47487373072: all 19 CTest, six exact transfer/restore cases, HDR LENS/PRISMA final RGB parity, 36/36 visual frames and 48/48 live measurements PASS. Restored endpoint MAE zero. Metal strict gate 4e991366 standalone CI PASS only; actual Metal, physical GPU timings, merged Mac quick gate pending. [Acceptance handoff](../agent-handoffs/nereid-governor-gles-accepted-2026-12-05.md).
+
+## Flat map water selection • 2026-12-04
+
+Head c2994521c4db17ce34ac589342699f328395df2c
+
+- docs/agent-handoffs/flat-nereid-map-initial.md
+- docs/devlog/systems.json
+- docs/features/warcraft3-world.json
+- docs/nereid/legacy-water-migration.md
+- docs/ru/warcraft3-import.md
+- docs/warcraft3-import.md
+- engine/view/game/GameTerrain.cpp
+- engine/view/game/GameTerrainRender.cpp
+- engine/view/game/GameTerrainRender.h
+- engine/view/game/GameWaterNereid.h
+- tests/game_water_nereid_test.cpp
+- tests/tools/test_warcraft3_native_world.py
+- tools/importers/warcraft3/native_world.py
+
+terrainWaterSource=nereidWater selects the validated map block in GameView::setTerrainDetail(Json), including both staged rebuild paths. Old maps keep cell layout. No changes to simulation or origins. Mac clang++ C++20 x86_64 linked game_water_nereid_test with existing debug libraries and passed, GameTerrain.cpp and GameTerrainRender.cpp passed syntax checks, 29 importer unittests passed. The ongoing quick suite predates this change. Next verify installation, gameplay rendering and repeat merged quick.
+
+## Installation and publication coverage • 2026-12-04
+
+Head 450be52793feedfae5c7a6060aec265f38d5747f
+
+- docs/features/warcraft3-world.json
+- tests/tests.cpp
+- tests/tools/test_warcraft3_native_world.py
+
+Python unittest discovery test_warcraft3*.py passed 30/30 including strict binding, plan, install and reopening a registered 4 by 5 map. New native terrain publication case awaits rebuild of aiverse_tests after the current Mac quick. Tests and manifest only, no compatibility change. Next run terrain_map_water_authored_level_is_atomic_and_clears_on_switch.
+
+## SPATIUM migration: ripple interval index (2026-12-10)
+
+`engine/world/NereidRippleIndex.h` is now an adapter: `NereidRippleIndex` is
+`spatial::KeyedIntervalIndex<NereidRippleIndexEntry,NereidRippleBodyKey>` from
+`engine/spatial/KeyedIntervalIndex.h` (same sort, prefix-max sweep, inclusive bounds and invalid-index
+fallback). API and entry type unchanged. `tests/render/nereid_ripple_index.cpp` gives the same
+5538 queries / 32812 inspected entries as the pre-migration header (standalone g++ run, both
+versions). Full CTest result: see the SPATIUM stage 42 handoff.
+
+## 2026-12-11 — mobile water programs use the deferred GL build (issue #329)
+
+`Renderer3D::init` no longer forces `requireLinkedProgram` on the mobile blend / lite programs when
+`Device::deferredShaderBuild()` is true; `Renderer3D::resolveNereidMobilePrograms` settles them before the first
+water draw and falls back (no LOD defines → ordinary blend; lite dropped) on a failed build. Details and test
+status: `docs/agent-handoffs/nereid-mobile-deferred-build-initial.md`. Device timing NOT re-measured.

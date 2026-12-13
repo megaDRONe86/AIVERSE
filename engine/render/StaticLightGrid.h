@@ -2,8 +2,11 @@
 #include "Math3D.h"
 #include "StaticPointShadows.h"
 #include "StaticDiffuseField.h"
+#include "engine/spatial/SphereCellBins.h"
+#include <array>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <vector>
 
@@ -13,6 +16,49 @@ struct StaticLightGrid {
     std::vector<float4> texels;
     float4 origin{}, size{};
     int maxCellLights=0;
+    // Runtime relighting without a rebake (light switches, dimmers): indexLights() finds, for every
+    // source light, the texel of each radiance record (one per overlapped cell) and keeps the baked
+    // radiance; setLightScale() rewrites only those texels (RGB multiplier of the baked radiance, so
+    // intensity and tint). Layout, cell lists and baked shadow maps never change, so a light that is
+    // scaled to zero keeps its record and its shadow map. Works on built and on cache-decoded grids.
+    std::vector<std::vector<uint32_t>> lightRecords;
+    std::vector<float3> bakedRadiance;
+    template<class Lights> size_t indexLights(const Lights& lights) {
+        lightRecords.assign(lights.size(),{});bakedRadiance.assign(lights.size(),float3{});
+        const size_t cells=size_t(size.x)*size_t(size.y)*size_t(size.z);
+        if(texels.empty()||cells>texels.size())return 0;
+        size_t found=0;
+        for(size_t c=0;c<cells;++c){
+            const auto header=texels[c];
+            if(!(header.x>=0)||!(header.y>0))continue;
+            const size_t offset=size_t(header.x),count=size_t(header.y);
+            if(offset+2*count>texels.size())continue;
+            for(size_t k=0;k<count;++k){
+                const auto record=texels[offset+2*k];
+                for(size_t i=0;i<lights.size();++i){
+                    const auto& l=lights[i];
+                    if(record.x!=l.pos.x||record.y!=l.pos.y||record.z!=l.pos.z||record.w!=l.radius)continue;
+                    const auto radiance=texels[offset+2*k+1];
+                    if(lightRecords[i].empty())bakedRadiance[i]={radiance.x,radiance.y,radiance.z};
+                    lightRecords[i].push_back(uint32_t(offset+2*k+1));++found;break;
+                }
+            }
+        }
+        return found;
+    }
+    // Returns false for an unknown light or a nonfinite/negative scale. Appends changed texel indices.
+    bool setLightScale(size_t light,float3 scale,std::vector<uint32_t>* changed=nullptr) {
+        if(light>=lightRecords.size())return false;
+        for(float c:{scale.x,scale.y,scale.z})if(!std::isfinite(c)||c<0||c>1000)return false;
+        const float3 r{bakedRadiance[light].x*scale.x,bakedRadiance[light].y*scale.y,bakedRadiance[light].z*scale.z};
+        for(uint32_t t:lightRecords[light]){
+            auto& texel=texels.at(t);
+            if(texel.x==r.x&&texel.y==r.y&&texel.z==r.z)continue;
+            texel.x=r.x;texel.y=r.y;texel.z=r.z;      // w: baked shadow offset, unchanged
+            if(changed)changed->push_back(t);
+        }
+        return true;
+    }
     // Prepare a fixed-radiance upload copy. Keep the original for later relighting;
     // bind sun=(1,1,1), sky=(0,0,0) afterwards. Point lights remain independently scaled.
     void combineEnvironment(float3 sun,float3 sky) {
@@ -33,7 +79,7 @@ struct StaticLightGrid {
         }
     }
     template<class Lights> void build(const Lights& lights,float cellSize,const std::vector<StaticPointShadow>* shadows=nullptr,const StaticDiffuseField* diffuse=nullptr) {
-        texels.clear();maxCellLights=0;origin={};size={};
+        texels.clear();maxCellLights=0;origin={};size={};lightRecords.clear();bakedRadiance.clear();
         if(lights.empty()&&!diffuse)return;
         if(lights.size()>100000)throw std::runtime_error("too many static point lights");
         if(!std::isfinite(cellSize)||cellSize<.25f)throw std::runtime_error("invalid static light cell size");
@@ -57,15 +103,10 @@ struct StaticLightGrid {
         if(diffuse){nx=diffuse->nx;ny=diffuse->ny;nz=diffuse->nz;}
         const int cells=nx*ny*nz;if(cells>262144)throw std::runtime_error("static light grid has too many cells");
         std::vector<std::vector<size_t>> bins(size_t(cells),std::vector<size_t>{});
-        for(size_t i=0;i<lights.size();++i){const auto& l=lights[i];auto a=(l.pos-float3{l.radius,l.radius,l.radius}-lo)*(1.0f/cellSize);auto b=(l.pos+float3{l.radius,l.radius,l.radius}-lo)*(1.0f/cellSize);
-            for(int z=std::max(0,int(a.z));z<=std::min(nz-1,int(b.z));++z)
-            for(int y=std::max(0,int(a.y));y<=std::min(ny-1,int(b.y));++y)
-            for(int x=std::max(0,int(a.x));x<=std::min(nx-1,int(b.x));++x){
-                float3 mn=lo+float3{float(x),float(y),float(z)}*cellSize,mx=mn+float3{cellSize,cellSize,cellSize};
-                float3 q{std::clamp(l.pos.x,mn.x,mx.x),std::clamp(l.pos.y,mn.y,mx.y),std::clamp(l.pos.z,mn.z,mx.z)};
-                if(dot(q-l.pos,q-l.pos)<=l.radius*l.radius)bins[size_t(x+nx*(y+ny*z))].push_back(i);
-            }
-        }
+        // SPATIUM dense sphere binning (exact sphere-box test per candidate cell).
+        spatial::binSpheresInDenseGrid(lights.size(),[&](size_t i,std::array<float,3>& p,float& r){
+            const auto& l=lights[i];p={l.pos.x,l.pos.y,l.pos.z};r=l.radius;
+        },{lo.x,lo.y,lo.z},cellSize,{nx,ny,nz},bins);
         std::vector<size_t> shadowOffsets(lights.size());
         size_t end=size_t(cells);for(const auto& bin:bins)end+=2*bin.size();
         if(shadows){
@@ -109,7 +150,10 @@ struct StaticLightGrid {
         }
         if(shadows)for(size_t i=0;i<shadows->size();++i)if(shadowOffsets[i]){
             const auto& shadow=(*shadows)[i];bool emitter=dot(shadow.emitterNormal,shadow.emitterNormal)>0;
-            texels.push_back({float(shadow.resolution),shadow.bias,emitter?1.0f:0.0f,emitter?float(texels.size()+1+shadow.distances.size()):0.0f});
+            // x: resolution + area source radius in the fraction (metres, < 1; LightShaders.h gridVisibility PCSS).
+            const float sourceRadius=i<lights.size()?std::clamp(lights[i].sourceRadius,0.0f,0.99f):0.0f;
+            // y: bias; negative (-(bias+1e-6)) requests the fast receiver filter (StaticPointShadow::fastFilter).
+            texels.push_back({float(shadow.resolution)+sourceRadius,shadow.fastFilter?-(shadow.bias+1e-6f):shadow.bias,emitter?1.0f:0.0f,emitter?float(texels.size()+1+shadow.distances.size()):0.0f});
             for(size_t j=0;j<shadow.distances.size();++j){auto normal=shadow.normals.empty()?float3{}:shadow.normals[j];texels.push_back({shadow.distances[j],normal.x,normal.y,normal.z});}
             if(emitter)texels.push_back({shadow.emitterNormal.x,shadow.emitterNormal.y,shadow.emitterNormal.z,0});
         }

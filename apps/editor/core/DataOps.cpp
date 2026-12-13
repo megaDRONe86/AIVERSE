@@ -2,10 +2,12 @@
 // (lang/*.json, audio.json, tilesets, fx, ui/*.rml, ...) and the map's per-cell territory layer.
 // Engine code is out of reach on purpose: paths are confined to the open game's folder.
 #include "DataOps.h"
+#include "ShellCommand.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -169,11 +171,16 @@ void registerDataOps(Workspace& ws) {
         [&ws](const Json& p) {
             if (ws.project.dir.empty()) throw std::runtime_error("no game is open (open_game)");
             const std::string target = p.getStr("target");
+            // the target goes unquoted into a shell command line: accept only the platforms in the schema
+            static const char* const kTargets[] = {"macos", "ios", "android", "web", "windows", "linux"};
+            if (std::find(std::begin(kTargets), std::end(kTargets), target) == std::end(kTargets))
+                throw std::runtime_error("'target' must be one of macos, ios, android, web, windows, linux (got '" + target + "')");
             const fs::path out = fs::path(ws.project.dir) / "Builds" / ".temp" / "estimate";   // hidden: not a finished build
             std::string cmd = "\"" + ws.buildTool + "\" --project \"" + ws.project.dir + "\" --engine \"" + ws.engineDir + "\" --target " + target +
                               " --estimate --out \"" + out.string() + "\" 2>&1";
 #if defined(_WIN32)
-            FILE* pipe = _popen(cmd.c_str(), "r");
+            cmd = "\"" + cmd + "\"";   // cmd.exe strips the outer quotes of a command that starts with one
+            FILE* pipe = shellOpen(cmd);
 #else
             FILE* pipe = popen(cmd.c_str(), "r");
 #endif
@@ -181,7 +188,7 @@ void registerDataOps(Workspace& ws) {
             std::string log; char buf[512];
             while (std::fgets(buf, sizeof buf, pipe)) log += buf;
 #if defined(_WIN32)
-            int rc = _pclose(pipe);
+            int rc = shellClose(pipe);
 #else
             int rc = pclose(pipe);
 #endif

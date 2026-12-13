@@ -36,6 +36,37 @@ A map either describes today's flat battlefield (implicitly one body of kind `pl
   and `WaterSphereContactComponent` get radial depth, the current and (with `WaterBuoyancyComponent`) buoyancy along
   the radial up; native modules add the probes. Maps without the key register nothing (saves and checksums unchanged).
 
+### Drift on a spherical sea
+
+To carry mobile ships with a current, set the body's `nereid` block, for example
+`{"current": 5, "axis": [0, 1, 0], "drift": true}`. The speed is in metres per second.
+Use water cells on the map. On a heightfield, the water surface must also be above the ground.
+The default is off. A negative speed reverses the current. Drift acts before the water probe
+is updated, including while a ship is idle. Airborne, transported and directly controlled
+units stay under their own movement systems. Only the pure naval layer participates.
+
+For loose debris, include `engine/world/nereid/NereidSphereDrift.h` and add
+`world.add<aiverse::lib::nereid::WaterDrifterComponent>(piece)` to a non-unit entity with a
+`Transform` in the water. Set `enabled = false` to anchor it. A drifter preserves its radial
+distance, so buoyancy and rigid-body drag should not also drive the same object.
+A step that would leave the water, cut a blocked corner or skip a cell is rejected.
+Choose a speed and tick rate that keep the displacement within one neighboring cell.
+Drift does not simulate tides or match wave crests to a rendered frame.
+
+### Ocean swell
+
+To give a planet a moving sea, add these fields to its body in `world.bodies`.
+
+```json
+{"seaLevel":4,"nereid":{"waves":{"amplitude":1.3,"period":6,"cycles":5,"direction":[1,0,0]}}}
+```
+
+The surface moves up to 1.3 metres above or below mean sea level every six seconds.
+The direction is local to the planet. Buoyancy, ocean vertices and naval placement
+use the last completed simulation step. Pausing freezes the swell. Small ripples
+in the shading do not move the hull. A coarse mesh interpolates between vertices,
+so short waves can look flatter than the point sample. Omit waves for calm water.
+
 ## 2. Cube-sphere surface
 
 Six faces, each an N x N cell grid (`faceSize` = N). Cell id = `face * N * N + y * N + x`.
@@ -59,8 +90,7 @@ Face order and basis (cubemap convention). A face point is `n + u * s' + v * t'`
   loaders average duplicates defensively; tools must write them equal.
 - Per-face gameplay layers use the flat-map characters (`rows`, `levels`, fields, ...) per face.
 - Neighbours across a face edge follow from the basis above (helper functions live in the sim; the view and
-  the generator use the same code, `engine/game/Sphere.h`, owned by agent-planet-sim — until it lands,
-  agents implement against this table).
+  the generator use the same code, `engine/spatial/CubeSphere.h` (SPATIUM, namespace `aiverse::spatial`)).
 - Map objects/players on a planet: `"at": {"body": "terra", "face": 2, "x": 10.5, "y": 7}` (cell coordinates).
 
 ## 3. Simulation model (agent-planet-sim) — implemented
@@ -94,7 +124,7 @@ Face order and basis (cubemap convention). A face point is `n + u * s' + v * t'`
     `MapGrid::block` / `cellChanged` mark the touched clusters dirty, the next query rebuilds their borders and the
     clusters on both sides (pure function of the grid, never hashed). Goals inside obstacles are routed to the nearest
     free cell (no node-budget exhaustion on "walk up to a building" queries).
-- **Flow fields** (opt-in, `movement.flowField`; docs/pathfinding.md) work on planets too: full fields on small bodies,
+- **Flow fields** (opt-in, `movement.flowField`; docs/nav.md) work on planets too: full fields on small bodies,
   hierarchical over the planet HPA* graph on big ones; fields never extend to other bodies.
 - **Vision.** `Vision.cpp` (`visionSphereRef` = the definition): cells within sight (offset walk across seams), 3D sight
   line sampled once per cell against the ground radius + blockers → hills and the horizon hide; air/orbit units see
@@ -132,7 +162,7 @@ Face order and basis (cubemap convention). A face point is `n + u * s' + v * t'`
 | fog per body | `GameCore::cellVision(sim, player, body, face, x, y)` (0/1/2), or `GameState::vision[player][surface->gridCell(body, face, x, y)]` |
 | place players / objects (generator, map JSON) | `"at": {"body", "face", "x", "y"}` on entities / players' `start` / waves (`GameCore::mapPos`); fields per face |
 | sphere paths (fair starts) | `MapGrid::findPath(fromPos, toPos, layer, out, maxNodes)` (HPA\* on big bodies; raw cells: `sphereCellPath(s, g, layer, hpa, cells)`) with positions from `Surface::cellCenter(gridCell(...))` or `anchor(b) + facePoint(...)`; after `Simulation::setup`, the module's `state(sim).grid` |
-| cube-sphere maths | `CubeSphere` (`Sphere.h`): cells, dirs, seams, `offset`, corners |
+| cube-sphere maths | `spatial::CubeSphere` (`engine/spatial/CubeSphere.h`, SPATIUM): cells, dirs, seams, `offset`, corners; GPU `GpuCubeSphere.h`; points on a sphere `SphereIndex.h`; any sphere grid through `SphereTopology.h` (cube-sphere default, `GeodesicSphere` alternative) |
 
 ## 4. Terrain generation (agent-terrain-gen)
 

@@ -1,4 +1,4 @@
-// AIVerse InputFlow — genre-neutral, action-driven input for native C++ games.
+// AIVerse InputFlow — game-independent, action-driven input for native C++ games.
 //
 // Canonical public header and namespace for the successor to Enhanced Input.
 // Old includes, namespaces and InputSystem remain compatible.
@@ -6,6 +6,7 @@
 #pragma once
 
 #include "EnhancedInputCore.h"
+#include "VoiceInput.h"
 
 namespace aiverse::lib::gameplay::inputflow {
 using enhanced::Action;
@@ -27,6 +28,12 @@ using enhanced::TriggerKind;
 using enhanced::Value;
 using enhanced::ValueType;
 using enhanced::applyModifiers;
+using enhanced::VoiceCommand;
+using enhanced::VoiceGrammar;
+using enhanced::VoiceInput;
+using enhanced::VoiceMatch;
+using enhanced::VoiceStatus;
+using enhanced::normalizeSpeech;
 
 // More descriptive type names for newly generated game and tool code.
 using InputAction = enhanced::Action;

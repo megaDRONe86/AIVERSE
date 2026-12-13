@@ -62,7 +62,7 @@ The persistent ledger retains recent projectile tombstones; W1.25d permits check
 
 Use `net::authority::Server::enablePersistence(directory, uuid, resume, budget)` before attaching any peer, with `rules.regionOwnership={}` and either static inline map content or a verified hashed streamed manifest. The authority owns `ActorPersistentSession`; it checks an explicit active ECS component/resource allowlist and rejects unmaterialized entities, unknown storage and undrained structural notifications. The ordinary client and rollback paths are not persistence owners. The content identity includes the existing canonical rules/map hash and an explicit portable schema tag. W1.25c enables hashed streamed manifests after full declared-asset audit and admission.
 
-Native server CLI: `aiverse_fps_server --project DIR --world-dir DIR --world-id 32HEX [--world-checkpoint-ticks N]`. The UUID is a nonzero 128-bit hex identifier. A new directory starts a world; an existing manifest is reopened before network listeners bind. Nonempty incomplete directories are refused, not overwritten. No automatic repair of corrupt or truncated WAL. An optional positive interval rotates checkpoints on finalized tick multiples; zero disables rotation. `--ticks` remains an absolute simulation tick ceiling.
+Native server CLI: `aiverse_actor_server --project DIR --world-dir DIR --world-id 32HEX [--world-checkpoint-ticks N]`. The UUID is a nonzero 128-bit hex identifier. A new directory starts a world; an existing manifest is reopened before network listeners bind. Nonempty incomplete directories are refused, not overwritten. No automatic repair of corrupt or truncated WAL. An optional positive interval rotates checkpoints on finalized tick multiples; zero disables rotation. `--ticks` remains an absolute simulation tick ceiling.
 
 Every completed tick in synchronous mode appends its WAL frame before network snapshot publication; optional W1.25a async mode preserves the same acknowledgement barrier. Failed persistence closes peers and prevents future step/broadcast; the CLI exits nonzero. Only the finalized server step may broadcast. Network input queues not yet accepted into a committed simulation tick are volatile; reconnect from the last durable acknowledgement. Do not mutate the live simulation between durable ticks via ad hoc external calls. Call `checkpointWorld()` at a quiescent finalized boundary, not from speculative or client code.
 
@@ -115,6 +115,13 @@ All counters that may exceed JS integer precision are decimal strings (UUIDs are
 backups verify=false returns metadata, not recoverability. verify=true privately recovers each generation. retention preview returns removeGenerations; apply requires the exact same ordered expectedGenerations array plus the same policy and revalidates under lock. Fork requires explicit different destination UUID and never overwrites source or destination. These calls recover offline synchronously and can be expensive. Never auto-delete or call retention apply on a refresh. Studio native allowlist group world_persistence exposes the same operations via studio.op; the dedicated HTML5 panel is a separate integration task on feature/studio-html5. No remote live authority control, live memory profiler or visual map is claimed.
 
 ## Background operator jobs (W1.26c)
+
+In Studio, pass the active project directory as `expectedProject` on the outer
+`studio.op` request for every world job, including discovery, polling, cancellation
+and release. After switching projects, discard outstanding requests from the old
+panel and rediscover the active slot. Check the project on the returned receipt
+before interpreting any results. A direct workspace MCP call uses its own
+connection context.
 
 Use `world_job_start` with {"operation":"world_save_status","params":{"world":"<uuid>","seed":"1"}} (or another registered world_save operation). The returned decimal-string id is a receipt of submission, not a durable result. Poll `world_job_status` with id, or omit id to discover the current Workspace slot. Status includes project, operation, phase, actual checkpoint bytes/total, accepted WAL bytes/frames/sequence and asset reads where available. Progress is phase-specific, not an estimated overall percentage.
 

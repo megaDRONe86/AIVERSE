@@ -1,4 +1,5 @@
 #include <tuple>
+#include "StudioPortraitSequence.h"
 #include "engine/bake/CapturedBake.h"
 // macOS-only native preview: AIVERSE gfx::Device + Renderer3D over a CAMetalLayer.
 // No ImGui, no CPU texture readback, no dependency on UI component hierarchy.
@@ -9,6 +10,9 @@
 #include "apps/studio-native/StudioMapAreaBounds.h"
 #include "apps/studio-native/StudioNatureLayers.h"
 #include "apps/studio-native/StudioSceneDocument.h"
+#include "apps/studio-native/StudioSceneMarkupCapture.h"
+#include "apps/studio-native/StudioPreviewAssetAudit.h"
+#include "apps/studio-native/StudioPreviewAssetVersions.h"
 #include "engine/fx/SpectraSdfFileIO.h"
 #include <chrono>
 #include <memory>
@@ -75,6 +79,10 @@ public:
     bool setBuildingPreview(std::unique_ptr<render::Model> model,
                             std::string* error=nullptr);
     bool hasBuildingPreview() const noexcept {return bool(buildingPreview_)&&buildingPreviewGpuReady_;}
+    // Stream document models into GPU memory while the Scene viewport is covered
+    // by the ProjectSplash overlay (never touches swapchain beginFrame/endFrame).
+    void preloadSceneModels(const editor::MapDoc& doc, bool fpsProject, float levelHeight,
+                            const std::string& projectPath, const Json& rules);
     void frame(int framebufferWidth, int framebufferHeight, const editor::MapDoc& doc,
                bool fpsProject, const std::string& selectedId,
                const std::string& previewName, const Json& previewFactors,
@@ -120,6 +128,8 @@ public:
         tween_.active=false;
         lastFrameSignature_=0;settleFrames_=30;
     }
+    // Scene SpectraFX source status (general + per-effect errors) for Console/inspector/MCP.
+    Json spectraSceneStatus()const{return spectraSources_.status();}
     Json spectraPreviewCommand(const Json& input,const std::string& project,bool frameProvenance=false) {
         spectraPreview_->setTextureBases(project.empty()?std::string{}:project+"/",spectraEngineAssetRoot_);
         const auto action=input.getStr("action","status");
@@ -277,10 +287,15 @@ public:
         lastFrameSignature_=0;settleFrames_=30;
         return result;
     }
-    void requestMapCapture(const StudioSceneDocument& document,editor::SceneScreenshotOptions options,gfx::Device::CaptureFn callback) {
-        mapCapture_=MapCapture{document,options,std::move(callback)};
-    }
-    void cancelMapCapture() { mapCapture_.reset(); }
+    void requestMapCapture(const StudioSceneDocument& document,editor::SceneScreenshotOptions options,gfx::Device::CaptureFn callback);
+    void cancelMapCapture();
+    bool requestMarkupMapCapture(const StudioSceneDocument& document,int w,int h,
+                                 std::shared_ptr<SceneMarkupReadback> result);
+    void cancelMarkupMapCapture(const std::shared_ptr<SceneMarkupReadback>& result);
+    // Render-owner-only. Drive queued texture readbacks on a dedicated
+    // offscreen device without acquiring/presenting a native surface.
+    bool serviceMapCaptureReadback();
+    bool previewResourcesIdle();
     void renderMapOutput(const StudioSceneDocument& document,int width,int height,const std::function<void(int,int)>& draw);
     void captureNextFrame(gfx::Device::CaptureFn callback) { lastFrameSignature_=0; device_->captureNextFrame(std::move(callback)); }
     void setCaveGlobe(std::string body,const std::string& project,const std::string& map);
@@ -327,7 +342,7 @@ public:
     uint64_t fxSubmissionFence() const {return device_?device_->gpuSubmissionFence():0;}
     uint64_t fxCompletedFence() const {return device_?device_->gpuCompletedFence():0;}
     std::string shaderPreviewError() const;
-    const std::string& lightingStatus() const { return lightingStatus_; }
+    std::string lightingStatus() const { return sunVsmPreviewStatus_.empty()?lightingStatus_:lightingStatus_+" · VSM: "+sunVsmPreviewStatus_; }
     // Preview wind for every rigged model (<model>.wind.json) + debug view.
     void setWindPreview(const StudioWindState& state) { wind_ = state; }
     Json windStats() const;
@@ -343,6 +358,9 @@ public:
                     std::string* error=nullptr) const noexcept;
     // Next shown character frame → square PNG around the head (preset cards).
     // crop=false: whole viewport (agent snapshots), at most 1280 px wide.
+    void capturePortraitSequence(const std::string& base){
+        if(device_)portraitSequence_.start(*device_,base,facialFramedGuid_);
+    }
     void captureFacialThumbnail(std::string path,bool crop=true){thumbnailPath_=std::move(path);thumbnailCrop_=crop;}
     // Assets panel thumbnails: a content model rendered offscreen (one per frame) and written as a PNG.
     // Finished assets (written or failed) are reported once by takeFinishedThumbnails().
@@ -350,6 +368,12 @@ public:
     std::vector<std::string> takeFinishedThumbnails();
     std::string pick(float x, float y, float width, float height,
                      const editor::MapDoc& map, bool fpsProject) const;
+    // Only the most recently captured offscreen camera; does not change
+    // interactive camera state. Renderer validates ticket and source first.
+    std::optional<std::string> pickPreviewCapture(float x,float y,float width,float height,
+                         const editor::MapDoc& map,bool fpsProject)const;
+    // Bounds of the last captured rigid instance or rendered document proxy.
+    std::optional<std::array<float,4>> previewFocusBounds(const std::string& id)const;
     void orbit(float dx, float dy);
     void zoom(float wheel);
     void pan(float dx, float dy);
@@ -440,6 +464,17 @@ public:
     // budget so the editor stays responsive; the host reports this as load progress.
     struct LoadProgress { int done = 0, total = 0; std::string current; };
     const LoadProgress& modelLoadProgress() const { return loadProgress_; }
+    // Opt-in for independent native preview only; the interactive Scene
+    // continues to permit proxies while assets are being edited.
+    void requirePreviewAssets(bool enabled){
+        strictPreviewAssets_=enabled;
+        if(enabled){camera_.minDistance=.1f;camera_.maxDistance=1000000.f;}
+    }
+    const std::string& previewAssetError()const{return previewAssetAudit_.error();}
+    bool previewAssetsPending()const{
+        return modelsPending_||previewPlanetPending_||loadProgress_.done<loadProgress_.total;
+    }
+    const StudioPreviewAssetVersions& previewAssetVersions()const{return previewAssetVersions_;}
     // Editor selection state supplied by the host before each frame: extra selected
     // ids (outlined), hidden ids (not drawn, not picked), locked ids (not picked), hover.
     void setEditorState(std::set<std::string> selection, std::set<std::string> hidden,
@@ -583,11 +618,15 @@ private:
     render::RenderLightingRuntime lightingRuntime_;
     std::unique_ptr<render::Model> lightingModel_;
     uint64_t lightingRevision_ = std::numeric_limits<uint64_t>::max();
+    uint64_t localShadowWorldEpoch_=0;
+    bool sunVsmPreviewGeometry_=false;
+    std::string sunVsmPreviewStatus_;
     std::string lightingStatus_ = "Preview geometry · GI: off · Direct: standard";
     render::Mesh cube_;
     render::Mesh studioCyclorama_;
     render::Mesh terrain_;
     render::Mesh planetTerrain_;
+    std::unique_ptr<render::Model> bakedPlanet_;
     std::array<render::Mesh,6> planetLiveTerrainFaces_{};
     std::array<Json,6> planetLiveTerrainFaceSignatures_{};
     Json planetLiveTerrainGrid_;
@@ -658,6 +697,8 @@ private:
     std::string planetDragId_;
     uint64_t planetTransformRevision_=0;
     Json planetDragOriginal_,planetDragPlacement_;
+    bool preparePlanetPreview(const editor::MapDoc& doc,const std::string& selectedId,
+                              const std::string& projectPath,const Json& rules,int& body);
     void framePlanet(int width,int height,const editor::MapDoc& doc,const std::string& selectedId,
                      const std::string& projectPath,const Json& rules);
     std::string planetModelProject_;
@@ -728,7 +769,9 @@ private:
     void frameSpectraDock(int framebufferWidth,int framebufferHeight);
 
     std::string spectraProject_;
+    std::chrono::steady_clock::time_point facialFrameStart_{};
     std::string facialFramedGuid_; // character the camera was last framed on
+    StudioPortraitSequence portraitSequence_;
     std::string thumbnailPath_;   // pending preset thumbnail capture
     bool thumbnailCrop_=true;
     uint64_t facialCameraSerial_=0; // last applied character-editor camera view
@@ -737,12 +780,18 @@ private:
     uint64_t materialRevision_ = std::numeric_limits<uint64_t>::max();
     std::string graphPreviewError_;
     bool materialMode_ = false;
+    bool macroPreviewPlane_=false;
+    float macroPreviewHalfExtent_=1.f;
+    std::string macroPreviewNote_;
     uint64_t terrainRevision_ = std::numeric_limits<uint64_t>::max();
     float terrainLevelHeight_ = 1.5f;
     // Each model is owned by the native Scene; upload keeps CPU vertices for
     // triangle picking. The draw list and hit list share the exact instances.
     std::map<std::string,std::unique_ptr<render::Model>> documentModels_;
     std::set<std::string> rejectedDocumentModels_;
+    bool strictPreviewAssets_=false,previewPlanetPending_=false;
+    StudioPreviewAssetAudit previewAssetAudit_;
+    StudioPreviewAssetVersions previewAssetVersions_;
     std::map<std::string,std::filesystem::file_time_type> documentModelTimes_;
     std::vector<StudioModelPickInstance> modelInstances_;
     std::optional<editor::TerrainTileSurface> terrainTileSurface_;
@@ -751,15 +800,28 @@ private:
     std::deque<ThumbJob> thumbJobs_;
     struct ThumbShared { std::mutex mutex; std::vector<std::string> done; };
     std::shared_ptr<ThumbShared> thumbShared_ = std::make_shared<ThumbShared>();
-    struct MapCapture { StudioSceneDocument document; editor::SceneScreenshotOptions options; gfx::Device::CaptureFn callback; };
+    struct MapCapture {
+        StudioSceneDocument document;
+        editor::SceneScreenshotOptions options;
+        gfx::Device::CaptureFn callback;
+        StudioCaptureSlot::Lease ticket;
+        std::shared_ptr<SceneMarkupReadback> markup;
+        SceneMarkupOwnerRoster markupRoster{};
+    };
+    StudioCaptureSlot mapCaptureSlot_;
     std::optional<MapCapture> mapCapture_;
     MapCapture* captureOutput_=nullptr; // scoped to one render-thread frame
     gfx::TextureHandle captureColor_,captureDepth_;
     int captureWidth_=0,captureHeight_=0;
     void beginMapOutput(int width,int height);
     void setMapOutput(gfx::PassDesc& pass) const;
-    void readMapOutput();
+    void readMapOutput(const render::Camera& submittedCamera);
+#if !defined(NDEBUG)
+    void tagMarkupModel(render::ModelDraw& draw,const std::string& id,const editor::MapDoc& doc);
+    void armMarkupAuthoredCapture();
+#endif
     bool cleanMapOutput() const { return captureOutput_ && captureOutput_->options.clean; }
+    bool mapSelectionOutline()const{return !cleanMapOutput()||(strictPreviewAssets_&&!selection_.empty());}
     gfx::TextureHandle thumbColor_, thumbDepth_;
     std::map<std::string,std::unique_ptr<render::Model>> thumbModels_; // models not placed in the map
     void renderThumbnail();
@@ -770,7 +832,7 @@ private:
     std::map<std::string,std::unique_ptr<render::Model>> shapeModels_;
     bool shapesBuilt_ = false;
     std::map<std::string,render::float3> instanceTeams_;
-    const render::Model* rtsShapeModel(const Json& type);
+    const render::Model* rtsShapeModel(const Json& type,const std::string& project);
     // Per-entity StaticModel.materials overrides resolved against materials.json.
     struct InstanceMaterials { std::string signature; std::vector<render::Material> materials; };
     std::map<std::string,InstanceMaterials> instanceMaterials_;
@@ -810,6 +872,9 @@ private:
     // Camera actually submitted/picked: clip planes follow distance, ortho keeps
     // its framing from `distance` while the eye stays inside the depth range.
     render::Camera viewCamera() const;
+    std::optional<render::Camera> previewCaptureCamera_;
+    std::string pickWithCamera(const render::Camera& view,float x,float y,float width,float height,
+                               const editor::MapDoc& map,bool fpsProject)const;
     bool orientationGizmo_ = false;
     TransformTool tool_ = TransformTool::Move;
     StudioRegionBorders regionBorders_;

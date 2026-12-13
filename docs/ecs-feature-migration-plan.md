@@ -71,7 +71,7 @@ The following table inventories real `GameCore::setup` system names and groups t
 | Vehicles, seats, guns, driving | VehicleController, Wheel/BodyMotion, SeatSet, DriverInput, MountedWeapon | `vehicle-controllers` + same WeaponLaunch/Damage, not FPS-only car state |
 | Bots, aim, nav/cover, threat | Perception, Blackboard, BotIntent, NavigationAgent, SquadRole | `bots-combatant`, `action-bots`, `ai-perception`, `navmesh` |
 | Rounds, score, bomb, spectator, deathmatch | MatchState/Objective, TeamScore, RespawnTimer, SpectatorState | `match-rules`, Score, Victory, ObjectiveTick |
-| Royale zone/air insertion/drop/standings | SafeZone, Skydiver, DropRequest, RoyaleStanding | `battle-royale` ECS systems, host HUD only reads projection |
+| Royale zone/air insertion/drop/standings | SafeZone, Skydiver, DropRequest, LastStandingStanding | `last-standing` ECS systems, host HUD only reads projection |
 | World stream, collision, large player counts | ChunkMembership, StreamingInterest, CollisionWorld (derived resource) | Streaming/Interest systems and authority snapshots; **renderer/streaming backends stay services** |
 | State history and v9 saves | EntityId mapping, tick histories, versioned component schema | canonical ECS snapshots/rollback, legacy wire and save adapters until parity |
 
@@ -181,7 +181,7 @@ Classification is a **migration destination**, not a claim of existing ECS integ
 | `graphs` | simulation / cpp-foundation | **A** | `engine/core/Graphs.h` |
 | `spatial` | simulation / engine-reference | **D** | `engine/game/GameCore.h` |
 | `grid` | simulation / cpp-foundation | **A** | `libraries/include/aiverselib/Grid.h` |
-| `navigation` | simulation / engine-reference | **D** | `docs/pathfinding.md` |
+| `navigation` | simulation / engine-reference | **D** | `docs/nav.md` |
 | `behavior` | simulation / cpp-foundation | **A** | `libraries/include/aiverselib/Behavior.h` |
 | `tasks` | simulation / cpp-foundation | **S** | `libraries/include/aiverselib/Tasks.h` |
 | `logistics` | simulation / cpp-foundation | **A** | `libraries/include/aiverselib/Logistics.h` |
@@ -217,7 +217,7 @@ Classification is a **migration destination**, not a claim of existing ECS integ
 | `balance-lab` | tools / cpp-subsystem | **T** | `libraries/include/aiverselib/app/Balance.h` |
 | `play-scenarios` | tools / cpp-subsystem | **T** | `libraries/include/aiverselib/app/Scenario.h` |
 | `performance-budgets` | tools / cpp-subsystem | **T** | `libraries/include/aiverselib/app/Performance.h` |
-| `template-kits` | tools / cpp-subsystem | **T** | `libraries/include/aiverselib/app/Genre.h` |
+| `template-kits` | tools / Studio data | **T** | `apps/studio-native/template-kits.json` |
 | `change-planner` | tools / cpp-subsystem | **T** | `libraries/include/aiverselib/app/Planner.h` |
 | `native-scaffold` | tools / tool-workflow | **T** | `tools/libraries/native_codegen.py` |
 | `typed-state` | tools / tool-workflow | **T** | `tools/libraries/native_codegen.py` |
@@ -233,13 +233,13 @@ Classification is a **migration destination**, not a claim of existing ECS integ
 | `status-effects` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/systems/EngineMechanics.h` |
 | `tag-conditions` | simulation / cpp-subsystem | **A** | `engine/systems/Tags.h` |
 | `object-interactions` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/systems/Interactions.h` |
-| `reservations` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/systems/Reservations.h` |
+| `reservations` | simulation / cpp-subsystem | **S** | `engine/systems/Reservations.h` |
 | `action-sequences` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/systems/Sequence.h` |
 | `loot-tables` | simulation / cpp-subsystem | **A** | `engine/core/progression/Loot.h` |
 | `progression-curves` | simulation / cpp-subsystem | **A** | `engine/systems/Curves.h` |
 | `ai-perception` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/systems/Perception.h` |
 | `decision-explanations` | presentation / cpp-subsystem | **P** | `libraries/include/aiverselib/systems/Decisions.h` |
-| `bots-commander` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/bots/Rts.h` |
+| `bots-commander` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/bots/Commander.h` |
 | `bots-combatant` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/bots/Fps.h` |
 | `navmesh` | simulation / cpp-subsystem | **D** | `libraries/include/aiverselib/bots/NavMesh.h` |
 | `building-gen` | simulation / cpp-subsystem | **D** | `libraries/include/aiverselib/systems/BuildingGen.h` |
@@ -247,15 +247,15 @@ Classification is a **migration destination**, not a claim of existing ECS integ
 | `character-locomotion` | simulation / cpp-subsystem | **S** | `engine/mechanics/Locomotion.h` |
 | `melee-combat` | simulation / cpp-subsystem | **S** | `engine/mechanics/Melee.h` |
 | `combat-actions` | simulation / cpp-subsystem | **S** | `engine/mechanics/CombatActions.h` |
-| `stealth-senses` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/Senses.h` |
+| `stealth-senses` | simulation / cpp-subsystem | **S** | `engine/mechanics/Senses.h` |
 | `cinematic-gameplay` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/Cinematic.h` |
 | `card-games` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/CardGame.h` |
 | `tactics-grid` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/TacticsTurns.h` |
 | `cards-turns-bots` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/bots/CardBot.h` |
 | `weapon-policies` | simulation / cpp-subsystem | **A** | `libraries/include/aiverselib/mechanics/Weapons.h` |
-| `action-bots` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/bots/GenreBots.h` |
+| `action-bots` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/bots/ActionBots.h` |
 | `match-rules` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/Match.h` |
-| `battle-royale` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/royale/BattleRoyale.h` |
+| `last-standing` | simulation / cpp-subsystem | **S** | `engine/mechanics/laststanding/LastStanding.h` |
 | `narrative-graphs` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/mechanics/Narrative.h` |
 | `turn-scheduler` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/Turns.h` |
 | `card-runtime` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/Cards.h` |
@@ -264,7 +264,7 @@ Classification is a **migration destination**, not a claim of existing ECS integ
 | `big-numbers` | simulation / cpp-subsystem | **A** | `libraries/include/aiverselib/strategy/BigNumber.h` |
 | `offline-production` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/Offline.h` |
 | `production-networks` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/Production.h` |
-| `zone-graph` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/ZoneGraph.h` |
+| `zone-graph` | simulation / cpp-subsystem | **S** | `engine/strategy/ZoneGraph.h` |
 | `rhythm-timing` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/Rhythm.h` |
 | `run-graph` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/RunGraph.h` |
 | `puzzle-machine` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/strategy/PuzzleMachine.h` |
@@ -285,13 +285,13 @@ Classification is a **migration destination**, not a claim of existing ECS integ
 | `derived-keys` | simulation / cpp-subsystem | **A** | `libraries/include/aiverselib/runtime/DerivedKeys.h` |
 | `city-traffic` | simulation / cpp-subsystem | **S** | `engine/mechanics/Traffic.h` |
 | `rules-files` | tools / tool-workflow | **T** | `tools/rules/rules_io.py` |
-| `voxel-world` | simulation / cpp-subsystem | **D** | `libraries/include/aiverselib/systems/voxel/VoxelWorld.h` |
-| `voxel-light` | simulation / cpp-subsystem | **D** | `libraries/include/aiverselib/systems/voxellight/VoxelLight.h` |
-| `voxel-mesh` | presentation / cpp-subsystem | **P** | `libraries/include/aiverselib/systems/voxelmesh/VoxelMesh.h` |
-| `voxel-gen` | simulation / cpp-subsystem | **D** | `libraries/include/aiverselib/systems/voxelgen/VoxelGen.h` |
-| `voxel-ticks` | simulation / cpp-subsystem | **S** | `libraries/include/aiverselib/systems/voxelticks/VoxelTicks.h` |
-| `voxel-nav` | simulation / cpp-subsystem | **D** | `libraries/include/aiverselib/bots/voxelnav/VoxelNav.h` |
-| `voxel-replication` | tools / cpp-subsystem | **T** | `libraries/include/aiverselib/net/voxel/VoxelReplication.h` |
+| `voxel-world` | simulation / cpp-subsystem | **D** | `engine/systems/voxel/VoxelWorld.h` |
+| `voxel-light` | simulation / cpp-subsystem | **D** | `engine/systems/voxellight/VoxelLight.h` |
+| `voxel-mesh` | presentation / cpp-subsystem | **P** | `engine/systems/voxelmesh/VoxelMesh.h` |
+| `voxel-gen` | simulation / cpp-subsystem | **D** | `engine/systems/voxelgen/VoxelGen.h` |
+| `voxel-ticks` | simulation / cpp-subsystem | **S** | `engine/systems/voxelticks/VoxelTicks.h` |
+| `voxel-nav` | simulation / cpp-subsystem | **D** | `engine/bots/voxelnav/VoxelNav.h` |
+| `voxel-replication` | tools / cpp-subsystem | **T** | `engine/net/voxel/VoxelReplication.h` |
 | `ecs-projectile-systems` | simulation / cpp-subsystem | **S*** | `engine/mechanics/EcsProjectileSystems.h` |
 | `ecs-impact-damage` | simulation / cpp-subsystem | **S*** | `engine/mechanics/EcsDamageSystems.h` |
 | `ecs-weapon-launch` | simulation / cpp-subsystem | **S*** | `engine/mechanics/EcsWeaponLaunchSystems.h` |

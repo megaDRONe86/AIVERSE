@@ -1,11 +1,11 @@
 ---
 name: aiverse-bots-configure
-description: Configure the computer player of an AIVERSE game through MCP - rules.ai knobs, bot play styles, a custom Lua or native director (controller scripted), strategic-map bots.
+description: Configure the computer player of an AIVERSE game through MCP - rules.ai knobs, bot play styles, a custom native director (controller scripted), strategic-map bots.
 ---
 
 # Configure bots
 
-Game-data work through the engine MCP; no engine code. Native host integration of `RtsBot` presets is `skills/ai/aiverse-bots-commander`.
+Game-data work through the engine MCP; no engine code. Native host integration of `CommanderBot` presets is `skills/ai/aiverse-bots-commander`.
 
 ## 0. Pick the controller
 
@@ -38,7 +38,7 @@ Edit with `rules_merge {"ai": {...}}`, read the `rules_lint` part of the answer.
 
 Engine code: `parseAIPlayerRules` (`engine/game/GameData.cpp`), `applyAIPreset` and the slot step of `ComputerPlayer::applyRulesConfig` (`engine/game/ComputerPlayerTactics.cpp`); test `ai_map_player_presets` in `tests/tests.cpp`.
 - `player_set {player: 2, ai: {"preset": "rush", "firstAttackArmy": 3}}` (or edit the map JSON). `ai: {}` clears it.
-- Presets: `easy`, `normal`, `hard`, `rush`, `defender`, `economist` - the same table as the native `RtsBot` (`docs/bots.md`).
+- Presets: `easy`, `normal`, `hard`, `rush`, `defender`, `economist` - the same table as the native `CommanderBot` (`docs/bots.md`).
 - Keys after the preset: every rules `ai` knob above, `thinkTicks` (1..3600, reaction time), `aggression` (0.1..4).
 - Order: bot defaults -> rules `ai` -> slot preset -> slot keys. Errors name `map players[i].ai.<key>`.
 - Difficulty changes decisions only, never damage, health, resources or fire rate.
@@ -46,12 +46,14 @@ Engine code: `parseAIPlayerRules` (`engine/game/GameData.cpp`), `applyAIPreset` 
 
 ## 3. Custom director (`controller: scripted`)
 
-1. `script_api`: what a director can query, order and listen to.
-2. `script_write {path: "scripts/ai/<name>.lua", register: true}`. Send ordinary player commands; never write health or positions.
-3. Integers and `fx()` only; engine RNG; gameplay state in saved `state`.
-4. Budget: ~0.7-1.0 us per unit read; stay within 3-5 ms per tick. Think every N ticks.
-5. `script_check` -> `match_run` -> same seed twice = same checksum.
-6. Heavy AI: the game's native module (`skills/core/aiverse-native-scaffold`), never game-specific code in the engine.
+Gameplay logic, the AI director included, ships as C++ (owner rule 2026-12-05, `docs/lua-coverage.md`): write the
+director as the game's native module (`docs/native-modules.md`, `skills/core/aiverse-native-scaffold`), never as
+game-specific engine code. A Lua director (`script_write {path: "scripts/ai/<name>.lua"}`) is only a LivePatch-style
+preview to try an idea; port it before it is kept (`skills/workflow/aiverse-lua-gameplay`).
+
+1. Send ordinary player commands (`GameCore::applyCommand`, `orderUnits`); never write health or positions.
+2. Fixed / integer math; `sim.rng()`; state in `NativeState`. Think every N ticks; keep within 3-5 ms per tick.
+3. `match_run` on a host built with the module -> same seed twice = same checksum.
 
 ## 4. Strategic-map bots
 

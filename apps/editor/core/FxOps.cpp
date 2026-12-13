@@ -1,6 +1,7 @@
 // Particle effect operations for agents (see FxOps.h). Paths are confined to the open game's fx/
 // folder; the Unity importer only reads the given source and writes into the game.
 #include "FxOps.h"
+#include "ShellCommand.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -155,6 +156,9 @@ void tintAndScale(fx::EffectDef& d, fx::float4 tint, float k) {
 
 std::string shellQuote(const std::string& s) {
 #if defined(_WIN32)
+    // cmd.exe has no escape for a quote inside a quoted argument: one would end the quoting and let the rest
+    // run as commands (& | < >), so refuse it (Windows paths cannot contain one anyway)
+    if (s.find('"') != std::string::npos) throw std::runtime_error("a command line argument cannot contain '\"': " + s);
     return "\"" + s + "\"";
 #else
     std::string o = "'";
@@ -165,7 +169,8 @@ std::string shellQuote(const std::string& s) {
 
 std::string runCommand(const std::string& cmd, int& rc) {
 #if defined(_WIN32)
-    FILE* pipe = _popen(cmd.c_str(), "r");
+    // cmd.exe strips the outer quotes of a command that starts with one
+    FILE* pipe = shellOpen("\"" + cmd + "\"");
 #else
     FILE* pipe = popen(cmd.c_str(), "r");
 #endif
@@ -174,7 +179,7 @@ std::string runCommand(const std::string& cmd, int& rc) {
     char buf[4096];
     while (size_t n = std::fread(buf, 1, sizeof buf, pipe)) out.append(buf, n);
 #if defined(_WIN32)
-    rc = _pclose(pipe);
+    rc = shellClose(pipe);
 #else
     rc = pclose(pipe);
 #endif

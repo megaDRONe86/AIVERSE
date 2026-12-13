@@ -8,12 +8,14 @@ void path(const std::string& s){if(s.empty()||s.front()=='/'||s.find(':')!=std::
 }
 void GeometryScene::validate(const Json& j){
     if(!j.isObject()||j.getInt("version")!=1||!j["instances"].isArray()||j["instances"].size()>4096)throw std::runtime_error("geometry scene: version 1 and up to 4096 instances required");
-    for(auto& [k,v]:j.members())if(k!="version"&&k!="instances"&&k!="hlod"&&k!="strata")throw std::runtime_error("geometry scene: unknown key '"+k+"'");
+    for(auto& [k,v]:j.members())if(k!="version"&&k!="instances"&&k!="hlod"&&k!="strata"&&k!="retainLumaCasterGeometry")throw std::runtime_error("geometry scene: unknown key '"+k+"'");
+    if(j.has("retainLumaCasterGeometry")&&j["retainLumaCasterGeometry"].type()!=Json::Type::Bool)
+        throw std::runtime_error("geometry scene: retainLumaCasterGeometry must be boolean");
     // Opt-in STRATA virtual geometry for this scene (presentation only).
     const auto& st=j["strata"];
     if(!st.isNull()){
         if(!st.isObject())throw std::runtime_error("geometry scene: strata must be object");
-        for(auto& [k,v]:st.members())if(k!="enabled"&&k!="hysteresis"&&k!="reflections"&&k!="mergeClusters"&&k!="shadowErrorScale"&&k!="select"&&k!="minTriangles"&&k!="cooked"&&k!="triangleBudget")throw std::runtime_error("geometry scene: unknown strata key '"+k+"'");
+        for(auto& [k,v]:st.members())if(k!="enabled"&&k!="hysteresis"&&k!="reflections"&&k!="mergeClusters"&&k!="shadowErrorScale"&&k!="select"&&k!="minTriangles"&&k!="cooked"&&k!="triangleBudget"&&k!="streaming")throw std::runtime_error("geometry scene: unknown strata key '"+k+"'");
         if(st.has("mergeClusters")&&st["mergeClusters"].type()!=Json::Type::Bool)throw std::runtime_error("geometry scene: strata.mergeClusters must be boolean");
         if(st.has("reflections")&&st.getStr("reflections")!="finest"&&st.getStr("reflections")!="main")throw std::runtime_error("geometry scene: strata.reflections must be finest or main");
         if(st.has("enabled")&&st["enabled"].type()!=Json::Type::Bool)throw std::runtime_error("geometry scene: strata.enabled must be boolean");
@@ -23,6 +25,15 @@ void GeometryScene::validate(const Json& j){
         if(st.has("cooked")){if(!st["cooked"].isString())throw std::runtime_error("geometry scene: strata.cooked must be a content folder");path(st.getStr("cooked"));}
         number(st,"hysteresis",0,.45);
         number(st,"shadowErrorScale",1,64);
+        // Cluster index paging (Metal/Vulkan): roots pinned, finer clusters by screen error within a
+        // GPU index budget, read from the cook's .strataidx archives on workers ("diskPages").
+        const auto& sp=st["streaming"];
+        if(!sp.isNull()){
+            if(!sp.isObject())throw std::runtime_error("geometry scene: strata.streaming must be object");
+            for(auto& [k,v]:sp.members())if(k!="enabled"&&k!="indexBudgetMB"&&k!="sourceBudgetMB"&&k!="frameUploadKB"&&k!="diskPages")throw std::runtime_error("geometry scene: unknown strata.streaming key '"+k+"'");
+            for(auto key:{"enabled","diskPages"})if(sp.has(key)&&sp[key].type()!=Json::Type::Bool)throw std::runtime_error(std::string("geometry scene: strata.streaming.")+key+" must be boolean");
+            number(sp,"indexBudgetMB",1,4096);number(sp,"sourceBudgetMB",1,64);number(sp,"frameUploadKB",16,65536);
+        }
     }
     const auto& h=j["hlod"];
     if(!h.isNull()){

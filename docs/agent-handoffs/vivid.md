@@ -64,7 +64,7 @@ This is the **canonical living handoff** for AIVERSE VIVID. Read `docs/vivid.md`
 
 ## Native validation checkpoint — 2026-11-19 — user-provided macOS run
 
-- **Branch tested by user**: checkout at `/Users/aleksandrfeer/Projects/AIVERSE-vivid/build/vivid`, created from `origin/feature/vivid-digital-humans`. Exact tested SHA not included in terminal output; the test results should NOT be attributed to a later commit.
+- **Branch tested by user**: checkout at `$HOME/Projects/AIVERSE-vivid/build/vivid`, created from `origin/feature/vivid-digital-humans`. Exact tested SHA not included in terminal output; the test results should NOT be attributed to a later commit.
 - **User-reported build**: `[100%] Built target aiverse_vivid_morph_tests`.
 - **User-reported CTest**: `vivid_face` PASS (0.69 s), `vivid_morph_binding` PASS (0.38 s), **2/2 tests passed**, total real 1.08 s. These are the first actual native test results reported for Stages 1-2. Not independently rerun by this agent.
 - **Unrelated shell errors**: after successful CTest, zsh attempted to execute pasted diagnostic/prompt text, generating `no matches found` and `command not found`; not a build/test failure.
@@ -158,7 +158,7 @@ This is the **canonical living handoff** for AIVERSE VIVID. Read `docs/vivid.md`
 
 - **Verified source commit**: `31d04c986ada3ff4602d303d28fa4cdc08686de8` (VIVID Xcode `std::span` fix + Stage 3C), in `feature/vivid-digital-humans`. User's local worktree was detached at exactly this commit per the provided `git switch --detach origin/feature/vivid-digital-humans` output.
 - **Documentation status commit**: `b50851f11b0068a9c20417a5a2545c2c8bcc04aa` (`docs/vivid.md`), following this user's validation report.
-- **Actual test evidence**: user reported successful CMake configure/generate (4.1 s / 0.9 s) and completed builds of `aiverse_vivid`, `aiverse_vivid_face_tests`, `aiverse_vivid_morph_tests`, `aiverse_vivid_sparse_tests`, `aiverse_vivid_shape_tests` on macOS. CTest at `/Users/aleksandrfeer/Projects/AIVERSE-vivid/build/vivid`:
+- **Actual test evidence**: user reported successful CMake configure/generate (4.1 s / 0.9 s) and completed builds of `aiverse_vivid`, `aiverse_vivid_face_tests`, `aiverse_vivid_morph_tests`, `aiverse_vivid_sparse_tests`, `aiverse_vivid_shape_tests` on macOS. CTest at `$HOME/Projects/AIVERSE-vivid/build/vivid`:
   - `vivid_face`: Passed (0.03 s).
   - `vivid_sparse_morph`: Passed (0.03 s).
   - `vivid_shape_binding`: Passed (0.61 s).
@@ -269,7 +269,7 @@ This is the **canonical living handoff** for AIVERSE VIVID. Read `docs/vivid.md`
 
 - **Verified branch state at request:** `feature/vivid-digital-humans` head `5013fe6d96796abaae4f0596d9129dac33f33729`. The user's excerpt does not repeat a local `git rev-parse HEAD`; this is the latest GitHub state given to the user before their run, and the exact tested local SHA should be checked when running subsequent commands.
 - **User-executed build:** `aiverse_engine` and `aiverse_models` targets built; `aiverse_motionweave_api_tests` compiled and linked successfully. No warnings/errors shown in supplied output.
-- **User-executed CTest**, `/Users/aleksandrfeer/Projects/AIVERSE-vivid/build/vivid`: `motionweave_api` PASS (1.03s), `vivid_face` PASS (0.14s), `vivid_sparse_morph` PASS (0.15s), `vivid_shape_binding` PASS (0.15s), `vivid_gpu_contract` PASS (0.16s), `vivid_motionweave_bridge` PASS (0.79s), `vivid_morph_binding` PASS (0.15s). **7/7 tests passed, 0 failed, 2.59 seconds**. These are the first reported passes of the integrated MotionWeave bridge, resolving Stage 4C's previous `World::poolIfExists` compilation failure.
+- **User-executed CTest**, `$HOME/Projects/AIVERSE-vivid/build/vivid`: `motionweave_api` PASS (1.03s), `vivid_face` PASS (0.14s), `vivid_sparse_morph` PASS (0.15s), `vivid_shape_binding` PASS (0.15s), `vivid_gpu_contract` PASS (0.16s), `vivid_motionweave_bridge` PASS (0.79s), `vivid_morph_binding` PASS (0.15s). **7/7 tests passed, 0 failed, 2.59 seconds**. These are the first reported passes of the integrated MotionWeave bridge, resolving Stage 4C's previous `World::poolIfExists` compilation failure.
 - **Native/CI status:** Real macOS execution reported by the user. Not rerun by this agent and not a verified GitHub Actions CI run.
 - **Scope:** all seven selected CPU and fake-RHI contract tests passed; this is **not** a native Metal shader compilation/readback result or proof of the full MotionWeave test suite, renderer/skin integration, Vulkan/GL support, or visual correctness.
 - **Next action:** add an isolated macOS Metal shader parity CTest running the real `kVividMorphMSL` kernel against 160 named morph targets; then move to a separate gfx::Device integration test. Keep build status separate for each new commit.
@@ -513,7 +513,7 @@ This is the **canonical living handoff** for AIVERSE VIVID. Read `docs/vivid.md`
 
 ## Stage 5E native macOS visual validation — 2026-11-19 — PASS
 
-- **Source revision confirmed by user's fetch/checkout:** `53e5f0cb069dff8d4c173001947ffce3b4791a98` (`feature/vivid-digital-humans`), macOS Apple Silicon worktree at `/Users/aleksandrfeer/Projects/AIVERSE-vivid`. This run began in a different `AIVERSE-physis-terra-integration` terminal, but the commands explicitly fetched and built the *VIVID* detached worktree; its unrelated TerraWeave status/conflict listing does **not** establish any merge into VIVID.
+- **Source revision confirmed by user's fetch/checkout:** `53e5f0cb069dff8d4c173001947ffce3b4791a98` (`feature/vivid-digital-humans`), macOS Apple Silicon worktree at `$HOME/Projects/AIVERSE-vivid`. This run began in a different `AIVERSE-physis-terra-integration` terminal, but the commands explicitly fetched and built the *VIVID* detached worktree; its unrelated TerraWeave status/conflict listing does **not** establish any merge into VIVID.
 - **Native configure and compilation executed by user:** macOS CMake configure 6.2 s and generation 1.1 s. Targets `aiverse_vivid_vertex_override_tests`, `aiverse_vivid_metal_rhi_tests`, `aiverse_runtime`, and full `aiverse_vivid_renderer_preview` built and linked without warning or error lines in supplied output. `Model.cpp` / `renderer_preview.cpp` newly compiled.
 - **CTest actually run:** `vivid_metal_rhi` **Passed** 0.45 s and `vivid_vertex_override` **Passed** 0.93 s; **2/2 Passed, 0 Failed**, elapsed **1.39 s**. No other CTest is claimed for this exact run.
 - **Real GUI Metal / Renderer3D visual preview actually run by user:** procedural head **925 vertices**, **2 GPU shape targets**, confirmed `Primitive.firstVertex=0, vertexCount=925`. Stage 0 baseline captured at frame 3 (`shadow=1, colour=1`); stage 1 VIVID GPU morph captured at frame 10 (`shadow=1, colour=1`); stage 2 MotionWeave-driven pose captured at frame 31 (`shadow=1, colour=1`). Three PPM files reported: `/tmp/aiverse-vivid-baseline.ppm`, `/tmp/aiverse-vivid-morph.ppm`, `/tmp/aiverse-vivid-motionweave.ppm`.
@@ -642,12 +642,12 @@ This is the **canonical living handoff** for AIVERSE VIVID. Read `docs/vivid.md`
 ## Stage 5J — macOS one-pass acceptance result — 2026-11-19 — PASS
 
 - **Confirmed tested source SHA:** `fa5504a9f2e1f64087ef73139525e5bde31976b4`, from the user's actual `tools/vivid-validate.sh` `summary.txt` output. Branch at time of this run: `feature/vivid-digital-humans`.
-- **Owner-run test command:** `bash tools/vivid-validate.sh` on macOS in `/Users/aleksandrfeer/Projects/AIVERSE-vivid`. It completed and printed `VIVID one-pass verification COMPLETED.`. The user supplied actual CTest and graphics capture logs, not merely a command.
+- **Owner-run test command:** `bash tools/vivid-validate.sh` on macOS in `$HOME/Projects/AIVERSE-vivid`. It completed and printed `VIVID one-pass verification COMPLETED.`. The user supplied actual CTest and graphics capture logs, not merely a command.
 - **Scoped CTest results: 11/11 PASS, 0 failed, 10.19s total.** `motionweave_api` 0.90s; `vivid_face` 0.61s; `vivid_sparse_morph` 0.33s; `vivid_shape_binding` 0.98s; `vivid_gpu_contract` 0.33s; `vivid_motionweave_bridge` 1.76s; `vivid_metal_gpu` 1.22s; `vivid_metal_rhi` 0.63s; `vivid_actor_retirement` 1.60s; `vivid_vertex_override` 1.16s; `vivid_morph_binding` 0.66s. This includes new shared-asset and 128-actor fake-RHI contract assertions, real Metal two-actor GPU execution and async resource lifetime tests.
 - **Real macOS Renderer3D one-actor GPU/MotionWeave GUI preview: PASS.** Procedural model `925` vertices, `2` GPU shapes; immutable GPU model/CSR data `158324` bytes. Baseline, morph and MotionWeave captures each reported **1 shadow and 1 colour** model draw. Capture frames: 3, 10, 32. `81988` morph-changed pixels and `66972` MotionWeave-changed pixels; `pass=1`. Three nonempty PPM outputs under `build/vivid-onepass/vivid-validation/vivid-{baseline,morph,motionweave}.ppm`.
 - **Real macOS Renderer3D 12-actor GPU/MotionWeave GUI preview: PASS.** Shared immutable data still `158324` bytes, `925` vertices and `2` GPU shapes; `12 shadow / 12 colour` model draws at each of frames 3, 11, 32. `179673` morph-changed pixels and `183275` MotionWeave-changed pixels; `pass=1`. Three nonempty PPM outputs under `build/vivid-onepass/vivid-validation/vivid-crowd-{baseline,morph,motionweave}.ppm`.
 - **Real Metal shader diagnostics in both GUI runs:** `[metal-assets] libraries=0 sourceMisses=11 pipelines=15 pipelineFailures=0 archive=0 strict=0`. Source-misses are shader-asset cache lookups, not GPU compilation failures. No error/warning/note diagnostics appeared in the supplied excerpt.
-- **Runner's persisted summary:** `GPU+MotionWeave CTest=PASS`, `Renderer3D colour/shadow/MotionWeave visual preview=PASS`, `Renderer3D shared GPU asset crowd preview=PASS`. Exact log directory: `/Users/aleksandrfeer/Projects/AIVERSE-vivid/build/vivid-onepass/vivid-validation`.
+- **Runner's persisted summary:** `GPU+MotionWeave CTest=PASS`, `Renderer3D colour/shadow/MotionWeave visual preview=PASS`, `Renderer3D shared GPU asset crowd preview=PASS`. Exact log directory: `$HOME/Projects/AIVERSE-vivid/build/vivid-onepass/vivid-validation`.
 - **Verification provenance:** test and GUI work executed by the user on Mac. The agent has *not* opened the six local PPMs; claims are limited to actual render-pass counters, capture outputs and programmatic pixel-difference results. No full-engine CTest suite was run by this command (`--full` was not selected), nor production GPU frame timings/FPS, real photorealistic human assets/eyes/hair/DNA, Vulkan parity or a device-loss soak.
 - **Source changes for this checkpoint:** documentation only; no reimplementation of MotionWeave, new simulation mutations, or branch merge.
 - **Next step:** treat Stage 5J *focused Metal VIVID integration acceptance* as PASS. Follow-up milestones, if required for full product readiness, are accurate GPU timing and scaling at high actor counts, non-Metal backend parity, streaming/LOD/ICB safe activation, actual human asset/rig/groom/skin/eyes and editor authoring. Do not label those unfinished features as completed, and do not re-run focused tests without a source change or new QA target.
@@ -1608,15 +1608,15 @@ This is the **canonical living handoff** for AIVERSE VIVID. Read `docs/vivid.md`
 
 ## 2026-11-20 — combined MotionWeave Studio integration
 
-User-authorized merge `1d8c76e99c924f0373067ba413fac7b5d4803018` preserves VIVID and Studio source histories. See [joint handoff](motionweave-vivid-integration-2026-11-20.md). Native build has GameView API failures; no native/GPU PASS yet. Builds and logs on KINGSTON only.
+User-authorized merge `1d8c76e99c924f0373067ba413fac7b5d4803018` preserves VIVID and Studio source histories. See [joint handoff](motionweave-vivid-integration-2026-11-20.md). Native build has GameView API failures; no native/GPU PASS yet. Builds and logs on BUILD_VOLUME only.
 
 ## 2026-11-20 combined native build checkpoint
 
-Code `4f7d6afd60c962b7a6594aea97f8eef01acc0ce0` on `integration/motionweave-studio-facial-stage184`: Creator and Studio compile; combined runner 12/17 passes with five failures under investigation. Full commands/logs and next steps: [integration handoff](motionweave-vivid-integration-2026-11-20.md). All builds on KINGSTON; no complete acceptance claim.
+Code `4f7d6afd60c962b7a6594aea97f8eef01acc0ce0` on `integration/motionweave-studio-facial-stage184`: Creator and Studio compile; combined runner 12/17 passes with five failures under investigation. Full commands/logs and next steps: [integration handoff](motionweave-vivid-integration-2026-11-20.md). All builds on BUILD_VOLUME; no complete acceptance claim.
 
 ## 2026-11-20 combined Metal acceptance
 
-Code `647b7bc2e07ab1f99ca567022ac94cfed0d80dec`: fixed reserved MSL tokens and pre-frame actor initialization. 26 distinct focused native tests PASS; real single-actor Renderer3D/MotionWeave colour/ID-depth preview PASS. Detailed commands, limits, logs and next steps: [joint handoff](motionweave-vivid-integration-2026-11-20.md). All artifacts on KINGSTON.
+Code `647b7bc2e07ab1f99ca567022ac94cfed0d80dec`: fixed reserved MSL tokens and pre-frame actor initialization. 26 distinct focused native tests PASS; real single-actor Renderer3D/MotionWeave colour/ID-depth preview PASS. Detailed commands, limits, logs and next steps: [joint handoff](motionweave-vivid-integration-2026-11-20.md). All artifacts on BUILD_VOLUME.
 
 ## 2026-11-20 full palette and mask parity
 
@@ -1655,7 +1655,7 @@ second scheduler, authoritative ECS edits, renderer shader changes or default
 experimental batching/ICB changes.
 
 Actually executed (all build/log/image artifacts under
-`/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid`):
+`$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid`):
 - CMake builds Creator, CPU actor, human appearance and human creator tests: PASS.
   Final logs build-iris-radius.log, build-creator-contract.log, build-creator-light.log.
 - Rebuilt aiverse_vivid_renderer_preview and aiverse_studio: PASS,
@@ -1711,7 +1711,7 @@ Source: official Epic MetaHuman-DNA-Calibration revision
 SHA256 `e764cfab938283231bcb3e5af1c7bcbec5154bab4804aafa1b5b7dc6e400ca5e`.
 Internal DNA descriptor is "Archtype" (filename is Ada). SDK, original sample,
 converted assets, builds and captures live ONLY under
-`/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/metahuman/`; not vendored.
+`$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/metahuman/`; not vendored.
 SOURCE.json records source URL/revision/hash and local SDK license path.
 The official repository supports legacy UE <=5.5 DNA, not 5.6+; current general
 MetaHuman licensing and the older Calibration license are separate documents.
@@ -1811,7 +1811,7 @@ uses bind + bob instead of absolute zero, preserving nonzero imported head offse
 No new scheduler, authoritative gameplay, DNA schema or shared renderer edits.
 
 Actual checks (all artifacts in
-/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/):
+$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/):
 - `cmake --build .../native --target aiverse_vivid_creator -j 8`: PASS, build.log.
 - Node preparation front/quarter: PASS, prepare-final.log, prepare-quarter.log.
   node --check script and git diff --check PASS.
@@ -1830,7 +1830,7 @@ Actual checks (all artifacts in
   Earlier ada-front.png showed RGB clothing masks as red/green/purple colours;
   final uniform author-colour fallback fixes those diagnostic mask colours.
 - SOURCE.json records URL, hash and companion-export distinction. SDK/sample and
-  npm package-lock/dependencies remain external on KINGSTON, none vendored.
+  npm package-lock/dependencies remain external on BUILD_VOLUME, none vendored.
 
 A read attempt at sparse checkout UnrealFest.zip failed because sparse checkout
 excluded it; no asset depended on that archive. Full source and final snapshots
@@ -1866,7 +1866,7 @@ Read the published assets/viewer.js as a material-channel reference, did not
 execute it. Existing 16 embedded images were copied directly where applicable;
 extra maps downloaded via curl with normal certificate checking. Python urllib
 attempts failed with local CERTIFICATE_VERIFY_FAILED; no TLS verification bypass.
-External sharp@0.34.5 added to the KINGSTON tooling/package-lock.
+External sharp@0.34.5 added to the BUILD_VOLUME tooling/package-lock.
 
 Offline conversion: cloth RGB region masks now blend authored colours, available
 micro/macro detail and AO, with linear-to-sRGB output and a mip-like prefilter for
@@ -1885,14 +1885,14 @@ Creator adds --portrait for close inspection of the normalized full-body asset.
 README and docs/vivid.md updated. No DNA/save/API/channel ordering, gameplay,
 shared scheduler, renderer GPU ABI or default experimental settings changed.
 
-Actually executed, all under /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid:
+Actually executed, all under $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid:
 - Native Creator + human appearance target build PASS: full-character/build-textures.log.
 - Studio rebuild PASS: full-character/build-studio-textures.log.
 - Unified run-tests.sh --no-build --build-dir .../native --filter
   '^vivid_human_appearance$' --ctest-jobs 1: 1/1 PASS, including material quality
   budgets. Log full-character/test-textures.log; report
   native/test-reports/20261120-152153-72698.
-- node test_bake_materials.cjs <tooling> <KINGSTON tmp>: PASS,
+- node test_bake_materials.cjs <tooling> <BUILD_VOLUME tmp>: PASS,
   full-character/test-bake-final.log. Synthetic fixtures deliberately separate R
   coverage from source A; check correct alpha, authored cloth colour/sRGB values,
   colour roundtrip and path traversal rejection. Syntax checks and diff --check PASS.
@@ -1940,12 +1940,12 @@ changes. Additional primitives increase native imported vertices 125302 ->159396
 interchange sharing does NOT currently imply zero additional native GPU memory.
 
 All assets/logs/captures remain external under
-`/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/`.
+`$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/`.
 Preferred asset supersedes ada-textured-filtered:
 `ada-soft-alpha/manifest.json` (diagnostic-*.json are opaque controls, NOT delivery).
 Actual verification:
 - node --check baker and test: PASS; git diff --check: PASS.
-- node tools/vivid-dna-import/test_bake_materials.cjs <external tooling> <KINGSTON tmp>:
+- node tools/vivid-dna-import/test_bake_materials.cjs <external tooling> <BUILD_VOLUME tmp>:
   PASS, test-alpha.log. Fractional R=128 versus A=0 preserved, transparent zero,
   BLEND lash path, shared core accessors/textures + MASK .5, cloth conversion,
   unsafe path rejection. Synthetic test updated to exercise fractional coverage.
@@ -1971,7 +1971,7 @@ Hair tangent-atlas anisotropy and original UE skin/eye lighting parity remain
 unfinished; this is a soft-coverage correction, not a photorealism completion.
 Next action: validate full-body clips and moving-camera/animated hair layers,
 then refine original skin/eye and strand-lighting fidelity. Keep all builds and
-artifacts on KINGSTON. Untracked web dist/node_modules symlinks left unchanged.
+artifacts on BUILD_VOLUME. Untracked web dist/node_modules symlinks left unchanged.
 
 
 ## Imported appearance profiles and matte correction — 2026-11-20
@@ -2003,7 +2003,7 @@ Touched engine/character/vivid/{HumanAppearance.h,HumanMaterials.cpp,HumanImport
 tools/vivid-creator/main.cpp, tools/vivid-dna-import scripts/README, tests/vivid/
 human_appearance.cpp and docs/vivid.md.
 
-Executed on KINGSTON under AIVERSE-builds/motionweave-vivid/full-character:
+Executed on BUILD_VOLUME under AIVERSE-builds/motionweave-vivid/full-character:
 - build-look-final.log: Creator, appearance/import tests build PASS.
 - test-look-final.log: run-tests.sh --no-build --filter
   '^vivid_human_(appearance|import)$' --ctest-jobs 1, 2/2 PASS. Tests cover
@@ -2023,7 +2023,7 @@ external companion viewer-reference.js. This is an implemented portable subset,
 not all MH controls: no original texture-index library, authored accent masks,
 geometry hair grooming, corneal refraction or complete UE scattering parity.
 Next: Studio native profile UI, final contrasting look/body frames and persistence
-checks. All build outputs/assets/logs/screens remain on KINGSTON.
+checks. All build outputs/assets/logs/screens remain on BUILD_VOLUME.
 
 
 ## Studio appearance panel and rigid-groom body follow — 2026-11-20
@@ -2068,8 +2068,8 @@ generated/HumanAppearancePanel TSX/CSS, humanLookSchema and tests; VIVID
 HumanMaterials.cpp, appearance test, Creator main; docs/vivid.md and new
 vivid-appearance-controls.md. See git show for exact full paths.
 
-Verification, all builds/caches/assets/logs on KINGSTON at
-`/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/`:
+Verification, all builds/caches/assets/logs on BUILD_VOLUME at
+`$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/`:
 - Final native app/Creator/GPU target build PASS: full-character/
   build-look-publish-final.log. Previous build-studio-look-final.log also built
   the app and new session target; build-look-session-test.log final fixture.
@@ -2088,14 +2088,14 @@ Verification, all builds/caches/assets/logs on KINGSTON at
 - npm run typecheck PASS; npm run test:web 75/75 PASS (including 2 profile import
   tests). web-look-checks.log records passing tests plus an initial failed
   `tsc -b --tsBuildInfoFile` attempt (TS5094). Corrected to `npx tsc --incremental
-  --tsBuildInfoFile <KINGSTON>/web-look.tsbuildinfo` and `npx vite build`: PASS.
+  --tsBuildInfoFile <BUILD_VOLUME>/web-look.tsbuildinfo` and `npx vite build`: PASS.
   Final web-look-final-build.log PASS; bundle copied into native app and verified
-  present. Existing dist symlink targets KINGSTON. First npm attempt used repo
+  present. Existing dist symlink targets BUILD_VOLUME. First npm attempt used repo
   root and failed ENOENT; corrected explicit apps/studio-web workdir. Dock tests
   initially exposed generator not adding the default right-stack entry, then
   old two-tab assumptions; registration and fixtures updated, all pass.
 - Python UI contracts: 29/29 PASS, test-studio-contracts-look-final.log, using
-  PYTHONPYCACHEPREFIX on KINGSTON. git diff --check PASS.
+  PYTHONPYCACHEPREFIX on BUILD_VOLUME. git diff --check PASS.
 - Real Creator Metal --smoke --still --asset ada-look-controls/manifest.json:
   ada-matte-final-portrait.{log,ppm,png} and --appearance look-variation.json
   ada-look-variant-fixed-full.{log,ppm,png}, ada-look-variant-portrait.*.
@@ -2105,11 +2105,11 @@ Verification, all builds/caches/assets/logs on KINGSTON at
 - UI tool reports Mac locked. User explicitly replied 'Пока проверяй без
   интерфейса'. WKWebView desktop/240px interaction/screenshots NOT RUN; no claim
   of manual UI acceptance. verify_mac.sh not run literally because it hardcodes
-  a repo-local build directory; relevant builds/tests performed at KINGSTON.
+  a repo-local build directory; relevant builds/tests performed at BUILD_VOLUME.
   Full engine suite, animation-wide body/clothing/culling checks and Vulkan/GLES
   NOT RUN. No CI/push/main mutation.
 
-Ready external sample: KINGSTON root `VIVID-Look-Lab/content/Ada` with source
+Ready external sample: BUILD_VOLUME root `VIVID-Look-Lab/content/Ada` with source
 companion, `human-looks/Ada-Matte.json`, `Ada-Variation.json`, and launcher
 `Open-VIVID-Look-Lab.command`. Project was prepared, not opened interactively.
 Choose Panels > VIVID Appearance, select Ada/model.gltf, Load model profile,
@@ -2135,7 +2135,7 @@ No save schema/runtime/renderer change. Wardrobe, body masks, baking and Studio
 assembly button are still outstanding; this is a prerequisite, not completed UI.
 Verified cmake build target aiverse_modeling_tests and run-tests.sh --no-build
 --filter '^modeling_authoring$' --ctest-jobs 1: 1/1 PASS including skinned morph
-roundtrip. All builds/logs on KINGSTON: motionweave-vivid/full-character/
+roundtrip. All builds/logs on BUILD_VOLUME: motionweave-vivid/full-character/
 {build,test}-wardrobe-export.log; report native/test-reports/20261120-155942-27803.
 git diff --check PASS. Full regression/UI/other platforms NOT RUN. No CI/push.
 Next: native wardrobe recipe, masking and bake pipeline, then typed Studio UI.
@@ -2160,7 +2160,7 @@ No automatic clothing fitting or physics; external skinned clothes must match ri
 No UI/button or filesystem publication yet. Next stage: safe native async build,
 Studio garment/mask controls, actual Ada package roundtrip and native captures.
 
-Verification: KINGSTON full-character/build-wardrobe-core-final.log and
+Verification: BUILD_VOLUME full-character/build-wardrobe-core-final.log and
 test-wardrobe-core.log: modeling_authoring + vivid_human_wardrobe +
 vivid_human_appearance 3/3 PASS (report 20261120-160550-42160). Final core changes
 (baseline body bounds, idempotent hides, optional cloth finish) rebuilt and
@@ -2219,13 +2219,13 @@ HumanImport, HumanWardrobe, their tests; tools/vivid-creator main/assemble and
 wardrobe_fixture.py; docs/vivid.md and vivid-character-assembly.md. No external
 MetaHuman/companion data is committed. Procedural fixture accessories are original.
 
-Verification: ALL builds, assets, logs, packages and captures on KINGSTON under
-/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/. Logs below are full-character/.
+Verification: ALL builds, assets, logs, packages and captures on BUILD_VOLUME under
+$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/. Logs below are full-character/.
 - cmake --build native targets aiverse_studio, aiverse_vivid_creator,
   aiverse_studio_human_appearance_session_tests, aiverse_vivid_human_wardrobe_tests,
   aiverse_vivid_human_import_tests, aiverse_vivid_assemble: PASS across scoped builds;
   final build-wardrobe-complete.log. Final app contains built web dist.
-- Unified run-tests.sh --no-build --build-dir <KINGSTON>/native --ctest-jobs 1
+- Unified run-tests.sh --no-build --build-dir <BUILD_VOLUME>/native --ctest-jobs 1
   filter '^(studio_human_appearance_session|vivid_human_import|vivid_human_wardrobe|
   vivid_human_appearance|modeling_authoring)$': 5/5 PASS, test-wardrobe-final.log,
   report 20261120-161832-58357 (before final body normalization).
@@ -2236,10 +2236,10 @@ Verification: ALL builds, assets, logs, packages and captures on KINGSTON under
   Session tests exercise actual async dispatch, imported defaults/GUID resolution,
   output/recipe creation, duplicate-name failure without partial output, bad GUID.
 - npm run typecheck PASS; npm run test:web 75/75 PASS; npx tsc --incremental
-  --tsBuildInfoFile <KINGSTON>/web-wardrobe.tsbuildinfo && npx vite build PASS
+  --tsBuildInfoFile <BUILD_VOLUME>/web-wardrobe.tsbuildinfo && npx vite build PASS
   (tool output, bundle index-BHaoxO61.js). Initial typecheck caught missing
   StudioField htmlFor and 'texture' instead of AssetKind 'image'; corrected.
-- PYTHONPYCACHEPREFIX=<KINGSTON>/python-cache python3 -m unittest discover
+- PYTHONPYCACHEPREFIX=<BUILD_VOLUME>/python-cache python3 -m unittest discover
   -s tools/studio -p 'test_*.py' -v: 29/29 PASS, test-wardrobe-ui-contracts.log.
 - Actual Ada builds: Characters/Ada-Wardrobe-Ready/model.glb (160971 vertices,
   9 meshes,22 materials,89316788 bytes); Characters/Ada-Baked-Body-Normalized/
@@ -2266,9 +2266,9 @@ Verification: ALL builds, assets, logs, packages and captures on KINGSTON under
   manual WKWebView 1440/240px and multi-pose wardrobe acceptance NOT RUN. User
   explicitly authorized checking without UI while Mac is locked; no repeated
   unlock/approval request. verify_mac.sh not run verbatim because it hardcodes
-  repo-local build output; equivalent scoped builds use KINGSTON.
+  repo-local build output; equivalent scoped builds use BUILD_VOLUME.
 
-Ready launch: KINGSTON Open-VIVID-Look-Lab.command. In VIVID Appearance select
+Ready launch: BUILD_VOLUME Open-VIVID-Look-Lab.command. In VIVID Appearance select
 Ada/model.gltf, Load model profile, Загрузить гардероб модели, choose a NEW name,
 Собрать персонажа, then Показать собранного персонажа. START-HERE.txt updated.
 Only existing untracked dist/node_modules symlinks should remain in worktree.
@@ -2299,9 +2299,9 @@ separate DNA/template/Identity flows; do not claim full Unreal feature parity.
 Current DNA adapter still legacy head diagnostic only; its limitations remain.
 
 Verification: cmake builds aiverse_vivid_human and aiverse_vivid_face_shape_tests
-PASS. Unified run-tests.sh --no-build --build-dir <KINGSTON>/native --filter
+PASS. Unified run-tests.sh --no-build --build-dir <BUILD_VOLUME>/native --filter
 '^vivid_face_shape$' --ctest-jobs 1 PASS. Logs full-character/build-face-shape-
-{core,test}.log and test-face-shape-core.log on KINGSTON. Fixture verifies
+{core,test}.log and test-face-shape-core.log on BUILD_VOLUME. Fixture verifies
 recipe validation, neutral identity, width, unchanged topology, photo depth,
 scan correspondences. No UI/actual Ada visual/animated-pose acceptance yet.
 No CI/push. Next: Studio native preview/build persistence, photo landmark UI,
@@ -2327,7 +2327,7 @@ async build status. Optional face field is additive, old appearance/wardrobe cal
 remain valid; wardrobe independentRig defaults false. No renderer core changes,
 no automatic binary DNA compatibility expansion, no browser project writes.
 
-All outputs on `/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid`.
+All outputs on `$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid`.
 Executed verification:
 - CMake targets aiverse_studio_human_appearance_session_tests,
   aiverse_vivid_human_wardrobe_tests, aiverse_vivid_assemble, aiverse_studio,
@@ -2337,16 +2337,16 @@ Executed verification:
   target dependency. Initial wardrobe test fixture declared morph name without
   channels; fixed fixture. Logs build-face-integration.log/build-face-studio.log
   retain these failures, later build-face-final-tests.log PASS.
-- run-tests.sh --no-build --build-dir <KINGSTON>/native --filter
+- run-tests.sh --no-build --build-dir <BUILD_VOLUME>/native --filter
   '^(vivid_face_shape|vivid_human_wardrobe|studio_human_appearance_session|studio_facial_preview_binding|studio_facial_gpu)$'
   --ctest-jobs 1 PASS 5/5; report 20261120-164640-3967.
   Additional translated/nonuniform-scaled socket fixture PASS, report
   20261120-164734-4623. Session tests execute real async face bake/scan/parts import.
 - npm run typecheck, npm run test:web (75 tests), npx tsc --incremental
-  --tsBuildInfoFile <KINGSTON>/web-face.tsbuildinfo, npx vite build PASS.
+  --tsBuildInfoFile <BUILD_VOLUME>/web-face.tsbuildinfo, npx vite build PASS.
   After final recipe restoration UI, typecheck + vite repeated PASS.
   One initial npm invocation at repo root failed ENOENT; reran in studio-web.
-- PYTHONPYCACHEPREFIX=<KINGSTON>/python-cache python3 -m unittest discover
+- PYTHONPYCACHEPREFIX=<BUILD_VOLUME>/python-cache python3 -m unittest discover
   -s tools/studio -p 'test_*.py' -v PASS 29/29.
 - Actual Ada build using optional assembly CLI FACE_JSON: Ada-Face-Edited,
   159396 vertices, 7 meshes, 17 materials, 95831620 bytes, self-contained GLB.
@@ -2356,7 +2356,7 @@ Executed verification:
   full-character/ada-face-edited.png and control ada-face-baseline.png.
   Eye/eyelash edge artifacts exist in BOTH old undeformed wardrobe and new face
   preview; NOT clean portrait visual acceptance. No shadows disabled to hide them.
-- Latest web dist copied into KINGSTON AiverseStudioHTML5.app Resources/studio-web.
+- Latest web dist copied into BUILD_VOLUME AiverseStudioHTML5.app Resources/studio-web.
   git diff --check PASS. No CI/push. User authorized tests without locked Mac UI;
   manual WKWebView/narrow panel interaction NOT RUN. Creator image is NOT a Studio
   panel screenshot. Full animated-pose/foreign head asset acceptance NOT RUN.
@@ -2398,26 +2398,26 @@ backdrop toggle and reset. Settings remain until project/binding reset, not on d
 Creator CLI `--studio-lighting ID` uses the SAME rigs/geometry for captures;
 without option its legacy optical lighting/floor is retained. No new ImGui controls.
 
-Verification actually executed, all outputs on KINGSTON:
+Verification actually executed, all outputs on BUILD_VOLUME:
 - CMake targets aiverse_studio, aiverse_vivid_creator,
   aiverse_studio_human_appearance_session_tests PASS. Initial aggregate braces
   error in new header failed compile; fixed. Original build-studio-lighting.log
   retains failure; build-studio-lighting-retry.log final success.
-- run-tests.sh --no-build --build-dir <KINGSTON>/native --filter
+- run-tests.sh --no-build --build-dir <BUILD_VOLUME>/native --filter
   '^studio_human_appearance_session$' --ctest-jobs 1 PASS. Report
   native/test-reports/20261120-165318-10617; test-studio-lighting.log.
   Checks 8 catalog entries, selection, invalid selection atomicity, cyclorama
   vertex/index counts and every triangle winding against smooth normals.
 - npm run typecheck, npm run test:web (75), npx vite build PASS.
-  dist is KINGSTON symlink; latest dist copied into native app Resources/studio-web.
-- PYTHONPYCACHEPREFIX=<KINGSTON>/python-cache python3 -m unittest discover
+  dist is BUILD_VOLUME symlink; latest dist copied into native app Resources/studio-web.
+- PYTHONPYCACHEPREFIX=<BUILD_VOLUME>/python-cache python3 -m unittest discover
   -s tools/studio -p 'test_*.py' -v PASS29; test-lighting-ui-contracts.log.
 - Actual native Creator --smoke --still --studio-lighting <ID> with the SAME
   external Ada-Face-Edited asset/camera/pose for all8: PASS8/8, each log has
   pipelineFailures=0 and pass=1. All eight PNGs visually inspected: visible
   distinct light tint/contrast, curved continuous ground/background and sun shadow.
   full-character/light-{neutral,portrait,warm,cool,dramatic,rim,gel,catalog}.{png,log,ppm}
-  under /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid.
+  under $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid.
   full-character/lighting-gallery.html links all actual PNGs; no generated/fake
   character images. Left overlay is legacy Creator, NOT new Studio control UI.
 - git diff --check PASS. No CI/push. Manual WKWebView/narrow dock screenshots
@@ -2431,7 +2431,7 @@ lighting stage does not repair imported material anatomy. Cyclorama is oriented
 behind +Z-facing character and fixed in world; rig yaw rotates sources only.
 No scene export or persistent project light-preset file. Next: unlocked Studio
 controls QA, orbit/rotation acceptance and existing close-up eye material fix.
-Build/launch remains KINGSTON/Open-VIVID-Look-Lab.command. No source assets staged.
+Build/launch remains $BUILD_VOLUME/Open-VIVID-Look-Lab.command. No source assets staged.
 
 
 ## 2026-11-20 — Visual QA: hair and eyelashes FAIL
@@ -2440,7 +2440,7 @@ Report commit `23df5d50b490d6926d5a0e0228827c12d17c475c` on
 `integration/motionweave-studio-facial-stage184`; no product/source asset changes.
 Read docs/qa/vivid-hair-lashes-2026-11-20.md before further appearance work.
 Actual existing Creator binary hash/version and asset hash captured in
-KINGSTON/full-character/hair-lashes-qa-20261120/environment.json.
+$BUILD_VOLUME/full-character/hair-lashes-qa-20261120/environment.json.
 Three new actual Metal portraits: catalog, neutral, rim; all renderer logs
 pipelineFailures=0/pass=1, but eyelashes visually FAIL3/3 (dark jagged bands),
 hair silhouette FAIL especially against light background (hard card fragments).
@@ -2458,7 +2458,7 @@ using standard-library PNG unfilter/zlib. No build/tests/CI/push. Pillow missing
 in default Python3.8 and3.12; no dependencies installed. Report2 PASS technical
 checks,3 FAIL,3 NOT RUN. Animation/blink/orbit/Studio UI NOT RUN (user authorized
 without locked UI). No retouching, UI simulation or fabricated screenshots.
-Evidence/report under /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/
+Evidence/report under $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/
 full-character/hair-lashes-qa-20261120/. Next: investigate companion eyelash
 opacity extraction first; restore texture coverage, then isolate eyeshell/edge
 and hair core/fringe quality with matched A/B and actual blink/orbit validation.
@@ -2495,13 +2495,13 @@ Also corrected prior Studio light/cyclorama positioning to match character previ
 normalization (max bind extent→2), rather than raw asset units. No viewport layering
 or camera/UI geometry changes. Runtime source model/wardrobe assets unchanged.
 
-Actually executed, outputs under /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid:
+Actually executed, outputs under $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid:
 - CMake aiverse_studio, aiverse_vivid_creator,
   aiverse_studio_human_appearance_session_tests, aiverse_studio_facial_gpu_tests PASS.
   build-idle-poses.log, build-idle-checks.log, build-idle-capture-fix.log.
   One Python edit invoked from web directory failed FileNotFoundError before any
   write; rerun at explicit worktree root succeeded. No failed native compile.
-- run-tests.sh --no-build --build-dir <KINGSTON>/native --filter
+- run-tests.sh --no-build --build-dir <BUILD_VOLUME>/native --filter
   '^(studio_human_appearance_session|studio_facial_gpu)$' --ctest-jobs 1 PASS2/2;
   native/test-reports/20261120-170617-19019, full-character/test-idle-poses.log.
   Fixture tests default enabled state, invalid settings atomicity, paired blink,
@@ -2509,8 +2509,8 @@ Actually executed, outputs under /Volumes/KINGSTON/AIVERSE-builds/motionweave-vi
   Existing real Metal GPU fixture passes with default preview clip integration.
 - npm run typecheck && npm run test:web (75) && npx vite build PASS. After final
   clothing-intersection hint, typecheck/vite repeated PASS; latest dist copied
-  into native app Resources/studio-web on KINGSTON.
-- Python UI contracts using KINGSTON PYTHONPYCACHEPREFIX PASS29/29,
+  into native app Resources/studio-web on BUILD_VOLUME.
+- Python UI contracts using BUILD_VOLUME PYTHONPYCACHEPREFIX PASS29/29,
   full-character/test-idle-ui.log. git diff --check PASS.
 - Actual Creator fixed-time native renders visually inspected:
   full-character/idle-poses/{relaxed-native,a_pose-native,t_pose-native,
@@ -2548,7 +2548,7 @@ Executed read-only filesystem/launcher discovery and official documentation
 lookup. Builds/tests NOT RUN (investigation only); CI NOT RUN; no push.
 Next: locate usable Unreal installation or skeletal-animation export, then
 validate retargeting with garment rigs and independent face/body clips. Keep
-all project copies/builds/caches/captures on KINGSTON. Current procedural idle
+all project copies/builds/caches/captures on BUILD_VOLUME. Current procedural idle
 is not MetaHuman-quality parity; eyelash alpha and T-pose shirt defects remain.
 
 
@@ -2576,7 +2576,7 @@ unchanged. Working content/Ada/baseColor_8.png repaired with original backed up
 under full-character/motion-review/source-texture-backup. Other baked packages
 still need rebake. No third-party assets added to Git.
 
-All builds/artifacts on /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid.
+All builds/artifacts on $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid.
 CMake aiverse_studio, aiverse_vivid_creator, aiverse_studio_human_appearance_session_tests,
 aiverse_studio_facial_gpu_tests PASS (build-motion-phase-fix.log).
 First tests FAIL1/2 due seek cancelling fade (test-motion-review.log), corrected
@@ -2623,17 +2623,17 @@ Docs: vivid-skm-attachments.md, Studio stage91; vivid.md and motion QA explicitl
 WITHDRAW the previous hair-attachment conclusion after user reported hair detached.
 This stage does NOT claim Ada hair is repaired; no new character assets changed.
 
-Actual checks: all builds/caches/output KINGSTON. Native aiverse_studio,
+Actual checks: all builds/caches/output BUILD_VOLUME. Native aiverse_studio,
 aiverse_vivid_human_wardrobe_tests, aiverse_studio_human_appearance_session_tests
 PASS (build-skm-final.log). CTest2/2 PASS, final report
 native/test-reports/20261120-175028-57514, test-skm-final.log; earlier scoped run
 also2/2. Added real snap/local-offset/keep-world, parent rotation+scale, independent
 skin and exported GLB socket roundtrip, duplicate/missing socket rejection checks.
-npm typecheck + existing75 web tests + incremental tsc(KINGSTON cache) + vite PASS;
-final typecheck/vite repeated after selector adjustment; dist copied into KINGSTON
+npm typecheck + existing75 web tests + incremental tsc(BUILD_VOLUME cache) + vite PASS;
+final typecheck/vite repeated after selector adjustment; dist copied into BUILD_VOLUME
 native app. Python UI29 PASS(test-skm-ui.log); diff --check PASS.
 verify_mac.sh NOT RUN because it hardcodes internal build output contrary to user;
-used scoped KINGSTON checks instead. Native UI/screenshots and visual SKM motion
+used scoped BUILD_VOLUME checks instead. Native UI/screenshots and visual SKM motion
 NOT RUN. No CI/push/main change. No imported Unreal .uasset parsing or full parity.
 
 Next: fix Ada's actual hair attachment by locating/extracting its mesh/rig and
@@ -2651,7 +2651,7 @@ upperarm bind-world frames only (relative1e-3, reject conflicting donors). Ada h
 upperarms1052/1061 were skipped before; head includes exposed shoulder geometry.
 No mask or vertex removal. StudioHumanLookSessionTests asserts truncated joint
 follows complete arm and distant same-name joint does not. Builds aiverse_studio,
-aiverse_vivid_creator, session tests PASS on KINGSTON (build-shoulder-sync.log);
+aiverse_vivid_creator, session tests PASS on BUILD_VOLUME (build-shoulder-sync.log);
 scoped studio_human_appearance_session PASS1/1 report20261120-191116-6147.
 Actual native Metal shoulder-sync/t-pose.png inspected: large shoulder patches gone;
 minor collar-edge skin still visible. pass1/pipelineFailures0. No full outfit QA,
@@ -2667,7 +2667,7 @@ honestly: those grooms were NOT yet attached. Do not claim this shoulder fix doe
 Code `440a57d56b63b700d626b04675a95cc482f88328`, integration/motionweave-studio-facial-stage184.
 New attach_grooms.cjs bind-preserves unskinned cards using inverse TRS chains;
 prepare_full_character applies it to Hair_/Eyebrows_ nodes after framing.
-Working KINGSTON Ada/model.gltf hierarchy corrected with backup; new assembled
+Working BUILD_VOLUME Ada/model.gltf hierarchy corrected with backup; new assembled
 Ada-Groom-Bound used for testing. Both cards now descend from vivid_face_head;
 brows46 morph targets retained, eyelashes remain skinned face. Actual bind error
 <4.4e-7. No copied animation, shaders, vertex edits, binary Git assets or save API.
@@ -2684,7 +2684,7 @@ sequenceAnimator lifetime on publication/release; offline sequences omit control
 and reject unexpected model rebuilds. LLDB launch stalled under Rosetta and was
 stopped, system report provided stack. No unrelated processes stopped.
 Final head-final168 and poses-final360 native frames completed successfully;
-encoded7s/15s videos on KINGSTON, pipelineFailures0. Inspected turn/tilt/blinks/T:
+encoded7s/15s videos on BUILD_VOLUME, pipelineFailures0. Inspected turn/tilt/blinks/T:
 hair follows head; large shoulder protrusions gone; small collar intersections,
 coarse hair silhouette and GRAY EYES still fail. Not universal groom/UE parity.
 See docs/qa/vivid-head-binding-2026-11-20.md and groom-binding/gallery.html.
@@ -2713,7 +2713,7 @@ Neutral-light168frame head sweep completed, inspected turn36/blink41; eyes
 close, hair follows, contrast retained. Jagged lash/eyelid edges, bright sclera,
 coarse iris detail and no refractive cornea still limit quality. No UE parity.
 
-All artifacts full-character/eye-review on KINGSTON. New Ada-Eyes-Reviewed
+All artifacts full-character/eye-review on BUILD_VOLUME. New Ada-Eyes-Reviewed
 assembled model; working content/Ada factors/default updated with source-backup.
 Historical assembled assets unchanged. Native Studio/Creator/session targets
 built PASS. Node test_bake_materials.cjs PASS incl overlay regression. Scoped
@@ -2733,7 +2733,7 @@ assembly accepts baked Eye with portable PBR. Appearance adds3 fields(schema75).
 Baker uses original iris fibers, radial limbus and restrained sclera; cartilage
 strip material fixed white jagged edges. No geometry shrinking/deletion, lashes
 alpha and51 morphs retained. Working Ada source updated with JSON backups; new
-Ada-Eye-Optics asset, all external on KINGSTON. Creator --eye-detail .85 camera.
+Ada-Eye-Optics asset, all external on BUILD_VOLUME. Creator --eye-detail .85 camera.
 
 Native builds PASS; Node baker PASS;4/4 CTests PASS report20261120-200027-32474.
 GLSL12/12 stages syntaxPASS ES300/330,Q0/1/2; initial harness missing ColorSpace
@@ -2772,7 +2772,7 @@ pupil with small sharp highlights; previous final-catalog.png was pale and is
 DIAGNOSTIC ONLY. Final local-motion168 frames completed, inspected turn36,
 blink41,tilt110; glints move without erasing iris; cartilage white edges gone.
 pipelineFailures0. Encoded eyes-reviewed.mp4:168frames1500x92024fps (7s).
-All artifacts /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/eye-optics/.
+All artifacts $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/eye-optics/.
 gallery.html points at reviewed images/video, previous takes retained as history.
 Source content/Ada and assembled Ada-Eye-Optics retain previous stage's changes.
 
@@ -2804,9 +2804,9 @@ Smoke gate permits zero shadow submissions only for explicit off.
 PASS: Creator/Studio/appearance build (build-final.log), final CLI Creator build
 (build-final-cli.log), CTest vivid_human_appearance 1/1, Node baker + folded-plane
 normal repair/idempotence tests, full Draco companion import, GLSL syntax12/12
-ES300/330 Q0/1/2. Initial nonexistent /Volumes/KINGSTON/tmp baker path failed;
+ES300/330 Q0/1/2. Initial nonexistent $BUILD_VOLUME/tmp baker path failed;
 rerun existing directory PASS. Initial no-shadow smoke gate failed, corrected.
-All logs/media at /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/eye-natural/.
+All logs/media at $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/eye-natural/.
 No GUI/Vulkan/OpenGL GPU/CI runs; no push.
 
 Native Metal final-motion168frames/7s24fps captured; open, turn and both blinks
@@ -2843,7 +2843,7 @@ Source Ada geometry/materials untouched. Creator --camera-distance .5..120
 and shadow diagnostics allow reproducible acceptance; default High now adaptive.
 This is a single-map policy, NOT VSM/cascades/per-pixel demand/temporal denoising.
 
-PASS Creator/Studio builds on KINGSTON (build-distance.log/build-studio-final.log);
+PASS Creator/Studio builds on BUILD_VOLUME (build-distance.log/build-studio-final.log);
 standalone policy test and CTest adaptive_shadow_resolution1/1 with assertions
 active in Release. First combined make regenerated CMake but missed the new
 second target; initial CTest NOT RUN. Separate build + tests-assertions.log PASS.
@@ -2852,7 +2852,7 @@ for this asset. soft-motion168frames1500x92024fps, pipelineFailures0; reviewed
 open/turn/blink/opposite turn. Broad nose patch removed and neck softer.
 Final adaptive-soft-shadows.mp4 encoded168frames. Earlier adaptive-shadows.mp4
 is pre-softness diagnostic, do not deliver as latest. All artifacts/logs:
-/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/shadow-review/.
+$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/shadow-review/.
 QA docs/qa/vivid-adaptive-shadows-2026-11-21.md records exact commands/limits.
 
 No GUI/live zoom-tier-boundary visual check, Vulkan/mobile GPU, CI or frame-time
@@ -2869,7 +2869,7 @@ Implementation: `3d267f847a5a6500884418f9d34ec78d61ca9237`; branch
 resolve LDR FXAA through existing PostFx; retirement/shutdown included. Creator
 --no-aa supports comparison. No temporal AA, save format or ECS changes.
 Opt-in importer neck_albedo_smoothing filters only known lower MetaHuman atlas;
-face/normal maps retained. External Ada source updated with backup on KINGSTON.
+face/normal maps retained. External Ada source updated with backup on BUILD_VOLUME.
 
 PASS Creator+Studio builds (build-restored.log), filter test, existing baker
 test, optional real-import comparison; native168frame video and source reload
@@ -2879,7 +2879,7 @@ No GUI, Vulkan/mobile, performance, CI or push. Skin texture cleanup is cosmetic
 Residual hard neck shadow at blink frame41 UNRESOLVED; unoffset receiver-plane
 derivative experiment failed visually and was reverted (background seams).
 Next: test user-requested elderly wrinkled model, then isolate neck shadow edge.
-All builds/media: /Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/.
+All builds/media: $BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/.
 
 ## 2026-11-21 — older male skin QA (visual acceptance failed)
 
@@ -2887,7 +2887,7 @@ Code/QA commit `a8414da4bca3ff8f2dc14e376696692feea6de26`, same branch
 `integration/motionweave-studio-facial-stage184`. Added only fixture preparation
 tool and QA report; no renderer/schema changes. External Patchbay MakeHuman older
 male, not MetaHuman DNA or a scan. Provenance/license/SHA and exact paths in
-docs/qa/vivid-elder-skin-2026-11-21.md. Asset/media on KINGSTON elder-skin/.
+docs/qa/vivid-elder-skin-2026-11-21.md. Asset/media on BUILD_VOLUME elder-skin/.
 
 Initial native import FAILED:67 named morph targets exceed64. Tool now removes
 speech visemes retaining52 ARKit shapes, remaps weights, decodes meshopt/WebP,
@@ -2909,14 +2909,14 @@ Implementation `7b9646b83d751d23d822006c5dbb189577ee0bec`, branch
 authored meshes through existing aiverseLods metadata; rejects skin/morph/cycle
 mismatches and detaches alternative leaf nodes from visible scene. Creator
 --lod auto|highest added. No renderer/Studio UI/schema changes.
-PASS JS policy and synthetic GLB roundtrip tests; Creator KINGSTON build; CTest
+PASS JS policy and synthetic GLB roundtrip tests; Creator BUILD_VOLUME build; CTest
 auto_lod_runtime1/1. Transition executable missing, direct command FAILED;
 transition test NOT RUN (corrected QA's initial inaccurate statement).
 See docs/qa/vivid-lod-2026-11-21.md for external logs and reproduction.
 Incomplete: wardrobe assembly clears chains; no synchronized character policy,
 arbitrary manual level UI, authored real character visual acceptance or CI.
 Next preserve/remap wardrobe chains then real skinned/morphed character LOD
-near/far native capture and editor controls. All outputs on KINGSTON; no push.
+near/far native capture and editor controls. All outputs on BUILD_VOLUME; no push.
 
 ## 2026-11-21 — character LOD assembly + Studio controls
 
@@ -2928,7 +2928,7 @@ automaticLod (defaulttrue for old calls). Shared UI offers auto/LOD0, native fac
 renderer consumes it. Parts keep individual thresholds; no equal-level controller.
 Creator logs actual level counts; GLB chain tool registers standard extensions.
 
-PASS Creator/Studio KINGSTON builds; CTest4/4 auto_lod_runtime, vivid_human_wardrobe,
+PASS Creator/Studio BUILD_VOLUME builds; CTest4/4 auto_lod_runtime, vivid_human_wardrobe,
 vivid_face_shape, studio_human_appearance_session. Initial session test compile
 failed Json::number(3) ambiguous, fixed3.; no remaining build failure. Standalone
 ModelLodTransition assertions built with -UNDEBUG and passed (configured target
@@ -2965,14 +2965,14 @@ adaptations recorded externally, no binary vendoring. Repository code MIT not
 a claim about Epic character content licensing. Python download certificate failed;
 curl retry succeeded. Source content Ada untouched.
 
-PASS Creator/Studio KINGSTON builds, extended native wardrobe test (initial test
+PASS Creator/Studio BUILD_VOLUME builds, extended native wardrobe test (initial test
 found canonical spine name bug, then PASS), shared groom and morph-normal tests;
 Studio appearance session PASS. Synthetic complete-leg test samples5phases and
 checks ankle drift<.001 plus moving pelvis; loop endpoint/body channel tests PASS.
 Final bruce-continuous-idle144frames/24fps fixed relaxed pose; pipelineFailures0,
 57commands. Video bruce-continuous-body-idle.mp4 encoded144frames1500x920. Reviewed
 fullbody36/108 and closeup0/41 blink. Earlier bruce-body-idle.mp4 switches poses,
-NOT final pure idle. All files on KINGSTON full-character/elder-skin/.
+NOT final pure idle. All files on BUILD_VOLUME full-character/elder-skin/.
 
 QA: docs/qa/vivid-bruce-body-idle-2026-11-21.md. Known visual FAIL remains on
 triangular collar/cloth patches and shoulder intersections; do not claim polished
@@ -2988,7 +2988,7 @@ smoothing (final8iterations/.8 strength,top4normalized) and closed-outfit skin
 index mask (3302triangles removed,neck ancestry+hands retained) repair Bruce's
 spikes/skin protrusions. Geometry/UV/normals and texture contents unchanged.
 Original source remains model-final.glb; corrected model-clothing-fixed.glb and
-manifest published under KINGSTON content/Characters/Bruce-Full. Manifest backup
+manifest published under BUILD_VOLUME content/Characters/Bruce-Full. Manifest backup
 manifest.before-clothing-fix.json; clothing-repair.json + clothing-visibility-mask.json
 record reversible parameters. Source binaries not vendored. Mask is outfit-specific;
 rebuild from original for other clothes. Imported vertex numbering can change,
@@ -3014,7 +3014,7 @@ Native Metal approved-motion144frames24fps + torso37frames + Tpose1frame inspect
 55headcommands,50colour/shadow,pipelineFailures0. Final video
 bruce-clothing-approved.mp4 encoded144frames1500x920. Earlier reviewed/fixed videos
 are intermediate variants; final still approved-torso.png, t-pose8.png. All under
-/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/cloth-review/.
+$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/cloth-review/.
 QA docs/qa/vivid-bruce-clothing-2026-11-21.md. No GUI/Vulkan/mobile/CI/perf/push.
 Next: broader outfits/pose/material-quality checks and authored corrective poses.
 No claim of full Unreal cloth physics or universal zero-shadow-artifact behavior.
@@ -3031,7 +3031,7 @@ Creator --preview-light-sweep cycles eight presets every48 offline sequence fram
 invalid prerequisites reject exit2. Offline sequence logs ankle/ball bone origin
 max drift/sample count; no per-frame sampling in normal interactive mode.
 
-PASS Creator+Studio KINGSTON builds (build-metrics.log,
+PASS Creator+Studio BUILD_VOLUME builds (build-metrics.log,
 build-receiver-background.log), invalid CLI test, final frame counts/log checks.
 Native macOS15.6 Apple M3 Ultra Metal: final-transitions360frames/15s and
 final-lights384frames/16s,24fps,1500x920; pipelineFailures0. Selected A/T/return
@@ -3043,7 +3043,7 @@ contact/cloth simulation or locomotion acceptance.
 
 Videos encoded: bruce-pose-transitions.mp4 and bruce-eight-lights.mp4. All
 artifacts, binary/asset/source hashes, detailed report and logs:
-/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/full-character/wardrobe-regression/.
+$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/full-character/wardrobe-regression/.
 QA docs/qa/vivid-wardrobe-regression-2026-11-21.md. Initial light-sweep images
 retain found seam; use final-lights/final-*.png for delivery. No new unit suite
 or unchanged-suite repetition; actual native captures cover this host fix.
@@ -3106,14 +3106,14 @@ Actually run (Linux VM, g++ 11.4, no CMake):
 - `python3 -m unittest discover -s tools/studio` 41 OK (1 skipped); `tools/readme/check.py` 0 problems;
   `tools/skills/catalog.py check` OK; `tools/skills/audit.py --strict` 1 error, pre-existing (studio-ui NN-* path).
 
-NOT RUN (KINGSTON Mac): CMake configure/build/link, ctest `studio_human_creator` and the extended
+NOT RUN (BUILD_VOLUME Mac): CMake configure/build/link, ctest `studio_human_creator` and the extended
 `studio_human_appearance_session`, Metal: Creator publication in StudioFacialGpuPreview (head + hair keys,
 retirement on mode switch), rig overlay at submit, hair draw; aiversemcp link with aiverse_vivid_human; Studio UI
 screenshot of the window and the viewport.
 
 Known limits: static Studio preview (no groom simulation, hair uses head framing); brush weight painting, scalp
 collision mesh and imported packages stay in tools/vivid-creator; no MCP tool captures the Studio viewport.
-Next: build on KINGSTON, run `ctest -R '^studio_human_(creator|appearance_session)$'`, screenshot Human Creator with
+Next: build on BUILD_VOLUME, run `ctest -R '^studio_human_(creator|appearance_session)$'`, screenshot Human Creator with
 "Show in viewport" for neutral/warm presets and a jawOpen rest value; then decide the SSS `light.w` layout with the
 studio-html5 owner.
 
@@ -3221,7 +3221,7 @@ clip adds side-to-side weight shift, elbow movement, torso roll and a softer
 foot arc; VIVID only maps and previews it. Native Creator built and captured
 48/48 real Metal frames from the external Ada-Groom-Bound package, with no
 pipeline failures. Inspected frames 0/12/24/36 and encoded the sequence to
-`/Volumes/KINGSTON/AIVERSE-builds/motionweave-walk-natural/ada-natural-v1/ada-walk-natural.mp4`.
+`$BUILD_VOLUME/AIVERSE-builds/motionweave-walk-natural/ada-natural-v1/ada-walk-natural.mp4`.
 The asset remains external; other modular humans and Studio catalog publishing
 are not verified. See the MotionWeave handoff for tests and gait limits.
 
@@ -3238,3 +3238,3534 @@ inspected and encoded to the video path recorded in the MotionWeave handoff.
 The current contact rule is flat-ground and ankle-based, not shoe-accurate.
 This is a preview only; Studio catalog publishing and other characters remain
 open.
+
+## Museum gallery stage (museum/vivid) — 2026-11-29
+
+Full-body reference figure, eye-layer gaze propagation, 12 procedural facial targets, deterministic
+idle performance, `buildPreview` and the shared `applyHumanCreatorEdit`; consumed by renderbench
+(`apps/renderbench/VividHumans.h`) for the museum's hall 6. SHAs, tests actually run (Linux CTest
+vivid_human_rig/appearance/figure/creator) and the Mac checklist are in
+[docs/handoffs/museum-vivid-2026-11-29.md](../handoffs/museum-vivid-2026-11-29.md). Not run: Metal
+GPU, `tools/vivid-validate.sh` (macOS only, and it switches the checkout), Creator GUI captures.
+
+## Portrait controls · 2026-12-03
+
+feature/medical_sdk synced at 165a33ae99cc3c7963cb004c86e8238e7f7f5155. Registration 993a0f6fa. Tested source f8286376fbc0c388b941decbdeb17159a2a6d166.
+
+HumanAppearance v1 keeps age and manual gray lock independent of the generated pigmentation. The host resolves old hair mappings for named brows and beards. Studio records a hairstyle GUID and restores the wardrobe slot. Pigment, strand edges, imported skin normal strength, sclera texture, enamel and wet oral surfaces use the existing material graph. No MotionWeave channel, ECS authority or GPU material layout changes.
+
+The first small preview was visibly undersampled. Enlarged it and repeated the seven Metal captures with Studio page layout. A large portrait gallery pushed Virtual Patient out of view. Vertical scrolling then failed the 300 px gap assertion. A single horizontal strip and scrolling the active model into view passed with an 8 px minimum at 1180/300/240. See docs/evidence/vivid-portrait-host.txt for the two portrait checks, numeric differences, performance and limits.
+
+Mac evidence at docs/evidence/vivid-portrait-mac.json and docs/evidence/vivid-portrait-mac.log.txt contains full commands. 49/49 CTest with three jobs, 321/321 web, 55/55 Python Studio tests, independent package role check, UBSan probes, standalone MCP and plugin lifecycle. Human appearance/groom took 1.92 s elapsed and 53395456 bytes peak RSS in the timed run. The separate tools/mcp/audit_registry.py --feature-manifest docs/features/vivid-portrait.json audit also passed. The site initially lacked construction-preview on origin/gh-pages. Used the staged route-site bundle with the existing unversioned_index function and verified all file digests against site/manifest.json before building 747 pages in nine languages. The plugin catalog check passed in every locale.
+
+Published https://github.com/chromealex/AIVERSE/releases/tag/plugin-medical-sdk-v1.5.1 at the tested SHA. ZIP 8328584 bytes, SHA-256 d6b1dc57e976cdb180e61f78a9f49b28aa82f5f2a4812facc8c82d040001724f. Verified the manager from a647e1c03 installed 1.5.0, refreshed and downloaded 1.5.1 from GitHub and removed it in an isolated profile. Engine latest stayed v3.2.0. The new fields need this Studio revision. Build is Mac arm64, ad hoc signed and not notarized.
+
+Next review a second licensed hairstyle, oral close-up and animated LOD changes. Age modifies surface appearance, not facial morphology. Studio backdrop edge is visible in profile. Full renderbench, other OS/backends, sustained FPS, merged-tree Mac quick gate and site deployment remain outside this scoped verification. MAIN owns squash integration and publication of Studio.
+
+### Source paths
+
+- apps/editor/core/HumanCreatorOps.cpp
+- apps/renderbench/VividHumans.h
+- apps/studio-native/StudioHumanLookDocument.h
+- apps/studio-native/tests/StudioHumanLookSessionTests.cpp
+- https://github.com/chromealex/AIVERSE-SDK-Medical/blob/main/apps/studio-web/src/medical-sdk/PatientCharacter.tsx
+- apps/studio-web/src/medical-sdk/PatientLab.css
+- apps/studio-web/src/panels/HumanHairstyleControls.tsx
+- apps/studio-web/src/panels/generated/HumanAppearancePanel.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.css
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/humanCreatorSchema.ts
+- apps/studio-web/src/panels/humanLookSchema.ts
+- apps/studio-web/src/panels/useOutfit.ts
+- apps/studio-web/src/types.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- https://github.com/chromealex/AIVERSE-SDK-Medical/blob/main/apps/studio-web/tests/patientLab.tsx
+- apps/studio-web/tests/vividPortrait.tsx
+- docs/agent-handoffs/vivid-portrait-initial.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-03-vivid-portrait.json
+- docs/devlog/media/2026-12-03-vivid-portrait/age34.png
+- docs/devlog/media/2026-12-03-vivid-portrait/age70.png
+- docs/devlog/media/2026-12-03-vivid-portrait/locked.png
+- docs/devlog/media/2026-12-03-vivid-portrait/manual.png
+- docs/devlog/media/2026-12-03-vivid-portrait/profile.png
+- docs/devlog/media/2026-12-03-vivid-portrait/side.png
+- docs/devlog/media/2026-12-03-vivid-portrait/smile.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-portrait-host.txt
+- docs/features/vivid-portrait.json
+- docs/handoff/studio-html5/vivid-portrait.md
+- https://github.com/chromealex/AIVERSE-SDK-Medical/blob/main/docs/medical-sdk-plugin.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearance.h
+- engine/character/vivid/HumanAppearanceBake.h
+- engine/character/vivid/HumanMaterials.cpp
+- engine/character/vivid/MetaHumanAdapter.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/metahuman_adapter.cpp
+- tests/vivid/portrait_mcp.py
+- tools/mcp/audit_registry.py
+- tools/medical-sdk/catalog.json
+- tools/medical-sdk/package.py
+- tools/vivid-dna-import/bake_materials.cjs
+- tools/vivid-dna-import/package_metahuman.cjs
+- tools/vivid-dna-import/prepare_full_character.cjs
+- tools/vivid-dna-import/test_appearance_roles.cjs
+
+## 2026-12-03 · VIVID Creator 10.4 · feature/medical_sdk
+
+Synced origin/main 46aa2a080 at a1ef3f5d9. Registration 30a5c8307.
+Implementation f56b6c23653f9a4aafc32b41f28ec7d228d2799f.
+HumanFaceShape and HumanAppearance now expose four additional localized face edits and three body depth bands.
+The native HumanLookPreset v2 wrapper carries modelGuid, face and look, retaining v1 reads.
+The two Studio panels share preset history and the MCP base operation preserves sculpt data.
+Regional blending and reset keep other regions and landmarks.
+
+Evidence in docs/evidence/vivid-shape-host.txt and docs/evidence/vivid-shape-mac.{json,log.txt}.
+A local name conflict broke the first test build. The scoped test rebuilt successfully.
+Mac arm64 CTest 50/50, web 324/324, Python Studio 55/55, MCP and plugin lifecycle passed.
+Local site 9 locales, 747 pages, 129 entries and 283 media files. Vite reports large chunks.
+Six actual Ada frames after bridge save/load/apply, spacing measured at two widths.
+Backdrop edge visible on orbit. No cross-project remapping, sustained LOD, collision or non-Mac acceptance.
+No deployment or new Medical SDK release. Main integrator retains the merged Mac quick gate.
+Next 10.5 — age, build and individuality with model-specific validation.
+
+Implementation and registration paths
+- apps/editor/core/HumanCreatorOps.cpp
+- apps/studio-native/StudioHumanLookDocument.h
+- apps/studio-native/StudioHumanPackage.h
+- apps/studio-native/StudioSession.cpp
+- apps/studio-native/tests/StudioHumanLookSessionTests.cpp
+- apps/studio-web/src/panels/HumanCrowdControls.tsx
+- apps/studio-web/src/panels/HumanFaceBlend.tsx
+- apps/studio-web/src/panels/HumanFaceControls.tsx
+- apps/studio-web/src/panels/generated/HumanAppearancePanel.css
+- apps/studio-web/src/panels/generated/HumanAppearancePanel.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/humanCreatorSchema.ts
+- apps/studio-web/src/panels/useHumanLook.ts
+- apps/studio-web/src/types.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividShape.tsx
+- docs/agent-handoffs/vivid-shape-initial.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-03-vivid-shape.json
+- docs/devlog/media/2026-12-03-vivid-shape/body.png
+- docs/devlog/media/2026-12-03-vivid-shape/edited.png
+- docs/devlog/media/2026-12-03-vivid-shape/front.png
+- docs/devlog/media/2026-12-03-vivid-shape/profile.png
+- docs/devlog/media/2026-12-03-vivid-shape/side.png
+- docs/devlog/media/2026-12-03-vivid-shape/torso.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-shape-host.txt
+- docs/features/vivid-shape.json
+- docs/handoff/studio-html5/vivid-shape.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearance.h
+- engine/character/vivid/HumanFaceShape.cpp
+- engine/character/vivid/HumanFaceShape.h
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/human_face_shape.cpp
+- tests/vivid/portrait_mcp.py
+Evidence and manifest paths
+- docs/evidence/vivid-shape-mac.json
+- docs/evidence/vivid-shape-mac.log.txt
+- docs/agent-handoffs/vivid.md
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+
+## 2026-12-04 · VIVID skin generator and portrait library · feature/medical_sdk
+
+Synced origin/main e9002c897 at a0b53ae92. Registration 55ab010b1.
+Implementation e4d70badb4e862c6b73a3205ed2a663e9fdca3d8.
+Optional seeded UV skin layer, bounded layered material and CPU baking, four finishes, ten
+artist tone swatches and fourteen fictional portraits using the existing face and look editors.
+The picker applies individually authored recipes. Region is only a browsing category.
+Locks are shared with random generation. Hair geometry stays with the selected asset.
+
+Evidence in docs/evidence/vivid-skin-host.txt and docs/evidence/vivid-skin-mac.{json,log.txt}.
+Mac arm64 CTest 50/50, web 327/327, Studio Python 55/55, MCP readback and invalid overwrite,
+CPU bake, plugin lifecycle and nine localized site checks passed. Vite warned about large chunks.
+Corrected a TS module name collision, recovered two demo HTML checksums from tracked Git blobs.
+Native WKWebView and Metal on Ada. Fourteen selections, six skin frames, then a corrected Ren
+capture after removing a shoulder intersection and a second skin pass with ten tone swatches.
+Observed slow frames up to 5.11 s during preset changes. Profile material pipeline caching and
+geometry edits before claiming interactive throughput. UV layout, underlying head and hairstyle
+constrain results. Other models and platforms unverified. No new plugin release or site deployment.
+The current external 1.5.1 plugin predates the expanded look fields. MAIN retains the merged Mac gate.
+Next steps include broader source model coverage, switching performance and age-driven shape changes.
+
+Implementation and registration paths
+- apps/studio-web/src/panels/HumanPortraitLibrary.tsx
+- apps/studio-web/src/panels/HumanSkinGenerator.tsx
+- apps/studio-web/src/panels/generated/HumanAppearancePanel.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.css
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/humanCreatorSchema.ts
+- apps/studio-web/src/panels/humanLookSchema.ts
+- apps/studio-web/src/panels/humanPortraitPresets.ts
+- apps/studio-web/src/panels/useHumanLook.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividLibrary.tsx
+- apps/studio-web/tests/vividSkin.tsx
+- docs/agent-handoffs/vivid-skin-initial.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-03-vivid-skin.json
+- docs/devlog/media/2026-12-03-vivid-skin/freckles.png
+- docs/devlog/media/2026-12-03-vivid-skin/matte.png
+- docs/devlog/media/2026-12-03-vivid-skin/natural.png
+- docs/devlog/media/2026-12-03-vivid-skin/radiant.png
+- docs/devlog/media/2026-12-03-vivid-skin/source.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-skin-host.txt
+- docs/evidence/vivid-skin/ama.png
+- docs/evidence/vivid-skin/iris.png
+- docs/evidence/vivid-skin/luca.png
+- docs/evidence/vivid-skin/ren.png
+- docs/evidence/vivid-skin/sol.png
+- docs/evidence/vivid-skin/yuna.png
+- docs/features/vivid-skin.json
+- docs/handoff/studio-html5/vivid-skin.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearance.h
+- engine/character/vivid/HumanAppearanceBake.h
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/portrait_mcp.py
+Evidence and manifest paths
+- docs/evidence/vivid-skin-mac.json
+- docs/evidence/vivid-skin-mac.log.txt
+- docs/agent-handoffs/vivid.md
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+
+## 2026-12-04 · VIVID Heads · feature/medical_sdk
+
+Registered 4767c91fa. Tested implementation e4423fb9e040c48741562ccf322916185d46fa8f. Shared human character
+owner, optional generated content. No change to default plugin installation.
+
+| Scope | Status | Remaining work |
+| --- | --- | --- |
+| Head shape and controls | implemented in source | More authored identities and artist review |
+| Studio save, load and blends | implemented in source | Test Windows and Linux |
+| Hair and skin | partial | Higher detail at the hairline, groom shading and extreme combinations |
+| Body and expression binding for this library | not implemented | Fit to compatible body and facial rig |
+
+The first native load failed on shared LOD deltas. Regression covers aliases
+and manual edits. The eye atlas needs a transparent cornea and the neck rim
+needs a common cut plane. Corrected both and reduced the portrait hair length.
+Two seven-target groups, within-group blending. Each portrait file supplies
+its own texture set. Look weights select shape. No production scan claim.
+
+Mac host, archive SHA, initial failures and site evidence in docs/evidence/vivid-heads-host.txt.
+docs/evidence/vivid-heads-mac.json and docs/evidence/vivid-heads-mac.log.txt cover branch regressions. The neutral comparison uses
+one material and light setup. 21 captures include both group selections,
+five hair variants, bare scalp, and the Ama/Iris slider at one half.
+Repeated after React callback correction on the committed sources. HeadQA_1796333118604 passed all 21 exercises with zero Metal pipeline failures.
+Passed 50 CTests, 328 web tests, 55 Studio Python tests, MCP, archive and nine locales.
+No main merge, website publication or SDK release. Before integration sync
+main again and run the merged-tree Mac quick gate. Next art pass should
+address the hairline and attach these portraits to a rigged body.
+
+Paths
+- apps/studio-web/src/panels/HumanFaceBlend.tsx
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/HumanPortraitLibrary.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/src/panels/humanCreatorSchema.ts
+- apps/studio-web/src/types.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-heads-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-heads.json
+- docs/devlog/media/2026-12-04-vivid-heads/ama_clay.png
+- docs/devlog/media/2026-12-04-vivid-heads/ama_mix.png
+- docs/devlog/media/2026-12-04-vivid-heads/iris_clay.png
+- docs/devlog/media/2026-12-04-vivid-heads/kofi_clay.png
+- docs/devlog/media/2026-12-04-vivid-heads/luca_clay.png
+- docs/devlog/media/2026-12-04-vivid-heads/ren_clay.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-heads-host.txt
+- docs/evidence/vivid-heads-mac.json
+- docs/evidence/vivid-heads-mac.log.txt
+- docs/evidence/vivid-heads/ama_curls.png
+- docs/evidence/vivid-heads/arjun_clay.png
+- docs/evidence/vivid-heads/dawit_clay.png
+- docs/evidence/vivid-heads/iris_bob.png
+- docs/evidence/vivid-heads/kofi_bare.png
+- docs/evidence/vivid-heads/leila_clay.png
+- docs/evidence/vivid-heads/leila_waves.png
+- docs/evidence/vivid-heads/luca_short.png
+- docs/evidence/vivid-heads/mateo_clay.png
+- docs/evidence/vivid-heads/mira_clay.png
+- docs/evidence/vivid-heads/omar_clay.png
+- docs/evidence/vivid-heads/sol_clay.png
+- docs/evidence/vivid-heads/yuna_clay.png
+- docs/evidence/vivid-heads/yuna_long.png
+- docs/evidence/vivid-heads/zuri_clay.png
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-heads.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanFaceShape.cpp
+- engine/character/vivid/HumanFaceShape.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/head_library.py
+- tests/vivid/human_face_shape.cpp
+- tests/vivid/portrait_mcp.py
+- tools/vivid-dna-import/HEADS-LICENSE.txt
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · VIVID Actors · feature/medical_sdk
+
+Main sync 2f1e73e5a. Registered 269be9c3e. Tested implementation ac813a782598223f6e37d3d40596034bd2a83253.
+The merge retained both skill sections, both roadmap blocks and both eye and
+appearance material exports. Reused the existing VIVID appearance, human
+preview, MotionWeave walking, glTF, MCP and Studio owners.
+
+| Scope | Status | Remaining work |
+| --- | --- | --- |
+| Bind skeleton, two body templates and seam | implemented in source | Additional proportions and hand articulation |
+| Walking, poses and four expression channels | implemented in source | More facial channels and eyelid tuning |
+| Skin, eye and hair profile | partial | Hairline gaps, up-close detail and load stalls |
+| Dynamic cloth and strand physics | not implemented | Future work outside this pack |
+
+Mac arm64 Metal. Native Studio run ActorQA_1796335091021 passed nine captures.
+Full view originally clipped the shoes. Corrected camera framing and checked
+the new images. The initial MCP assertion included a save-only summary and
+was corrected to check persisted values. Host observations and archive hash
+in docs/evidence/vivid-actors-host.txt. See docs/evidence/vivid-actors-mac.json and docs/evidence/vivid-actors-mac.log.txt for commands, cache reuse and regression results.
+Passed 50 CTests, 332 web and 55 Studio Python tests, two ZIPs, MCP, nine locales.
+This was a focused build with cached supplemental test executables. No merged-tree
+quick gate, main merge, plugin or website release. Distribute VividActors separately.
+Next address hairline coverage and profile cold shader creation before broader rollout.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- apps/studio-native/StudioScene.cpp
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/HumanPreviewAnimationControls.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-actors-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-actors.json
+- docs/devlog/media/2026-12-04-vivid-actors/ama_curls_torso.png
+- docs/devlog/media/2026-12-04-vivid-actors/iris_waves_face.png
+- docs/devlog/media/2026-12-04-vivid-actors/ren_bare_portrait.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-actors-host.txt
+- docs/evidence/vivid-actors-mac.json
+- docs/evidence/vivid-actors-mac.log.txt
+- docs/evidence/vivid-actors/ama_curls_torso.png
+- docs/evidence/vivid-actors/ama_mix_face.png
+- docs/evidence/vivid-actors/iris_waves_face.png
+- docs/evidence/vivid-actors/iris_waves_full.png
+- docs/evidence/vivid-actors/luca_short_face.png
+- docs/evidence/vivid-actors/luca_short_full.png
+- docs/evidence/vivid-actors/luca_short_t_pose.png
+- docs/evidence/vivid-actors/luca_short_walk.png
+- docs/evidence/vivid-actors/ren_bare_portrait.png
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-actors.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanFaceShape.cpp
+- engine/character/vivid/HumanFaceShape.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/head_library.py
+- tests/vivid/human_face_shape.cpp
+- tests/vivid/portrait_mcp.py
+- tools/vivid-dna-import/HEADS-LICENSE.txt
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · VIVID portrait detail · feature/medical_sdk
+
+Base 4700ea117, registration d3847b2a5, tested implementation 06da38369ff64a1f5db575520a2acd0cd0200a22.
+Reused the existing graph, appearance document, Studio controls, hair fringe
+helper, async renderer and the unchanged VividActors package.
+
+| Scope | Status | Remaining work |
+| --- | --- | --- |
+| Diffuse hair detail and fringe | implemented in source | Finer crown and temple geometry, curl card seams |
+| Iris mapping and portrait controls | implemented in source | Review corneal highlights and skin microdetail under other lights |
+| Loading | partial | Profile genuine cold shader and storage costs in isolated repeated runs |
+| Strand groom or simulation | not implemented | Separate content and physics work |
+
+First actor ready in 3149 ms before, 5266 ms during compilation and 2660 ms
+after other targets completed. Existing caches. No guarantee of lower latency.
+Two revised runs of ten Studio scenarios on Metal with save, reload and real
+captures. Reviewed Iris, Ama and Luca. See docs/evidence/vivid-portrait-detail-host.txt, docs/evidence/vivid-portrait-detail-mac.json and docs/evidence/vivid-portrait-detail-mac.log.txt.
+Passed 50 CTests, 332 web tests and 55 Studio Python tests, portrait MCP readback, both content archives and the localized catalog in nine languages.
+Focused builds with cached supplementary tests. No merged-tree quick gate,
+main merge, release or deployment. Next improve the underlying cards and
+profile disk, material and pipeline preparation independently.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- apps/studio-native/StudioScene.cpp
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-portrait-detail-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-portrait-detail.json
+- docs/devlog/media/2026-12-04-vivid-portrait-detail/ama-after.png
+- docs/devlog/media/2026-12-04-vivid-portrait-detail/ama-before.png
+- docs/devlog/media/2026-12-04-vivid-portrait-detail/iris-after.png
+- docs/devlog/media/2026-12-04-vivid-portrait-detail/iris-before.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-portrait-detail-host.txt
+- docs/evidence/vivid-portrait-detail-mac.json
+- docs/evidence/vivid-portrait-detail-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-portrait-detail.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearance.h
+- engine/character/vivid/HumanFaceShape.cpp
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/human_face_shape.cpp
+- tests/vivid/portrait_mcp.py
+
+## 2026-12-04 · Fitted hair geometry · feature/medical_sdk
+
+Synced origin/main dd4d72d02 in a907f665d. Registered 011b7f3b5.
+Tested implementation 0e62e37142cc3c585fd69570c2838cde3373f1cf. Uses existing glTF morphs, rigid head
+skin binding, Hair graph, actor GUIDs, Studio and MCP look persistence.
+
+| Scope | Status | Remaining work |
+| --- | --- | --- |
+| Five styles, both libraries and both groups | implemented and archive checked | Finer taper at short frontal edge |
+| Actor preview | 12 native scenarios | More profile and motion review |
+| Standalone busts | archive checked | Separate visual review |
+| Strand dynamics and collision | not implemented | Long locks may cross clothing |
+
+Earlier attempts found out-of-range scalp intersections and a coordinate shape mismatch.
+Constrained the sampling domain, broadcast angles and added a rear layer after visual review.
+Rebuilt from pinned assets with NumPy and Pillow. VividActors and VividHeads ZIPs
+are under $BUILD_VOLUME/AIVERSE-builds/medical-sdk/heads/locks.KIWgA6.
+Checksums and timing in docs/evidence/vivid-hair-geometry-host.txt. The actor buffer is now about 30 MiB per family.
+See docs/evidence/vivid-hair-geometry-mac.json and docs/evidence/vivid-hair-geometry-mac.log.txt. Passed 50 CTests, 332 web and 55 Python tests, both hair archives, MCP and nine catalog locales.
+Focused regression with cached native binaries, no runtime code changes.
+No merged-tree Mac quick gate, main integration, release or deployment.
+Next profile hair LOD, shoulder intersections and soften the short fringe.
+
+Paths
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-hair-geometry-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-hair-geometry.json
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/ama_curls_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/iris_bob_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/iris_waves_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/luca_short_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/yuna_long_face.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-hair-geometry-host.txt
+- docs/evidence/vivid-hair-geometry-mac.json
+- docs/evidence/vivid-hair-geometry-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-hair-geometry.md
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/HEADS-LICENSE.txt
+- tools/vivid-dna-import/README.md
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · Hair motion · feature/medical_sdk
+
+Synced origin/main ee432de23 in b1695ced6, preserving both policy registrations.
+Registration 592e58aad. Tested implementation 3f433cd4e8e4ad2430dca4312ce2c57b57c1bf82.
+
+| Area | Status | Remaining work |
+| --- | --- | --- |
+| Hairline and tapered wisps | Five card styles generated in both packs | Fine hairs alias at thumbnail scale |
+| Tangent lighting | Explicit longitudinal tangents and existing native shader, Metal preview | Other GPUs unverified |
+| Long and wavy hair | Eight six-point guides using HumanGroomRuntime, Studio preview only | Profile other outfits and extreme motion |
+| Contacts | Two animated clavicle to arm capsules | No garment mesh or individual hair collisions |
+
+First pack motion.bFFY4L passed scripted checks but showed spikes above the shoulders.
+Moved guide and card rest paths to either side of the shoulders, shortened flyaways,
+rebuilt both packs and inspected the second 15-case Studio run.
+Final artifacts $BUILD_VOLUME/AIVERSE-builds/medical-sdk/heads/motion.KJQXu2.
+See docs/evidence/vivid-hair-motion-host.txt, docs/evidence/vivid-hair-motion-mac.json and docs/evidence/vivid-hair-motion-mac.log.txt.
+Passed 51 CTests, 332 web tests, 55 Studio Python tests, MCP checks, both archives and 9 localized catalog checks.
+Focused build with cached supplementary executables. No merged-tree quick gate or
+main integration, deployment or release. Next check high-resolution profiles and
+fast head turns with additional garments. Keep presentation state out of gameplay.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- apps/studio-native/StudioFacialGpuPreview.h
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-hair-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-hair-motion.json
+- docs/devlog/media/2026-12-04-vivid-hair-motion/iris_waves_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-motion/iris_waves_torso.png
+- docs/devlog/media/2026-12-04-vivid-hair-motion/luca_short_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-motion/yuna_long_walk.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-hair-motion-host.txt
+- docs/evidence/vivid-hair-motion-mac.json
+- docs/evidence/vivid-hair-motion-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-hair-motion.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/ActorHair.h
+- engine/character/vivid/HumanGroom.cpp
+- engine/character/vivid/HumanGroom.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tests/vivid/human_appearance.cpp
+- tools/vivid-dna-import/README.md
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · Skin detail · feature/medical_sdk
+
+Base 7335aa2d4 with origin/main already included. Registration 3a727b9a4.
+Tested implementation 91c6f45215cfc8a28d6a4ec3cbd53070a170d8b9. Uses HumanAppearance, the existing PBR and
+subsurface profile, the shared material graph and the optional pack builder.
+
+| Area | Status | Remaining work |
+| --- | --- | --- |
+| Relief and sheen | 4096² normals, 2048² linear roughness per group | Profile residency, inspect closer camera distances |
+| Colour and lips | Persisted complexion, library lip tint, procedural lip folds | Shared UV shape and shared pore field per group |
+| Studio | Two 15-case actor runs and native face snapshots on Metal | Standalone bust visuals and other GPUs unverified |
+| Loading | Variable under concurrent disk activity | Profile idle cold and repeat runs separately |
+
+The first statistical check included neutral atlas padding. It now measures the
+nose patch in both axes and validates neutral padding separately. Both packs passed.
+Archive locations, hashes and both timings are in docs/evidence/vivid-skin-detail-host.txt.
+Luca walk ranged from 23.248 s to 0.260 s. Other switches reached 18.720 s on repeat.
+See docs/evidence/vivid-skin-detail-mac.json and docs/evidence/vivid-skin-detail-mac.log.txt. Passed 51 CTests, 332 web tests, 55 Studio Python tests, MCP, 168 mapped variants and localized site checks in nine languages.
+Supplementary native checks reuse cached executables. No merged-tree gate, main
+integration, release or deployment. Next measure texture residency and close-up quality.
+
+Paths
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-skin-detail-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-skin-detail.json
+- docs/devlog/media/2026-12-04-vivid-skin-detail/ama.png
+- docs/devlog/media/2026-12-04-vivid-skin-detail/iris.png
+- docs/devlog/media/2026-12-04-vivid-skin-detail/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-skin-detail-host.txt
+- docs/evidence/vivid-skin-detail-mac.json
+- docs/evidence/vivid-skin-detail-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-skin-detail.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearance.h
+- engine/character/vivid/HumanAppearanceBake.h
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/portrait_mcp.py
+- tests/vivid/skin_surface.py
+- tools/vivid-dna-import/README.md
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/skin_surface.py
+
+## 2026-12-04 · Editable library eyes and identity transfer · feature/medical_sdk
+
+Base f9f93f828 includes origin/main ee432de23. Registration 70e8fea43.
+Tested implementation 51fa619065277b078f700bb295dfabc21be90cba. Existing HumanAppearance, eye BRDF and preview animator.
+No gameplay state or change to the ARKit channel order.
+
+| Area | Verified | Limitations |
+| --- | --- | --- |
+| Eye materials | Adjustable pupil and iris, wet lower rim, baked texture compatibility | Shared UV profile, no eyelid-driven meniscus |
+| Animation | Matched looping eye channels, idle off, two rigid eye joints per actor | Static busts, fixed bind pivots, no target tracking |
+| Content | 86 actors and 86 busts, geometry and skin checks | No external package publication |
+| Studio | Two 15-case WKWebView runs and five full captures each on M3 Ultra | Hair card edges, eyebrows and gaze need more art review |
+| Patient | Current selection import, preserved blend and project GUID, missing-model fallback | Local plugin installation and helper test only, no manual consultation |
+| Timing | Second run 3.107 s initial, 54 ms same selection without revision change | Different assets 1.885 to 4.563 s, uncontrolled disk caches |
+
+The offline pixel comparison first failed on unsupported division. Safe division now
+matches shader graph semantics and the regression passed. Both runs had zero Metal
+pipeline failures. See docs/evidence/vivid-creator-finish-host.txt for local hashes,
+timings and limitations. See docs/evidence/vivid-creator-finish-mac.json and docs/evidence/vivid-creator-finish-mac.log.txt. 51 CTest cases, 333 web tests and 55 Studio Python tests passed. The isolated site build produced 747 pages in nine locales.
+Supplementary checks reuse cached binaries. No merged-tree gate, main integration,
+release or deployment. Next profile cold model switches and inspect the wet rim
+and brow and lash coverage with oblique lighting on other GPUs.
+
+Paths
+- apps/studio-native/StudioScene.cpp
+- https://github.com/chromealex/AIVERSE-SDK-Medical/blob/main/apps/studio-web/src/medical-sdk/PatientCharacter.tsx
+- https://github.com/chromealex/AIVERSE-SDK-Medical/blob/main/apps/studio-web/src/medical-sdk/patientAppearance.ts
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-creator-finish-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-creator-finish.json
+- docs/devlog/media/2026-12-04-vivid-creator-finish/ama.png
+- docs/devlog/media/2026-12-04-vivid-creator-finish/iris.png
+- docs/devlog/media/2026-12-04-vivid-creator-finish/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-creator-finish-host.txt
+- docs/evidence/vivid-creator-finish-mac.json
+- docs/evidence/vivid-creator-finish-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-shape.md
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearanceBake.h
+- engine/character/vivid/HumanMaterials.cpp
+- engine/character/vivid/HumanPreviewAnimation.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tests/vivid/head_library.py
+- tests/vivid/human_appearance.cpp
+- tests/vivid/portrait_mcp.py
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · Hairline, eyebrows and upper eyelid · feature/medical_sdk
+
+Base 1763d9bc7 after merging origin/main e8e8e48f2, keeping both feature registrations.
+Registration 1211a2b43. Tested implementation 8f3f76bf5930cac42f13caabf3fbd662903310d1.
+
+| Area | Verified | Remaining limits |
+| --- | --- | --- |
+| Hair | Five styles in both packs, tapered roots and tips, off-centre overlapping part and scalp opacity ramp | Textured strips remain visible in close-ups |
+| Brows and eyes | Native bake, sparse brow coverage, unchanged imported models, shadow orientation and preset reopen | UV attenuation cannot follow independent lid motion |
+| Studio | Three 15-case Metal runs, comparing neutral face cameras to 41be94906 | Other platforms and standalone bust visuals unverified |
+
+The first visual review revealed square roots and faint brows. The second exposed
+a comb-like edge. The final pack uses the reserved atlas strip to feather the scalp.
+See docs/evidence/vivid-portrait-realism-host.txt for captures, timing and hashes.
+See docs/evidence/vivid-portrait-realism-mac.json and docs/evidence/vivid-portrait-realism-mac.log.txt. 51 native CTest cases, 333 web tests and 55 Studio Python tests passed. Local site build and all nine plugin locales passed.
+Additional tests reuse cached binaries. No merged-tree quick gate, release, main
+integration or publication. Next inspect temporal stability and profile close-up
+hair overdraw in motion on more GPUs.
+
+Paths
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividHeads.tsx
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-portrait-realism-host.txt
+- docs/evidence/vivid-portrait-realism-mac.json
+- docs/evidence/vivid-portrait-realism-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanAppearance.h
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tests/vivid/human_appearance.cpp
+- tests/vivid/portrait_mcp.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID face motion · feature/medical_sdk
+
+Base cdabfd715 includes origin/main e8e8e48f2. Registration 7df29e107. Tested implementation fa4ad90ac850fa8b5496d5c8edb05c32fbe58dae.
+Evidence in docs/evidence/vivid-face-motion-mac.json, docs/evidence/vivid-face-motion-mac.log.txt and docs/evidence/vivid-face-motion-host.txt.
+
+| Area | Result | Remaining |
+| --- | --- | --- |
+| FaceController and actor archive | 29 expression channels and 7 identity shapes on 86 actors. Female lip seam and upper tooth motion initially failed, corrected with bind-space masking and lower-jaw attachment. | Speech cycles through five visemes. Audio alignment and cheek and lid response need work. |
+| Studio Metal | Run vmx8lyjct, 184 native frames including a local Ada export. Iris idle 15 closes both eyelids. Earlier ear clipping resolved with a portrait near plane. Three actors at median 16.65–16.67 ms during live speech. | Sparse clips only. Match projected face size more precisely, fix visible background edge and capture continuous motion. |
+| Visual review | Preserve editable recipes. Three untouched VIVID PNGs in devlog. | Hair clumps, dark teeth, wide gaze and lack of skin folds remain visible. No MetaHuman parity. |
+
+Verified 51 CTest cases, 333 web tests, 55 Python tests, actor and bust archives and the localized catalog in nine languages. Local site only. No main gate, release or publication. Next improve eyelid, cheek and mouth corner coupling and compare the same actors under identical framing. Keep the licensed reference local.
+
+Paths
+- apps/studio-native/StudioScene.cpp
+- apps/studio-native/StudioScene.h
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/agents/feature-policy.json
+- docs/devlog/entries/2026-12-04-vivid-face-motion.json
+- docs/devlog/media/2026-12-04-vivid-face-motion/ama.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/iris.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-face-motion-host.txt
+- docs/evidence/vivid-face-motion-mac.json
+- docs/evidence/vivid-face-motion-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanPreviewAnimation.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/hair_geometry.py
+- tests/vivid/head_library.py
+- tests/vivid/human_appearance.cpp
+- tests/vivid/reference_report.py
+- tools/vivid-dna-import/HEADS-LICENSE.txt
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · VIVID smile follow-up · feature/medical_sdk
+
+Base 1b3803607 includes origin/main 31d9b2211. Tested implementation 65df7810ebf1c408fc2a610683a7b820b9f9d976.
+See docs/evidence/vivid-cheek-mac.json, docs/evidence/vivid-cheek-mac.log.txt and docs/evidence/vivid-cheek-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Actor geometry | Bilateral cheekSquint moves malar pad and lower lid. Existing 36 shapes and base attributes unchanged in 86 models. | Weights share the hm08 template. Check extreme custom looks. |
+| Studio | 141 native frames in vmx8malh2. Frontal and 45 degree smiles on Iris, Ama and Luca. Matched neutral frames for Ama and Luca. | First actor framing shifted vs previous run. Luca smile tight, hairline hard. |
+| Tests | 51 CTest cases, 333 web tests and 55 Python tests. Local catalog passed nine languages. | No main gate or public release. |
+
+Next capture continuous expression onset and recovery. Keep still inspection available, add skin fold response and improve hair coverage. No MetaHuman parity.
+
+Paths
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-face-motion.json
+- docs/devlog/media/2026-12-04-vivid-face-motion/ama.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/iris.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-cheek-host.txt
+- docs/evidence/vivid-cheek-mac.json
+- docs/evidence/vivid-cheek-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/head_library.py
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · VIVID expression transitions · feature/medical_sdk
+
+Base 160c9a7ef contains origin/main 31d9b2211. Tested implementation 124c39ae525822aaf9657fb3859297048d02b891.
+Evidence in docs/evidence/vivid-transition-mac.json, docs/evidence/vivid-transition-mac.log.txt, docs/evidence/vivid-transition-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Native face animation | Per-preview ARKit blends with delayed cheek and lid activation. Tests cover interruption, paused selection, speech speed, cadence, identity and blink. | Body animation continues during playback. |
+| Studio Debug on Metal | Run vmx8mmoox, 204 PNGs and nine local clips. Iris, Ama and Luca each show intermediate poses and recovery. | Quarter-speed sparse snapshots. Full-rate capture and expression-dependent skin creases remain open. |
+| Tests | 51 CTest cases, 333 web tests and 55 Python tests. Localized site built 747 pages in nine languages. | No main gate or release. |
+
+Next address crease detail around mouth and eyes on the same actors. The skin.wrinkles control currently scales static detail. Preserve neutral shapes, attached geometry and the optional library boundary. No MetaHuman parity claim.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- apps/studio-native/StudioFacialGpuPreview.h
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-face-motion.json
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-0.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-2.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-20.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-9.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-transition-host.txt
+- docs/evidence/vivid-transition-mac.json
+- docs/evidence/vivid-transition-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanPreviewAnimation.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/reference_report.py
+
+## 2026-12-04 · VIVID expression relief · feature/medical_sdk
+
+Base c52f3f3af includes origin/main 31d9b2211. Tested implementation b1be305b7b256ae9e7480f3e9ff177995ae0c5db.
+Evidence in docs/evidence/vivid-fold-mac.json, docs/evidence/vivid-fold-mac.log.txt and docs/evidence/vivid-fold-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Optional VividActors | Two local subdivisions around cheek and eye folds. 13,911 split head vertices. Original vertex attributes and identity surface areas preserved. Six unilateral pose targets carry signed normal and position changes. | Common relief profile. Strong compression in original posed lids and lip corners still needs individual fitting. |
+| Studio Metal | First trial vmx8mxqxj exposed strong local compression. Final vmx8n0jfn after limiting added relief against original posed area. Three actors, 204 native PNGs. | Sparse clips and no per-person wrinkle masks. No MetaHuman parity claim. |
+| Tests | 51 CTest cases, 333 web tests and 55 Python tests plus both actor archive geometry comparisons. Nine localized catalog pages checked. | No main gate, plugin release or publication. |
+
+Next improve the rigid hairline and clumped hair silhouette using the same portraits. Keep existing styles, scalp attachment and hair motion.
+
+Paths
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-face-motion.json
+- docs/devlog/media/2026-12-04-vivid-face-motion/ama.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/iris.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/luca.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-0.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-2.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-20.png
+- docs/devlog/media/2026-12-04-vivid-face-motion/transition-9.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-fold-host.txt
+- docs/evidence/vivid-fold-mac.json
+- docs/evidence/vivid-fold-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/facial_folds.py
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/facial_folds.py
+
+## 2026-12-04 · VIVID fitted hairlines · feature/medical_sdk
+
+Base 26d11665e includes origin/main 31d9b2211. Tested implementation 3009a6d6ac57e73605ba28a0b9f3bd221e34b93d.
+See docs/evidence/vivid-roots-mac.json, docs/evidence/vivid-roots-mac.log.txt and docs/evidence/vivid-roots-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| VividActors and VividHeads | Five fitted styles and two archives. 480 staggered roots per style with dedicated coverage, direction and taper. Existing head binding and actor lock chains retained. | Hair cards remain visible in the part and at tips. Some dark speckles survive. |
+| Studio Metal | First run vmx8nbc7q exposed pointed roots. Second vmx8ndqab reduced spikes but showed gaps. Final vmx8nfoqu captured 15 stills, vmx8ngs13 captured motion on three actors. | Sampled motion only. Bust ZIP structurally verified without native captures this round. |
+| Tests | 51 CTest cases, 333 web tests, 55 Python tests and both ZIP checks. Nine local site languages. | No main gate, publication or MetaHuman parity claim. |
+
+Next address residual temporal aliasing and broad highlights in the part under movement. Compare with the same neutral light and inspect ear contact on all three actors.
+
+Paths
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-hair-geometry-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-hair-geometry.json
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/ama_curls_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/iris_bob_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/iris_waves_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/luca_short_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/yuna_long_face.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-roots-host.txt
+- docs/evidence/vivid-roots-mac.json
+- docs/evidence/vivid-roots-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID strand filtering · feature/medical_sdk
+
+Base f443b7721 includes origin/main 31d9b2211. Tested implementation 85e9b87e34105c22c03fc96145e53e176f5489c9.
+See docs/evidence/vivid-strand-filter-mac.json, docs/evidence/vivid-strand-filter-mac.log.txt and docs/evidence/vivid-strand-filter-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| VividHead in Studio | Paired fitted atlas mask and fringe use +6 and the same coverage function. Authored layout and procedural modes stay separate. | Very fine flyaways fade. Broad clumps and eye shading remain visible. |
+| Studio Metal | vmx8ntz4u five styles at three angles, vmx8nv4ws 204 motion and reference frames. Original actor ZIP from roots.x2x7jw. | Sparse timing only. No full-rate video, public release or visual parity claim. |
+| Tests | 51 CTest cases, 333 web tests and 55 Python tests. 32 linked GLSL 330 / GLES 300 shader permutations. Localized catalog passed nine languages. | No main gate or on-device GLES render. |
+
+Next capture a real consecutive-frame sequence from the isolated native viewport. Review gaze, hair tips, lid contact and lip closures at playback speed.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- docs/agent-handoffs/vivid-hair-geometry-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-hair-geometry.json
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/ama_curls_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/iris_bob_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/iris_waves_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/luca_short_face.png
+- docs/devlog/media/2026-12-04-vivid-hair-geometry/yuna_long_face.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-strand-filter-host.txt
+- docs/evidence/vivid-strand-filter-mac.json
+- docs/evidence/vivid-strand-filter-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- docs/vivid.md
+- engine/character/vivid/HumanHairFringe.h
+- engine/render/ModelShaders.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/hair_samples.py
+- tests/vivid/human_hair_fringe.cpp
+
+## 2026-12-04 · VIVID consecutive Metal frames · feature/medical_sdk
+
+Base 58919f89b includes origin/main 31d9b2211. Tested implementation dde5e0c889e71a84e57b5d2f0ba1d8092d5af89a.
+See docs/evidence/vivid-sequence-mac.json, docs/evidence/vivid-sequence-mac.log.txt and docs/evidence/vivid-sequence-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Native fixture | --sequence, 120 frame bursts on Iris, Ama and Luca for speech, idle and smile. Metal RHI serials contiguous, ffprobe timestamps matched. | Synchronous capture adds latency. Temporary stream needs 512 MiB free before each burst. |
+| Review | Local run vmx8oaku4. Cold load 3180–4998 ms. Non-recording median interval 16.47–16.63 ms. | Grey enamel under open lips. Incomplete blink assessment, no MetaHuman parity. First run timed out on disk write before extending the timeout and adding preflight. |
+| Tests | 51 CTest cases, 333 web tests and 58 Python tests. Capture round trip and negative cases included. | No main gate, public release or changes to actor ZIPs. |
+
+Next trace generated enamel color, material tint and cavity shading together. Compare upper incisors on all three actors with narrow and wide lip openings. Schedule explicit blink and gaze coverage.
+
+Paths
+- apps/studio-native/StudioHost.cpp
+- apps/studio-native/StudioPortraitSequence.h
+- apps/studio-native/StudioScene.cpp
+- apps/studio-native/StudioScene.h
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/systems.json
+- docs/evidence/vivid-sequence-host.txt
+- docs/evidence/vivid-sequence-mac.json
+- docs/evidence/vivid-sequence-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- tests/vivid/REFERENCE.md
+- tests/vivid/portrait_sequence.py
+- tests/vivid/test_portrait_sequence.py
+
+## 2026-12-04 · VIVID enamel and tongue · feature/medical_sdk
+
+Base d1e21d145 includes origin/main 31d9b2211. Tested implementation 86edbe669e53b79636ee369b6383fc42811bf592.
+See docs/evidence/vivid-enamel-mac.json, docs/evidence/vivid-enamel-mac.log.txt and docs/evidence/vivid-enamel-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Actor presets | Bind Teeth and Tongue on textured VividActors. Explicit refresh preserves custom roles and mouth values. Verify gum and recess isolation in the native bake. | Legacy packages without mouth meshes need updated assets. Other maps require inspection. |
+| Metal | vmx8okoz4 compared with vmx8oaku4. Speech shows brighter incisors. vmx8on58z captures closure and reopening on three actors at speed one. | Tongue highlight broad, teeth too bright behind nearly closed lips. Ama lid timing differs slightly. |
+| Tests | 51 CTest cases, 335 web tests and 58 Python tests. 12 clips verified against native frame timestamps. | No new archive, main gate, release or parity claim. |
+
+Next vary cavity attenuation with current visible mouth opening, without mutating shared materials. Compare narrow and wide apertures in speech, check lid contact at oblique angles and refine corneal highlights.
+
+Paths
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-face-motion.json
+- docs/devlog/systems.json
+- docs/evidence/vivid-enamel-host.txt
+- docs/evidence/vivid-enamel-mac.json
+- docs/evidence/vivid-enamel-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/human_appearance.cpp
+
+## 2026-12-04 · VIVID mouth aperture · feature/medical_sdk
+
+Base 0145c7d6f includes origin/main 31d9b2211. Tested implementation 2a34620639e9cffd1c8b2f830ba86156cc1ba948.
+See docs/evidence/vivid-aperture-mac.json, docs/evidence/vivid-aperture-mac.log.txt and docs/evidence/vivid-aperture-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Native | ActorMouth binds three inner lip pairs before upload and after edits. Studio uses final local pose weights and instance materials. Original comparison bypasses shading. | The local gap approximates cavity light. No skeletal jaw measurement, export or runtime game integration. |
+| Metal | vmx8oyx3a vs vmx8okoz4. Narrow opening on Luca frame 10, RGB median 146/141/139 to 112/106/101. Wide frame 0 stayed close. | Hand-selected compressed samples, breathing and phase vary. No parity claim. |
+| Tests | 51 CTest cases, 335 web tests and 58 Python tests. Seam and pose checks on both archived families, nine clips with serial and timestamp verification. | No main gate, package change or release. |
+
+Next inspect the wet eye material under neutral and oblique light. Check overlapping highlights and eyelid occlusion on moving eyes from multiple angles.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- apps/studio-native/StudioFacialGpuPreview.h
+- docs/agent-handoffs/vivid-face-motion-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-face-motion.json
+- docs/devlog/systems.json
+- docs/evidence/vivid-aperture-host.txt
+- docs/evidence/vivid-aperture-mac.json
+- docs/evidence/vivid-aperture-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- engine/character/vivid/ActorMouth.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/head_library.py
+- tests/vivid/human_appearance.cpp
+
+## 2026-12-04 · VIVID cornea and eyelid shading · feature/medical_sdk
+
+Base b7fb49f90 includes origin/main 31d9b2211. Tested implementation d7121de96ad933e3b8a597d15d12fd50477a2671.
+See docs/evidence/vivid-cornea-mac.json, docs/evidence/vivid-cornea-mac.log.txt and docs/evidence/vivid-cornea-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Native | Paired VividHead shell normals sampled on the recessed iris after identity blending. No vertex movement or change to source UVs by projection. | The outer dome and socket shadow are approximations. The shared wet-light response also changes other optical eyes. |
+| Metal | vmx8p719l baseline, vmx8pad6q projection only, vmx8peih5 final. Neutral and dramatic lighting at 0, 45 and 90 degrees. Motion vmx8pg0hx, blink vmx8pho2n. | First burst vmx8pfc1f rejected during Ama. Cold 1387.3 ms render frame. No imported eye capture or parity claim. |
+| Tests | 51 CTest cases, 335 web tests and 58 Python tests. 32 linked GLSL 330 / GLES 300 variants. | No main gate, on-device GLES render, package change or release. |
+
+Next address regular, thick groups of lower lashes and the overly bright lateral glint at oblique angles. Compare the moving lid edge with the licensed reference.
+
+Paths
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-creator-finish-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-creator-finish.json
+- docs/devlog/media/2026-12-04-vivid-creator-finish/ama.png
+- docs/devlog/media/2026-12-04-vivid-creator-finish/iris.png
+- docs/devlog/media/2026-12-04-vivid-creator-finish/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-cornea-host.txt
+- docs/evidence/vivid-cornea-mac.json
+- docs/evidence/vivid-cornea-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- engine/character/vivid/HumanFaceShape.cpp
+- engine/character/vivid/HumanMaterials.cpp
+- engine/render/ModelShaders.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/human_appearance.cpp
+- tests/vivid/human_face_shape.cpp
+
+## 2026-12-04 · VIVID head contours, hair and eye materials · feature/medical_sdk
+
+Base 299e9d798 includes origin/main 31d9b2211. Tested implementation eae550a5588af9478876f9835b74010a19863989.
+See docs/evidence/vivid-contour-mac.json, docs/evidence/vivid-contour-mac.log.txt and docs/evidence/vivid-contour-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Geometry | Both contour.9D3m4f archives checked against roots.x2x7jw. Head triangle counts 43942 on actors and 28310 on busts. Verified original samples, boundaries and morph normals. | Existing assets require a whole pack update. |
+| Hair and eyes | Five styles at three angles vmx8px58i. Eye closeups vmx8pwg6w in two lights. Motion vmx8pxzgu, blink vmx8pzbyu. | Layering and clumped lashes remain visible. Saved looks retain their original material settings. |
+| Tests | 335 web, 51 CTest, 58 Python tests and 32 GLSL/GLES variants passed. | No main gate, mobile capture, public release or parity claim. |
+
+Next refine the eyelid contact line, lower lash spacing and the hairline silhouette. Compare animated closeups against the licensed reference.
+
+Paths
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-contour-host.txt
+- docs/evidence/vivid-contour-mac.json
+- docs/evidence/vivid-contour-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/facial_folds.py
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/facial_folds.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID individual portrait skin detail · feature/medical_sdk
+
+Base 6bdcb3c64 includes origin/main 31d9b2211. Tested implementation f7069bfcbf643854eaaa89f87a8717b675eeaf5a.
+See docs/evidence/vivid-dermis-mac.json, docs/evidence/vivid-dermis-mac.log.txt and docs/evidence/vivid-dermis-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Library | dermis.oC7Z87, matching map pairs across both archives, 14 primary identities, six textured hair variants each. | Blended faces retain primary identity maps. Relief is static, driven by the source age recipe. |
+| Metal | vmx8pwg6w baseline, vmx8q8gq5 deep follicles, vmx8qa6j5 final. Motion vmx8qco2m. | vmx8qaw3h interrupted by disk preflight. No performance claim outside the sampled Debug scene. |
+| Tests | 335 web, 51 CTest, 58 Python tests and 32 GLSL/GLES variants passed. | No main gate, mobile capture, parity claim or public release. |
+
+Next compare the moving cheek and eyelid folds in raking light. Keep texture grain stable as face pose changes.
+
+Paths
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- docs/agent-handoffs/vivid-skin-detail-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-skin-detail.json
+- docs/devlog/media/2026-12-04-vivid-skin-detail/ama.png
+- docs/devlog/media/2026-12-04-vivid-skin-detail/iris.png
+- docs/devlog/media/2026-12-04-vivid-skin-detail/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-dermis-host.txt
+- docs/evidence/vivid-dermis-mac.json
+- docs/evidence/vivid-dermis-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-skin-detail.md
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/skin_surface.py
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/skin_surface.py
+
+## 2026-12-04 · VIVID brows and lashes · feature/medical_sdk
+
+Base 4ec72a7ba includes origin/main 31d9b2211. Tested implementation d3034f753d2af7b6c1355fe2bc645b1b5eb150d3.
+See docs/evidence/vivid-fibres-mac.json, docs/evidence/vivid-fibres-mac.log.txt and docs/evidence/vivid-fibres-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Assets | Both fibres.mcZG5w archives, six brow islands and four lash regions. Full GLTF and texture update required. | BLEND uses coverage, not mask cutoff. Flat attachment geometry remains. |
+| Metal | vmx8qm1r9 baseline, vmx8qthrf final against imported Ada. Blink vmx8qy02w, speech, idle and smile vmx8qwgls. | First blink vmx8qur13 and vmx8qvofu rejected on Ama. Epic and Ada comparison files stay local. |
+| Tests | 335 web, 51 CTest, 58 Python tests and 32 GLSL/GLES variants passed. | No mobile render, main gate, public release or parity claim. |
+
+Next address eyelid margin colour, wet contact, and the dark sclera in the side-by-side Epic comparison.
+
+Paths
+- apps/studio-web/src/panels/HumanHeadLibrary.tsx
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-fibres-host.txt
+- docs/evidence/vivid-fibres-mac.json
+- docs/evidence/vivid-fibres-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/HEADS-LICENSE.txt
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID sclera and lid margins · feature/medical_sdk
+
+Base 29f152245 includes origin/main 0e4958465. Tested implementation aff47daaecec31e84c63c849d383555ac08e0532.
+See docs/evidence/vivid-sclera-mac.json, docs/evidence/vivid-sclera-mac.log.txt and docs/evidence/vivid-sclera-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Material | Localized conjunctival tint, lighter sclera and reduced socket occlusion. CPU bake tested on editable and imported eyes. | UV approximation, no geometric tear duct. Existing presets require a manual refresh for new defaults. |
+| Metal | vmx8qthrf baseline, vmx8rd4nx too pale, vmx8req7n final with the same fibre archives. Blink vmx8ri6hf, speech, idle and smile vmx8rgwmn. | vmx8rftra rejected at Ama before retry. No Unreal renderer parity or mobile claim. |
+| Tests | 336 web, 51 CTest, 58 Python tests and 32 GLSL/GLES variants passed. | First stale test link used unsupported max. Replaced with mix and relinked. No main gate or release. |
+
+Next address the contact between eyeball and eyelids in motion. Compare oblique gaze and lower lid response across identities.
+
+Paths
+- apps/studio-web/src/panels/headLibrary.ts
+- apps/studio-web/tests/humanCreatorSchema.test.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-sclera-host.txt
+- docs/evidence/vivid-sclera-mac.json
+- docs/evidence/vivid-sclera-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/human_appearance.cpp
+
+## 2026-12-04 · VIVID fitted eyelid margins · feature/medical_sdk
+
+Base 50bf31131 includes origin/main 0e4958465. Tested implementation fea2c2ff4c9406d1cb059a1028f5a221c0c7e7de.
+See docs/evidence/vivid-lid-mac.json, docs/evidence/vivid-lid-mac.log.txt and docs/evidence/vivid-lid-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Geometry | Both lid.Fr4w9C packs checked for opposite winding, two boundary loops per eye, unit normals, binding and morph displacement. | No collision constraint. Install matching glTF, heads.bin and vivid-lid.png together. |
+| Metal | vmx8req7n baseline, vmx8rsezj pilot, vmx8runwe final against Ada. Blink vmx8rvw7o at .24, speech, idle and smile vmx8rwv9a. | Pilot failed squint tracking. Switched to final skin anchors. |
+| Tests | 336 web, 51 CTest, 58 Python tests and 32 GLSL/GLES variants passed. | No main gate, mobile test, public release or parity claim. |
+
+Next compare the gaze and lid opening in a relaxed pose against the Epic closeup. Inspect the exposed lower sclera and the brow shape.
+
+Paths
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-lid-host.txt
+- docs/evidence/vivid-lid-mac.json
+- docs/evidence/vivid-lid-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/head_library.py
+- tools/vivid-dna-import/HEADS-LICENSE.txt
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · VIVID relaxed gaze · feature/medical_sdk
+
+Base 73fe46732 includes origin/main 386f44a1d. Tested implementation 0619817def0acfde9b81f443f0e69e8c0778c9ec.
+See docs/evidence/vivid-relaxed-mac.json, docs/evidence/vivid-relaxed-mac.log.txt and docs/evidence/vivid-relaxed-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Geometry | Compared relaxed.aLx1ob against lid.Fr4w9C. All 14 portraits in both packs, 3 samples per eye, 7.14–8.03 mm at the centre. Topology and skin binding unchanged. | Shared blink per family leaves up to 1.02 mm vertical overlap. |
+| Metal | vmx8runwe baseline, vmx8s9jef final against Ada, reference image from Epic in the local comparison. vmx8sao5c close blinks, vmx8sbohz speech, idle and smile. | Epic lighting and lens differ. Luca brows remain blocky and Iris highlights look painted. |
+| Tests | 336 web, 51 CTest, 58 Python, 32 linked shader variants. | No main gate, mobile test, public release or parity claim. |
+
+Next compare fibre direction and brow density at the inner and outer ends against Epic. Check the hairline and eyelid shadow during gaze changes.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-relaxed-host.txt
+- docs/evidence/vivid-relaxed-mac.json
+- docs/evidence/vivid-relaxed-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/head_library.py
+- tools/vivid-dna-import/actor_rig.py
+- tools/vivid-dna-import/build_head_library.py
+
+## 2026-12-04 · VIVID individual brow textures · feature/medical_sdk
+
+Base 783826b14 includes origin/main 386f44a1d. Tested implementation 2ae4f3855095bd5fb23502ca40b3dc57009d088c.
+See docs/evidence/vivid-brow-mac.json, docs/evidence/vivid-brow-mac.log.txt and docs/evidence/vivid-brow-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Textures | Both taper.UxWQ7B packs use the same 14 individual maps, with reduced opaque area versus relaxed.aLx1ob. Unchanged actor geometry, lashes and scalp atlas. | Install matching glTF and texture files together. Shape blending keeps the selected material. |
+| Metal | vmx8s9jef baseline, vmx8snuwn pilot, vmx8ssvfv final against Ada. Pilot vmx8speov and vmx8sqj7c had a 1151 ms speech interval on Iris while packing. Final vmx8stxwy and vmx8suzoa recorded separately. | Brow attachments lack the volume and shadows of the Epic reference. |
+| Tests | 336 web, 51 CTest, 58 Python, 32 linked shader variants. | No main gate, mobile test, public release or parity claim. |
+
+Next compare skin chroma, forehead lines and transitions around the ala and cheeks under both lights. Keep the original portraits available for A/B.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-brow-host.txt
+- docs/evidence/vivid-brow-mac.json
+- docs/evidence/vivid-brow-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID regional skin colour and relief · feature/medical_sdk
+
+Base 88cbcf30e includes origin/main 386f44a1d. Tested implementation 1356bfe1605ecbbc19c2c3485348ec2c8f11505f.
+See docs/evidence/vivid-complexion-mac.json, docs/evidence/vivid-complexion-mac.log.txt and docs/evidence/vivid-complexion-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Textures | tone.nNrB9O compared with taper.UxWQ7B. 14 colour, normal and roughness sets match across packs. Body and protected facial samples unchanged. | Absolute chroma check failed on Zuri. Use proportional source channel change for the multiplicative colour variation. |
+| Metal | vmx8ssvfv baseline and vmx8t6i8s final, vmx8t7upp close blinks and vmx8t8syl speech, smile and idle. Luca forehead lines now visible. | Coarse cheek pores in raking light. Ada is framed too low for a direct eye comparison. |
+| Tests | 336 web, 51 CTest, 58 Python, 32 linked shader variants. | No main gate, mobile test, public release or parity claim. |
+
+Next align the imported Ada camera to the eyes, compare full profiles and review specular breakup in motion.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-complexion-host.txt
+- docs/evidence/vivid-complexion-mac.json
+- docs/evidence/vivid-complexion-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/skin_surface.py
+- tools/vivid-dna-import/README.md
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/skin_surface.py
+
+## 2026-12-04 · VIVID macOS Character Creator header · feature/medical_sdk
+
+Base 2750a63c5 includes origin/main 386f44a1d. Tested implementation 9a1e023ba6fb101e5e010ed47d90601c88ec9215.
+See docs/evidence/vivid-header-mac.json, docs/evidence/vivid-header-mac.log.txt and docs/evidence/vivid-header-host.txt.
+
+| Area | Verified | Remaining |
+| --- | --- | --- |
+| Header | Native WebKit vmx8thgpd, vmx8ti6ur and vmx8tilpm. Header starts at x=88 on wide standalone pages or y=44 through 440 px. Main dock retains its previous gutters. | The narrow capture uses a 240 px page inside a 1440 x 900 Studio window. |
+| Tests | 336 web, 51 CTest, 58 Python, 32 linked shader variants. | No main gate, mobile test or parity claim. |
+
+Initial parallel studio_session timed out waiting for the local agent. Isolated rerun passed in 48.38 s. All 51 passed serially. See header-retry.t8PzMs in the $BUILD_VOLUME/medical-sdk build folder. The worktree now lives at $BUILD_VOLUME/aiverse-worktrees/feature/medical_sdk with a compatibility symlink for CMake.
+
+Next align the imported Ada camera to the eyes, compare full profiles and review specular breakup in motion.
+
+Paths
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.css
+- apps/studio-web/src/panels/generated/HumanCreatorPanel.tsx
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/systems.json
+- docs/evidence/vivid-header-host.txt
+- docs/evidence/vivid-header-mac.json
+- docs/evidence/vivid-header-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+
+## 2026-12-04 · VIVID Studio header documentation verification
+
+Tested a4133d2a522dc56a490dc1b153ac2d69ac1715d2 on the build volume. The first manifest check rejected docs/handoff/studio-html5/vivid-header.md because the Studio note postdated the tested tree. Re-ran the suite including the note. See docs/evidence/vivid-window-mac.json and docs/evidence/vivid-window-mac.log.txt. No further source changes. Next compare camera framing with Ada.
+
+Paths
+- docs/agent-handoffs/vivid.md
+- docs/evidence/vivid-header-mac.json
+- docs/evidence/vivid-header-mac.log.txt
+- docs/evidence/vivid-window-mac.json
+- docs/evidence/vivid-window-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-header.md
+
+## 2026-12-04 · VIVID eye-framed portrait comparison
+
+Base 05f5e2f32 includes origin/main 66e9ad6f9. Tested implementation ad5c617441211970f78faae1ea13e37d54bda277.
+See docs/evidence/vivid-framing-mac.json, docs/evidence/vivid-framing-mac.log.txt and docs/evidence/vivid-framing-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Face view | Uses a valid bilateral eye pair and the authored body transformation once per explicit request. Tested missing, partial, coincident and rotated pairs and scaled body. | Unsupported rig naming retains the old face view. |
+| Metal | Pilot vmx8ujkg6 and vmx8ukotc missed Ada's edited body height. Final vmx8up80e and vmx8uqejf show all four faces, 0/45/90 portraits and 0/-16/30 details. Final frontal pupil patches at y=261–263. | Ada groom and iris rendering differ from Epic. Luca's temple hair and Ama's curls show card edges in profile. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants. | No mobile, main gate or parity claim. |
+
+Static quality is the priority. Defer facial animation work until the user accepts visual parity with MetaHuman. Diagnostic vmx8v3wyc rendered Luca at 0, 45 and 90 degrees, using slot names ada=full, iris=bare, ama=cap, luca=strips only. The cap has a hard boundary and the strips add separate thick teeth at the temple. Earlier vmx8v25jy failed because the bare variant inherited a Hair role. Next soften both layers and compare all three profile angles with the same eye framing.
+
+Paths
+- apps/studio-native/StudioFacialGpuPreview.cpp
+- apps/studio-native/StudioFacialGpuPreview.h
+- apps/studio-native/StudioScene.cpp
+- apps/studio-native/tests/StudioFacialGpuTests.mm
+- apps/studio-web/tests/vividReference.mjs
+- apps/studio-web/tests/vividReference.tsx
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-framing-host.txt
+- docs/evidence/vivid-framing-mac.json
+- docs/evidence/vivid-framing-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/handoff/studio-html5/vivid-framing.md
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/REFERENCE.md
+- tests/vivid/portrait_comparison.py
+
+## 2026-12-04 · VIVID static hairline comparison
+
+Base cac38b766 includes origin/main 66e9ad6f9. Tested implementation 7f2ab6cc9fc854ee1f0b55708ca5ac4ef36bab1d.
+See docs/evidence/vivid-hairline-mac.json, docs/evidence/vivid-hairline-mac.log.txt and docs/evidence/vivid-hairline-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Fitted hair | Two-ring falloff and 720 staggered four-point root strips per style. Revised long-hair front sweep. Both hairline.Z4dTis packs passed width, topology, UV, tangent and identity checks. | Update atlas and meshes together. The pilot hairline.FdpGV8 was superseded. |
+| Studio | Pilot vmx8ve2e0 and vmx8vfs2d. Final vmx8vk556 and vmx8vlfcu at 0/45/90 and 0/-16/30 in two lights. Local static-hair-study/Hairline.html and references/metahuman/VIVID-MetaHuman-Hairline.html each verified at 36 settings. | The imported Ada uses Studio shading. Assess against Epic renders as well. No new motion work. |
+| Visual review | Luca's broad temple spikes are finer. Iris has more individual roots in front. | Still below Epic. Luca has a solid band above thin roots. Iris has ribbon-like side layers and Ama has polygonal curls. Eye whites read flat and skin detail remains soft. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants. | No mobile, main gate or parity claim. |
+
+Continue the static pass. Resolve the visible layer above the follicles and angular silhouettes. Hold facial animation until static parity.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-hairline-host.txt
+- docs/evidence/vivid-hairline-mac.json
+- docs/evidence/vivid-hairline-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID static curl and lock comparison
+
+Base 9ee101d66 includes origin/main 66e9ad6f9. Tested implementation 5a4ebe58a4f0c28d60bf32474e2ef26126a9b6bf.
+See docs/evidence/vivid-locks-mac.json, docs/evidence/vivid-locks-mac.log.txt and docs/evidence/vivid-locks-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Geometry | locks.aCpGGC uses local tangent planes for crown curls, separate inner and outer coverage, and narrower locks. Hairline and lock checks on both archives include all fourteen curl identities. | The mesh still consists of strips. The angle metric describes the centre path only. |
+| Studio | Pilot vmx8w29me and vmx8w3uj1 exposed sparse layers at the sides and crown. Final vmx8w5cuk and vmx8w6f77 at 0/45/90 and 0/-16/30 in two lights. Local static-hair-study/Locks.html and references/metahuman/VIVID-MetaHuman-Locks.html checked at 36 settings each. | Ada uses the local importer. Original Epic images remain the visual reference. No new animation work. |
+| Review | The sharp curl over Ama’s forehead is gone. Density recovered at Iris’s shoulder and Luca’s crown compared with the pilot. | Stiff long ends, dark temple band, artificial eye highlights and hard lower lid contact remain. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants. | No mobile, main gate or parity claim. |
+
+Continue with static eye highlights and lid contact, then scalp integration. Hold facial animation until static parity.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-locks-host.txt
+- docs/evidence/vivid-locks-mac.json
+- docs/evidence/vivid-locks-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/hair_geometry.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID static corneal reflection comparison
+
+Base 05cdf7459 includes origin/main 66e9ad6f9. Tested implementation 10d77360742fea0403fbda480996403601cc8687.
+See docs/evidence/vivid-ocular-film-mac.json, docs/evidence/vivid-ocular-film-mac.log.txt and docs/evidence/vivid-ocular-film-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Materials | The shared optical shader filters the direct reflection across the limbus. Editable library eyes use the lower meniscus curve for diffuse lid contact. Imported maps retain their own layout. | The contact mask is UV based. The optical lobe applies to every material with calibrated eye optics. |
+| Studio | Pilot vmx8wlarw and vmx8wmnez brightened the lower edge by 8–9 levels. The regression rejected the pilot on Ama. Final vmx8wpwaw and vmx8wrb7h, same locks.aCpGGC assets and eye camera. Local static-hair-study/Cornea.html and references/metahuman/VIVID-MetaHuman-Cornea.html checked at 36 settings each. | Imported Ada differs from Epic renders. No new motion work. |
+| Review | Close sclera peaks fell from 173/174/156 to 111/115/108 on Ama/Iris/Luca while corneal peaks held or increased. Lower patch lift was 1.5–2 levels. | The sclera still looks uniform, lower rim edges remain hard and the iris needs deeper fibre variation. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants and fixed image probes. | No mobile, main gate or parity claim. |
+
+Continue static eye and skin work before facial animation.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-ocular-film-host.txt
+- docs/evidence/vivid-ocular-film-mac.json
+- docs/evidence/vivid-ocular-film-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- engine/character/vivid/HumanMaterials.cpp
+- engine/render/ModelShaders.h
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/eye_reflection.py
+- tests/vivid/human_appearance.cpp
+
+## 2026-12-04 · VIVID static iris comparison
+
+Base 979f06937 includes origin/main 60da8ed2f. Tested implementation 53d7ea429defb5dee25f5c58955347f609b90dfa.
+See docs/evidence/vivid-iris-fibres-mac.json, docs/evidence/vivid-iris-fibres-mac.log.txt and docs/evidence/vivid-iris-fibres-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Material | Layered radial noise with warm collarette following pupil and iris radii, scleral tint controlled by redness and detail. Export checks exercise texture/detail opt-outs, painted eye, pupil and alpha preservation. | Both library eyes share the canonical UV pattern. No new animation work. |
+| Studio | vmx8xn66e and vmx8xoj58, same locks.aCpGGC assets and eye camera. Local static-hair-study/IrisFibres.html and references/metahuman/VIVID-MetaHuman-IrisFibres.html checked at 36 settings each. | Imported Ada differs from Epic renders. |
+| Review | Pilot vmx8xjeul and vmx8xkmg6 had a regular ring and almost no scleral change. Final sclera patch mean absolute RGB change 1.28–1.58, pupil centres unchanged. Adjacent ring samples changed slightly more while total ring luminance deviation decreased. | Subtle at portrait distance. Hard lower lid silhouette and regular fibre spacing remain visible. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants and fixed image probes. | No mobile, main gate or parity claim. |
+
+Continue static eye and skin work before facial animation.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-iris-fibres-host.txt
+- docs/evidence/vivid-iris-fibres-mac.json
+- docs/evidence/vivid-iris-fibres-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- engine/character/vivid/HumanMaterials.cpp
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/human_appearance.cpp
+
+## 2026-12-04 · VIVID static lower eyelid comparison
+
+Base 148e368a6 includes origin/main 60da8ed2f. Tested implementation c231e54853289454da223b6ef43249acf4b1dad1.
+See docs/evidence/vivid-margin-mac.json, docs/evidence/vivid-margin-mac.log.txt and docs/evidence/vivid-margin-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Geometry | Broader lower tear strip, rounded profile and softer tint falling away on both edges. Lower lash fibres are finer. Both margin.4CuxsU archives passed shape, atlas, binding and target checks. | Replace glTF, heads.bin, eyelash and lid textures as one package. No collision solver. |
+| Studio | Iris isolation vmx8y4g12 showed a sharp line even without wet rim or lashes. Pilot vmx8y7zs2 and vmx8y9372 lifted the Ama lower patch by 4.78, failing the existing image check. Second pilot vmx8ybtc5 and vmx8ycv3b missed the steep inner rim on Luca. The old highlight probe sampled lid skin at 259,275. Restricted it to the cornea without changing thresholds. Final vmx8ygha3 and vmx8yhj7x at both lights. Local static-hair-study/LowerLid.html and references/metahuman/VIVID-MetaHuman-LowerLid.html checked at 36 settings each. | Imported Ada differs from Epic renders. Static work only. |
+| Review | Median column peak decreased in all six crops. Luca went from 55.5/46.83 to 43.67/33.33. Maximum lower patch lift of 3.5 passed the 4-level limit. | The strip uses a fixed offset per neutral family. Lower lashes and corners still need individual variation. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants and fixed image probes. | No mobile, main gate or parity claim. |
+
+Continue static skin and facial contour work before facial animation.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-margin-host.txt
+- docs/evidence/vivid-margin-mac.json
+- docs/evidence/vivid-margin-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/eye_reflection.py
+- tests/vivid/head_library.py
+- tools/vivid-dna-import/build_head_library.py
+- tools/vivid-dna-import/hair_geometry.py
+
+## 2026-12-04 · VIVID static cheek and nose relief
+
+Base 5560e4273 includes origin/main 60da8ed2f. Tested implementation d8729a021027f72bc02214a8bd51f7a22492a7ca.
+See docs/evidence/vivid-nasolabial-mac.json, docs/evidence/vivid-nasolabial-mac.log.txt and docs/evidence/vivid-nasolabial-host.txt.
+
+| Area | Evidence | Limitation |
+| --- | --- | --- |
+| Surface | Added bilateral folds and cheek rolls, infraorbital and philtrum detail with local variation in the skin maps. Both cheek.JikQxy packs tested for 14 identities and 42 matching skin maps. | Tangent-space relief only. The profile still depends on the base mesh. |
+| Studio | Discarded cheek.9WlYBH after the normal check caught invalid fractional powers. Clamped the sine and added a finite check. Pilot cheek.gjf7Vs placed the crease too far out on Iris. Moved it toward the nasal wing and reduced pigment. Final vmx8z67r6 and vmx8z7bp0 in two lights. Local static-hair-study/CheekRelief.html and references/metahuman/VIVID-MetaHuman-CheekRelief.html with 36 settings each. | Imported Ada differs from Epic renders. Static work only. |
+| Review | Neutral cheek high-pass standard deviation increased from 1.091 to 1.192 on Iris, 0.916 to 0.955 on Ama and 1.121 to 1.216 on Luca. The old eye-only comparison against vmx8w5cuk failed on the intentionally modified Iris cheek (1.601 mean absolute delta). Kept historical checks. Compared eye regions directly with the preceding skin at both scales. One Luca sclera pixel changed from 97 to 96. | Mottling, lip shading, glassy eyes and hard hairlines remain visible. No new facial animation. |
+| Regression | 336 web, 51 CTest plus focused facial GPU test, 58 Python, 32 linked shader variants and fixed image probes. | No mobile, main gate or parity claim. |
+
+Continue static skin and facial contour work before facial animation.
+
+Paths
+- docs/agent-handoffs/vivid-portrait-realism-initial.md
+- docs/agent-handoffs/vivid.md
+- docs/devlog/entries/2026-12-04-vivid-portrait-realism.json
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/ama.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/iris.png
+- docs/devlog/media/2026-12-04-vivid-portrait-realism/luca.png
+- docs/devlog/systems.json
+- docs/evidence/vivid-nasolabial-host.txt
+- docs/evidence/vivid-nasolabial-mac.json
+- docs/evidence/vivid-nasolabial-mac.log.txt
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/adaptive-exercises.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima-rig.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/anima.json
+- docs/features/annotate.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/atlas.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-mirror.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/body-tracking.json
+- docs/features/checkpoint.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/chronos.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/clinical-scenarios.json
+- docs/features/coordinate-frames.json
+- docs/features/debrief.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/fusion.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/haptic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital-flow.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/hospital.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/kinetica.json
+- docs/features/measure.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-import.json
+- docs/features/medical-sdk-plugin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/medical-synthetic.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/motion-compare.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/multi-sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/neuron.json
+- docs/features/physical-units.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/progress-replay.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/pulse.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/range-balance.json
+- docs/features/section.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/segment.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/sensor.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/simulation-lab.json
+- docs/features/studio-plugin-manager.json
+- docs/features/time-series.json
+- docs/features/timebranch.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue-materials.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/tissue.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/virtual-patient.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/vital.json
+- docs/features/vivid-actors.json
+- docs/features/vivid-creator-finish.json
+- docs/features/vivid-face-motion.json
+- docs/features/vivid-hair-geometry.json
+- docs/features/vivid-hair-motion.json
+- docs/features/vivid-heads.json
+- docs/features/vivid-portrait-detail.json
+- docs/features/vivid-portrait-realism.json
+- docs/features/vivid-portrait.json
+- docs/features/vivid-shape.json
+- docs/features/vivid-skin-detail.json
+- docs/features/vivid-skin.json
+- https://github.com/chromealex/AIVERSE/blob/f483842ab616b73afe66fabe6a45e064d6bd28f7/docs/features/volume-renderer.json
+- docs/features/volume.json
+- docs/features/xray.json
+- docs/vivid-creator.md
+- skills/editor/aiverse-human-creator/SKILL.md
+- tests/vivid/skin_surface.py
+- tools/vivid-dna-import/skin_surface.py
+
+## 2026-12-04 · Пауза в работе над персонажами VIVID
+
+По просьбе пользователя разработка приостановлена. Визуальный уровень MetaHuman пока не достигнут. Сначала требуется принять статические портреты. До этого работу над мимикой не возобновлять.
+
+### Откуда продолжить
+
+Ветка `feature/medical_sdk`, реализация `d8729a021`, результаты проверок `f7543de43`. [Замеры Studio и идентификаторы кадров](../evidence/vivid-nasolabial-host.txt) и [отчёт Mac](../evidence/vivid-nasolabial-mac.json). В каталоге `$BUILD_VOLUME/AIVERSE-builds/medical-sdk/` сохранены следующие материалы.
+
+- `heads/cheek.JikQxy/` содержит проверенные VividActors.zip и VividHeads.zip для 14 персонажей.
+- `static-hair-study/CheekRelief.html` показывает изменения кожи до и после последней правки.
+- `references/metahuman/VIVID-MetaHuman-CheekRelief.html` показывает персонажей рядом с Ada в Studio. Материалы импортированной Ada отличаются от оригинала Epic. Для оценки качества сверяться также с исходными кадрами Epic.
+- `fixture/.aiverse/agent-snapshots/` содержит портреты серии `vmx8z67r6` и крупные планы `vmx8z7bp0`. Предыдущие серии для сравнения — `vmx8ygha3` и `vmx8yhj7x`.
+
+### Очередь после возобновления
+
+1. **Кожа.** На Iris, Ama и Luca отдельно сравнить исходный цвет, сгенерированную карту цвета и результат в Studio при неизменных нормалях и шероховатости. Выяснить источник пятнистости на лбу и щеках. Убрать крупные цветовые пятна и восковой блеск, сохранив поры, мелкую пигментацию и различия возраста. Проверить стык шеи и лица.
+2. **Геометрия.** Сверить силуэты лба, носа, скул, губ, подбородка, ушей и переход к шее в профиль и три четверти. Уточнить объём там, где рельеф сейчас задан только текстурой. Проверить крайние положения регуляторов и различимость пресетов.
+3. **Глаза и веки.** Устранить стеклянный взгляд. Проверить глубину радужки, блик роговицы, влажный край, тень верхнего века и прилегание нижнего века в обоих уголках. Старый тест бликов использует щёку как неизменную область. При изменениях кожи сравнивать области глаз с предыдущим пакетом отдельно.
+4. **Губы и зубы.** Уточнить объём и складки губ, переход к коже, уголки рта и линию смыкания. В статичной позе с приоткрытым ртом проверить эмаль, дёсны, затенение и пересечения.
+5. **Волосы, брови и ресницы.** Убрать резкую линию роста и толстые ленты прядей. Проверить тонкие волоски у висков, прозрачность на просвет, направление бровей и плотность ресниц крупно и в профиль.
+
+### Условия перехода к анимации
+
+Сравнить минимум Iris, Ama и Luca с эталонами MetaHuman в покое, анфас, в три четверти и профиль при сопоставимых масштабе и двух схемах света. Сохранить реальные кадры Studio без ретуши. Проверить индивидуальность лиц после редактирования, сохранения и повторной загрузки. Зафиксировать оставшиеся различия и замеры времени кадра, GPU, памяти и загрузки. Обновить оба пакета, тесты и документацию ветки. Прохождение тестов само по себе не подтверждает визуальный уровень.
+
+Только после подтверждения качества статики вернуться к взгляду, морганию, улыбке и речи. Снять видео в Studio на тех же персонажах, проверить сохранение формы лица в движении и повторить замеры.
+
+## SPATIUM migration: garment point grid (2026-12-10)
+
+`cullMetaHumanBodyUnderClothing` (`engine/character/vivid/MetaHumanAdapter.cpp`) no longer keeps a
+private `std::map<tuple<int,int,int>,...>` point grid: it uses the SPATIUM point bucket grid
+`spatial::CenterCellClusters<3,float>` (`engine/spatial/CenterCellClusters.h`) with the same cell
+(query radius), same floor keys and the same 3x3x3 neighbourhood. Non-finite garment positions are
+skipped instead of being keyed by an out-of-range float-to-int conversion. Neighbourhood parity:
+`tests/libraries/spatium_migrations.cpp`. `vivid_metahuman_adapter` runs in the SPATIUM stage 42 full
+CTest; see that handoff for the result.
+
+## SPATIUM migration: groom collision cell lists (2026-12-10)
+
+`GroomSelfCollision` and `GroomSegmentCollision` keep their (cell, id) memberships in the SPATIUM
+`spatial::SortedCellEntries<3,size_t>` (`engine/spatial/SortedCellEntries.h`) instead of private
+`Entry` vectors (`GroomParticleWorkspace::entries`, `GroomSegmentWorkspace::cells`; `Entry` types
+removed). Sort order, cell visiting, run enumeration, budgets, float cell limits (`floatCellCoord`)
+and scratch-capacity reuse are unchanged. Parity: `tests/libraries/spatium_migrations.cpp`;
+`vivid_human_appearance` runs in the SPATIUM stage 42 full CTest.
+
+## SPATIUM migration: garment visibility BVH (2026-12-10)
+
+The private median-split `GarmentBvh` in `MetaHumanAdapter.cpp` is replaced by SPATIUM `spatial::TriangleBvh`
+(binned SAH, any-hit with `tmin`: 1e-4 for garments, 0.01 for skin as before). Any-hit answers are tree
+independent; `tests/libraries/spatium_migrations.cpp` checks 60000 random rays against the verbatim legacy
+BVH (GCC and Clang, all equal).
+
+## VIVID median BVHs via SPATIUM (2026-12-10, SPATIUM stage 43)
+
+`SculptPickBvh::build`, `MorphLodSurface::projectAccelerated` and the `HumanGroomRuntime` collision mesh build their
+topology with `spatial::buildMedianSplitHierarchy` (nth_element, ordinal/index tie-breaks, leaf sizes unchanged).
+Refit, ray picking with the ordinal tie-break, closest-point projection and groom collision stay in VIVID. Same
+trees as before by construction; the VIVID suites run in the stage 43 full CTest (see
+`docs/agent-handoffs/spatium-stage43-migrations.md`).
+### 2026-12-07 — VSM integration stage 44.5e2 (lighting integration branch)
+
+Implementation: 36b5536806c4fea0ce6b964537c6d3ea254e3ef3. The lighting branch now combines VIVID's dedicated GPU morph stream with the existing MotionWeave palette-only shader. Conservative asset-wide active joint slots and current explicit pose interval bounds; current frame/fence and model provenance; no duplicate legacy morph or new GPU resources. Ordinary attach remains on refusal. Source inspection/branch push verified; native build and GPU acceptance NOT RUN. This does not update the separate VIVID feature branch. See [VSM stage handoff](virtual-sun-shadow-maps-stage-44-5e2.md) for precise limitations and next acceptance step.
+
+### 2026-12-07 — VSM stage 44.5e3 (lighting integration branch)
+
+Implementation 0e7146282e62e99f87af6b95e0abe9b610a4e7e7 and a378bdce50080b966f7b86e92e9c83e5d667ef8e. Exact bounded weight snapshot separates unchanged GPU morph contents from current-frame/fence provenance; palette-only exact matrices still invalidate moved casters. Existing native Metal/Vulkan renderer fixtures now link the real actor and compare colour and directional virtual page depths against shader morph+skin. Source changes pushed; native build/test/readbacks NOT RUN. See [handoff](virtual-sun-shadow-maps-stage-44-5e3.md). Separate VIVID feature branch unchanged.

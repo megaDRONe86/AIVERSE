@@ -1,5 +1,6 @@
 // Optional HDR screen-space diffuse bounce / volumetric lighting before Prisma tone mapping.
-// Owns legacy TAA only when canonical Prisma Temporal Resolve is NOT selected.
+// Owns legacy TAA (history only, never scene-camera jitter) only when canonical Prisma Temporal
+// Resolve is NOT selected.
 #pragma once
 #include "Prisma.h"
 #include "PrismaGpuRetirement.h"
@@ -47,11 +48,50 @@ public:
     Camera jittered(Camera camera, int w, int h);
     bool active() const override { return post_ && post_->active(); }
     bool linearScene() const override { return post_ && post_->linearScene(); }
+    void requestMacroTileComposition(bool enabled) override {
+        if(post_)post_->requestMacroTileComposition(enabled);
+    }
+    gfx::TextureHandle macroTileCompositionTarget() const override {
+        return post_?post_->macroTileCompositionTarget():gfx::TextureHandle{};
+    }
+    macro::ScreenTileHistory* macroTileHistory() override {
+        return post_?post_->macroTileHistory():nullptr;
+    }
+    macro::SurfaceRayBudgetLimits macroSurfaceRayBudgetLimits(uint64_t sites,uint32_t w,uint32_t h,bool adaptive) override{
+        return post_?post_->macroSurfaceRayBudgetLimits(sites,w,h,adaptive):macro::fixedSurfaceRayLimits(sites);
+    }
+    bool screenReflectionRay(float& maxDistance, float& thickness, int& steps) const override {
+        return post_ && post_->screenReflectionRay(maxDistance, thickness, steps);
+    }
     // Shadow PCSS temporal tap rotation is allowed only with this wrapper's
     // actual legacy history path. Canonical temporal does not inherit it.
     bool temporalShadowResolve() const override { return running_ && legacyTemporal_; }
+    bool temporalColorResolve() const override { return post_ && post_->temporalColorResolve(); }
+    bool acceptStaticSurfaceHistory(std::span<const StaticSurfaceHistoryKey> keys,bool complete)override {
+        // This wrapper does not certify its independent legacy history.
+        // Forward departure to canonical Prisma and reset legacy history
+        // when a canonical static-source discontinuity was observed.
+        const bool changed=post_&&post_->acceptStaticSurfaceHistory({},complete&&keys.empty());
+        if(changed||!complete||!keys.empty())reset();
+        return changed;
+    }
+    bool acceptsMacroSurfaceRayTemporal() const override {
+        // Forward the canonical history veto only. This wrapper does not
+        // claim ownership of the optional model receiver replay targets.
+        return post_&&!legacyTemporal_&&post_->acceptsMacroSurfaceRayTemporal();
+    }
     gfx::PassDesc scenePass(const gfx::PassDesc& out, int w, int h) override;
     void resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame& frame) override;
+    // Shared surface G-buffer: forwarded to the wrapped Prisma (its SSR is the consumer).
+    bool wantsSurfaceGBuffer() const override { return post_ && post_->wantsSurfaceGBuffer(); }
+    void acceptSurfaceGBuffer(gfx::TextureHandle t, int w, int h) override { if (post_) post_->acceptSurfaceGBuffer(t, w, h); }
+    // RT reflections: forwarded to the wrapped Prisma (its composite is the consumer).
+    bool wantsRayTracedReflections() const override { return post_ && post_->wantsRayTracedReflections(); }
+    bool wantsSpecularGBuffer() const override { return post_ && post_->wantsSpecularGBuffer(); }
+    void acceptRayTracing(const RtFrameResources& f) override { if (post_) post_->acceptRayTracing(f); }
+    void acceptSpecularGBuffer(gfx::TextureHandle wt, gfx::TextureHandle env, int w, int h) override {
+        if (post_) post_->acceptSpecularGBuffer(wt, env, w, h);
+    }
     bool running() const { return running_; }
     // In lighting-only mode, no second temporal history, jitter or resolver
     // is owned by this wrapper; Prisma performs the sole final resolve.

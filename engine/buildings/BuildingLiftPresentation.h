@@ -54,16 +54,7 @@ struct BuildingLiftPresentationFrame {
 // This never determines collision/boarding permission: the physical door
 // owner decides that independently from authoritative lift state.
 inline float liftDoorVisualOpen(const BuildingLiftSnapshot& state){
-    const float t=std::clamp(float(state.phaseElapsedMs)/
-        float(BuildingLiftController::kDoorTimeMs),0.f,1.f);
-    switch(state.phase){
-      case BuildingLiftPhase::Open:return 1.f;
-      case BuildingLiftPhase::Closing:return 1.f-t;
-      case BuildingLiftPhase::Opening:return t;
-      case BuildingLiftPhase::Traveling:
-      case BuildingLiftPhase::Offline:return 0.f;
-    }
-    return 0.f;
+    return buildingLiftOpenFraction(state);
 }
 // A single door-leaf mesh is reused for both sides. Different shaft widths
 // receive one mesh per feature, not a fresh mesh every door frame or tick.
@@ -103,7 +94,7 @@ inline BuildingLiftVisualAssets makeBuildingLiftVisualAssets(
     BuildingLiftVisualAssets assets;
     for(const auto& [feature,controller]:host.lifts()){
         assets.platforms.emplace(feature,
-            runtimeLiftPlatformModel(controller.platformPose(),style,
+            runtimeLiftCabinModel(controller,style,
                 "procedural-lift-platform-"+std::to_string(feature)));
         const auto& pose=controller.platformPose();
         assets.leaves.emplace(feature,

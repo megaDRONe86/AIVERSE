@@ -2,10 +2,12 @@
 #include "GroomSelfCollision.h"
 #include "GroomSegmentCollision.h"
 #include "HumanMaterials.h"
+#include "engine/spatial/MedianSplitHierarchy.h"
 #include <algorithm>
 #include <array>
 #include <functional>
 #include <numeric>
+#include <span>
 #include <unordered_map>
 #include <chrono>
 #include <cmath>
@@ -101,48 +103,51 @@ bool HumanGroomRuntime::setCollisionMesh(
     auto coord=[](render::float3 p,int axis) {
         return axis==0?p.x:axis==1?p.y:p.z;
     };
-    std::function<std::uint32_t(std::uint32_t,std::uint32_t)> build =
-        [&](std::uint32_t begin,std::uint32_t count)->std::uint32_t {
-        CollisionNode node;
-        const float inf=std::numeric_limits<float>::max();
-        node.min={inf,inf,inf};node.max={-inf,-inf,-inf};
-        auto expand=[&](render::float3 p){
-            node.min.x=std::min(node.min.x,p.x);
-            node.min.y=std::min(node.min.y,p.y);
-            node.min.z=std::min(node.min.z,p.z);
-            node.max.x=std::max(node.max.x,p.x);
-            node.max.y=std::max(node.max.y,p.y);
-            node.max.z=std::max(node.max.z,p.z);
-        };
-        for(std::uint32_t i=begin;i<begin+count;++i) {
-            const auto& t=proposed[order[i]];
-            expand(t.a);expand(t.b);expand(t.c);
-        }
-        const auto id=std::uint32_t(nodes.size());
-        nodes.push_back(node);
-        if(count<=kCollisionLeafSize) {
+    // SPATIUM median-split hierarchy: kCollisionLeafSize triangles per leaf,
+    // longest-axis centroid split (nth_element, ties by triangle index).
+    spatial::buildMedianSplitHierarchy(std::span<std::uint32_t>(order),
+        spatial::MedianPartition::NthElement,
+        [&](std::uint32_t begin,std::uint32_t count,std::uint32_t) {
+            CollisionNode node;
+            const float inf=std::numeric_limits<float>::max();
+            node.min={inf,inf,inf};node.max={-inf,-inf,-inf};
+            auto expand=[&](render::float3 p){
+                node.min.x=std::min(node.min.x,p.x);
+                node.min.y=std::min(node.min.y,p.y);
+                node.min.z=std::min(node.min.z,p.z);
+                node.max.x=std::max(node.max.x,p.x);
+                node.max.y=std::max(node.max.y,p.y);
+                node.max.z=std::max(node.max.z,p.z);
+            };
+            for(std::uint32_t i=begin;i<begin+count;++i) {
+                const auto& t=proposed[order[i]];
+                expand(t.a);expand(t.b);expand(t.c);
+            }
+            const auto id=std::uint32_t(nodes.size());
+            nodes.push_back(node);
+            return id;
+        },
+        [&](std::uint32_t id,std::uint32_t begin,std::uint32_t count) {
+            if(count>kCollisionLeafSize)return false;
             nodes[id].begin=begin;
             nodes[id].count=count;
-            return id;
-        }
-        const auto extent=node.max-node.min;
-        const int axis=(extent.x>=extent.y && extent.x>=extent.z)?0:
-                       (extent.y>=extent.z)?1:2;
-        const auto middle=begin+count/2;
-        std::nth_element(order.begin()+begin,order.begin()+middle,
-            order.begin()+begin+count,[&](auto a,auto b){
+            return true;
+        },
+        [&](std::uint32_t id,std::uint32_t,std::uint32_t) {
+            const auto extent=nodes[id].max-nodes[id].min;
+            const int axis=(extent.x>=extent.y && extent.x>=extent.z)?0:
+                           (extent.y>=extent.z)?1:2;
+            return [&proposed,&coord,axis](std::uint32_t a,std::uint32_t b){
                 const auto& ta=proposed[a];const auto& tb=proposed[b];
                 const auto ca=(ta.a+ta.b+ta.c)*(1.0f/3.0f);
                 const auto cb=(tb.a+tb.b+tb.c)*(1.0f/3.0f);
                 const auto va=coord(ca,axis),vb=coord(cb,axis);
                 return va==vb?a<b:va<vb;
-            });
-        const auto left=build(begin,count/2);
-        const auto right=build(middle,count-count/2);
-        nodes[id].left=left;nodes[id].right=right;
-        return id;
-    };
-    build(0,std::uint32_t(order.size()));
+            };
+        },
+        [&](std::uint32_t id,std::uint32_t left,std::uint32_t right) {
+            nodes[id].left=left;nodes[id].right=right;
+        });
     // Stage every allocation before publishing the new collider. A failed
     // allocation must not leave triangles and source indices mismatched.
     std::vector<std::uint32_t> sourceIndices(triangles.begin(),triangles.end());
@@ -401,7 +406,14 @@ bool HumanGroomRuntime::setSelfCollision(GroomSelfCollisionConfig config) noexce
     return true;
 }
 void HumanGroomRuntime::generate(const HumanDNA& dna,GroomQuality quality) {
+    generate(dna,quality,GroomShape{});
+}
+void HumanGroomRuntime::generate(const HumanDNA& dna,GroomQuality quality,const GroomShape& shape) {
     dna.validate();
+    if(!shape.valid())throw std::invalid_argument("VIVID groom: invalid shape (unitsPerMeter 0.1..100, card half width 0.5..50 mm)");
+    attached_=false;
+    const float metre=shape.unitsPerMeter;
+    cardHalfWidth_=shape.cardHalfWidthMeters*metre;
     const auto& g=dna.groom;
     std::size_t count=std::max<std::size_t>(
         4,std::size_t(std::lround(float(g.guideCount)*
@@ -428,8 +440,10 @@ void HumanGroomRuntime::generate(const HumanDNA& dna,GroomQuality quality) {
     scalpRadii_={radiusX,radiusY,radiusZ};
     for(std::size_t i=0;i<count;++i) {
         const float u=(float(i)+0.5f)/float(count);
-        const float theta=std::acos(1.0f-0.75f*u);
         const float angle=float((i+std::size_t(dna.seed))*kGolden);
+        // Draped: a hairline that rises over the forehead (front = +Z).
+        const float theta=std::acos(1.0f-0.75f*u)*
+            (shape.drape?1.0f-0.42f*std::max(0.0f,float(std::sin(angle))):1.0f);
         const float st=std::sin(theta),ct=std::cos(theta);
         const float3 n=normalize(float3{
             st*std::cos(angle),ct,st*std::sin(angle)});
@@ -440,17 +454,31 @@ void HumanGroomRuntime::generate(const HumanDNA& dna,GroomQuality quality) {
         guide.rest.resize(segments+1);
         guide.position.resize(segments+1);
         guide.previous.resize(segments+1);
-        const auto dir=normalize(n*0.27f+float3{0,-0.85f,0});
+        // Draped: front roots sweep back over the crown instead of falling over the face.
+        const auto dir=shape.drape
+            ? normalize(n*0.12f+float3{0,-0.85f,-1.4f*std::max(0.0f,n.z)})
+            : normalize(n*0.27f+float3{0,-0.85f,0});
         for(std::size_t j=0;j<=segments;++j) {
             const float t=float(j)/float(segments);
             const float curlAngle=angle+t*11.0f;
-            const float curl=g.curl*0.06f*t*t;
-            const float clump=g.clump*0.018f*t*t;
-            const auto p=root+dir*(g.lengthMeters*t)+
+            const float curl=g.curl*0.06f*metre*t*t;
+            const float clump=g.clump*0.018f*metre*t*t;
+            auto p=root+dir*(g.lengthMeters*metre*t)+
                           float3{std::cos(curlAngle)*curl+
                                      std::sin(angle*0.27f)*clump,0,
                                  std::sin(curlAngle)*curl+
                                      std::cos(angle*0.27f)*clump};
+            if(shape.drape&&j>0) {
+                // Keep the rest curve on or outside the scalp ellipsoid (layer by root).
+                const float lift=1.0f+0.02f+0.03f*float(i%7)/7.0f;
+                const float3 q{p.x/(radiusX*lift),p.y/(radiusY*lift),p.z/(radiusZ*lift)};
+                const float r=length(q);
+                if(r<1.0f&&r>1e-5f)p=float3{q.x/r*radiusX*lift,q.y/r*radiusY*lift,q.z/r*radiusZ*lift};
+                // Below the crown the hair falls as a curtain: no wider than the head.
+                const float h=std::sqrt(p.x*p.x/(radiusX*radiusX)+p.z*p.z/(radiusZ*radiusZ));
+                const float cap=lift*1.08f;
+                if(p.y<0&&h>cap){p.x*=cap/h;p.z*=cap/h;}
+            }
             guide.rest[j]=guide.position[j]=guide.previous[j]=p;
         }
         guides_.push_back(std::move(guide));
@@ -460,8 +488,59 @@ void HumanGroomRuntime::generate(const HumanDNA& dna,GroomQuality quality) {
     particleWorkspace_.reset();
     segmentWorkspace_.reset();
 }
-bool HumanGroomRuntime::step(float dt,render::float3 wind) {
+bool HumanGroomRuntime::stepAttached(float dt,std::span<const render::float3> rest,
+        std::size_t points,std::span<const GroomCapsule> contacts) {
     using namespace render;
+    if(!std::isfinite(dt)||dt<0||dt>.05f||points<2||points>32||rest.empty()||
+       rest.size()%points||rest.size()/points>128||contacts.size()>16)return false;
+    for(const auto& c:contacts)
+        if(!good(c.a)||!good(c.b)||!std::isfinite(c.radius)||c.radius<=0||c.radius>1)return false;
+    for(size_t i=0;i<rest.size();++i)
+        if(!good(rest[i])||(i%points && length(rest[i]-rest[i-1])<1e-6f))return false;
+    // This mode owns a separate presentation instance. Authored rest points
+    // move with the current pose while particles retain inertia in model space.
+    if(!attached_ || guides_.size()!=rest.size()/points || segments_!=points-1) {
+        *this=HumanGroomRuntime{};
+        attached_=true;
+        segments_=points-1;
+        guides_.resize(rest.size()/points);
+        gravity_=.34f;
+        damping_=.21f;
+    }
+    for(size_t i=0;i<guides_.size();++i) {
+        auto& g=guides_[i];
+        auto curve=rest.subspan(i*points,points);
+        const bool reset=g.position.empty()||length(g.root-curve[0])>.12f;
+        g.root=curve[0];
+        g.rest.assign(curve.begin(),curve.end());
+        if(reset)g.previous=g.position=g.rest;
+        g.position[0]=g.previous[0]=g.root;
+    }
+    return integrate(dt,{},contacts);
+}
+
+bool HumanGroomRuntime::step(float dt,render::float3 wind) {
+    return !attached_ && integrate(dt,wind,{});
+}
+
+bool HumanGroomRuntime::integrate(float dt,render::float3 wind,std::span<const GroomCapsule> contacts) {
+    using namespace render;
+    auto collide=[&](float3 p,const GroomGuide& guide) {
+        if(!attached_)return resolveCollision(p,guide);
+        for(const auto& c:contacts) {
+            const auto axis=c.b-c.a;
+            const auto closest=c.a+axis*std::clamp(dot(p-c.a,axis)/std::max(dot(axis,axis),1e-12f),0.f,1.f);
+            const auto offset=p-closest;
+            const float distance=length(offset);
+            if(distance<c.radius) {
+                auto normal=distance>1e-6f?offset*(1.f/distance):float3{0,0,1};
+                if(distance<=1e-6f && length(axis)>1e-6f)
+                    normal=cardSide(normalize(axis));
+                p=closest+normal*c.radius;
+            }
+        }
+        return p;
+    };
     if(!std::isfinite(dt)||dt<0||dt>0.05f||!good(wind))return false;
     if(dt==0||guides_.empty())return true;
     const auto start=std::chrono::steady_clock::now();
@@ -479,7 +558,7 @@ bool HumanGroomRuntime::step(float dt,render::float3 wind) {
         for(std::size_t j=1;j<guide.position.size();++j) {
             const auto p=guide.position[j];
             const auto velocity=(p-guide.previous[j])*friction;
-            const auto shapePull=(guide.rest[j]-p)*(stiffness_*3.0f);
+            const auto shapePull=(guide.rest[j]-p)*(attached_?145.f:stiffness_*3.0f);
             // Bound a single Verlet displacement under violent wind or a
             // stale previous frame. This avoids tunnelling across the scalp
             // while retaining the authored rest-length constraint.
@@ -502,13 +581,13 @@ bool HumanGroomRuntime::step(float dt,render::float3 wind) {
                     if(j>1)guide.position[j-1]+=displacement*0.30f;
                     guide.position[j]=guide.position[j]-displacement*(j==1?1.0f:0.70f);
                 }
-                guide.position[j]=resolveCollision(guide.position[j],guide);
+                guide.position[j]=collide(guide.position[j],guide);
             }
         }
         // Final contact pass after segment constraints have converged.
         for(std::size_t j=1;j<guide.position.size();++j) {
             const auto before=guide.position[j];
-            guide.position[j]=resolveCollision(before,guide);
+            guide.position[j]=collide(before,guide);
             // Collisions are inelastic at this coarse LOD: discard velocity
             // normal to the surface rather than bounce out next frame.
             if(length(guide.position[j]-before)>1e-5f)
@@ -575,7 +654,7 @@ bool HumanGroomRuntime::step(float dt,render::float3 wind) {
         for(auto& guide:guides_)
             for(std::size_t j=1;j<guide.position.size();++j) {
                 const auto before=guide.position[j];
-                guide.position[j]=resolveCollision(before,guide);
+                guide.position[j]=collide(before,guide);
                 if(length(guide.position[j]-before)>1e-6f)
                     guide.previous[j]=guide.position[j];
             }
@@ -599,7 +678,7 @@ bool HumanGroomRuntime::updateCardVertices(
             const auto side=cardSide(tangent);
             const auto normal=normalize(cross(side,tangent));
             const float t=float(j)/float(segments_);
-            const float width=0.0035f*(1.0f-0.72f*t);
+            const float width=cardHalfWidth_*(1.0f-0.72f*t);
             for(int edge=0;edge<2;++edge) {
                 auto& v=output[k++];
                 v.pos=pos+side*(edge?width:-width);

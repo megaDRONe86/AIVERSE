@@ -5,6 +5,8 @@
 #include "apps/studio-native/StudioLightPreviewMath.h"
 #include "apps/studio-native/StudioTerrainGeometry.h"
 #include "engine/render/Renderer3D.h"
+#include "engine/render/SunDirection.h"
+#include "engine/render/VirtualShadowHostSettings.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -25,6 +27,15 @@ inline PreviewDayLighting previewDocumentDay(const editor::MapDoc& doc) {
 inline render::Lighting studioMapEnvironment(const editor::MapDoc& doc,const PreviewDayLighting& day) {
     render::Lighting environment;
     if(doc.data.extra["lighting"].isObject()){
+        const auto& block = doc.data.extra["lighting"];
+        const auto& dir = block["sunDir"];
+        if (dir.isArray() && dir.size() >= 3 && dir[0].isNumber() && dir[1].isNumber() && dir[2].isNumber()) {
+            const auto base = render::normalize(render::float3{float(dir[0].fx().toDouble()),
+                std::max(.2f, float(dir[1].fx().toDouble())), float(dir[2].fx().toDouble())});
+            const float time = lightScalar(block, "time", .5f);
+            const float t = time - std::floor(time);
+            environment.sunDir = render::sunDirectionAtTime(base, t, std::sin(6.28318530718f * (t - .25f)));
+        }
         environment.sunIntensity=day.sun;
         environment.skyColor={.5f*day.ambient,.58f*day.ambient,.7f*day.ambient};
     }
@@ -65,6 +76,8 @@ inline std::vector<render::PointLight> studioAuthoredLights(
         }
         light.halo=std::clamp(lightScalar(item,"halo",0),0.f,10000.f);
         light.key=uint32_t(i+1); // stable until authoring order changes
+        try{light.shadowMode=render::parseShadowVisibilityMode(item.getStr("shadowMode","auto"));}
+        catch(const std::invalid_argument&){light.shadowMode=render::ShadowVisibilityMode::RayTraced;}
         const std::string type=item.getStr("type");
         if(type=="sphere" || type=="tube") {   // LumaWeave area sources
             light.sourceRadius=std::clamp(lightScalar(item,"sourceRadius",.25f),0.f,radius*.5f);

@@ -15,6 +15,9 @@
 
 #include "engine/gfx/Gfx.h"
 #include "engine/platform/Platform.h"
+#if !defined(NDEBUG)
+#include "engine/markup/MarkupUiCoverage.h"
+#endif
 
 namespace Rml { class Context; class ElementDocument; }
 
@@ -44,6 +47,10 @@ public:
     bool pointerHasAttribute(const char* name) const;   // the hovered element or an ancestor carries the attribute
     void update();   // layout + data bindings; call once per frame before render()
     void render();   // inside an active render pass, after the scene
+#if !defined(NDEBUG)
+    // Draw once through the existing renderer and collect same-frame bounds.
+    std::optional<markup::UiCoverage> renderMarkupCoverage(markup::FrameKey frame);
+#endif
 
     // Linear blending (game.json "ui": {"blend": "linear"}, UiColor.h): translucent UI blends in linear light as in
     // a Unity project in linear colour space. render() then ends the caller's pass, draws into its own sRGB layer,
@@ -58,6 +65,14 @@ public:
     Rml::Context* context() const;
     // Loads "engine/ui/<name>" (or the game's "ui/<name>" override). Returns null on error (logged).
     Rml::ElementDocument* loadDocument(const std::string& name);
+
+    // LivePatch Kind::Ui: an in-memory text for the UI content file "ui/<name>" that wins over the game's file
+    // and the engine default (documents, stylesheets, templates and Lua they load). Null text removes it.
+    // Reload the documents (after clearDocumentCaches) to see the change. Owner thread only.
+    void setFileOverlay(const std::string& path, std::shared_ptr<const std::string> text);
+    std::shared_ptr<const std::string> fileOverlay(const std::string& path) const;
+    bool readFile(const std::string& path, std::string& out) const;   // as documents read it (overlay first)
+    void clearDocumentCaches();   // RmlUi stylesheet/template caches, before a reload of edited documents
 
     // Exposes a texture owned by the caller to documents as <img src="#name"/> or
     // `decorator: image(#name)`. The caller may update its pixels every frame.

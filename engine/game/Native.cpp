@@ -1,5 +1,6 @@
 #include "Native.h"
 #include "GameCore.h"
+#include "NativeLua.h"
 #include <set>
 #include <stdexcept>
 
@@ -59,7 +60,7 @@ void NativeModules::load(GameCore& rts, Simulation& sim, const Json& rules,
         if (item.has("command") && (!item["command"].isNumber() || command < 32768 || command > 65535 ||
                                     item["command"].fx() != Fixed::fromInt(command)))
             throw std::runtime_error("native module '" + id + "': command must be an integer in [32768, 65535]");
-        if (command == 0xF100 || command == 0xF101)   // engine/net/HeroInput.h: kCmdTopDown / kCmdTopDownAbility
+        if (command == 0xF100 || command == 0xF101)   // engine/net/HeroInput.h: kCmdDirectControl / kCmdDirectControlAbility
             throw std::runtime_error("native module '" + id + "': commands 61696 and 61697 (0xF100, 0xF101) are the top-down hero commands");
         if (command && !commands.insert(uint16_t(command)).second)
             throw std::runtime_error("native module '" + id + "': duplicate command");
@@ -77,7 +78,199 @@ void NativeModules::load(GameCore& rts, Simulation& sim, const Json& rules,
         sim.world().flush();
     }
     for (auto& e : entries_) hooks_ |= e.instance->hooks();   // read once, after every setup
+    // LivePatch field writers declared by the modules (built-in GameCore fields were registered first and win).
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        std::vector<NativeModule::LiveEditDecl> fields;
+        entries_[i].instance->liveEditFields(fields);
+        for (auto& f : fields) {
+            LiveEditField field{f.component, f.field, f.title, f.kind,
+                [this, &rts, i, component = f.component, name = f.field](Simulation& s, Entity e, std::span<const int64_t> v) {
+                    auto* store = s.world().resource<NativeStore>();
+                    if (!store || i >= store->modules.size() || i >= entries_.size()) return false;
+                    return entries_[i].instance->liveEditWrite(rts, s, store->modules[i], e, component, name, v);
+                },
+                [this, i, component = f.component, name = f.field](const Simulation& s, Entity e, std::vector<int64_t>& out) {
+                    const auto* store = s.world().resourceConst<NativeStore>();
+                    if (!store || i >= store->modules.size() || i >= entries_.size()) return false;
+                    return entries_[i].instance->liveEditRead(s, store->modules[i], e, component, name, out);
+                }};
+            if (!sim.registerLiveEditField(std::move(field)))
+                throw std::runtime_error("native module '" + entries_[i].id + "': live edit field " + f.component + "." +
+                                         f.field + " is invalid or already registered");
+        }
+    }
+    // LivePatch configuration reload (Stage 33): target native:<id> for modules that opt in with liveConfig.
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].instance->liveConfigSupported()) continue;
+        LiveDataOwner owner;
+        owner.target = "native:" + entries_[i].id;
+        owner.title = "Native module " + entries_[i].id + " configuration";
+        owner.maxBytes = 64u * 1024u;
+        owner.save = [this, i](const Simulation&) { return entries_[i].config; };
+        // Pure: the module validates against a copy of its NativeState (liveConfig with migrate = true on the copy).
+        owner.fold = [this, &rts, i](const Simulation& s, const std::string& state, std::string_view payload,
+                                     std::string& next, std::string* why) {
+            try {
+                const Json j = Json::parse(std::string(payload));
+                if (!j.isObject()) { if (why) *why = "config must be a JSON object"; return false; }
+                const auto* store = s.world().resourceConst<NativeStore>();
+                if (!store || i >= store->modules.size()) { if (why) *why = "module state missing"; return false; }
+                NativeState probe = store->modules[i];
+                if (!entries_[i].instance->liveConfig(rts, const_cast<Simulation&>(s), probe, Json::parse(state), j, true)) {
+                    if (why) *why = "native module '" + entries_[i].id + "' refused the config";
+                    return false;
+                }
+                next = j.dump(-1);
+                return true;
+            } catch (const std::exception& e) { if (why) *why = e.what(); return false; }
+        };
+        owner.install = [this, &rts, i](Simulation& s, const std::string& state, bool live) {
+            auto* store = s.world().resource<NativeStore>();
+            if (!store || i >= store->modules.size()) return false;
+            if (!entries_[i].instance->liveConfig(rts, s, store->modules[i], Json::parse(entries_[i].config),
+                                                  Json::parse(state), live))
+                return false;
+            entries_[i].config = state;
+            return true;
+        };
+        if (!liveEditName(owner.target) || !sim.registerLiveData(std::move(owner)))
+            throw std::runtime_error("native module '" + entries_[i].id + "': live config target is invalid");
+    }
+    // Stage 35: code:<id> — swap the module's code version (desktop Debug hot reload; elsewhere only "static" exists).
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        entries_[i].code["static"] = entries_[i].instance;
+        LiveDataOwner owner;
+        owner.target = "code:" + entries_[i].id;
+        owner.title = "Native module " + entries_[i].id + " code";
+        owner.maxBytes = 256;
+        owner.save = [this, i](const Simulation&) { return entries_[i].codeHash; };
+        owner.fold = [this, &rts, i](const Simulation& s, const std::string&, std::string_view payload,
+                                     std::string& next, std::string* why) {
+            auto fail = [&](const std::string& r) { if (why) *why = r; return false; };
+            Json j;
+            try { j = Json::parse(std::string(payload)); } catch (const std::exception& e) { return fail(e.what()); }
+            if (!j.isObject() || j.size() != 1 || !j["code"].isString()) return fail("payload: {\"code\":\"<sha256>|static\"}");
+            const std::string hash = j["code"].str();
+            const auto it = entries_[i].code.find(hash);
+            if (it == entries_[i].code.end()) return fail("code version " + hash + " is not loaded in this build");
+            if (entries_[i].luaSource != "static") return fail("the Lua twin is active: send lua:" + entries_[i].id + " static first");
+            if (!compatibleCode(*entries_[i].code.at("static"), *it->second)) return fail("code version changes hooks, live edit fields or config reload support");
+            const auto* store = s.world().resourceConst<NativeStore>();
+            if (!store || i >= store->modules.size()) return fail("module state missing");
+            NativeState probe = store->modules[i];
+            if (!it->second->adoptState(rts, const_cast<Simulation&>(s), probe)) return fail("the new code refuses the current state");
+            next = hash;
+            return true;
+        };
+        owner.install = [this, &rts, i](Simulation& s, const std::string& state, bool live) {
+            const auto it = entries_[i].code.find(state);
+            auto* store = s.world().resource<NativeStore>();
+            if (it == entries_[i].code.end() || !store || i >= store->modules.size()) return false;
+            if (live) {
+                NativeState probe = store->modules[i];
+                if (!it->second->adoptState(rts, s, probe)) return false;
+                store->modules[i] = std::move(probe);
+            }
+            entries_[i].codeHash = state;
+            relink(i);
+            return true;
+        };
+        if (!sim.registerLiveData(std::move(owner)))
+            throw std::runtime_error("native module '" + entries_[i].id + "': code target is invalid");
+    }
+#if !defined(AIVERSE_GAME_NO_USER_SCRIPTS)
+    // Stage 39: lua:<id> — run the module's Lua twin instead of its C++ hooks (Debug builds that cannot load code).
+    // Payload: the whole twin source, or "static" for the C++ hooks again. The source travels in the reload command,
+    // so replays and save states carry it.
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        LiveDataOwner owner;
+        owner.target = "lua:" + entries_[i].id;
+        owner.title = "Native module " + entries_[i].id + " Lua twin";
+        owner.maxBytes = 256u * 1024u;
+        owner.save = [this, i](const Simulation&) { return entries_[i].luaSource; };
+        owner.fold = [this, &rts, i](const Simulation& s, const std::string&, std::string_view payload,
+                                     std::string& next, std::string* why) {
+            const std::string source(payload);
+            if (source == "static") { next = source; return true; }
+            if (entries_[i].codeHash != "static") {
+                if (why) *why = "a desktop code version is active: send code:" + entries_[i].id + " static first";
+                return false;
+            }
+            auto twin = luaTwinFor(i, source, why);
+            if (!twin) return false;
+            const auto* store = s.world().resourceConst<NativeStore>();
+            if (!store || i >= store->modules.size()) { if (why) *why = "module state missing"; return false; }
+            NativeState probe = store->modules[i];
+            if (!twin->adoptState(rts, const_cast<Simulation&>(s), probe)) {
+                if (why) *why = "the module refuses the current state";
+                return false;
+            }
+            next = source;
+            return true;
+        };
+        owner.install = [this, i](Simulation&, const std::string& state, bool) {
+            if (state != "static" && !luaTwinFor(i, state, nullptr)) return false;
+            entries_[i].luaSource = state;
+            relink(i);
+            return true;
+        };
+        if (!sim.registerLiveData(std::move(owner)))
+            throw std::runtime_error("native module '" + entries_[i].id + "': lua target is invalid");
+    }
+#endif
     sim.addSystem("nativeModules", [this, &rts](Simulation& s) { tick(rts, s); });
+}
+std::shared_ptr<NativeModule> NativeModules::luaTwinFor(size_t i, const std::string& source, std::string* why) {
+    auto& e = entries_[i];
+    const auto base = e.code.at(e.codeHash);
+    if (const auto it = e.luaCache.find(source); it != e.luaCache.end() && &luaTwinBase(*it->second) == base.get())
+        return it->second;
+    auto twin = makeLuaTwin(base, e.id, source, why);
+    if (!twin) return nullptr;
+    if (e.luaCache.size() >= 16) {   // keep the active twin, drop the rest
+        std::shared_ptr<NativeModule> active;
+        if (const auto it = e.luaCache.find(e.luaSource); it != e.luaCache.end()) active = it->second;
+        e.luaCache.clear();
+        if (active) e.luaCache.emplace(e.luaSource, std::move(active));
+    }
+    e.luaCache[source] = twin;
+    return twin;
+}
+void NativeModules::relink(size_t i) {
+    auto& e = entries_[i];
+    std::shared_ptr<NativeModule> twin;
+    if (e.luaSource != "static") twin = luaTwinFor(i, e.luaSource, nullptr);
+    e.instance = twin ? twin : e.code.at(e.codeHash);
+}
+uint64_t NativeModules::luaTwinErrors(const std::string& id, std::string* last) const {
+    for (const auto& e : entries_)
+        if (e.id == id) {
+            const auto status = luaTwinStatus(*e.instance);
+            if (last) *last = status.lastError;
+            return status.errors;
+        }
+    return 0;
+}
+bool NativeModules::compatibleCode(const NativeModule& a, const NativeModule& b) {
+    std::vector<NativeModule::LiveEditDecl> fa, fb;
+    a.liveEditFields(fa);
+    b.liveEditFields(fb);
+    return a.hooks() == b.hooks() && a.liveConfigSupported() == b.liveConfigSupported() && fa == fb;
+}
+bool NativeModules::offerCode(const std::string& id, const std::string& hash, std::shared_ptr<NativeModule> instance,
+                              std::string* why) {
+    auto fail = [&](const std::string& r) { if (why) *why = r; return false; };
+    bool hex = hash.size() == 64;
+    for (char c : hash) hex = hex && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+    if (!hex || !instance) return fail("code hash must be 64 lowercase hex digits");
+    for (auto& e : entries_) {
+        if (e.id != id) continue;
+        if (!compatibleCode(*e.code.at("static"), *instance)) return fail("code version changes hooks, live edit fields or config reload support");
+        const auto [it, added] = e.code.emplace(hash, std::move(instance));
+        (void)it;
+        return added || fail("code version already offered");
+    }
+    return fail("module '" + id + "' is not loaded");
 }
 void NativeModules::tick(GameCore& rts, Simulation& sim) const {
     for (size_t i = 0; i < entries_.size(); ++i) {
@@ -91,6 +284,13 @@ void NativeModules::command(GameCore& rts, Simulation& sim, const Command& cmd) 
         entries_[i].instance->command(rts, sim, sim.world().resource<NativeStore>()->modules[i], cmd);
         return;
     }
+}
+bool NativeModules::scriptCommand(GameCore& rts, Simulation& sim, const std::string& module, const ScriptCommandDef& def,
+                                  const Command& cmd) const {
+    auto* store = sim.world().resource<NativeStore>();
+    for (size_t i = 0; store && i < entries_.size() && i < store->modules.size(); ++i)
+        if (entries_[i].id == module) return entries_[i].instance->scriptCommand(rts, sim, store->modules[i], def, cmd);
+    return false;
 }
 bool NativeModules::filterCommand(GameCore& rts, Simulation& sim, Command& cmd) const {
     for (size_t i = 0; i < entries_.size(); ++i)
@@ -136,6 +336,31 @@ void NativeModules::sceneBodies(GameCore& rts, Simulation& sim, std::vector<Nati
     AIVERSE_NATIVE_EACH(kHookScene) entries_[i].instance->sceneBodies(rts, sim, store->modules[i], out);
 }
 #undef AIVERSE_NATIVE_EACH
+
+namespace {
+bool boundedNativeView(const Json& value,std::size_t depth,std::size_t& nodes){
+    if(depth>8||++nodes>1024)return false;
+    if(value.isString())return value.str().size()<=512;
+    if(value.isArray())for(const auto& item:value.items())
+        if(!boundedNativeView(item,depth+1,nodes))return false;
+    if(value.isObject())for(const auto& [key,item]:value.members())
+        if(key.size()>128||!boundedNativeView(item,depth+1,nodes))return false;
+    return true;
+}
+}
+Json NativeModules::viewSnapshot(GameCore& game, Simulation& sim, uint8_t viewer,
+                                 const std::string& moduleId) const {
+    if(moduleId.empty()||moduleId.size()>128||!viewer||!sim.player(viewer))return Json();
+    for(const auto& e:entries_)if(e.id==moduleId){
+        auto value=e.instance->viewSnapshot(game,sim,viewer);
+        // Trusted native producers must also bound their own traversal. The
+        // detached payload has an independent limit before entering Lua.
+        std::size_t nodes=0;
+        if(!value.isObject()||!boundedNativeView(value,0,nodes)||value.dump(-1).size()>16384)return Json();
+        return value;
+    }
+    return Json();
+}
 
 void NativeModules::inspectComponents(Simulation& sim, Entity entity,
                                      Json& components, Json& schemas) const {
@@ -197,7 +422,13 @@ bool NativeModules::serialize(Simulation& sim, Archive& a) const {
         uint32_t version = e.version;
         uint16_t command = e.command;
         a(id, version, config, command);
-        if (id != e.id || version != e.version || config != e.config || command != e.command) { a.fail(); return false; }
+        // A save made after a live config reload (LivePatch Stage 33, native:<id>) holds the reloaded config. The
+        // load accepts it for a module that supports reloads: Simulation::deserialize then refolds the reloads
+        // recorded in the command log and the state checksum (which includes the config) proves they match.
+        const bool reloadedConfig = !a.writing() && config != e.config && e.instance->liveConfigSupported();
+        if (id != e.id || version != e.version || (config != e.config && !reloadedConfig) || command != e.command) {
+            a.fail(); return false;
+        }
         auto& s = sim.world().resource<NativeStore>()->modules[i];
         a(s.values, s.arrays);
     }

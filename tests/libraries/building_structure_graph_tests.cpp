@@ -1,7 +1,7 @@
 // Standalone C++20 test. BuildingStructureGraph is independent of engine
 // materials, rendering, game modules and editor runtime.
 #include <engine/systems/BuildingStructureGraph.h>
-#include <engine/systems/BuildingCirculationRuntime.h>
+#include <engine/systems/BuildingRouteExecutor.h>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -295,6 +295,80 @@ int main(){
         CHECK(threeGraph);
         CHECK(threeGraph.rooms.size()==12);
         CHECK(threeGraph.connections.size()==16); // 12 horizontal + 4 vertical
+        {
+            // A closed upper stair and a closed ground lift landing force a transfer on floor one.
+            auto routeGraph=threeGraph;
+            using Kind=BuildingConnectionKind;
+            using Phase=BuildingRoutePhase;
+            std::erase_if(routeGraph.connections,[](const auto& edge){
+                return (edge.kind==Kind::Stair&&edge.floor==1)||
+                       (edge.kind==Kind::Elevator&&edge.floor==0);
+            });
+            std::map<uint32_t,BuildingLiftController> lifts;
+            auto& cabin=lifts[1];
+            CHECK(cabin.initialize(threeGraph,1));
+            std::string first,last;
+            for(const auto& edge:routeGraph.connections){
+                if(edge.kind==Kind::Stair)first=edge.from;
+                if(edge.kind==Kind::Elevator)last=edge.to;
+            }
+            CHECK(!first.empty()&&!last.empty());
+            CHECK(!planBuildingRoomRoute(routeGraph,first,last,{},nullptr).reachable);
+            BuildingRoutePolicy noStairs;
+            noStairs.allowStairs=false;
+            CHECK(!planBuildingRoomRoute(routeGraph,first,last,noStairs,&lifts).reachable);
+            BuildingRoutePolicy noLift;
+            noLift.allowElevators=false;
+            CHECK(!planBuildingRoomRoute(routeGraph,first,last,noLift,&lifts).reachable);
+            auto closed=routeGraph;
+            for(auto& edge:closed.connections)if(edge.kind==Kind::Stair)edge.kind=Kind::Ladder;
+            CHECK(!planBuildingRoomRoute(closed,first,last,{},&lifts).reachable);
+            for(int reverse=0;reverse<2;++reverse){
+                const auto route=planBuildingRoomRoute(routeGraph,first,last,{},&lifts);
+                CHECK(route.reachable&&route.steps.size()>=3);
+                BuildingRouteExecutor actor;
+                CHECK(actor.begin(route,routeGraph,first));
+                bool walked=false,climbed=false,rode=false;
+                std::string actual=first;
+                for(int tick=0;tick<500&&!actor.finished();++tick){
+                    const auto cmd=actor.command(routeGraph);
+                    CHECK(!cmd.terminal&&cmd.fromRoom==actual);
+                    if(cmd.requiresMovementAck){
+                        CHECK(!actor.acknowledgeMovement(actual));
+                        CHECK(actor.acknowledgeMovement(cmd.toRoom));
+                        actual=cmd.toRoom;
+                        walked|=cmd.phase==Phase::Walk;
+                        climbed|=cmd.phase==Phase::TraverseStairs;
+                    }else if(cmd.phase==Phase::BoardLift){
+                        CHECK(cabin.readyAt(cmd.fromFloor));
+                        CHECK(actor.acknowledgeBoarded(cabin));
+                        CHECK(!actor.begin(route,routeGraph,first));
+                        CHECK(actor.phase()==Phase::SelectDestination);
+                    }else if(cmd.phase==Phase::DisembarkLift){
+                        CHECK(!actor.acknowledgeDisembarked(cabin,actual));
+                        CHECK(actor.acknowledgeDisembarked(cabin,cmd.toRoom));
+                        actual=cmd.toRoom;
+                        rode=true;
+                    }else{
+                        actor.pump(routeGraph,lifts);
+                        cabin.advance(100);
+                    }
+                }
+                CHECK(actor.finished()&&walked&&climbed&&rode&&actual==last);
+                auto mismatched=route;
+                mismatched.steps.resize(1);
+                mismatched.steps.front().toRoom=last;
+                CHECK(!actor.begin(mismatched,routeGraph,first));
+                CHECK(actor.blocked());
+                auto wrongAction=route;
+                wrongAction.steps.front().action=BuildingRouteAction::WalkThrough;
+                CHECK(!actor.begin(wrongAction,routeGraph,first));
+                auto broken=route;
+                broken.steps[1].fromRoom=first;
+                CHECK(!actor.begin(broken,routeGraph,first));
+                std::swap(first,last);
+            }
+        }
         int liftPlatforms=0,guides=0,upperHoles=0;
         for(const auto& part:threeGraph.solids){
             if(part.part==BuildingGraphPart::ElevatorPlatform)++liftPlatforms;
@@ -333,6 +407,78 @@ int main(){
         }
         CHECK(original.snapshot().platformYmm==recovered.snapshot().platformYmm);
         CHECK(recovered.snapshot().passengerCount==1);
+        // Stage 2 ARCHON Blondel vertical circulation: Public-U grand stairs, Spiral watchtower stairs,
+        // Straight stairs, enclosed elevator shaft, NYC exterior fire escape & vertical caged ladder.
+        {
+            FunctionalBuildingRecipe hq;
+            hq.width=22.f;hq.height=11.4f;hq.depth=16.f;hq.floors=3;hq.roomsX=2;hq.roomsZ=2;
+            BuildingFeature pubU;pubU.kind=BuildingFeatureKind::Stairs;pubU.stairKind=BuildingStairKind::PublicU;
+            pubU.stairMaterial=BuildingStairMaterial::Concrete;pubU.width=4.8f;pubU.depth=6.4f;
+            pubU.position=5.5f;pubU.positionZ=12.f;pubU.landingDepth=1.8f;
+            BuildingFeature glassLift;glassLift.kind=BuildingFeatureKind::Elevator;glassLift.shaftKind=BuildingElevatorShaftKind::Glass;
+            glassLift.width=2.2f;glassLift.depth=2.2f;glassLift.position=16.5f;glassLift.positionZ=12.f;
+            BuildingFeature fireEsc;fireEsc.kind=BuildingFeatureKind::FireEscape;fireEsc.side=BuildingFeatureSide::Left;
+            fireEsc.position=8.f;fireEsc.width=4.8f;fireEsc.depth=1.4f;fireEsc.roofAccess=true;
+            BuildingFeature ladder;ladder.kind=BuildingFeatureKind::Ladder;ladder.side=BuildingFeatureSide::Right;
+            ladder.position=12.f;ladder.width=0.52f;ladder.safetyCage=true;ladder.roofAccess=true;
+            hq.features={pubU,glassLift,fireEsc,ladder};
+            const auto g=buildFunctionalStructureGraph(hq);
+            CHECK(g);
+            CHECK(g.stairs.size()==5); // 2 interior PublicU flights + 3 exterior fire-escape flights
+            for(const auto& sm:g.stairs){
+                CHECK(sm.riser>=0.130f&&sm.riser<=0.201f);
+                CHECK(sm.tread>=0.240f&&sm.tread<=0.340f);
+                CHECK(sm.blondelSum>=0.575f&&sm.blondelSum<=0.670f);
+            }
+            // Verify interior PublicU Blondel comfort (2a+b in 600..640mm) and spacious 1.8m rest gallery!
+            CHECK(g.stairs[0].kind==BuildingStairKind::PublicU&&std::abs(g.stairs[0].landingDepth-1.8f)<0.01f);
+            CHECK(g.stairs[0].blondelSum>=0.595f&&g.stairs[0].blondelSum<=0.645f);
+            // Verify enclosed shaft walls, fire escape balconies, and 300mm vertical ladder rungs.
+            int shaftWalls=0,ladderRungs=0,ladderRails=0,railings=0;
+            for(const auto& s:g.solids){
+                if(s.part==BuildingGraphPart::ShaftWall)++shaftWalls;
+                if(s.part==BuildingGraphPart::LadderRung)++ladderRungs;
+                if(s.part==BuildingGraphPart::LadderRail)++ladderRails;
+                if(s.part==BuildingGraphPart::StairRailing)++railings;
+            }
+            CHECK(shaftWalls>=6&&ladderRails==2&&ladderRungs>=35&&railings>=10);
+            CHECK(g.exteriorAccess.size()==4); // 3 fire escape flights + 1 vertical ladder
+
+            // Watchtower compact Blondel spiral staircase (fits in 3.4x3.4m inside 10x10m tower!).
+            FunctionalBuildingRecipe tower;
+            tower.width=10.f;tower.height=16.f;tower.depth=10.f;tower.floors=4;tower.roomsX=1;tower.roomsZ=1;
+            BuildingFeature spiral;spiral.kind=BuildingFeatureKind::Stairs;spiral.stairKind=BuildingStairKind::Spiral;
+            spiral.stairMaterial=BuildingStairMaterial::Stone;spiral.width=3.4f;spiral.depth=3.4f;
+            spiral.position=5.f;spiral.positionZ=5.f;
+            tower.features={spiral};
+            const auto tg=buildFunctionalStructureGraph(tower);
+            CHECK(tg&&tg.stairs.size()==3);
+            for(const auto& sm:tg.stairs){
+                CHECK(sm.kind==BuildingStairKind::Spiral&&sm.radius>1.2f);
+                CHECK(sm.blondelSum>=0.595f&&sm.blondelSum<=0.645f);
+            }
+            // QA regression: internal Partition solids must NEVER protrude into exterior wall thickness
+            // [0, 0.36) / (W-0.36, W] / [0, 0.36) / (D-0.36, D] along exterior boundaries!
+            const auto checkPartitionsClearExterior=[](const BuildingStructureGraph& gr,float W,float D){
+                constexpr float kExtWall=0.36f-0.001f;
+                size_t partCount=0;
+                for(const auto& s:gr.solids){
+                    if(s.part!=BuildingGraphPart::Partition)continue;
+                    ++partCount;
+                    CHECK(s.x0>=kExtWall&&s.x1<=W-kExtWall);
+                    CHECK(s.z0>=kExtWall&&s.z1<=D-kExtWall);
+                }
+                CHECK(partCount>0);
+            };
+            checkPartitionsClearExterior(g,hq.width,hq.depth);
+            FunctionalBuildingRecipe shapedParts;
+            shapedParts.width=24.f;shapedParts.depth=24.f;shapedParts.height=10.f;
+            shapedParts.floors=2;shapedParts.roomsX=3;shapedParts.roomsZ=3;
+            shapedParts.footprint={"111","101","111"};
+            const auto sg=buildFunctionalStructureGraph(shapedParts);
+            CHECK(sg);
+            checkPartitionsClearExterior(sg,shapedParts.width,shapedParts.depth);
+        }
         std::puts("building structure graph standalone PASS");
         return 0;
     }catch(const std::exception& e){

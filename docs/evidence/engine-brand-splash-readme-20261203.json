@@ -1,0 +1,14 @@
+{
+  "sha": "cd4c18989643d027de03bea7f846a3744c8943d7",
+  "argv": [
+    "ctest",
+    "--test-dir",
+    "$BUILD_VOLUME/AIVERSE-builds/aiv20261203-brandbook/all-tests",
+    "--output-on-failure",
+    "-R",
+    "^(splash_choice|splash_boot_steps|branding_loader)$"
+  ],
+  "exit_code": 0,
+  "log": "docs/evidence/engine-brand-splash-readme-20261203.log.txt",
+  "sha256": "02dc25c72271b4a15adb56e4ad81d3cab43fc8bb87ea637789f0e01209628282"
+}

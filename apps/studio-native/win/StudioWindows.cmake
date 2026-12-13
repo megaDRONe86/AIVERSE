@@ -1,11 +1,8 @@
 # Windows shell of the HTML5 Studio: Win32 window + WebView2 UI + Vulkan Scene / Game views (win/Main.cpp)
 # around the shared StudioHost. Included from apps/studio-native/CMakeLists.txt.
 #   Output: AiverseStudio.exe + WebView2Loader.dll + studio-web/ (the built UI) in one folder.
-#   Needs:  the Vulkan backend (AIVERSE_VULKAN, on by default on Windows), the Microsoft Edge WebView2 Runtime
-#           (part of Windows 11; Windows 10: https://go.microsoft.com/fwlink/p/?LinkId=2124703) and a Vulkan driver.
-if(NOT TARGET aiverse_gfx_vulkan)
-    message(FATAL_ERROR "The Windows Studio needs the Vulkan backend: configure with -DAIVERSE_VULKAN=ON")
-endif()
+#   Needs WebView2 and either a Vulkan driver or OpenGL 3.3 core.
+#   aiverse_runtime propagates the optional Vulkan target and its compile definition.
 include(FetchContent)
 
 # WebView2 SDK: headers + WebView2Loader.dll from the NuGet package (loaded at run time, so MSVC and MinGW link alike).
@@ -70,7 +67,7 @@ if(NOT MSVC)
     target_include_directories(aiverse_studio SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/win/mingw") # EventToken.h
 endif()
 target_link_libraries(aiverse_studio PRIVATE aiverse_hosted_client SQLite::SQLite3 aiverse_lua aiverse_editor_core aiverse_runtime
-    aiverse_fx aiverse_game_view aiverse_gfx_vulkan AIVERSE::vivid_human AIVERSE::libraries
+    aiverse_fx aiverse_game_view AIVERSE::vivid_human AIVERSE::libraries
     ole32 oleaut32 uuid shell32 shlwapi user32 gdi32 advapi32 dwmapi)
 target_sources(aiverse_studio PRIVATE $<TARGET_OBJECTS:aiverse_runtime>)
 target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_SOURCE_DIR="${PROJECT_SOURCE_DIR}" _WIN32_WINNT=0x0A00)
@@ -87,6 +84,19 @@ if(AIVERSE_BUILD_TESTS)
     target_link_libraries(aiverse_studio_win_device_overlay_tests PRIVATE aiverse_engine gdi32 user32)
     add_test(NAME studio_win_device_overlay COMMAND aiverse_studio_win_device_overlay_tests)
     set_tests_properties(studio_win_device_overlay PROPERTIES LABELS "EDITOR")
+    # Play / Stop / Play of the in-process game on a fake device (StudioGameSurface + the real HostedClient).
+    add_executable(aiverse_studio_game_surface_tests tests/StudioGameSurfaceTests.cpp StudioGameSurface.cpp ../actor/client.cpp
+        $<TARGET_OBJECTS:aiverse_runtime>)
+    target_include_directories(aiverse_studio_game_surface_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(aiverse_studio_game_surface_tests PRIVATE AIVERSE_SOURCE_DIR="${PROJECT_SOURCE_DIR}" _WIN32_WINNT=0x0A00)
+    if(MSVC)
+        target_compile_options(aiverse_studio_game_surface_tests PRIVATE /utf-8 /bigobj)
+    endif()
+    target_link_libraries(aiverse_studio_game_surface_tests PRIVATE aiverse_hosted_client aiverse_lua aiverse_editor_core
+        aiverse_runtime aiverse_fx aiverse_game_view AIVERSE::vivid_human AIVERSE::libraries aiverse_ui aiverse_authority
+        aiverse_render2d aiverse_roads_view AIVERSE::MotionWeave AIVERSE::View)
+    add_test(NAME studio_game_surface COMMAND aiverse_studio_game_surface_tests)
+    set_tests_properties(studio_game_surface PROPERTIES LABELS "EDITOR")
 endif()
 # The UI and the WebView2 loader next to the exe; runs every build so UI-only changes are picked up.
 add_custom_target(aiverse_studio_web_assets
@@ -103,7 +113,7 @@ add_dependencies(aiverse_studio aiverse_studio_web_assets)
 
 # Studio session contract (the same test macOS runs after every Studio build).
 if(AIVERSE_BUILD_TESTS)
-    add_executable(aiverse_studio_session_tests tests/StudioSessionTests.cpp StudioSession.cpp StudioAssetCatalog.cpp StudioAssetTransfers.cpp)
+    add_executable(aiverse_studio_session_tests tests/StudioSessionTests.cpp StudioSession.cpp StudioHumanCreator.cpp StudioAssetCatalog.cpp StudioAssetTransfers.cpp)
     target_include_directories(aiverse_studio_session_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     target_link_libraries(aiverse_studio_session_tests PRIVATE aiverse_lua aiverse_editor_core SQLite::SQLite3 aiverse_vivid_human aiverse_modeling aiverse_models aiverse_zstd_dec)
     if(MSVC)

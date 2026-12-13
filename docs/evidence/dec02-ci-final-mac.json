@@ -1,0 +1,14 @@
+{
+  "sha": "eb8cad9de3a7c7fd2f7fa4fe4cd8f9c722384294",
+  "argv": [
+    "./run-tests.sh",
+    "--quick",
+    "--jobs",
+    "6",
+    "--ctest-jobs",
+    "2"
+  ],
+  "exit_code": 1,
+  "log": "docs/evidence/dec02-ci-final-mac.log.txt",
+  "sha256": "f459eea6786531a10f4a8692e206f4d85b01431109cc5cc9221e67f7aa16fdbf"
+}

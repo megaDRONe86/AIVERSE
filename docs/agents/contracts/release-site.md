@@ -2,16 +2,16 @@
 
 Extracted verbatim from the previous root AGENTS.md; original section numbering and repository-root-relative paths remain intentional. Follow cross-references via the root routing table. These rules are binding, not optional guidance.
 
-## Current release: 3.0.0 released, 3.1.0 in preparation (2026-11-22)
+## Current release: 3.2.0 released, 4.0.0 in preparation (2026-12-12)
 
-- **3.0.0** is out (tag `v3.0.0`, GitHub release, site `releases.html`). Do not change its
-  entry in `docs/devlog/releases.json` and do not move the tag.
-- **The next release is 3.1.0.** Everything merged into `main` from now on goes into 3.1.0:
-  `next.version` in `docs/devlog/releases.json` is `3.1.0`. A flagship system that reaches
-  `main` gets `"release": "3.1.0"` in `docs/devlog/systems.json` (site: «появится в 3.1.0»).
+- **3.2.0** is out (tag `v3.2.0`, GitHub release, site `releases.html`); **3.1.0** before it. Do not
+  change their entries in `docs/devlog/releases.json` and do not move the tags.
+- **The next release is 4.0.0.** Everything merged into `main` from now on goes into 4.0.0:
+  `next.version` in `docs/devlog/releases.json` is `4.0.0`. A flagship system that reaches
+  `main` gets `"release": "4.0.0"` in `docs/devlog/systems.json` (site: «появится в 4.0.0»).
 - Do not bump `project(AIVERSE VERSION ...)` in `CMakeLists.txt` and do not tag or publish
   builds yourself: the integrator (MAIN agent) does it at release time (§8). Write in your
-  handoff what of your work should be mentioned in the 3.1.0 notes, including breaking changes
+  handoff what of your work should be mentioned in the 4.0.0 notes, including breaking changes
   (save/format changes, renamed paths or APIs).
 
 ## Ход разработки на сайте — обязательная запись (2026-11-21, указание пользователя)
@@ -28,10 +28,18 @@ Extracted verbatim from the previous root AGENTS.md; original section numbering 
   описание формата — [docs/devlog/README.md](docs/devlog/README.md).
 - **Как выложить на сайт и что обновить** (указание пользователя 2026-11-22): навык
   [skills/workflow/aiverse-site-publish/SKILL.md](skills/workflow/aiverse-site-publish/SKILL.md).
-  Автопубликации нет: после пуша в `main` интегратор выполняет
-  `python3 tools/site/build.py publish` на чистом `origin/main` (проверка, сборка, один коммит в
-  `gh-pages`). Изменение системы затрагивает не только дневник: карточку на главной, страницу
+  С 2026-12-12 сайт публикует workflow `Site` при каждом пуше в `main` (`build.py publish`: проверка,
+  сборка, один коммит в `gh-pages`); интегратор проверяет, что запуск прошёл, и при сбое запускает
+  `publish` сам на чистом `origin/main`. Изменение системы затрагивает не только дневник: карточку на главной, страницу
   `system-<id>.html`, роадмап, «Что входит», документацию и релизы — обнови всё, что устарело.
+- **Влил в `main` — обнови сайт** (указание пользователя 2026-12-12). «Интегратор» здесь — любой агент,
+  который сам вливает (squash) свою работу в `main`. Если влитое изменение видно пользователю (фича,
+  заметная правка, пункт роадмапа), этот агент в той же работе: добавляет или обновляет запись
+  `docs/devlog/entries/*.json` с кадрами, переводит пункты роадмапа в `done` с датой, затем с чистого
+  `origin/main` запускает `python3 tools/site/build.py check` (0 ошибок) и убеждается, что сайт
+  опубликован (запуск workflow `Site` успешен, иначе `python3 tools/site/build.py publish`). Нельзя закончить работу на «сайт обновят потом»: если публикация
+  не удалась, это записывается в handoff и в отчёт пользователю. Чисто внутренние правки (рефакторинг,
+  тесты, инфраструктура, правила для агентов) сайт обновлять не обязаны.
 - **Роадмап — до начала работы** (указание пользователя 2026-11-22): прежде чем взять расширение
   фичи, агент добавляет пункт в `roadmap` её системы в `systems.json` со статусом `in-progress`
   (флагманской или `core`; у `core`-системы без роадмапа его заводят) и коммитит это первым
@@ -87,14 +95,24 @@ Extracted verbatim from the previous root AGENTS.md; original section numbering 
   (`[{src, caption, captionEn}]`, PNG/JPG). Тогда карточка ведёт на `system-<система>-<id>.html`,
   первый кадр — её миниатюра. Картинки статьи — относительные пути от `.md`, ссылки на документы
   репозитория тоже. Только реальные кадры и проверенные факты, как в записях хода разработки.
-- Не редактировать `gh-pages` вручную и не коммитить `build/site`. Workflow `site.yml` не
-  установлен (только шаблон `tools/site/site-workflow.yml`): сайт публикует
-  `python3 tools/site/build.py publish` после пуша в `main`, иначе он не обновится.
-- Сайт двуязычный: русский в корне, английский в `en/`. У каждого текстового поля записи и
-  системы есть английская пара с суффиксом `En` (`titleEn`, `summaryEn`, `bodyEn`, `verifiedEn`,
+- Не редактировать `gh-pages` вручную и не коммитить `build/site`. Workflow `Site`
+  (`.github/workflows/site.yml`, копия `tools/site/site-workflow.yml`) публикует сайт при каждом пуше
+  в `main`; `python3 tools/site/build.py publish` вручную — только если этот запуск упал.
+  «В следующем релизе», роадмап и ход разработки сайт подгружает из `docs/devlog/live/*.json` в `main`
+  сам: после правок записей, `systems.json` или `releases.json` выполнить `build.py feed` и закоммитить
+  результат (`check` падает, пока он устарел; при конфликте — перегенерировать).
+- Языки сайта — те же девять, что у README (`SITE_LANGS` в `tools/site/render.py`): английский в корне,
+  остальные в папках `ru/`, `zh-CN/`, `ja/`, `ko/`, `es/`, `pt-BR/`, `de/`, `fr/`; в шапке — выпадающий
+  список языков, он ведёт на ту же страницу в другом языке. Данные пишутся по-русски, у каждого текстового
+  поля записи и системы есть английская пара с суффиксом `En` (`titleEn`, `summaryEn`, `bodyEn`, `verifiedEn`,
   `limitsEn`, `captionEn`; в `systems.json` — `nameEn`, `taglineEn`, `essenceEn`, `enablesEn`,
   `includes[].nameEn/textEn`, `roadmap[].titleEn/textEn`). Агент заполняет обе версии; без `En`
-  английская страница показывает русский текст. Строки интерфейса — `site/i18n/ru.json`, `en.json`.
+  английская страница показывает русский текст. Остальные языки берут поле со своим суффиксом
+  (`titleDe`, `titleJa`, `titleZhCN`, `titlePtBR`…), если оно есть, иначе английское. Статья системы —
+  `<id>.md` (русский), `<id>.en.md`, по желанию `<id>.<lang>.md`. Строки интерфейса — `site/i18n/<lang>.json`
+  (у каждого языка все ключи `en.json`); новый ключ добавляется во все девять файлов в одном коммите.
+  Главная и devlog — статические `site/index.html`, `site/devlog.html` и их копии в `site/<lang>/`;
+  правка текста там тоже идёт во все языки. Подписи devlog — словарь `I18N` в `site/devlog.js`.
 - Раздел «Документация» сайта — страницы из Markdown-документов репозитория по списку
   `site/docs.json` (разделы и страницы `{id, source, title, titleEn, lead, leadEn}`). Новый документ системы,
   который нужен разработчикам игр, агент добавляет туда сам; `build.py check` проверяет пути.

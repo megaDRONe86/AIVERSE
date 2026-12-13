@@ -38,21 +38,34 @@ def esc(text):
 
 
 ROOT_LANG = 'en'  # language served at the site root
+# Site languages in menu order: the same set as the README translations.
+SITE_LANGS = ('en', 'ru', 'zh-CN', 'ja', 'ko', 'es', 'pt-BR', 'de', 'fr')
+LANG_NAMES = {'en': 'English', 'ru': 'Русский', 'zh-CN': '简体中文', 'ja': '日本語', 'ko': '한국어',
+              'es': 'Español', 'pt-BR': 'Português', 'de': 'Deutsch', 'fr': 'Français'}
+
+
+def lang_suffix(lang):
+    """Key suffix of a translated data field: nameEn, nameDe, nameZhCN, namePtBR."""
+    head, _, tail = lang.partition('-')
+    return head.capitalize() + tail.upper()
 
 
 class Ctx:
     def __init__(self, lang, strings, langs):
         self.lang = lang
         self.T = strings
-        # The site root is English; every other language lives in its own folder (ru/).
+        # The site root is English; every other language lives in its own folder (ru/, de/, zh-CN/...).
         self.B = '' if lang == ROOT_LANG else '../'
-        self.other = 'ru' if lang == ROOT_LANG else ROOT_LANG
         self.langs = langs
         self.rel = {'released': set(), 'next': ''}
 
     def loc(self, obj, key):
-        if self.lang != 'ru':
-            v = obj.get(key + self.lang.capitalize())
+        # Data is written in Russian with English translations (key + "En"). Other languages use
+        # their own field when it exists and fall back to English, then to the original.
+        if self.lang == 'ru':
+            return obj.get(key)
+        for k in dict.fromkeys((key + lang_suffix(self.lang), key + 'En')):
+            v = obj.get(k)
             if v:
                 return v
         return obj.get(key)
@@ -60,12 +73,38 @@ class Ctx:
     def media(self, src):
         return f'{self.B}media/{src}'
 
-    def other_href(self, page):
-        return (f'{self.other}/{page}' if self.lang == ROOT_LANG else f'../{page}')
+    def lang_href(self, lang, page):
+        """Link from this language's copy of page to the same page in another language."""
+        target = page if lang == ROOT_LANG else f'{lang}/{page}'
+        return target if self.lang == ROOT_LANG else f'../{target}'
+
+    def hreflangs(self, page):
+        return '\n'.join(f'<link rel="alternate" hreflang="{l}" href="{self.lang_href(l, page)}">'
+                         for l in self.langs)
+
+    def lang_menu(self, page):
+        items = ''.join(
+            f'<li><a href="{self.lang_href(l, page)}" hreflang="{l}" lang="{l}"'
+            + (' aria-current="true"' if l == self.lang else '') + f'>{LANG_NAMES[l]}</a></li>'
+            for l in self.langs)
+        return (f'<details class="lang-menu"><summary aria-label="{esc(self.T.get("langMenu", "Language"))}">'
+                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+                'aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9'
+                'c-2.5-2.7-3.8-5.7-3.8-9s1.3-6.3 3.8-9z"/></svg>'
+                f'<span>{esc(self.lang.split("-")[0].upper())}</span></summary><ul>{items}</ul></details>'
+                '<script>document.addEventListener("click",function(e){document.querySelectorAll("details.lang-menu[open]")'
+                '.forEach(function(d){if(!d.contains(e.target))d.removeAttribute("open");});});'
+                'document.addEventListener("keydown",function(e){if(e.key==="Escape")document.querySelectorAll('
+                '"details.lang-menu[open]").forEach(function(d){d.removeAttribute("open");});});</script>')
 
     def fmt_date(self, iso):
         y, m, d = iso.split('-')
-        return f'{int(d)}.{m}.{y}' if self.lang == 'ru' else f'{self.T["months"][int(m) - 1][:3]} {int(d)}, {y}'
+        if self.lang == 'ru':
+            return f'{int(d)}.{m}.{y}'
+        fmt = self.T.get('dateFmt')
+        if fmt:
+            return fmt.format(y=y, m=int(m), mm=m, d=int(d), M=self.T['months'][int(m) - 1])
+        return f'{self.T["months"][int(m) - 1][:3]} {int(d)}, {y}'
 
     def fmt_target(self, target):
         if not target:
@@ -84,8 +123,8 @@ def fill_tokens(text, ctx, page):
     for k, v in ctx.T.items():
         if isinstance(v, str):
             text = text.replace('{{' + k + '}}', v)
-    text = text.replace('{{B}}', ctx.B).replace('{{lang}}', ctx.lang).replace('{{otherLang}}', ctx.other)
-    return text.replace('{{OTHER_HREF}}', ctx.other_href(page))
+    text = text.replace('{{B}}', ctx.B).replace('{{lang}}', ctx.lang)
+    return text.replace('{{HREFLANGS}}', ctx.hreflangs(page)).replace('{{LANG_MENU}}', ctx.lang_menu(page))
 
 
 def render_page(layout, ctx, page, title, desc, content, nav=None, script='', main_class=''):
@@ -300,7 +339,7 @@ def feature_page(s, it, body_html, ctx):
 FEATURE_JS = """<script>
 (function(){var lb=document.getElementById('lightbox');if(!lb)return;var im=document.getElementById('lb-img'),cp=document.getElementById('lb-cap');
 function close(){lb.classList.remove('open');im.removeAttribute('src');}
-document.querySelectorAll('.fp-gallery a, .blog-media a, .gal-grid a.gal-img, .rel-hl a.rel-hl-img').forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();
+document.querySelectorAll('.fp-gallery a, .blog-media a, .rel-hl a.rel-hl-img').forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();
 im.src=a.getAttribute('href');cp.textContent=a.dataset.cap||'';lb.classList.add('open');});});
 document.getElementById('lb-close').addEventListener('click',close);lb.addEventListener('click',function(e){if(e.target===lb)close();});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')close();});})();
@@ -379,25 +418,28 @@ def roadmap_lines(flagships, ctx):
         now = next((i for i, it in enumerate(rm) if it['status'] != 'done'), n)
         col = line_color(s, flagships)
         sts = []
+        labels = []
         for i, it in enumerate(rm):
             x = 3 + 94 * i / max(n - 1, 1)
             title = ctx.loc(it, 'title')
-            cls = 'done' if it['status'] == 'done' else ('cur' if it['status'] == 'in-progress' else 'plan')
-            lab = ''
+            status = it['status']
+            cls = 'done' if status == 'done' else ('cur' if status == 'in-progress' else 'plan')
+            # Station titles stay available on hover; summary labels never use station coordinates.
+            sts.append(f'<span class="ln-st ln-{cls}" style="left:{x:.2f}%" title="{esc(title)}"><i></i></span>')
             if i == now:
-                lab = f'<span class="ln-l ln-{cls}">{esc(short(title, 40))}</span>'
-            elif it['status'] != 'done' and i == now + 1:
-                lab = f'<span class="ln-l ln-plan">{esc(short(title, 30))}</span>'
+                prefix = ctx.T['rmNow'] if status == 'in-progress' else ctx.status(status)
+                labels.append(f'<span class="ln-caption ln-caption-current">{esc(prefix)}: {esc(title)}</span>')
+            elif status != 'done' and i == now + 1:
+                labels.append(f'<span class="ln-caption ln-caption-next">{esc(ctx.T["nnNext"])}: {esc(title)}</span>')
             elif i == 0:
-                lab = f'<span class="ln-l">{esc(short(title, 30))}</span>'
-            sts.append(f'<span class="ln-st ln-{cls}" style="left:{x:.2f}%" title="{esc(title)}"><i></i>{lab}</span>')
+                labels.append(f'<span class="ln-caption ln-caption-start">{esc(title)}</span>')
         xn = 3 + 94 * min(now, n - 1) / max(n - 1, 1) if now < n else 100
         done = sum(1 for it in rm if it['status'] == 'done')
-        now_m = f'<span class="ln-now-m">{esc(ctx.loc(rm[now], "title"))}</span>' if now < n else ''
-        rows.append(f'<a class="ln" href="roadmap.html#{esc(s["id"])}" style="--c:{col};--x:{xn:.2f}%">'
-                    f'<span class="ln-n">{esc(ctx.loc(s, "name"))}<small>{esc(ctx.T["rmProgress"].format(d=done, n=n))}</small>'
-                    f'{now_m}</span>'
-                    f'<span class="ln-track"><span class="ln-rail"></span>{"".join(sts)}</span></a>')
+        captions = f'<span class="ln-labels">{"".join(labels)}</span>' if labels else ''
+        rows.append(f'<a class="ln" href="roadmap.html#{esc(s["id"])}" style="--c:{col};--x:{xn:.2f}%;--intervals:{max(n - 1, 1)}">'
+                    f'<span class="ln-n">{esc(ctx.loc(s, "name"))}<small>{esc(ctx.T["rmProgress"].format(d=done, n=n))}</small></span>'
+                    f'<span class="ln-visual"><span class="ln-track" aria-hidden="true"><span class="ln-rail"></span>{"".join(sts)}</span>'
+                    f'{captions}</span></a>')
     return (f'<section id="roadmap" class="section wrap ln-sec"><div class="ln-head"><div><p class="eyebrow">{ctx.T["navRoadmap"]}</p>'
             f'<h2 class="h2">{ctx.T["lnTitle"]}</h2></div><div class="ln-side"><p>{ctx.T["lnLead"]}</p>'
             f'<div class="ln-legend"><span><i class="lg-done"></i>{ctx.T["lnDone"]}</span><span><i class="lg-cur"></i>{ctx.T["rmNow"]}</span>'
@@ -446,13 +488,14 @@ def roadmap_page(flagships, ctx):
             f'{"" if plan else dash}</div></section>')
     total = sum(len(s['roadmap']) for s in flagships)
     done_all = sum(1 for s in flagships for it in s['roadmap'] if it['status'] == 'done')
-    return (f'<section class="dl-hero"><div><p class="eyebrow">{ctx.T["rmEyebrow"]}</p><h1>{ctx.T["rmTitle"]}</h1>'
+    # .live-roadmap: site/live.js re-renders this block from main (display:contents keeps the layout).
+    return (f'<div class="live-roadmap" style="display:contents"><section class="dl-hero"><div><p class="eyebrow">{ctx.T["rmEyebrow"]}</p><h1>{ctx.T["rmTitle"]}</h1>'
             f'<p>{ctx.T["rmLead"]}</p></div>'
             f'<div class="dl-stats"><div><strong>{len(flagships)}</strong><span>{ctx.T["rmSystems"]}</span></div>'
             f'<div><strong>{done_all}/{total}</strong><span>{ctx.T["rmItems"]}</span></div></div></section>'
             f'<div class="dl-filters rm-filters" role="group" aria-label="{ctx.T["rmFilter"]}">{"".join(chips)}</div>'
             f'<div class="nn-board"><div class="nn-head"><span>{ctx.T["nnSystem"]}</span><span>{ctx.T["nnDone"]}</span>'
-            f'<span>{ctx.T["rmNow"]}</span><span>{ctx.T["nnNext"]}</span></div>{"".join(rows)}</div>')
+            f'<span>{ctx.T["rmNow"]}</span><span>{ctx.T["nnNext"]}</span></div>{"".join(rows)}</div></div>')
 
 
 TRACK_JS = """<script>
@@ -464,11 +507,12 @@ sc.addEventListener('scroll',edges,{passive:true});window.addEventListener('resi
 </script>"""
 
 ROADMAP_JS = """<script>
-(function(){var b=document.querySelectorAll('.rm-filters .filter');function set(id){b.forEach(function(x){x.setAttribute('aria-pressed',String(x.dataset.sys===id));});
+(function(){function set(id){document.querySelectorAll('.rm-filters .filter').forEach(function(x){x.setAttribute('aria-pressed',String(x.dataset.sys===id));});
 document.querySelectorAll('.nn-row').forEach(function(l){l.hidden=!!id&&l.dataset.sys!==id;});
 history.replaceState(null,'',id?'#'+id:location.pathname);window.dispatchEvent(new Event('resize'));}
-b.forEach(function(x){x.addEventListener('click',function(){set(x.dataset.sys);});});
-var h=location.hash.slice(1);if(h&&document.querySelector('.rm-filters [data-sys="'+h+'"]'))set(h);})();
+document.addEventListener('click',function(e){var x=e.target.closest&&e.target.closest('.rm-filters .filter');if(x)set(x.dataset.sys);});
+window.aivRoadmapFilter=function(){var h=location.hash.slice(1);if(h&&document.querySelector('.rm-filters [data-sys="'+h+'"]'))set(h);};
+window.aivRoadmapFilter();})();
 </script>"""
 
 
@@ -539,6 +583,11 @@ document.addEventListener('keydown',function(e){if(e.key==='/'&&!/input|textarea
 </script>"""
 
 
+def public_doc_text(text):
+    """Exclude editorial notes before rendering headings, links and search results."""
+    return re.sub(r'<!-- internal:start -->.*?<!-- internal:end -->', '', text, flags=re.S)
+
+
 def doc_page(page, manifest, ctx, root, repo, doc_pages):
     src = page['source']
     translated = False
@@ -551,7 +600,7 @@ def doc_page(page, manifest, ctx, root, repo, doc_pages):
         if (root / alt).is_file():
             text_path = alt
             translated = True
-    text = (root / text_path).read_text(encoding='utf-8')
+    text = public_doc_text((root / text_path).read_text(encoding='utf-8'))
     base_dir = posixpath.dirname(src)
     raw = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/') + '/main/'
 
@@ -699,8 +748,14 @@ def releases_page(data, entries, systems, ctx, repo):
 
 
 def gallery_page(entries, systems, ctx):
-    """Every engine frame from the development log, newest first, filterable by system."""
+    """Every engine frame from the development log, newest first, as a masonry of uncropped frames.
+
+    Each frame keeps its own aspect ratio (--r) and a fixed width/height, so the columns lay out before any image
+    loads. Without scripts the frames flow in CSS columns; GALLERY_JS places them in order into the shortest
+    column, so the newest frames stay at the top. Frames load lazily and open in a viewer with previous/next,
+    a counter and a link to the entry."""
     names = {s['id']: ctx.loc(s, 'name') for s in systems}
+    T = ctx.T
     shots = []
     for e in entries:   # already newest first
         for m in e['media']:
@@ -708,31 +763,67 @@ def gallery_page(entries, systems, ctx):
                 continue
             shots.append((e, m))
     used = [s for s in systems if any(e['system'] == s['id'] for e, _ in shots)]
-    chips = [f'<button class="filter" type="button" data-sys="" aria-pressed="true">{ctx.T["rmAll"]}</button>']
+    chips = [f'<button class="filter" type="button" data-sys="" aria-pressed="true">{T["rmAll"]}</button>']
     chips += [f'<button class="filter" type="button" data-sys="{esc(s["id"])}" aria-pressed="false">{esc(names[s["id"]])}</button>'
               for s in used]
     items = []
     for e, m in shots:
         cap = esc(m.get('caption') or e['title'])
         src = esc(m['src'])
-        items.append(f'<figure class="gal-item" data-sys="{esc(e["system"])}">'
-                     f'<a class="gal-img" href="{src}" data-cap="{cap}"><img src="{src}" alt="{cap}" loading="lazy"></a>'
+        w, h = m.get('w'), m.get('h')
+        r = w / h if w and h else 1.6
+        size = f' width="{w}" height="{h}"' if w and h else ''
+        sysname = esc(names.get(e['system'], e['system']))
+        href = f'devblog-{esc(e["system"])}.html#{esc(e["id"])}'
+        date = ctx.fmt_date(e['date'])
+        items.append(f'<figure class="gal-item" data-sys="{esc(e["system"])}" style="--r:{r:.3f}">'
+                     f'<a class="gal-img" href="{src}" data-cap="{cap}" data-entry="{href}" data-meta="{sysname} · {date}">'
+                     f'<img src="{src}" alt="{cap}"{size} loading="lazy" decoding="async"></a>'
                      f'<figcaption><span class="gal-cap">{cap}</span>'
-                     f'<a class="gal-meta mono" href="devblog-{esc(e["system"])}.html#{esc(e["id"])}">'
-                     f'<span>{esc(names.get(e["system"], e["system"]))}</span><span>{ctx.fmt_date(e["date"])}</span></a></figcaption></figure>')
-    return (f'<section class="dl-hero"><div><p class="eyebrow">{ctx.T["navGallery"]}</p><h1>{ctx.T["galTitle"]}</h1>'
-            f'<p>{ctx.T["galLead"]}</p></div>'
-            f'<div class="dl-stats"><div><strong>{len(shots)}</strong><span>{ctx.T["galShots"]}</span></div>'
-            f'<div><strong>{len(used)}</strong><span>{ctx.T["rmSystems"]}</span></div></div></section>'
-            f'<div class="dl-filters gal-filters" role="group" aria-label="{ctx.T["rmFilter"]}">{"".join(chips)}</div>'
-            f'<div class="gal-grid">{"".join(items)}</div>{LIGHTBOX}')
+                     f'<a class="gal-meta mono" href="{href}"><span>{sysname}</span><span>{date}</span></a></figcaption></figure>')
+    viewer = (f'<div class="lightbox gal-lb" id="gal-lb" role="dialog" aria-modal="true" aria-label="{esc(T["navGallery"])}">'
+              f'<button type="button" class="lb-btn lb-close" aria-label="{esc(T["galClose"])}">×</button>'
+              f'<button type="button" class="lb-btn lb-prev" aria-label="{esc(T["galPrev"])}">‹</button>'
+              f'<button type="button" class="lb-btn lb-next" aria-label="{esc(T["galNext"])}">›</button>'
+              '<figure class="lb-fig"><img class="lb-img" alt=""><figcaption><span class="lb-cap"></span>'
+              f'<span class="lb-meta mono"><span class="lb-count" aria-live="polite"></span><span class="lb-sys"></span>'
+              f'<a class="lb-entry" href="#">{esc(T["galOpenEntry"])} →</a></span></figcaption></figure></div>')
+    return (f'<section class="dl-hero"><div><p class="eyebrow">{T["navGallery"]}</p><h1>{T["galTitle"]}</h1>'
+            f'<p>{T["galLead"]}</p></div>'
+            f'<div class="dl-stats"><div><strong>{len(shots)}</strong><span>{T["galShots"]}</span></div>'
+            f'<div><strong>{len(used)}</strong><span>{T["rmSystems"]}</span></div></div></section>'
+            f'<div class="dl-filters gal-filters" role="group" aria-label="{T["rmFilter"]}">{"".join(chips)}</div>'
+            f'<div class="gal-grid">{"".join(items)}</div>{viewer}')
 
 
 GALLERY_JS = """<script>
 (function(){var b=document.querySelectorAll('.gal-filters .filter');function set(id){b.forEach(function(x){x.setAttribute('aria-pressed',String(x.dataset.sys===id));});
 document.querySelectorAll('.gal-item').forEach(function(p){p.hidden=!!id&&p.dataset.sys!==id;});history.replaceState(null,'',id?'#system='+id:location.pathname);}
 b.forEach(function(x){x.addEventListener('click',function(){set(x.dataset.sys);});});
-var m=location.hash.match(/^#system=(.+)$/);if(m&&document.querySelector('.gal-filters [data-sys="'+m[1]+'"]'))set(m[1]);})();
+var m=location.hash.match(/^#system=(.+)$/);if(m&&document.querySelector('.gal-filters [data-sys="'+m[1]+'"]'))set(m[1]);
+var g=document.querySelector('.gal-grid'),all=Array.prototype.slice.call(g.querySelectorAll('.gal-item')),cols=0;
+function lay(force){var n=Math.max(2,Math.min(5,Math.floor((g.clientWidth+12)/(272))));if(n===cols&&!force)return;cols=n;
+var c=[],h=[];g.textContent='';g.classList.add('gal-js');for(var k=0;k<n;k++){var d=document.createElement('div');d.className='gal-col';g.appendChild(d);c.push(d);h.push(0);}
+all.forEach(function(it){if(it.hidden){c[0].appendChild(it);return;}var j=h.indexOf(Math.min.apply(null,h));c[j].appendChild(it);h[j]+=1/parseFloat(it.style.getPropertyValue('--r')||1.6)+0.05;});}
+lay(true);var rt;window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(function(){lay(false);},120);});
+b.forEach(function(x){x.addEventListener('click',function(){lay(true);});});if(m)lay(true);
+var lb=document.getElementById('gal-lb');if(!lb)return;var im=lb.querySelector('.lb-img'),list=[],i=0,opener=null,x0=null;
+function q(c){return lb.querySelector(c);}
+function show(n){i=(n+list.length)%list.length;var a=list[i];im.src=a.getAttribute('href');im.alt=a.dataset.cap||'';
+q('.lb-cap').textContent=a.dataset.cap||'';q('.lb-sys').textContent=a.dataset.meta||'';q('.lb-entry').href=a.dataset.entry;
+q('.lb-count').textContent=(i+1)+' / '+list.length;[i-1,i+1].forEach(function(k){var n2=list[(k+list.length)%list.length];if(n2)(new Image()).src=n2.getAttribute('href');});}
+function open(a){list=all.filter(function(it){return !it.hidden;}).map(function(it){return it.querySelector('a.gal-img');});
+opener=a;lb.classList.add('open');document.body.style.overflow='hidden';show(list.indexOf(a));q('.lb-close').focus();}
+function close(){lb.classList.remove('open');im.removeAttribute('src');document.body.style.overflow='';if(opener)opener.focus();}
+document.querySelectorAll('.gal-grid a.gal-img').forEach(function(a){a.addEventListener('click',function(e){e.preventDefault();open(a);});});
+q('.lb-close').addEventListener('click',close);q('.lb-prev').addEventListener('click',function(){show(i-1);});q('.lb-next').addEventListener('click',function(){show(i+1);});
+lb.addEventListener('click',function(e){if(e.target===lb||e.target.classList.contains('lb-fig'))close();});
+document.addEventListener('keydown',function(e){if(!lb.classList.contains('open'))return;
+if(e.key==='Escape')close();else if(e.key==='ArrowLeft')show(i-1);else if(e.key==='ArrowRight')show(i+1);
+else if(e.key==='Tab'){var f=lb.querySelectorAll('button,a[href]'),first=f[0],last=f[f.length-1];
+if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+lb.addEventListener('touchstart',function(e){x0=e.touches.length===1?e.touches[0].clientX:null;},{passive:true});
+lb.addEventListener('touchend',function(e){if(x0===null)return;var dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>50)show(dx<0?i+1:i-1);});})();
 </script>"""
 
 
@@ -757,6 +848,40 @@ box.hidden=false;}}).catch(function(){}).then(function(){document.querySelectorA
 </script>"""
 
 
+def catalog_tabs(ctx, current):
+    t = ctx.T
+    links = []
+    for page, title in [('catalog', t['pluginPage']['packages']), ('plugins', t['catNames']['plugins'])]:
+        active = ' aria-current="page"' if page == current else ''
+        links.append(f'<a href="{page}.html"{active}>{esc(title)}</a>')
+    return f'<nav class="catalog-tabs" aria-label="{esc(t["navCatalog"])}">{"".join(links)}</nav>'
+
+
+def plugins_page(plugins, cfg, ctx):
+    t = ctx.T
+    p = t['pluginPage']
+    cards = []
+    for plugin in plugins:
+        pid = plugin['id']
+        latest = esc(plugin['repository']) + '/releases/latest'
+        actions = [f'<div class="cat-actions"><a class="btn btn-line" href="{latest}">{esc(p["release"])} ↗</a></div>']
+        cards.append(
+            f'<article class="cat-card plugin-card" id="{pid}">'
+            f'<a class="plugin-preview" href="{esc(ctx.media(plugin["preview"]))}">'
+            f'<img src="{esc(ctx.media(plugin["preview"]))}" alt="{esc(plugin["name"])}"></a>'
+            f'<div class="cat-body"><h2>{esc(plugin["name"])}</h2><p class="cat-summary">{esc(p[pid])}</p>'
+            f'{"".join(actions)}<p class="cat-summary">Python 3.9+ · {esc(p[pid+"-note"])}</p>'
+            f'<small class="cat-ver">{esc(plugin.get("credit",""))}</small></div></article>')
+    return (f'<section class="dl-hero plugin-hero"><div><p class="eyebrow">{esc(t["navCatalog"])}</p>'
+            f'<h1>{esc(t["catNames"]["plugins"])}</h1><p>{esc(p["lead"])}</p></div></section>'
+            + catalog_tabs(ctx, 'plugins')
+            + f'<div data-plugin-index="{esc(json.dumps(cfg, ensure_ascii=False))}">' + ''.join(cards) + '</div>'
+            + f'<section class="plugin-guide"><h2>{esc(t["catHowTitle"])}</h2>'
+              f'<ol class="cat-steps"><li>{esc(p["open"])}</li><li>{esc(p["install"])}</li></ol>'
+              f'<details class="cat-more"><summary>ZIP · macOS</summary><p>{esc(p["manual"])}</p>'
+              f'<pre><code>python3 package.py install</code></pre></details></section>')
+
+
 def catalog_page(cfg, ctx):
     """Package catalog: the cards are filled in the browser from AIVERSE-PACKAGES index.json."""
     T = ctx.T
@@ -764,6 +889,7 @@ def catalog_page(cfg, ctx):
             f'<p>{T["catLead"]}</p></div>'
             f'<div class="dl-stats"><div><strong class="cat-n">—</strong><span>{T["catCount"]}</span></div>'
             f'<div><strong class="cat-c">—</strong><span>{T["catCategories"]}</span></div></div></section>'
+            f'{catalog_tabs(ctx, "catalog")}'
             f'<div class="cat-bar"><div class="dl-filters cat-filters" role="group" aria-label="{T["catFilter"]}">'
             f'<button class="filter" type="button" data-cat="" aria-pressed="true">{T["catAll"]}</button></div>'
             f'<label class="dl-search cat-search"><span aria-hidden="true">⌕</span>'
@@ -806,15 +932,20 @@ cp.onclick=function(){navigator.clipboard&&navigator.clipboard.writeText(code.te
 pre.appendChild(code);pre.appendChild(cp);body.appendChild(pre);
 var act=el('div','cat-actions'),dl=el('a','btn btn-ink btn-sm',T.download+' '+mb(v.size));dl.href=v.url;dl.title='sha256 '+v.sha256;act.appendChild(dl);
 if(p.readme){var r=el('a','btn btn-line btn-sm',T.readme);r.href=p.readme;act.appendChild(r);}
-a.item=0;a.link=function(){return location.origin+location.pathname+'#pkg-'+p.id+(a.classList.contains('is-open')&&a.item?'/'+a.item:'');};
-if(p.viewer){var v3=el('button','btn btn-accent btn-sm cat-3d',T.view3d);v3.type='button';
-a.open3d=function(item){var f=media.querySelector('iframe');if(f){f.remove();img.hidden=false;v3.textContent=T.view3d;a.classList.remove('is-open');
-history.replaceState(null,'','#pkg-'+p.id);a.scrollIntoView({block:'nearest'});return;}
-cards.forEach(function(c){if(c.el!==a&&c.el.querySelector('.cat-frame'))c.el.open3d();});
-a.item=item||0;a.classList.add('is-open');setTimeout(function(){a.scrollIntoView({behavior:'smooth',block:'start'});},30);
-f=el('iframe','cat-frame');f.src=p.viewer+(p.viewer.indexOf('?')<0?'?':'&')+'lang='+lang+(a.item?'&item='+a.item:'');f.title=loc(p,'title')+' — 3D';f.setAttribute('allow','fullscreen');f.loading='lazy';
-img.hidden=true;media.appendChild(f);v3.textContent=T.view3dClose;history.replaceState(null,'','#pkg-'+p.id+(a.item?'/'+a.item:''));};
-v3.onclick=function(){a.open3d(0);};act.insertBefore(v3,act.firstChild);}
+a.item=0;a.link=function(){return location.origin+location.pathname+'#pkg-'+p.id+(a.item?'/'+a.item:'');};
+function viewerUrl(item){try{var u=new URL(p.viewer,location.href);if(!/^https?:$/.test(u.protocol)||u.username||u.password)return null;u.searchParams.set('lang',lang);if(item)u.searchParams.set('item',String(item));else u.searchParams.delete('item');return u;}catch(e){return null;}}
+if(typeof p.viewer==='string'&&p.viewer&&viewerUrl(0)){var v3=el('a','btn btn-accent btn-sm cat-3d',T.view3d);
+var vurl=viewerUrl(0);v3.href=vurl.href;v3.target='_blank';v3.rel='noopener';
+a.open3d=function(item){var player=window.AiverseMediaPlayer;if(!player)return false;
+var selected=Number.isSafeInteger(item)&&item>=0?item:0;var u=viewerUrl(selected);
+return player.open(u,loc(p,'title')+' — '+T.view3d,v3,{onOpen:function(){a.item=selected;history.replaceState(null,'','#pkg-'+p.id+(a.item?'/'+a.item:''));},
+onMessage:function(d){if(!d||d.cv!=='item'||!Number.isSafeInteger(d.item)||d.item<0)return;a.item=d.item;
+history.replaceState(null,'','#pkg-'+p.id+(a.item?'/'+a.item:''));},
+onClose:function(){a.item=0;if(location.hash.split('/')[0]==='#pkg-'+p.id)history.replaceState(null,'','#pkg-'+p.id);}});
+};
+v3.addEventListener('click',function(e){if(e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;if(a.open3d(0))e.preventDefault();});
+act.insertBefore(v3,act.firstChild);}
+
 var ln=el('button','btn btn-line btn-sm',T.link);ln.type='button';ln.title=T.link;
 ln.onclick=function(){var u=a.link();history.replaceState(null,'','#'+u.split('#')[1]);navigator.clipboard&&navigator.clipboard.writeText(u).then(function(){ln.textContent=T.linkCopied;setTimeout(function(){ln.textContent=T.link;},1500);});};
 act.appendChild(ln);
@@ -837,10 +968,8 @@ document.querySelector('.cat-n').textContent=pk.length;document.querySelector('.
 var h=location.hash.match(/^#cat=([a-z]+)/);if(h){var b=bar.querySelector('[data-cat="'+h[1]+'"]');if(b)b.click();}
 status.textContent='';apply();
 var m=location.hash.match(/^#pkg-([a-z0-9-]+)(?:[/]([0-9]+))?/);if(m){var t=document.getElementById('pkg-'+m[1]);
-if(t){if(t.open3d)t.open3d(parseInt(m[2]||'0',10));else t.scrollIntoView();}}
-// the 3D viewer tells which model it shows: the address points to it (#pkg-<id>/<model>)
-window.addEventListener('message',function(e){var d=e.data;if(!d||d.cv!=='item')return;cards.forEach(function(c){
-var f=c.el.querySelector('.cat-frame');if(f&&f.contentWindow===e.source){c.el.item=d.item;history.replaceState(null,'','#'+c.el.link().split('#')[1]);}});});
+if(t){t.scrollIntoView({block:'nearest'});if(t.open3d){var open=function(){t.open3d(parseInt(m[2]||'0',10));};
+if(window.AiverseMediaPlayer)open();else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',open,{once:true});}}}
 }).catch(function(){status.textContent=T.error;});
 search.addEventListener('input',apply);})();
 </script>"""

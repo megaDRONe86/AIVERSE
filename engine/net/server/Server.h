@@ -11,6 +11,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <span>
+#include <optional>
 #include <vector>
 #include "../BattleProtocol.h"
 #include "../Conn.h"
@@ -35,7 +37,7 @@ struct QueueConfig {
 
 // Deciding a match the players did not settle (everyone left, results disagree): the server
 // re-simulates the confirmed input on its own copy of the game data. The server library itself
-// knows no game; the application provides this (apps/server links the RTS module).
+// knows no game; the application provides this (apps/server links the unit module).
 struct ArbiterJob {
     std::string gameId, mapFile;
     uint64_t dataHash = 0, seed = 0;
@@ -148,6 +150,35 @@ struct TicketInfo {
 };
 using TicketCheck = std::function<bool(const std::string& ticket, TicketInfo& info)>;
 
+// Optional server-owned system input producer for a confirmed-input match.
+// It may run a detached, confirmed-only simulation to make recommendations.
+// No access to sockets, client slots or mutable Match state. Never run this
+// producer in client prediction, arbiter replay, or rollback.
+struct ConfirmedInputContext {
+    std::uint32_t roomId{};
+    std::string gameId;
+    MapInfo map;
+    RoomSettings settings;
+    std::uint64_t seed{};
+    std::vector<MatchPlayer> players;
+};
+class ConfirmedSystemInput {
+public:
+    virtual ~ConfirmedSystemInput()=default;
+    // At most one reserved system command per confirmed tick.
+    virtual std::optional<Command> take(std::uint32_t tick)=0;
+    // Optional simulated bot seats whose commands must never come from a peer.
+    // The relay validates these against the starting bot seats and freezes the
+    // admission policy for the match, even if the provider later fails.
+    virtual std::vector<std::uint8_t> systemOwnedSlots() const {return {};}
+    // Exact canonical input batch, including seat changes and system commands.
+    // Called after confirmation. False disables the producer for this match.
+    virtual bool observe(std::uint32_t tick,std::span<const Command> batch)=0;
+    // Optional bounded reference checksum; missing means not available.
+    virtual std::optional<std::uint64_t> checksumAt(std::uint32_t) const {return {};}
+};
+using ConfirmedSystemInputFactory=std::function<std::unique_ptr<ConfirmedSystemInput>(const ConfirmedInputContext&)>;
+
 struct ServerConfig {
     std::string name = "AIVERSE server";
     uint16_t udpPort = kDefaultUdpPort;   // 0 = disabled
@@ -158,7 +189,7 @@ struct ServerConfig {
     std::vector<QueueConfig> queues;
     uint32_t maxClients = 5000;
     uint32_t reconnectGraceSec = 120;     // a dropped player keeps the slot this long
-    // Command type that makes the issuing player give up (kCmdSurrender of the RTS module). A player
+    // Command type that makes the issuing player give up (kCmdSurrender of the unit module). A player
     // who leaves (or does not come back in time) surrenders through the normal input stream, so the
     // simulation decides the match and the replay shows it. 0 = the server decides by itself.
     uint16_t surrenderCommand = 0;
@@ -172,6 +203,8 @@ struct ServerConfig {
     TicketCheck ticketCheck;
     std::function<void(const std::string& externalId)> onExternalMatchStarted;
     std::function<void(const ExternalMatchEnd&)> onExternalMatchEnd;
+    std::uint16_t systemInputType=0; // reserved, never admitted from client frames
+    ConfirmedSystemInputFactory systemInputFactory;
 };
 
 // Parse a server config (all keys optional):

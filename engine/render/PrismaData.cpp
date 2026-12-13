@@ -31,7 +31,7 @@ std::vector<PrismaTypeDef> buildCatalog() {
         num("intensity", 0.3f, 0, 1, "fringe width", "Сила")}});
     c.push_back({T::Sharpen, "sharpen", "Резкость", "Sharpens the picture (helps on upscaled / blurry renders).", C::Medium, kMed, {
         num("amount", 0.5f, 0, 2, "sharpening strength", "Сила")}});
-    c.push_back({T::TiltShift, "tiltShift", "Тилт-шифт (миниатюра)", "Blurs the top and bottom of the screen, keeps a sharp band: the 'miniature' RTS look.", C::Medium, kMed, {
+    c.push_back({T::TiltShift, "tiltShift", "Тилт-шифт (миниатюра)", "Blurs the top and bottom of the screen, keeps a sharp band: the 'miniature' top-down look.", C::Medium, kMed, {
         num("focus", 0.45f, 0, 1, "height of the sharp band centre (0 bottom, 1 top)", "Центр резкости"),
         num("width", 0.3f, 0, 1, "height of the sharp band (screen share); 0 + falloff 0 = whole screen blurred", "Ширина полосы"),
         num("falloff", 0.25f, 0, 1, "soft transition from sharp to blurred", "Переход"),
@@ -104,6 +104,8 @@ std::vector<PrismaTypeDef> buildCatalog() {
         num("highlightSoftnessEV", 2.0f, 0.1f, 8.0f, "smooth log2 luminance transition before full highlight rejection", "Мягкость выбросов, EV"),
         // Stage 58: camera-local cinematic lock. A valid exposure history
         // is held without GPU metering; a cold/cut camera seeds once first.
+        // 2026-11-30: metering cadence. 1 keeps a meter every frame; adaptation stays time-based.
+        num("meterInterval", 1.0f, 1.0f, 8.0f, "measure scene luminance every N frames; between meters the last adapted exposure is reused", "Замер раз в N кадров"),
         flag("freezeExposure", false, "hold last valid per-camera exposure; initialize after camera cuts", "Зафиксировать экспозицию"),
         // Optional circular screen-space metering region. These authored
         // settings are resolved by the existing camera volume/profile stack.
@@ -126,7 +128,12 @@ std::vector<PrismaTypeDef> buildCatalog() {
         // two percentiles of a 64-bin histogram (ignores dark corners / sun).
         flag("histogram", false, "meter with a 64-bin log-luminance histogram and average only between histogramLow and histogramHigh", "Замер по гистограмме"),
         num("histogramLow", 0.5f, 0.0f, 0.99f, "fraction of darkest histogram weight ignored", "Отбросить тёмные (доля)"),
-        num("histogramHigh", 0.95f, 0.01f, 1.0f, "fraction of histogram weight below the bright cut (1 = keep the brightest)", "Верхняя граница (доля)")}});
+        num("histogramHigh", 0.95f, 0.01f, 1.0f, "fraction of histogram weight below the bright cut (1 = keep the brightest)", "Верхняя граница (доля)"),
+        // 2026-11-30: partial dark adaptation. Above darkEV the eye only takes (1 - darkAdaptation) of every
+        // further stop, so night, a dark room or a room with its lights off stays visibly darker instead of
+        // being metered back to middle grey. darkAdaptation 0 keeps the full adaptation (old profiles).
+        num("darkAdaptation", 0.0f, 0.0f, 1.0f, "share of the exposure increase above darkEV that is NOT applied (0 = full adaptation)", "Неполная адаптация к темноте"),
+        num("darkEV", 0.0f, -12.0f, 12.0f, "exposure in EV stops above which adaptation to the dark is partial", "Порог темновой адаптации, EV")}});
     c.push_back({T::MotionBlur, "motionBlur", "Размытие движения", "Camera reprojection velocity and optional native object velocity texture; screen-space shutter blur.", C::Heavy, kHigh, {
         num("intensity", 0.65f, 0, 1, "shutter blend strength", "Сила"),
         num("maxPixels", 20.0f, 0, 64, "maximum motion displacement in screen pixels", "Максимальное смещение"),
@@ -140,8 +147,9 @@ std::vector<PrismaTypeDef> buildCatalog() {
         // Optional Stage 61 transparency-safe sampling; zero preserves the
         // historical camera/object shutter blur output across all projects.
         num("reactiveTapRejection", 0.0f, 0.0f, 1.0f, "reject blur taps with differing translucent reactive coverage; 0 preserves legacy behavior", "Защита проб на прозрачных краях")}});
-    // Explicit opt-in only: this effect is inert without AIVERSE_PRISMA_TEMPORAL=1.
-    // Native/volume users share the same data definition; no genre coupling.
+    // Runs by default for HDR High when listed (AIVERSE_PRISMA_TEMPORAL=0 is a kill switch); jitter
+    // and upscaling stay opt-in (AIVERSE_PRISMA_JITTER=1 / AIVERSE_PRISMA_UPSCALE=1).
+    // Native/volume users share the same data definition; no game-specific coupling.
     c.push_back({T::TemporalResolve, "temporalResolve", "Временная стабилизация",
         "HDR temporal color resolve with camera and object motion reprojection, neighborhood clipping, depth rejection and reactive coverage.",
         C::Heavy, kHigh, {
@@ -197,7 +205,60 @@ std::vector<PrismaTypeDef> buildCatalog() {
         num("minNormalY", 0.6f, -1, 1, "only surfaces whose world normal Y is at least this reflect (-1 = all)", "Мин. наклон (normal.y)"),
         num("fresnel", 0.8f, 0, 1, "0 = uniform reflection, 1 = physical Schlick fresnel (grazing angles reflect more)", "Френель"),
         num("edgeFade", 0.12f, 0.001f, 0.5f, "fade near screen edges, share of the screen", "Затухание у краёв"),
-        num("roughness", 0.0f, 0, 1, "blur of the reflection (cheap cone approximation)", "Шероховатость")}});
+        num("roughness", 0.0f, 0, 1, "blur of the reflection (cheap cone approximation)", "Шероховатость"),
+        // Default 1 (2026-11-30, museum "everything is wet"): without it every upward-facing pixel - cloth, skin,
+        // matte pedestals - was blended toward one glossy mirror whatever its material.
+        num("surfaceGBuffer", 1.0f, 0, 1, "1 (default) = read normal, roughness and metallic of model surfaces from the shared surface G-buffer "
+            "(requested from the opaque HDR model pass; model pixels the forward model SSR already reflected are left to it; "
+            "other pixels keep the depth normal), 0 = depth normal only: one recipe material for every surface", "G-буфер поверхностей"),
+        num("roughCutoff", 0.8f, 0.05f, 1, "with the G-buffer: no reflection above this roughness, fading in from 0.35 below it", "Порог шероховатости"),
+        num("metallicBoost", 1.0f, 0, 1, "with the G-buffer: metals reflect at full intensity regardless of fresnel", "Усиление металла")}});
+    c.push_back({T::RayTracedReflections, "rayTracedReflections", "Отражения (трассировка лучей)",
+        "Hardware ray-traced reflections (Vulkan ray query, Metal ray tracing): rays from the surface G-buffer through "
+        "the scene TLAS (objects off screen too), hit materials and textures, sun / environment lighting at the hit. "
+        "Replaces the environment specular of model surfaces up to maxRoughness. mode hybrid = SSR first, rays only "
+        "where SSR misses; full = rays for every eligible pixel. Inactive (reported) on devices without ray tracing "
+        "or bindless textures.", C::Heavy, kHigh, {
+        num("intensity", 1.0f, 0, 1, "share of the traced reflection (1 = physically replaces the environment specular)", "Сила"),
+        {"mode", K::Text, {0, 0, 0}, 0, 0, "hybrid (default: SSR first, rays where SSR missed) or full (rays for every pixel up to maxRoughness)", "Режим (hybrid / full)"},
+        num("resolutionScale", 0.5f, 0.25f, 1.0f, "reflection image size relative to the scene (0.5 = half width and height)", "Масштаб разрешения"),
+        num("maxRoughness", 0.5f, 0.05f, 1.0f, "surfaces rougher than this keep the raster environment (smooth fade below it)", "Макс. шероховатость"),
+        num("rayDistance", 0.0f, 0.0f, 10000.0f, "maximum ray length in world units; 0 = the ray tracing scene distance (Renderer3D::setRayTracingDistance)", "Длина луча (0 = как у сцены)"),
+        flag("shadowRays", false, "trace a sun shadow ray at every hit (reflected shadows; one more ray per hit)", "Теневые лучи"),
+        num("samplesPerPixel", 1.0f, 1.0f, 4.0f, "rays per reflection pixel (GGX importance sampled, jittered per frame)", "Лучей на пиксель"),
+        flag("temporal", true, "reproject and accumulate the previous frames (depth reprojection, neighbourhood clamp)", "Временное накопление"),
+        num("ssrAccept", 0.9f, 0.0f, 1.0f, "hybrid: SSR hits at or above this confidence are kept without a ray", "Порог SSR (hybrid)"),
+        num("bounces", 1.0f, 1.0f, 4.0f, "ray segments per path: 1 = the reflection only; more = reflections of reflections on smooth hit "
+            "surfaces (mirror corridors); capped per quality tier (High 4, Medium 2, Low 1)", "Отскоков"),
+        num("bounceMaxRoughness", 0.0f, 0.0f, 1.0f, "a path continues only from hit surfaces at most this rough (0 = maxRoughness)",
+            "Макс. шероховатость отскока"),
+        flag("denoise", true, "reflection denoiser: temporal accumulation (surface + virtual-point reprojection, history rejection, "
+             "variance clipping), a-trous filter sized by the GGX lobe, depth/normal-aware upsample; off = the minimal temporal "
+             "clamp of `temporal`", "Шумодав"),
+        num("denoiseIterations", 3.0f, 0.0f, 5.0f, "a-trous passes (steps 1, 2, 4, ...); 0 = temporal only; capped per quality tier "
+            "(High 5, Medium 3, Low 2)", "Итераций шумодава"),
+        num("historyFrames", 32.0f, 1.0f, 128.0f, "maximum accumulated frames per pixel (longer = smoother on rough surfaces, slower "
+            "to react; mirrors keep at most 4)", "Кадров истории"),
+        num("fireflyClamp", 4.0f, 0.0f, 64.0f, "clamp a sample to this multiple of its neighbours' mean luminance before "
+            "accumulation (0 = off)", "Ограничение светлячков"),
+        flag("glass", false, "trace transparent (glass) objects on the reflected rays: up to glassLayers layers in front of the "
+             "opaque hit, each with its colour, alpha and Fresnel reflection, then the opaque surface behind them", "Стекло в отражениях"),
+        num("glassLayers", 4.0f, 1.0f, 4.0f, "glass layers per ray (a solid glass object is two: front and back face)", "Слоёв стекла"),
+        num("glassTint", 1.0f, 0.0f, 1.0f, "light through glass is tinted by its colour (0 = alpha blending only, as raster)", "Тонировка стекла"),
+        flag("hitAo", false, "ambient occlusion at ray hits: short rays through the scene darken reflected corners and contacts "
+             "like screen-space AO darkens the raster image (use with ambientOcclusion)", "AO в отражениях"),
+        num("hitAoRays", 1.0f, 1.0f, 2.0f, "AO rays per hit", "Лучей AO"),
+        num("hitAoRadius", 0.0f, 0.0f, 20.0f, "AO ray length in world units; 0 = the ambientOcclusion effect's radius (1 without it)", "Радиус AO"),
+        num("hitAoStrength", 0.5f, 0.0f, 4.0f, "AO strength at hits (0.5 matches ambientOcclusion intensity 1 in a lamp-lit room)", "Сила AO"),
+        flag("lumaLights", true, "with LumaWeave active: its clustered lights also light the ray hits", "Свет LumaWeave в отражениях"),
+        flag("debugInstances", false, "diagnostics: reflected pixels show the debug colour of the TLAS row their ray hit "
+             "(renderbench rayTracing.instanceList debugColor; no denoiser / history)", "Отладка: инстансы в отражениях"),
+        num("quality", 0.0f, 0.0f, 4.0f, "preset \"low\" | \"medium\" | \"high\" | \"ultra\" (JSON string; 0 custom, 1..4 in the editor): sets "
+            "mode, resolution, roughness, samples, bounces, denoiser, shadow rays, glass and AO; keys written next to it win", "Качество (0 своё, 1-4)"),
+        flag("adaptive", true, "quality governor: lowers bounces, denoiser, samples, resolution, roughness, shadow rays, then full -> "
+             "hybrid -> SSR while the view's completed GPU time stays over gpuBudgetMs, and gives steps back slowly (hysteresis)",
+             "Авто-качество"),
+        num("gpuBudgetMs", 16.7f, 1.0f, 200.0f, "GPU time budget of the view (ms) for the quality governor", "Бюджет GPU, мс")}});
     c.push_back({T::LensFlare, "lensFlare", "Блики линзы и грязь",
         "Lens flare ghosts and halo from bright pixels (sun, lamps, explosions) with chromatic fringe, plus lens dirt "
         "that brightens flare and bloom (dirt texture or procedural smudges).", C::Heavy, kMed, {
@@ -311,6 +372,7 @@ PrismaEffect defaultPrismaEffect(PrismaType t) {
     e.type = t;
     e.minQuality = d.defaultMinQuality;
     for (auto& p : d.params) for (int i = 0; i < floatsOf(p); ++i) e.values.push_back(p.def[i]);
+    if (t == PrismaType::RayTracedReflections) e.text = "hybrid";
     return e;
 }
 
@@ -343,6 +405,45 @@ void sanitizePrismaSettings(PrismaSettings& settings) {
     }
 }
 
+namespace {
+struct RtQualityPreset {
+    const char* name; const char* mode; float scale, maxRough, spp, bounces, iterations; bool shadows, glass; float layers;
+    bool ao; float aoRays;
+};
+constexpr RtQualityPreset kRtQualityPresets[4] = {
+    {"low", "hybrid", 0.25f, 0.30f, 1, 1, 1, false, false, 1, false, 1},
+    {"medium", "hybrid", 0.5f, 0.40f, 1, 1, 2, false, true, 2, false, 1},
+    {"high", "hybrid", 0.5f, 0.50f, 1, 2, 3, true, true, 4, true, 1},
+    {"ultra", "full", 1.0f, 0.60f, 2, 3, 4, true, true, 4, true, 2},
+};
+} // namespace
+
+bool parseRtReflectionQuality(const std::string& name, int& level) {
+    if (name.empty() || name == "custom") { level = 0; return true; }
+    for (int i = 0; i < 4; ++i) if (name == kRtQualityPresets[i].name) { level = i + 1; return true; }
+    return false;
+}
+const char* rtReflectionQualityName(int level) { return level >= 1 && level <= 4 ? kRtQualityPresets[level - 1].name : ""; }
+void applyRtReflectionQuality(PrismaEffect& e, int level) {
+    if (e.type != PrismaType::RayTracedReflections) return;
+    const PrismaTypeDef& d = prismaType(PrismaType::RayTracedReflections);
+    const auto set = [&](const char* name, float v) {
+        int off = 0;
+        for (const auto& p : d.params) {
+            if (std::string_view(p.name) == name) { if (size_t(off) < e.values.size()) e.values[size_t(off)] = v; return; }
+            off += floatsOf(p);
+        }
+    };
+    set("quality", float(std::clamp(level, 0, 4)));
+    if (level < 1 || level > 4) return;
+    const RtQualityPreset& q = kRtQualityPresets[level - 1];
+    e.text = q.mode;
+    set("resolutionScale", q.scale); set("maxRoughness", q.maxRough); set("samplesPerPixel", q.spp);
+    set("bounces", q.bounces); set("denoiseIterations", q.iterations); set("denoise", 1.0f);
+    set("shadowRays", q.shadows ? 1.0f : 0.0f); set("glass", q.glass ? 1.0f : 0.0f); set("glassLayers", q.layers);
+    set("hitAo", q.ao ? 1.0f : 0.0f); set("hitAoRays", q.aoRays);
+}
+
 PrismaEffect parsePrismaEffect(const Json& j, bool strict, std::vector<std::string>* issues) {
     auto problem = [&](const std::string& m) {
         if (strict) throw std::runtime_error(m);
@@ -361,8 +462,18 @@ PrismaEffect parsePrismaEffect(const Json& j, bool strict, std::vector<std::stri
         try { const Json g = j.has("graph") ? j["graph"] : e.shaderGraph; graph::compile(g, "postfx"); e.shaderGraph = g; }
         catch (const std::exception& ex) { e.enabled = false; e.shaderGraph = {}; problem(ex.what()); }
     }
+    // rayTracedReflections "quality" preset first: the other keys of the object override it.
+    if (d->type == PrismaType::RayTracedReflections && j.has("quality")) {
+        const Json& q = j["quality"];
+        int level = 0;
+        if (q.isString() && parseRtReflectionQuality(q.str(), level)) applyRtReflectionQuality(e, level);
+        else if (q.isNumber() && std::isfinite(q.toDouble()) && q.toDouble() >= 0 && q.toDouble() <= 4)
+            applyRtReflectionQuality(e, int(std::lround(q.toDouble())));
+        else problem("postfx 'rayTracedReflections': quality must be \"low\", \"medium\", \"high\" or \"ultra\"");
+    }
     for (auto& [k, v] : j.members()) {
         if (k == "type" || (k == "graph" && d->type == PrismaType::ShaderGraph)) continue;
+        if (k == "quality" && d->type == PrismaType::RayTracedReflections) continue;
         if (k == "enabled") { e.enabled = v.boolean(true); continue; }
         if (k == "minQuality") {
             PrismaQuality q;
@@ -440,6 +551,13 @@ PrismaEffect parsePrismaEffect(const Json& j, bool strict, std::vector<std::stri
     }
     if (d->type == PrismaType::Lut && e.text.empty()) problem("postfx 'lut': needs \"texture\" (an image in the game folder)");
     if (d->type == PrismaType::ShaderGraph && e.shaderGraph.isNull()) e.enabled = false;
+    if (d->type == PrismaType::RayTracedReflections) {
+        if (e.text.empty()) e.text = "hybrid";
+        if (e.text != "hybrid" && e.text != "full") {
+            problem("postfx 'rayTracedReflections': mode must be \"hybrid\" or \"full\"");
+            e.text = "hybrid";
+        }
+    }
     return e;
 }
 
@@ -458,6 +576,8 @@ Json prismaEffectJson(const PrismaEffect& e) {
         if (p.kind == K::Text) { if (!e.text.empty()) j.set(p.name, Json::string(e.text)); }
         else if (!same) {
             if (p.kind == K::Bool) j.set(p.name, Json::fromBool(e.values[size_t(off)] > 0.5f));
+            else if (e.type == PrismaType::RayTracedReflections && std::string_view(p.name) == "quality")
+                j.set(p.name, Json::string(rtReflectionQualityName(int(std::lround(e.values[size_t(off)])))));
             else if (p.kind == K::Number) j.set(p.name, n3(e.values[size_t(off)]));
             else { Json a = Json::array(); for (int i = 0; i < 3; ++i) a.push(n3(e.values[size_t(off + i)])); j.set(p.name, a); }
         }
@@ -595,11 +715,37 @@ ShaftsPlan shaftsPlan(PrismaQuality t) {
     return {4, 16};
 }
 
+float shaftsOffscreenFade(float clipX, float clipY, float clipW) {
+    const float aw = std::fabs(clipW), m = std::max(std::fabs(clipX), std::fabs(clipY));
+    if (m <= 1.3f * aw) return 1.0f;               // also covers m == 0
+    const float r = 1.3f * aw / m;                 // 1 at NDC 1.3, 0.25 at NDC 5.2
+    return std::clamp((r - 0.25f) / 0.75f, 0.0f, 1.0f);
+}
+
 AoPlan aoPlan(PrismaQuality t) {
     if (t == PrismaQuality::High) return {2, 4, 6};
     if (t == PrismaQuality::Medium) return {2, 3, 4};
     return {2, 2, 3};
 }
+RtReflectionPlan rtReflectionPlan(const PrismaEffect& e, int sceneWidth, int sceneHeight, PrismaQuality tier) {
+    RtReflectionPlan p;
+    float scale = std::clamp(e.get("resolutionScale"), 0.25f, 1.0f);
+    scale = std::round(scale * 8.0f) / 8.0f;
+    p.width = std::max(std::min(16, std::max(sceneWidth, 1)), int(std::lround(float(sceneWidth) * scale)));
+    p.height = std::max(std::min(16, std::max(sceneHeight, 1)), int(std::lround(float(sceneHeight) * scale)));
+    p.hybrid = e.text != "full";
+    p.samplesPerPixel = int(std::clamp<long>(std::lround(e.get("samplesPerPixel")), 1L, 4L));
+    p.requestedBounces = int(std::clamp<long>(std::lround(e.get("bounces")), 1L, 4L));
+    const int cap = tier >= PrismaQuality::High ? 4 : tier == PrismaQuality::Medium ? 2 : 1;
+    p.bounces = std::min(p.requestedBounces, cap);
+    const float maxRough = std::clamp(e.get("maxRoughness"), 0.05f, 1.0f);
+    const float bmr = e.get("bounceMaxRoughness");
+    p.bounceMaxRoughness = bmr > 0.0f ? std::clamp(bmr, 0.01f, 1.0f) : maxRough;
+    p.glass = e.get("glass") > 0.5f;
+    p.glassLayers = int(std::clamp<long>(std::lround(e.get("glassLayers")), 1L, 4L));
+    return p;
+}
+
 SsrPlan ssrPlan(PrismaQuality t) {
     if (t == PrismaQuality::High) return {1, 96, 5};
     if (t == PrismaQuality::Medium) return {2, 32, 3};
@@ -686,6 +832,30 @@ PrismaWork prismaEffectWork(const PrismaEffect& e, PrismaQuality tier, bool igno
         return {17.0f, 2};
     }
     case T::Dlss: return {8.0f, 2}; // placeholder: external upscaler cost is not modelled
+    case T::RayTracedReflections: {
+        // Heuristic (not a GPU timing): rays at resolutionScale^2, a hit costs about as much as
+        // ~24 texture reads (traversal + vertex fetch + material); + temporal and full-size composite.
+        const float s = std::clamp(e.get("resolutionScale"), 0.25f, 1.0f);
+        const float spp = std::clamp(e.get("samplesPerPixel"), 1.0f, 4.0f);
+        const bool full = e.text == "full";
+        // Extra bounces continue only from smooth hits: ~60 % of a primary ray each (heuristic).
+        const RtReflectionPlan plan = rtReflectionPlan(e, 1, 1, tier);
+        const float path = 1.0f + 0.6f * float(plan.bounces - 1);
+        // Denoiser (heuristic, cache-friendly neighbour reads count ~1/4): temporal ~12, a-trous ~20 per
+        // iteration at the reflection size, + the scene-size upsample when resolutionScale < 1.
+        const bool denoise = e.get("denoise") > 0.5f;
+        const int iterCap = tier >= PrismaQuality::High ? 5 : tier == PrismaQuality::Medium ? 3 : 2;
+        const float iters = float(std::min(int(std::lround(std::clamp(e.get("denoiseIterations"), 0.0f, 5.0f))), iterCap));
+        const float dn = denoise ? s * s * (12.0f + 20.0f * iters) + (s < 0.999f ? 6.0f : 0.0f) : 0.0f;
+        const int dnPasses = denoise ? 1 + int(iters) + (s < 0.999f ? 1 : 0) - 1 : 0;   // replaces kRtTemporal
+        // Glass layers (candidate loop over every non-opaque triangle) ~+30 %; AO at hits: short rays, ~half a
+        // primary ray each (heuristics, not GPU timings).
+        const float glass = e.get("glass") > 0.5f ? 1.3f : 1.0f;
+        const float ao = e.get("hitAo") > 0.5f ? 1.0f + 0.5f * std::clamp(e.get("hitAoRays"), 1.0f, 2.0f) : 1.0f;
+        return {s * s * spp * path * (full ? 24.0f : 12.0f) * (e.get("shadowRays") > 0.5f ? 1.5f : 1.0f) * glass * ao +
+                    9.0f + (full ? 0.0f : 6.0f) + dn,
+                (full ? 3 : 4) + dnPasses};
+    }
     case T::Bloom: {
         const BloomPlan b = bloomPlan(tier);
         float a = 1.0f / float(b.startDiv * b.startDiv), u = 4 * a;   // prefilter: 4 taps per output pixel
@@ -696,7 +866,8 @@ PrismaWork prismaEffectWork(const PrismaEffect& e, PrismaQuality tier, bool igno
     case T::TiltShift: {
         const BlurPlan b = tiltBlurPlan(tier);
         const float a = 1.0f / float(b.div * b.div);
-        return {a * (1 + 5.0f * float(b.passes)) + 1.1f, 1 + b.passes};
+        const float taps = b.div == 2 ? 27.f : 15.f; // maximum blur, paired texels
+        return {a * (1 + taps * float(b.passes)) + 1.1f, 1 + b.passes};
     }
     case T::SunShafts: {
         const ShaftsPlan s = shaftsPlan(tier);

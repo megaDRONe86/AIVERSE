@@ -14,6 +14,8 @@
 #include <stdexcept>
 
 #include "engine/render/Model.h"
+#include "engine/render/Subsurface.h"
+#include "engine/render/MacroMaterialAuthoring.h"
 #include "engine/render/TextureBcEncode.h"
 #include "engine/render/TextureBcGpu.h"
 #include "engine/render/DdsTexture.h"
@@ -26,6 +28,7 @@
 #include "engine/render/graph/TextureGraph.h"
 #include "engine/render/graph/TextureGraphContainerSource.h"
 #include "engine/render/graph/TextureGraphTemplates.h"
+#include "engine/render/MacroSurfaceGraph.h"
 #include "engine/render/graph/TextureGraphCache.h"
 #include "engine/pack/Sha256.h"
 #include <memory>
@@ -154,11 +157,20 @@ Json patternSchema() {
 }
 
 const char* kMaterialDoc =
-    "Material keys: color [r,g,b(,a)] linear 0..1, metallic 0..1, roughness 0..1, thinTransmission 0..1, shadowDiffusion 0..1 world units, sssStrength 0..1, sssScale 0..1, sssThickness 0..1 world units (0 = artistic backlight), sssColor [r,g,b] linear 0..1, emissive [r,g,b], emissiveStrength, "
+    "Material keys: color [r,g,b(,a)] linear 0..1, metallic 0..1, roughness 0..1, thinTransmission 0..1, shadowDiffusion 0..1 world units, sssStrength 0..1, sssScale 0..1, sssThickness 0..1 world units (0 = artistic backlight), sssColor [r,g,b] linear 0..1 (older keys; prefer subsurface), "
+    "subsurface: a preset name (foliage, grass, skin, wax, marble, jade, snow, ice, cloth_thin, paper, lampshade, plastic, fruit) or "
+    "{preset, mode none|wrap|thin|volume, color [r,g,b], mfp metres or [r,g,b], strength, backlight, backlightFalloff, wrap, thinTransmission, "
+    "transmissionTint [r,g,b], thickness metres, thicknessMap (texture path), thicknessChannel r|g|b|a, anisotropy -0.95..0.95, ior 1..3, "
+    "localLights, ambientTransmission, occlusionAffectsScatter} (material_subsurface_catalog lists ranges and presets), emissive [r,g,b], emissiveStrength, "
     "alpha opaque|mask|blend|additive|additive-unweighted, cutoff, doubleSided, unlit, castShadow, receiveShadow, vertexColors, team tint|mask|alpha|vertex|none, "
     "teamStrength, texture / normalMap / emissiveMap / teamMask (PNG/JPEG/TGA/KTX2 paths in the game folder, e.g. made by texture_generate), "
     "metallicRoughnessMap (glTF layout: G roughness, B metallic) / occlusionMap (R) with occlusionStrength, normalScale, "
-    "uvScale [u,v] tiling, uvOffset [u,v], base (inherit another library material), replace (start from a blank material instead of the model's), description.";
+    "uvScale [u,v] tiling, uvOffset [u,v], base (inherit another library material), replace (start from a blank material instead of the model's), description. "
+    "aiverseMacro: version 1 profile {mode off|normal|normalHeight|granular, tileMetres [u,v], maxDetail 1..3, "
+    "maxDisplacementMetres, density, heightTexture (project-relative path, required for normalHeight, optional substrate for granular), "
+    "grain {seed (decimal uint64 string), cellMetres,minDiameter,maxDiameter,maxHeight,minAspect}, "
+    "appearance {strength,chroma,firstScaleMetres,minScaleMetres,persistence,maxOctaves,grainMix,grainTint,pattern (isotropic|fibresU|fibresV|brushedU|brushedV|sedimentLight|sedimentDark)}}. "
+    "Physical bounds are validated by the engine; off preserves ordinary rendering. Runtime support depends on source/backend.";
 
 } // namespace
 
@@ -166,7 +178,7 @@ const std::vector<std::string>& materialKeys() {
     static const std::vector<std::string> keys = {"shaderGraph", "color", "metallic", "roughness", "thinTransmission", "shadowDiffusion", "sssStrength", "sssScale", "sssThickness", "sssColor", "emissive", "emissiveStrength", "alpha", "cutoff",
                                                   "doubleSided", "unlit", "castShadow", "receiveShadow", "vertexColors", "team", "teamStrength",
                                                   "teamMask", "texture", "normalMap", "emissiveMap", "uvScale", "base", "use", "replace", "description",
-                                                  "metallicRoughnessMap", "occlusionMap", "occlusionStrength", "normalScale", "uvOffset"};
+                                                  "metallicRoughnessMap", "occlusionMap", "occlusionStrength", "normalScale", "uvOffset", "subsurface", "aiverseMacro"};
     return keys;
 }
 
@@ -197,8 +209,51 @@ std::vector<std::string> checkMaterial(const Json& m) {
             out.push_back("team must be tint, mask, alpha, vertex or none");
         if ((k == "uvScale" || k == "uvOffset") && (!v.isArray() || v.size() != 2)) out.push_back(k + " must be [u, v]");
         if (k == "occlusionStrength" && (!v.isNumber() || v.toDouble() < 0 || v.toDouble() > 1)) out.push_back(k + " must be a number 0..1");
+        if (k == "aiverseMacro") {
+            render::macro::MaterialProfile profile;
+            std::string error;
+            if(!render::macro::validateLibraryMacroProfile(v,profile,&error))out.push_back(error);
+        }
+        if (k == "subsurface") {
+            // Same parser as the engine (Subsurface.h); textures are only checked for being strings here.
+            Json fields = v;
+            if (fields.isObject() && fields.has("thicknessMap")) {
+                if (!fields["thicknessMap"].isString()) out.push_back("subsurface: thicknessMap must be a texture path");
+                fields.erase("thicknessMap");
+            }
+            render::Subsurface block;
+            render::applySubsurfaceJson(block, fields, [&](const std::string& message) { out.push_back(message); });
+        }
     }
     return out;
+}
+
+Json subsurfaceCatalogJson() {
+    Json parameters = Json::array();
+    for (const auto& p : render::subsurfaceParameters()) {
+        Json e = Json::object();
+        e.set("key", Json::string(p.key));
+        e.set("type", Json::string(p.type));
+        if (std::string(p.type) == "number" || std::string(p.type) == "color") {
+            e.set("min", Json::number(double(p.min), 4));
+            e.set("max", Json::number(double(p.max), 4));
+            e.set("default", Json::number(double(p.def), 4));
+        }
+        if (std::string(p.type) == "bool") e.set("default", Json::fromBool(p.def > 0.5f));
+        e.set("description", Json::string(p.description));
+        parameters.push(e);
+    }
+    Json presets = Json::object();
+    for (const auto& name : render::subsurfacePresetNames()) {
+        Json entry = render::subsurfaceToJson(render::subsurfacePreset(name));
+        entry.set("description", Json::string(render::subsurfacePresetCatalog()["presets"][name].getStr("description")));
+        presets.set(name, entry);
+    }
+    Json r = Json::object();
+    r.set("parameters", parameters);
+    r.set("presets", presets);
+    r.set("modes", Json::parse(R"(["none","wrap","thin","volume"])"));
+    return r;
 }
 
 namespace {
@@ -720,6 +775,16 @@ void registerMaterialOps(Workspace& ws) {
             return result;
         });
 
+    add("material_subsurface_catalog",
+        "Subsurface / translucency parameters of the universal material block (key, type, range, default) and the data presets "
+        "(engine/assets/materials/subsurface-presets.json). Use them in a material's \"subsurface\" key with material_set or material_apply.",
+        R"({"properties": {}})", [](const Json&) {
+            Json r = okJson();
+            const Json catalog = subsurfaceCatalogJson();
+            for (const auto& [k, v] : catalog.members()) r.set(k, v);
+            return r;
+        });
+
     add("material_get", "One library material, flattened with its \"base\" chain.",
         R"({"properties": {"name": {"type": "string"}}, "required": ["name"]})", [w](const Json& p) {
             needProject(*w);
@@ -771,6 +836,10 @@ void registerMaterialOps(Workspace& ws) {
             for (const char* k : {"texture", "normalMap", "emissiveMap", "teamMask", "metallicRoughnessMap", "occlusionMap"})
                 if (mat[k].isString() && !mat.getStr(k).empty() &&
                     !fs::exists(gameFile(*w, mat.getStr(k)))) warnings.push_back(std::string(k) + " '" + mat.getStr(k) + "' does not exist yet");
+            const auto& macro=mat["aiverseMacro"];
+            if((macro.getStr("mode")=="normalHeight"||macro.getStr("mode")=="granular")&&
+               !macro.getStr("heightTexture").empty()&&!fs::exists(gameFile(*w,macro.getStr("heightTexture"))))
+                warnings.push_back("MACRO heightTexture '"+macro.getStr("heightTexture")+"' does not exist yet");
             const bool existed = lib.has(name);
             lib.set(name, mat);
             const Json savedIndex = saveMaterialLibraryLocked(*w, tx, lib, std::string(existed ? "Материал изменён: " : "Материал создан: ") + name);
@@ -928,6 +997,21 @@ void registerMaterialOps(Workspace& ws) {
     });
     add("texture_graph_catalog","Native typed procedural CPU node catalog.",R"({"type":"object"})",[](const Json&){return render::texture_graph::describeCatalog();});
     add("texture_graph_templates","Validated native PBR starter graph documents.",R"({"type":"object"})",[](const Json&){Json r=okJson();r.set("templates",render::texture_graph::templates());return r;});
+    add("macro_material_templates", "List editable native MACRO starter graphs with validated metric tile and displacement profiles.", R"({"type":"object","properties":{}})", [](const Json&) {
+        const auto templates = render::texture_graph::templates();
+        Json compatible = Json::array();
+        for (const auto& entry : templates.items()) {
+            Json profile;
+            if (render::macro::surfaceGraphProfile(render::texture_graph::compile(entry["graph"]), profile)) {
+                Json row = entry;
+                row.set("profile", std::move(profile));
+                compatible.push(std::move(row));
+            }
+        }
+        Json result = okJson();
+        result.set("templates", std::move(compatible));
+        return result;
+    });
     add("texture_graph_list","List saved texture graph documents.",R"({"type":"object"})",[graphPath](const Json&){
         auto dir=graphPath("placeholder").parent_path();std::vector<std::string> names;
         if(fs::exists(dir))for(const auto& e:fs::directory_iterator(dir))if(!e.is_symlink()&&e.is_regular_file()&&e.path().extension()==".json"&&render::texture_graph::safeId(e.path().stem().string()))names.push_back(e.path().stem().string());
@@ -937,16 +1021,45 @@ void registerMaterialOps(Workspace& ws) {
     add("texture_graph_validate","Validate types, topology, parameters and work budget without evaluating or writing.",graphSchema,[w](const Json& p){
         auto program=render::texture_graph::compile(p["graph"],p.has("overrides")?p["overrides"]:Json::object(),textureGraphImageResolver(*w));Json r=okJson();r.set("nodes",Json::number(int64_t(program.nodes.size())));r.set("size",Json::number(int64_t(program.size)));return r;
     });
-    add("texture_graph_set","Save validated graph; existing source requires matching expected document. No texture bake.",graphSchema,[w,graphPath,readGraph,publish](const Json& p){
-        needProject(*w);ProjectAssetWriteLock projectLock(w->project.dir);
-        render::texture_graph::compile(p["graph"],Json::object(),textureGraphImageResolver(*w));auto file=graphPath(p.getStr("name"));
+    // Both paths publish the same editable Texture Graph document under its project lock.
+    auto graphResult = [w](const Json& p, bool macroSurface) {
+        auto program = render::texture_graph::compile(p["graph"], Json::object(), textureGraphImageResolver(*w));
+        Json result = okJson();
+        if (macroSurface) {
+            Json profile;
+            std::string reason;
+            if (!render::macro::surfaceGraphProfile(program, profile, &reason))
+                throw std::invalid_argument(reason);
+            const bool direct = render::macro::SurfaceRayProgram::compile(program, &reason).has_value();
+            result.set("profile", std::move(profile));
+            result.set("evaluation", Json::string(direct ? "surfaceRay" : "bakedOnly"));
+            if (!direct) result.set("reason", Json::string(reason));
+        }
+        return result;
+    };
+    auto saveGraph = [w,graphPath,readGraph,publish,graphResult](const Json& p, bool macroSurface) {
+        needProject(*w);
+        ProjectAssetWriteLock projectLock(w->project.dir);
+        Json r = graphResult(p, macroSurface);
+        auto file = graphPath(p.getStr("name"));
+        if (macroSurface && p.has("expected") && !fs::exists(file))
+            throw std::runtime_error("texture graph removed; reload before save");
         bool exists=fs::exists(file);
         if(exists&&(!p["expected"].isObject()||!(readGraph(file)==p["expected"])))throw std::runtime_error("texture graph changed; reload before save");
         const auto bytes=p["graph"].dump(2)+"\n";
         if(bytes.size()>256*1024)throw std::invalid_argument("saved texture graph exceeds 256 KiB file limit");
         publish(file,bytes,exists,&p["expected"]);
-        Json r=okJson();r.set("graph",p["graph"]);return r;
-    });
+        r.set("graph", p["graph"]);
+        return r;
+    };
+    add("texture_graph_set","Save validated graph; existing source requires matching expected document. No texture bake.",graphSchema,
+        [saveGraph](const Json& p){ return saveGraph(p, false); });
+    add("macro_surface_validate", "Check physical height and normal outputs and report SurfaceRay eligibility without writing.",
+        R"({"type":"object","properties":{"graph":{"type":"object"}},"required":["graph"],"additionalProperties":false})",
+        [graphResult](const Json& p){ return graphResult(p, true); });
+    add("macro_surface_save", "Save an editable metric MACRO graph. Updates require the original expected document. No bake or material change.",
+        R"({"type":"object","properties":{"name":{"type":"string"},"graph":{"type":"object"},"expected":{"type":"object"}},"required":["name","graph"],"additionalProperties":false})",
+        [saveGraph](const Json& p){ return saveGraph(p, true); });
     add("texture_graph_preview","Evaluate one node or output at up to 32x32, return actual RGBA8 hex without disk writes.",graphSchema,[w,textureCache](const Json& p){
         auto program=render::texture_graph::compile(p["graph"],p.has("overrides")?p["overrides"]:Json::object(),textureGraphImageResolver(*w));size_t target=program.nodes.size();
         if(p.has("node")){for(size_t i=0;i<program.nodes.size();++i)if(program.nodes[i].id==p.getStr("node"))target=i;}
@@ -1017,7 +1130,7 @@ void registerMaterialOps(Workspace& ws) {
         return w->call("material_set",args,"texture-graph-hdr");
     });
 
-    add("texture_graph_material_variant","Create a new inherited library material from a baked set manifest. Requires explicit new material and base names; no regeneration or overwrite.",R"({"properties":{"textureName":{"type":"string"},"materialName":{"type":"string"},"base":{"type":"string"}},"required":["textureName","materialName","base"]})",[w](const Json& p){
+    add("texture_graph_material_variant","Create a new inherited library material from a baked set manifest. Optional macroSurface binds validated metric height+normal outputs. Requires explicit new material and base names; no regeneration or overwrite.",R"({"properties":{"textureName":{"type":"string"},"materialName":{"type":"string"},"base":{"type":"string"},"macroSurface":{"type":"boolean"}},"required":["textureName","materialName","base"]})",[w](const Json& p){
         needProject(*w);
         const auto set=p.getStr("textureName"),name=p.getStr("materialName"),base=p.getStr("base");
         if(!render::texture_graph::safeId(set)||!render::texture_graph::safeId(name)||!render::texture_graph::safeId(base)||name==base)throw std::invalid_argument("invalid variant names");
@@ -1035,6 +1148,25 @@ void registerMaterialOps(Workspace& ws) {
             const auto path="content/textures/"+set+"/"+output+".png";
             if(!program.outputs.count(output)||!seen.insert(output).second||row.getStr("path")!=path||fs::is_symlink(root/path)||!fs::is_regular_file(root/path))throw std::runtime_error("invalid or missing baked texture");
             if(auto it=channels.find(output);it!=channels.end())material.set(it->second,Json::string(path));
+        }
+        if(p.has("macroSurface")&&p["macroSurface"].type()!=Json::Type::Bool)
+            throw std::invalid_argument("macroSurface must be boolean");
+        if(p.getBool("macroSurface")){
+            Json profile;std::string error;
+            if(!render::macro::surfaceGraphProfile(program,profile,&error))throw std::runtime_error(error);
+            if(!seen.contains("height")||!seen.contains("normal"))
+                throw std::runtime_error("MACRO bake set is missing physical height/normal");
+            for(const auto& row:manifest["files"].items()){
+                const auto output=row.getStr("output");
+                if((output=="normal"||output=="height")&&
+                   (row["sRGB"].type()!=Json::Type::Bool||row.getBool("sRGB")))
+                    throw std::runtime_error("MACRO height/normal bake manifest must declare linear data");
+            }
+            profile.set("heightTexture",Json::string("content/textures/"+set+"/height.png"));
+            material.set("aiverseMacro",std::move(profile));
+            material.set("normalScale",Json::number(1.0));
+            // Do not change alpha, roughness, transmission, subsurface or
+            // any optical setting beyond the existing chosen bake outputs.
         }
         if(material.size()<2)throw std::runtime_error("no material-compatible outputs");
         const auto lib=loadMaterialLibrary(*w);

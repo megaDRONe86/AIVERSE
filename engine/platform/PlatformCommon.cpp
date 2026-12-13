@@ -9,6 +9,10 @@
 
 #include "engine/core/Hash.h"
 #include "engine/data/Json.h"
+#include "engine/pack/ProtectedKey.h"
+#include "ProtectedContent.h"
+#include <filesystem>
+#include <fstream>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -113,6 +117,10 @@ Insets safeAreaInsets() {
     in.bottom += state().bannerBottom;
     return in;
 }
+#if !defined(__ANDROID__)
+bool setRenderScaleFactor(float) { return false; }   // Platform.h: Android only for now
+float renderScaleFactor() { return 1.0f; }
+#endif
 void setFullscreen(bool on) { if (!g_hosted) detail::applyFullscreen(on); }
 bool isFullscreen() {
     if (g_hosted) return false;
@@ -223,20 +231,102 @@ void dispatchText(const std::string& s) {
 }
 } // namespace detail
 
+namespace {
+std::mutex& protectMutex() { static std::mutex m; return m; }
+ProtectionStatus& protectState() { static ProtectionStatus s; return s; }
+
+// Online key: a grant cached on this device first (if the build allows it), then the key server.
+bool activateServerKey(const pack::ServerConfig& cfg, pack::Key& key, std::string& error) {
+    const std::string build = pack::toHex(cfg.build.data(), cfg.build.size());
+    const std::filesystem::path cache = std::filesystem::path(state().userDir) / "protected" / (build + ".grant");
+    pack::ServerGrant grant;
+    if (cfg.cache) {
+        std::ifstream in(cache, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string ignored;
+        if (!text.empty() && pack::parseGrant(text, cfg.build, grant, &ignored) && pack::unlockGrant(cfg, grant, key, &ignored))
+            return true;
+    }
+    std::fprintf(stderr, "[protect] activating this build with the key server\n");
+    if (!pack::fetchServerGrant(cfg, "", 15000, grant, &error) || !pack::unlockGrant(cfg, grant, key, &error)) return false;
+    if (cfg.cache) {
+        std::error_code ec;
+        std::filesystem::create_directories(cache.parent_path(), ec);
+        std::ofstream out(cache, std::ios::binary | std::ios::trunc);
+        out << pack::grantJson(cfg.build, grant);
+        if (!out) std::fprintf(stderr, "[protect] could not keep the activation on this device\n");
+        else syncUserData();
+    }
+    return true;
+}
+} // namespace
+
+bool protectedContentKey(pack::Key& out) {
+    if (pack::protectedAntiDebug() && pack::debuggerAttached()) {
+        std::lock_guard<std::mutex> lock(protectMutex());
+        protectState().error = "A debugger is attached to this protected game.";
+        std::fprintf(stderr, "[protect] %s\n", protectState().error.c_str());
+        return false;
+    }
+    if (pack::protectedBuildKey(out)) return true;
+    const pack::ServerConfig* cfg = pack::protectedServerConfig();
+    if (!cfg) return false;
+    std::lock_guard<std::mutex> lock(protectMutex());
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        std::string error;
+        pack::Key key{};
+        // The activated key is kept only masked, inside aiverse_pack (also serves ContentReader).
+        if (activateServerKey(*cfg, key, error)) pack::setActivatedContentKey(key);
+        pack::wipeBytes(key.data(), key.size());
+        auto& st = protectState();
+        st.online = true;
+        if (!pack::activatedContentKey(out)) {
+            st.error = "Activation failed: " + error + ". Connect to the internet and start the game again.";
+            std::fprintf(stderr, "[protect] %s\n", st.error.c_str());
+            return false;
+        }
+        return true;
+    }
+    return pack::activatedContentKey(out);
+}
+
+ProtectionStatus protectionStatus() {
+    std::lock_guard<std::mutex> lock(protectMutex());
+    return protectState();
+}
+
 namespace detail {
 namespace {
 std::mutex& packMutex() { static std::mutex m; return m; }
 
 bool mountSource(std::unique_ptr<pack::Source> src, const std::string& path) {
     std::string err = "cannot open";
-    auto p = src ? pack::Pack::open(std::move(src), &err) : nullptr;
+    pack::Key key{};
+    const bool haveKey = src && protectedContentKey(key);
+    auto p = src ? pack::Pack::open(std::move(src), haveKey ? &key : nullptr, &err) : nullptr;
+    pack::wipeBytes(key.data(), key.size());   // the pack keeps its own masked copy
     if (!p) {
         std::fprintf(stderr, "[pack] %s: %s\n", path.c_str(), err.c_str());
         return false;
     }
+    // A protected build mounts only its own encrypted content (pinned TOC digest), then verifies every read.
+    if (std::string why; !pack::acceptProtectedPack(*p, &why)) {
+        std::lock_guard<std::mutex> lock(protectMutex());
+        protectState().error = "Game content rejected: " + why + ". Reinstall the game.";
+        std::fprintf(stderr, "[protect] %s: %s\n", path.c_str(), why.c_str());
+        return false;
+    }
+    if (p->encrypted()) {
+        std::lock_guard<std::mutex> lock(protectMutex());
+        protectState().encrypted = true;
+        protectState().unlocked = haveKey;
+    }
     p->setName(path);
-    std::fprintf(stderr, "[pack] mounted %s (%zu files%s)\n", path.c_str(), p->size(),
-                 p->chunks().empty() ? "" : (", " + std::to_string(p->chunks().size()) + " downloadable chunks").c_str());
+    std::fprintf(stderr, "[pack] mounted %s (%zu files%s%s)\n", path.c_str(), p->size(),
+                 p->chunks().empty() ? "" : (", " + std::to_string(p->chunks().size()) + " downloadable chunks").c_str(),
+                 p->encrypted() && !haveKey ? ", locked: no key, reads fail" : "");
     pack::Pack& ref = *p;
     state().packs.mount(std::move(p));
     if (!ref.chunks().empty()) {
@@ -343,6 +433,8 @@ bool readContentFile(const std::string& rel, std::string& out) {
         detail::requestChunkFor(rel);
         if (state().packs.read(rel, out)) return true;
     }
+    // Protected build: content comes only from its own encrypted pack — no loose files that could replace it.
+    if (pack::isProtectedBuild()) return false;
     if (detail::readFileStd(contentRootFor() + "/" + rel, out)) return true;
     if (g_hosted && !g_hosted->engineAssets.empty() && rel.rfind("engine/", 0) == 0 &&
         detail::readFileStd(g_hosted->engineAssets + "/" + rel.substr(7), out)) return true;

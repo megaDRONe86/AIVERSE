@@ -1,0 +1,228 @@
+{
+  "schema": 1,
+  "id": "night-sky",
+  "owner": "prisma",
+  "changed_paths": [
+    "apps/editor/core/PhysicalSkyAuthoring.h",
+    "apps/editor/core/PrismaOps.cpp",
+    "apps/studio-native/StudioTools.h",
+    "apps/studio-web/src/panels/NightSkyInspector.tsx",
+    "apps/studio-web/src/panels/PostFxPanel.tsx",
+    "demos/physical-sky-night/web/.gitattributes",
+    "demos/physical-sky-night/web/build.sh",
+    "demos/physical-sky-night/web/index.html",
+    "demos/physical-sky-night/web/night.cpp",
+    "demos/physical-sky-night/web/viewer.js",
+    "docs/agent-handoffs/night-sky-authoring-20261202.md",
+    "docs/agent-handoffs/night-sky-initial.md",
+    "docs/agents/feature-policy.json",
+    "docs/agents/lighting.md",
+    "docs/devlog/entries/2026-12-02-prisma-night-sky.json",
+    "docs/devlog/systems.json",
+    "docs/evidence/macro-sand-grass-20261202/upward-sky-timings.csv.gz",
+    "docs/evidence/macro-sand-grass-20261202/upward-sky.json",
+    "docs/evidence/macro-sand-grass-20261202/upward-sky.webp",
+    "docs/evidence/night-sky-native-and-authoring-20261202.json",
+    "docs/evidence/night-sky-native-and-authoring-20261202.log.txt",
+    "docs/evidence/night-sky/clouds.jpg",
+    "docs/evidence/night-sky/crescent.jpg",
+    "docs/evidence/night-sky/gl-moon.jpg",
+    "docs/evidence/night-sky/metal-night-clouds.jpg",
+    "docs/evidence/night-sky/metal-night-crescent.jpg",
+    "docs/evidence/night-sky/metal-night-moon.jpg",
+    "docs/evidence/night-sky/metal-night-wide.jpg",
+    "docs/evidence/night-sky/metal-twilight.jpg",
+    "docs/evidence/night-sky/milkyway-zenith.jpg",
+    "docs/evidence/night-sky/milkyway.jpg",
+    "docs/evidence/night-sky/moon.jpg",
+    "docs/evidence/night-sky/night-gpu-and-browser.json",
+    "docs/evidence/night-sky/night.jpg",
+    "docs/evidence/night-sky/studio-night-inspector.jpg",
+    "docs/evidence/night-sky/twilight.jpg",
+    "docs/features/night-sky.json",
+    "docs/handoffs/prisma-stage-night-sky-2026-11-30.md",
+    "docs/physical-sky.md",
+    "engine/render/PhysicalSky.cpp",
+    "engine/render/PhysicalSky.h",
+    "engine/render/PhysicalSkyShaders.h",
+    "examples/render/physical-sky-night.json",
+    "site/manifest.json",
+    "skills/visuals/aiverse-physical-sky/SKILL.md",
+    "tests/render/HdrScene.h",
+    "tests/render/hdr_scene.cpp",
+    "tests/render/physical_sky.cpp",
+    "tools/mcp/test_night_sky_stdio.py"
+  ],
+  "traits": {
+    "editable": true,
+    "simulation": false,
+    "visible": true,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "Stars (3 hashed layers, magnitude curve, temperature colour, extinction, twinkle), Milky Way on the galactic plane with dust lanes, phased moon with maria/earthshine/halo, airglow, twilight dome, moonlit clouds — inside the existing PhysicalSky pass.",
+      "evidence": [
+        "engine/render/PhysicalSky.h",
+        "engine/render/PhysicalSky.cpp",
+        "engine/render/PhysicalSkyShaders.h",
+        "docs/evidence/night-sky/milkyway-zenith.jpg",
+        "docs/evidence/night-sky/milkyway.jpg",
+        "docs/evidence/night-sky/moon.jpg",
+        "docs/evidence/night-sky/crescent.jpg"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Extends the PRISMA-owned PhysicalSky HDR pass; no new pass, no SpectraFX overlap, no genre split. Celestial motion is derived only from Renderer3D::lighting.sunDir, so every host is supported. CPU helper evaluatePhysicalSkyCelestial is the single source for uniforms and hosts.",
+      "evidence": [
+        "engine/render/PhysicalSky.h",
+        "engine/render/PhysicalSky.cpp",
+        "engine/render/PhysicalSkyShaders.h"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "PhysicalSkySettings gains stars/moon and 14 numeric fields with sanitize/parse; evaluatePhysicalSkyCelestial(settings,sunDir) returns pole, rotating sky frame, moon direction, lit fraction and angular radius.",
+      "evidence": [
+        "engine/render/PhysicalSky.h"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "aiverse-physical-sky now covers night: preset, sun-driven motion, moon phase, moon key light, no second star dome.",
+      "evidence": [
+        "skills/visuals/aiverse-physical-sky/SKILL.md"
+      ]
+    },
+    "mcp": {
+      "status": "pass",
+      "note": "The shared Workspace exposes typed postfx_physical_sky_get/set for 15 fields. The real MCP process validated game/map persistence, override reset and atomic invalid-range rejection.",
+      "evidence": [
+        "docs/evidence/night-sky-native-and-authoring-20261202.json",
+        "tools/mcp/test_night_sky_stdio.py"
+      ]
+    },
+    "studio": {
+      "status": "pass",
+      "note": "Post FX exposes both registered operations through studio.op. The rendered React Night sky inspector consumed the schema returned by native MCP and emitted numeric, boolean and reset edits; full Studio TypeScript check passed.",
+      "evidence": [
+        "docs/evidence/night-sky/studio-night-inspector.jpg",
+        "apps/studio-native/StudioTools.h",
+        "apps/studio-web/src/panels/PostFxPanel.tsx"
+      ]
+    },
+    "inspector": {
+      "status": "pass",
+      "note": "Game and map scope show effective values. Per-field reset removes only an override. Verified the actual component in Chrome with the schema from the backend.",
+      "evidence": [
+        "docs/evidence/night-sky/studio-night-inspector.jpg",
+        "apps/studio-web/src/panels/NightSkyInspector.tsx",
+        "docs/evidence/night-sky-native-and-authoring-20261202.json"
+      ]
+    },
+    "persistence": {
+      "status": "pass",
+      "note": "Game edits were saved immediately and map edits via map_save; reopening the fixture in a second MCP process restored its authored game and map values.",
+      "evidence": [
+        "docs/evidence/night-sky-native-and-authoring-20261202.json",
+        "tools/mcp/test_night_sky_stdio.py"
+      ]
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "No authoring graph involved; the sky is a fixed PRISMA pass.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "pass",
+      "note": "Apple M3 Ultra, native 960x640 High, 20 warm-up and 40 measured frames. Median GPU wide clear sky 1.21 ms, celestial-off 0.62 ms. Sampling the moonlit cloud field at half resolution reduced the cloud scene from 68.68 to 35.92 ms with p95 RGB difference 1/255. The cloudy High scene exceeds a 16.7 ms frame budget. At this resolution the two transient cloud targets require about 1.76 MiB at 8+4 bytes per texel and resize only when dimensions change.",
+      "evidence": [
+        "docs/evidence/night-sky/night-gpu-and-browser.json",
+        "engine/render/PhysicalSky.cpp",
+        "tests/render/physical_sky.cpp"
+      ]
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Rendered native Metal and GL 4.1 on Apple M3 Ultra, and the shared celestial shader on WebGL2 Chrome. Earlier Linux Mesa GLES captures remain available. No Vulkan, Android or native iOS night-scene execution was measured.",
+      "evidence": [
+        "docs/evidence/night-sky/night-gpu-and-browser.json",
+        "docs/evidence/night-sky/gl-moon.jpg",
+        "docs/evidence/night-sky/metal-night-moon.jpg"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "No new libraries or assets; procedural only.",
+      "evidence": [
+        "engine/render/PhysicalSky.h",
+        "engine/render/PhysicalSky.cpp",
+        "engine/render/PhysicalSkyShaders.h"
+      ]
+    },
+    "headless": {
+      "status": "not_applicable",
+      "note": "Presentation only: no simulation state, PHYSIS and ECS untouched.",
+      "evidence": []
+    },
+    "examples": {
+      "status": "pass",
+      "note": "Night preset with Milky Way overhead and a waxing moon.",
+      "evidence": [
+        "examples/render/physical-sky-night.json"
+      ]
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Four focused macOS CTest cases passed, actual standalone MCP stdio passed, site validation passed. GPU and Chrome captures are separate runtime evidence. Shared merged-tree quick gate belongs to the main integrator.",
+      "evidence": [
+        "docs/evidence/night-sky-native-and-authoring-20261202.json",
+        "docs/evidence/night-sky/night-gpu-and-browser.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Native, Studio, MCP, Web and measured cloud A/B evidence are recorded with exact stage SHAs.",
+      "evidence": [
+        "docs/agent-handoffs/night-sky-authoring-20261202.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "Night sky section with parameters, conventions, CPU API and limits.",
+      "evidence": [
+        "docs/physical-sky.md",
+        "docs/agents/lighting.md"
+      ]
+    },
+    "publishing": {
+      "status": "pass",
+      "note": "Localized devblog entry, native captures and hash-pinned interactive WebGL demonstration. Cold and repeat local Chrome frames appeared in 1260 ms and 37 ms; Moon phase and star-toggle changed the rendered pixels. Live Pages deploy follows the main squash.",
+      "evidence": [
+        "docs/evidence/night-sky/night-gpu-and-browser.json",
+        "docs/devlog/entries/2026-12-02-prisma-night-sky.json",
+        "site/manifest.json"
+      ]
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-physical-sky"
+    ],
+    "mcp_tools": [
+      "postfx_physical_sky_get",
+      "postfx_physical_sky_set"
+    ],
+    "studio_panels": [
+      "postfx"
+    ],
+    "studio_methods": [
+      "studio.op"
+    ]
+  },
+  "test_reports": [
+    "docs/evidence/night-sky-native-and-authoring-20261202.json"
+  ]
+}

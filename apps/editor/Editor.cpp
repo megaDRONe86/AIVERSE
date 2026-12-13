@@ -778,7 +778,8 @@ bool Editor::convertVisualModelSource(const std::string& src) {
     }
     const std::string cmd="\"" + tool.string() + "\" \"" + src + "\" 2>&1";
 #if defined(_WIN32)
-    FILE* pipe=_popen(cmd.c_str(),"r");
+    // cmd.exe strips the outer quotes of a command that starts with one
+    FILE* pipe=_popen(("\"" + cmd + "\"").c_str(),"r");
 #else
     FILE* pipe=popen(cmd.c_str(),"r");
 #endif
@@ -2595,7 +2596,7 @@ void Editor::frame(gfx::Device& dev, double dt) {
     // queue from whole-frame timing/benchmark APIs; never consume those.
     syncGraphOwnerProjectLifetime();
     graphGpuProfile_.checkProject(ws_.project.dir);
-    for (const auto& timing : dev.takeGpuScopeTimings()) {
+    for (const auto& timing : dev.takeLegacyGpuScopeTimings()) {
         if (timing.valid && std::isfinite(timing.milliseconds) &&
             timing.milliseconds>0 && (timing.tag==1ULL || timing.tag==2ULL))
             prisma_.acceptViewGpuTiming(timing.tag,timing.milliseconds);

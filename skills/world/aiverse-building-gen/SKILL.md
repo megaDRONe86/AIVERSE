@@ -26,8 +26,12 @@ directly until the map block is shared (debt G2/G4 in `docs/no-genre-split-audit
    client can regenerate instead of downloading geometry (bind the map content hash).
 6. Check: `tests/libraries/building_tests.cpp` (CTest `library_building_gen`: door and outside clear for the
    agent, supported loot spots, headroom above every tread of every flight, 40 seeded variants, yaw, invalid and
-   JSON cases) and `buildings` in `tests/fps/tests.cpp` (the FPS motor walks in and climbs a floor). Not implied:
+   JSON cases) and `buildings` in `tests/actor/tests.cpp` (the FPS motor walks in and climbs a floor). Not implied:
    meshes / materials (boxes only), rotated walls, furniture, destructible walls.
+
+Close-up walls (first-person): keep these boxes as structure and add the visible shell, materials and relief on top as in
+[close-up walls: piers, corners, window reveals and broken masonry](../../../docs/wall-authoring.md) — metric brick
+courses, one UV strip round corners, closed backing, a broken-wall outline on the course grid.
 
 Build selection: `AIVERSE::lib_building_gen` (depends on `aiverse_engine`); native OBJECT modules call
 `aiverse_native_use_libraries(target building-gen)`.
@@ -46,3 +50,24 @@ Authoring checklist:
 5. Keep setting-specific skins and materials separate from structural/collision constraints. Record unsupported requirements and the branch containing any experimental extension.
 
 This skill remains a **building generation library** contract; new branch-local grammar capabilities must be merged and tested before documenting them as shipped in `main`.
+
+## Combining stairs and lifts
+
+Plan room transitions with `planBuildingRoomRoute` and pass the result to
+`BuildingRouteExecutor::begin`. Each connection must join the two rooms in
+either direction. A passage requires a walking acknowledgement and a stair
+requires a climbing acknowledgement from the movement owner. An exterior
+ladder cannot substitute for a passage. While aboard, finish the ride and
+confirm exit or cancel at an open landing before submitting a replacement
+route. The example in `tests/libraries/building_structure_graph_tests.cpp`
+forces a transfer on the middle floor and checks both directions.
+
+## Lift visuals
+
+Use `makeBuildingLiftVisualAssets` once for each generated layout and
+`buildingLiftVisualFrame` for the moving transforms. The cabin frame and
+deck share one model and one material. The entry stays open. Only the
+current landing animates and both doors stay closed in transit. A service
+lift with under 2.15 m of available cabin height keeps its bare platform.
+Use `runtimeLiftPlatformModel` directly for a standalone deck. The frame is
+visual trim and does not enlarge the platform collider.

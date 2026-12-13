@@ -366,7 +366,7 @@ mandatory reading before working in this area). Newest entries are at the end.
 
 - [Standalone Stage 148 handoff](../../docs/agent-handoffs/animation-stage148-genre-neutral-graph-rebind-native-owners-2026-11-19.md); code commits `4afaeb24`, `e2d29208`, `97eed17f`, `0ab34137` on `feature/universal-ecs-animation-pipeline`. PR #22 remains open Draft. **NOT RUN** native build/CTest/CI green/Metal/GL/Vulkan/sanitizer/benchmark; finish all features before the one comprehensive native validation pass, per user.
 - **Animation is ENTIRELY genre-independent:** no RTS/FPS/RPG/gameplay/weapon/network components or behavioral branches may enter `aiverselib/animation`, `engine/animation` (MotionWeave core), generic animation graph runtime or `engine/view`. Host adapters translate their own semantics to stable source ID+generation, publication epoch, immutable Model/Graph, authored named parameters and cosmetic cues. View must never start a second evaluator for a host-owned precomputed pose.
-- New generic `aiverse::motionweave::rebindAnimationPresentationGraph(world, entity, immutableModel, nextGraph)` handles graph-only ECS hot reload for any native project. Requires same immutable Model and matching next graph Model. Safe optional named-state/clip snapshot, no stale mount/notify events, immediate old-pose invalidation, and one ordinary ECS graph-player restart (not two). The reference `apps/fps/client.cpp` now calls it; its game semantics remain exclusively in the host.
+- New generic `aiverse::motionweave::rebindAnimationPresentationGraph(world, entity, immutableModel, nextGraph)` handles graph-only ECS hot reload for any native project. Requires same immutable Model and matching next graph Model. Safe optional named-state/clip snapshot, no stale mount/notify events, immediate old-pose invalidation, and one ordinary ECS graph-player restart (not two). The reference `apps/actor/client.cpp` now calls it; its game semantics remain exclusively in the host.
 - `MotionWeaveSourceBridge` now invalidates old pose validity on ALL source asset identity changes and checks previous player health. Stage 146/147 cross-`forgetForReimport` snapshot additionally stores integer-only old compiled graph address, never dereferenced; same-Model/same-epoch compatibility requires the new graph address differ. Old and new Model generations/rig and logical generation rules remain strict.
 - Editor Modeling and AnimationEditor keep generic standalone `AnimationGraphInstance` preview owners, not a second ECS animation system. The source bridge and View remain universal, even when an example host is named FPS or RTS. Next Stage 149: authoring/LOD/retarget/attachments, zero-ID/publication contract audit, then feature-freeze validation and distinct handoff. Never auto-merge/rebase/force-push diverged peer histories.
 
@@ -513,4 +513,88 @@ a separate committed handoff with SHA, executed tests, risks, and next step.
 
 ## MotionWeave + VIVID combined Studio checkpoint (2026-11-20)
 
-Integration branch `integration/motionweave-studio-facial-stage184`; durable status: `docs/agent-handoffs/motionweave-vivid-integration-2026-11-20.md`. Code `4a719af8c1c5a97b381c768155e28fd858877903` closes Studio facial preview shared-owner adoption: ModelAssetProvider takePrepared/publishPrepared allows pre-GPU rig validation; one Animator, async CPU import, frame ModelReadLease, renderer cache invalidation and fenced retirement. Keep project texture caches isolated and stale CPU revisions unpublished. Do not regress to direct per-bind upload/release or claim all backend/visual parity from scoped Metal tests. User requires all builds/logs/artifacts on `/Volumes/KINGSTON/AIVERSE-builds/motionweave-vivid/`. See Studio handoff 84 and actual passing commands in the joint log.
+Integration branch `integration/motionweave-studio-facial-stage184`; durable status: `docs/agent-handoffs/motionweave-vivid-integration-2026-11-20.md`. Code `4a719af8c1c5a97b381c768155e28fd858877903` closes Studio facial preview shared-owner adoption: ModelAssetProvider takePrepared/publishPrepared allows pre-GPU rig validation; one Animator, async CPU import, frame ModelReadLease, renderer cache invalidation and fenced retirement. Keep project texture caches isolated and stale CPU revisions unpublished. Do not regress to direct per-bind upload/release or claim all backend/visual parity from scoped Metal tests. User requires all builds/logs/artifacts on `$BUILD_VOLUME/AIVERSE-builds/motionweave-vivid/`. See Studio handoff 84 and actual passing commands in the joint log.
+
+## MotionWeave captured walk — loops, stance data, run-time stance lock (2026-11-30, branch `museum/mh-full`)
+
+- `retargetBvhWalkCycle` finds the single gait period first; `BvhWalkCycleOptions::cycles` (1..4) then
+  closes the loop on that many whole cycles (±10 %), never on a half step; too short a capture throws.
+  `humanMocapWalk` asks for 2 cycles and falls back to 1. Stance detection uses a ±`stanceWindowSeconds`
+  velocity window, joins planted runs split by short gaps and smooths the weights (CMU 120 Hz marker
+  noise made the stance flicker and the baked lock re-anchor mid-stance).
+- Results carry `stance[2]` / `keyTime` (and `HumanMocapWalk::legs`). `BvhWalkStanceLock` is the run-time
+  adapter for hosts that turn the root along a path: it holds planted ankles in world space with the existing
+  `solveTwoBoneIK`, correction capped by `maxOffset`. It is not a second contact solver: graph-driven
+  characters keep using `AnimationContacts`.
+- Handoff with measurements: `docs/handoffs/museum-mh-full-2026-11-30.md` (stage B).
+
+## MotionWeave captured walk — seam cross-fade, full stance hold, toe pivot, loop metric (2026-12-05, branch `feature/walk-cycle-dec05`)
+
+- Measure before changing walk code: `render::measureWalkLoop` (`engine/render/WalkLoopQuality.h`) and
+  `aiverse_vivid_mocap_walk_measure <bvh-dir> [--dump DIR]` (CMU clips staged by `tools/renderbench/museum_mocap.py`,
+  never committed). Compare against the `previous` configuration it prints (ankle-only lock, lock = stance weight,
+  linear closure); do not tune a metric threshold to make a configuration pass.
+- `retargetBvhWalkCycle` defaults: `loopBlendSeconds` 0.25 (cross-fade into the pre-loop frames; the search keeps that
+  lead-in), `lockFullAt` 0.5 (planted keys held fully), `lockToes` on (toe pivot after heel-off; toe ground level from
+  the walk, not the rest frame). Results carry `toeStance`, `toeNode`, `toeLocal`, `seamBlendKeys`.
+- `BvhWalkStanceLock` (run-time, curved paths) still holds ankles only; a run-time toe pivot is not implemented.
+- Handoff with Mac measurements: `docs/agent-handoffs/motionweave-walk-cycle-loop.md`.
+
+## Motion Director — guided animation (release 4.1.0, started 2026-12-12)
+
+Editor-side guided animation in the spirit of a sequencer plus constraint-driven motion generation: timeline tracks,
+effector target points, spline root paths, key poses, retarget to the project skeleton, and an abstract **motion
+provider** (input: prompt, path, key poses, targets, duration; output: skeleton clip). No learned model ships yet; the
+built-in `director.stub` provider will interpolate poses, follow the path and solve targets with the existing IK.
+
+Owner rules:
+- Lives under MotionWeave: `engine/animation/director/` (header-only core), tests `tests/animation/motion_director_*`,
+  manifest `docs/features/motion-director.json`, handoffs `docs/agent-handoffs/motion-director-*.md`.
+- Reuse, do not fork: clips/sampling (`engine/render/Animation.h`), `solveTwoBoneIK`, `FullBodyIK`, `AnimationRig`,
+  `AnimationContacts`, `PoseInertialization`, `GenericRetarget` / `HumanoidRetarget`, the Studio animation timeline and
+  the `animation_*` authoring transaction. Curve formulas come from `engine/core/CurveKernels.h`, shared with the
+  deterministic `FixedCurves.h` (whose results stay bit-identical; `animation_motion_director_core` pins them).
+- Presentation only: float math, never simulation state, never a genre dependency.
+- Build flag `AIVERSE_MOTION_DIRECTOR` (CMake, default OFF until 4.1.0): gates editor operations, MCP tools and the Studio
+  panel. With the flag OFF behaviour is unchanged. The header-only core and its tests build in every configuration.
+- Stage plan: G0 manifest/roadmap/schema; G1 core document, root path, track sampling; G2 `MotionProvider` + registry +
+  stub; G3 retarget/bake, editor ops and MCP `motion_*`, skill; G4 Studio sequencer panel; G5 viewport gizmos for path
+  points and targets via InputFlow; G6 GPU twin of batched frame evaluation (tolerance, presentation); G7 external
+  provider plugin example, docs, demo, captures.
+
+GPU twin table:
+
+| Algorithm | Status | Reason |
+|---|---|---|
+| `MotionPath::build` arc-length table | `GPU-TWIN: exempt` | Editor authoring: one path per edit, at most 1024 × 16 samples, rebuilt only when a point moves. |
+| Sequence track sampling (`sampleRoot`, `sampleEffector`, `keyPoseBlendAt`) | control code | Per-frame lookups, no bulk work; the bulk per-frame pose solve gets its twin in G6. |
+| `StubMotionProvider` frame evaluation (clips + key poses + root + IK per frame) | `GPU-TWIN: pending` (G6) | Bulk work (frames × bones); CPU reference until the G6 twin lands, compared by tolerance (presentation). |
+
+Provider rules (G2): providers implement `MotionProvider` (`engine/animation/director/MotionProvider.h`) and register in
+`MotionProviderRegistry`; `generateMotion` validates the sequence first. A provider reports every constraint it measured
+(`ConstraintReport`) and never hides a missed target. Unresolved bones or clips are errors, not silent skips. The stub
+resolves bones by hierarchy path, unique name or humanoid role (when the request has no roles it calls the host's
+`MotionRequest::suggestRoles`; editor ops plug in `lib::animation::suggestHumanoidRoles` — the engine never includes
+`libraries/`, see layer check),
+moves pelvis/root targets by translation and limb targets with `render::solveTwoBoneIK`.
+
+Editor operations (G3, only with `AIVERSE_MOTION_DIRECTOR=ON`): `apps/editor/core/MotionDirectorOps.cpp`. Sequences are
+stored as `<project>/motion/<name>.motion.json` = `{revision, document, undo, redo}` (history 32). `motion_generate` and
+`motion_retarget` write clips into an authoring model only through the existing `modeling_edit` transaction (model
+revision required, undo works); `dryRun` previews constraint errors without writing. Retarget reuses
+`HumanoidRetargeter` (auto when both rigs have Hips and ≥10 suggested roles) or `GenericRetargetMap` (bone paths +
+aliases). Shared pose → clip → authoring JSON conversion: `engine/animation/director/ClipBake.h`. With the flag OFF none
+of these sources are compiled and `tools/list` is unchanged; the MCP family baseline in `tools/mcp/audit_registry.py`
+is therefore not extended until the flag defaults ON in 4.1.0.
+
+Studio (G4): panel id `motion_director` (`apps/studio-web/src/panels/MotionDirectorPanel.tsx`), group "animation",
+on-demand (not in the default dock). It is gated: `nestedDock.ts` `GATED_PANELS` keeps it out of menus, the palette,
+"Add Tab" and the panel inventory until `studio.ops {panel:"motion_director"}` returns operations, i.e. only in builds with
+the flag ON. Native allowlist: group `motion_director` in `apps/studio-native/StudioTools.h` (`motion_providers` and
+`motion_generate` with `dryRun` are read-only for Studio history). The timeline is the generic
+`SequencerTimeline.tsx` (lanes of keys and ranges, scrub, click-to-select, arrow/Shift+arrow nudge by frames, Delete);
+lane semantics live in `motionDirectorModel.ts` so camera, cutscene and event tracks reuse the same component. Keys are
+edited as ordinary widgets (no pointer gesture resolver; viewport gizmos come with InputFlow in G5). Edits stay a local
+draft until Save (`motion_set` with `expectedRevision`); undo/redo are the sequence history ops. The top-down overlay
+uses `motion_sample` on the unsaved draft. Generate runs `motion_generate` (dry run report, then write with the model
+revision).

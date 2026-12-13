@@ -1,6 +1,8 @@
 // Android: NativeActivity (android_native_app_glue) + EGL + OpenGL ES 3.
 // Content is packed into the APK under assets/content and read through AAssetManager.
 #include "../PlatformCommon.h"
+#include "../../pack/ProtectedKey.h"
+#include "GpuExit.h"
 #include "../Plugins.h"
 #include "../GraphicsSettings.h"
 #include "../../gfx/Gfx.h"
@@ -25,6 +27,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <thread>
@@ -46,12 +49,15 @@ EGLContext g_ctx = EGL_NO_CONTEXT;
 EGLSurface g_surf = EGL_NO_SURFACE;
 EGLConfig g_cfg = nullptr;
 std::unique_ptr<gfx::Device> g_device;
+bool g_quarantineGpu = false;
 bool g_inited = false;
 bool g_vulkan = false;   // g_device is the Vulkan backend: no EGL, the swapchain follows the native window
 float g_density = 1.0f;       // physical px per point (touches, insets and the keyboard arrive in physical px)
 float g_renderScale = 1.0f;   // window buffer / physical size; the display hardware scales the buffer up
 int g_bufW = 0, g_bufH = 0;      // window buffer size (render resolution); Vulkan reads it, not the window
 bool g_weakGpu = false;       // gfx::isWeakMobileGpu: a lower render resolution (540 instead of 720 lines)
+float g_scaleFactor = 1.0f;   // setRenderScaleFactor: run-time factor on top of the default render scale
+float g_scaleRequest = -1.0f; // pending factor, applied between frames on the game thread
 
 // Render resolution: the window's buffers are made smaller than the screen and the compositor / display
 // controller scales them up for free (both GLES and Vulkan, no extra pass). A 2400x1080 phone drew
@@ -62,7 +68,7 @@ void applyRenderScale(ANativeWindow* win) {
     ANativeWindow_setBuffersGeometry(win, 0, 0, 0);   // back to the native size to measure it
     const int w = ANativeWindow_getWidth(win), h = ANativeWindow_getHeight(win);
     if (w <= 0 || h <= 0) return;
-    float s = std::min(1.0f, (g_weakGpu ? 540.0f : 720.0f) / float(std::min(w, h)));
+    float s = std::min(1.0f, (g_weakGpu ? 540.0f : 720.0f) / float(std::min(w, h))) * g_scaleFactor;
     if (const char* e = std::getenv("AIVERSE_RENDER_SCALE"); e && *e) s = std::clamp(float(std::atof(e)), 0.25f, 1.0f);
     const int bw = std::max(1, int(float(w) * s + 0.5f)), bh = std::max(1, int(float(h) * s + 0.5f));
     if (s < 1.0f) ANativeWindow_setBuffersGeometry(win, bw, bh, 0);
@@ -70,7 +76,8 @@ void applyRenderScale(ANativeWindow* win) {
     g_bufW = s < 1.0f ? bw : w; g_bufH = s < 1.0f ? bh : h;
     state().scale = g_density * g_renderScale;   // framebuffer px per point
     static int logged = -1;
-    if (logged != int(g_weakGpu)) { logged = int(g_weakGpu); __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[gfx] screen %dx%d, render %dx%d (scale %.3f)", w, h, s < 1.0f ? bw : w, s < 1.0f ? bh : h, double(g_renderScale)); }
+    const int logKey = int(g_weakGpu) + 2 * int(g_scaleFactor * 1000.0f + 0.5f);
+    if (logged != logKey) { logged = logKey; __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[gfx] screen %dx%d, render %dx%d (scale %.3f)", w, h, s < 1.0f ? bw : w, s < 1.0f ? bh : h, double(g_renderScale)); }
 }
 
 // ---- benchmarks over adb (AIVERSE_PERF_LOG=<seconds>): frame-time windows printed to logcat as
@@ -283,7 +290,9 @@ void onCmd(android_app* app, int32_t cmd) {
         termSurface(); g_inited = false; g_clock.reset(); break;
     case APP_CMD_GAINED_FOCUS: { Event e; e.type = EventType::FocusGained; detail::dispatch(e); break; }
     case APP_CMD_LOST_FOCUS: { Event e; e.type = EventType::FocusLost; detail::dispatch(e); break; }
-    case APP_CMD_DESTROY: S.quit = true; break;
+    case APP_CMD_DESTROY:
+        __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[android] APP_CMD_DESTROY");
+        S.quit = true; break;
     default: break;
     }
 }
@@ -383,7 +392,6 @@ int32_t onKey(AInputEvent* ev) {
 
 // Mouse / touchpad (Chromebooks, Samsung DeX, OTG mice): real buttons, hover and wheel instead of touches.
 int32_t onMouse(AInputEvent* ev) {
-    auto& S = state();
     const int32_t code = AMotionEvent_getAction(ev) & AMOTION_EVENT_ACTION_MASK;
     Event e;
     e.x = AMotionEvent_getX(ev, 0) / g_density; e.y = AMotionEvent_getY(ev, 0) / g_density;
@@ -416,7 +424,6 @@ int32_t onInput(android_app*, AInputEvent* ev) {
     if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_KEY) return onKey(ev);
     if (AInputEvent_getType(ev) != AINPUT_EVENT_TYPE_MOTION) return 0;
     if (AMotionEvent_getToolType(ev, 0) == AMOTION_EVENT_TOOL_TYPE_MOUSE) return onMouse(ev);
-    auto& S = state();
     int32_t action = AMotionEvent_getAction(ev);
     int32_t code = action & AMOTION_EVENT_ACTION_MASK;
     size_t idx = size_t((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
@@ -442,6 +449,9 @@ int32_t onInput(android_app*, AInputEvent* ev) {
 } // namespace
 
 namespace detail {
+// Haptics (engine/platform/haptics/HapticsAndroid.cpp) reaches AiverseActivity through these.
+JNIEnv* androidGameThreadEnv() { return gameThreadEnv(); }
+jobject androidActivity() { return g_app && g_app->activity ? g_app->activity->clazz : nullptr; }
 void showSoftKeyboard(bool show, const TextInputArea&) {
     JNIEnv* env = gameThreadEnv();
     if (!env) return;
@@ -456,6 +466,15 @@ void showSoftKeyboard(bool show, const TextInputArea&) {
 } // namespace detail
 
 const char* name() { return "android"; }
+bool setRenderScaleFactor(float factor) {
+    if (const char* e = std::getenv("AIVERSE_RENDER_SCALE"); e && *e) return false;   // explicit absolute scale wins
+    if (!std::isfinite(factor)) return false;
+    factor = std::clamp(factor, 0.5f, 1.0f);
+    if (factor == (g_scaleRequest > 0 ? g_scaleRequest : g_scaleFactor)) return true;
+    g_scaleRequest = factor;
+    return true;
+}
+float renderScaleFactor() { return g_scaleRequest > 0 ? g_scaleRequest : g_scaleFactor; }
 
 namespace {
 jstring toJString(JNIEnv* env, const std::string& s) {
@@ -540,6 +559,49 @@ void setClipboardText(const std::string& s) {
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(cls);
 }
+#if !defined(NDEBUG)
+bool setClipboardPng(const std::vector<uint8_t>& png) {
+    if (png.empty() || png.size()>16u*1024u*1024u) return false;
+    if (!g_app || !g_app->activity) return false;
+    JNIEnv* env=gameThreadEnv();
+    if (!env) return false;
+    if (env->PushLocalFrame(12)<0) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return false;
+    }
+    const auto copy=[&]() -> bool {
+        jobject act=g_app->activity->clazz;
+        if(!act)return false;
+        jclass activityClass=env->GetObjectClass(act);
+        if(!activityClass||env->ExceptionCheck())return false;
+        jmethodID getLoader=env->GetMethodID(activityClass,"getClassLoader","()Ljava/lang/ClassLoader;");
+        if(!getLoader||env->ExceptionCheck())return false;
+        jobject loader=env->CallObjectMethod(act,getLoader);
+        if(!loader||env->ExceptionCheck())return false;
+        jclass loaderClass=env->GetObjectClass(loader);
+        if(!loaderClass||env->ExceptionCheck())return false;
+        jmethodID loadClass=env->GetMethodID(loaderClass,"loadClass","(Ljava/lang/String;)Ljava/lang/Class;");
+        if(!loadClass||env->ExceptionCheck())return false;
+        jstring name=env->NewStringUTF("com.aiverse.platform.MarkupClipboardProvider");
+        if(!name||env->ExceptionCheck())return false;
+        auto provider=static_cast<jclass>(env->CallObjectMethod(loader,loadClass,name));
+        if(!provider||env->ExceptionCheck())return false;
+        jmethodID method=env->GetStaticMethodID(provider,"copyPng","(Landroid/content/Context;[B)Z");
+        if(!method||env->ExceptionCheck())return false;
+        jbyteArray bytes=env->NewByteArray(static_cast<jsize>(png.size()));
+        if(!bytes||env->ExceptionCheck())return false;
+        env->SetByteArrayRegion(bytes,0,static_cast<jsize>(png.size()),
+                                reinterpret_cast<const jbyte*>(png.data()));
+        if(env->ExceptionCheck())return false;
+        const jboolean ok=env->CallStaticBooleanMethod(provider,method,act,bytes);
+        return !env->ExceptionCheck() && ok==JNI_TRUE;
+    };
+    const bool success=copy();
+    if(env->ExceptionCheck())env->ExceptionClear();
+    env->PopLocalFrame(nullptr);
+    return success;
+}
+#endif
 bool openUrl(const std::string& url) {
     if (!detail::urlAllowed(url)) return false;
     JNIEnv* env = gameThreadEnv();
@@ -611,6 +673,8 @@ bool readContentFile(const std::string& rel, std::string& out) {
         detail::requestChunkFor(rel);
         if (state().packs.read(rel, out)) return true;
     }
+    // Protected build: content comes only from its own encrypted pack — no loose files that could replace it.
+    if (pack::isProtectedBuild()) return false;
     AAsset* a = AAssetManager_open(g_app->activity->assetManager, ("content/" + rel).c_str(), AASSET_MODE_BUFFER);
     if (!a) return false;
     const char* data = static_cast<const char*>(AAsset_getBuffer(a));
@@ -649,12 +713,13 @@ int run(const AppConfig& cfg, AppCallbacks cb) {
     g_app->onAppCmd = onCmd;
     g_app->onInputEvent = onInput;
     plugins::detail::setBackend(&g_pluginBackend);
+    const char* loopExitReason = "quit requested";
     while (!S.quit) {
         int events = 0;
         android_poll_source* src = nullptr;
         while (ALooper_pollOnce(g_inited ? 0 : -1, nullptr, &events, reinterpret_cast<void**>(&src)) >= 0) {
             if (src) src->process(g_app, src);
-            if (g_app->destroyRequested) { S.quit = true; break; }
+            if (g_app->destroyRequested) { loopExitReason = "activity destroyed"; S.quit = true; break; }
         }
         if (g_device) drainTextQueue();
         if (!g_inited || S.quit) continue;
@@ -667,6 +732,13 @@ int run(const AppConfig& cfg, AppCallbacks cb) {
             eglQuerySurface(g_dpy, g_surf, EGL_WIDTH, &w);
             eglQuerySurface(g_dpy, g_surf, EGL_HEIGHT, &h);
         }
+        if (g_scaleRequest > 0 && g_app->window) {
+            // setRenderScaleFactor: new window buffer size between frames. GLES: the next buffer the surface
+            // dequeues has it (eglQuerySurface reports it after this swap); Vulkan: the swapchain follows g_bufW/H.
+            g_scaleFactor = g_scaleRequest; g_scaleRequest = -1.0f;
+            applyRenderScale(g_app->window);
+            if (g_vulkan) { w = g_bufW; h = g_bufH; }
+        }
         if (w != S.fbW || h != S.fbH) {
             S.fbW = w; S.fbH = h; S.winW = float(w) / S.scale; S.winH = float(h) / S.scale;
             Event e; e.type = EventType::Resized; detail::dispatch(e);
@@ -674,14 +746,33 @@ int run(const AppConfig& cfg, AppCallbacks cb) {
         const double frameStart = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         double dt = g_clock.tick(frameStart);
         g_device->beginFrame(S.fbW, S.fbH);
+        if (g_vulkan && !g_device->gpuHealthy()) { loopExitReason = "Vulkan beginFrame unhealthy"; break; }
         if (S.cb.frame) S.cb.frame(*g_device, dt);
         g_device->endFrame();
+        // Lost devices submit no work. Do not report empty frames as FPS.
+        if (g_vulkan && !g_device->gpuHealthy()) { loopExitReason = "Vulkan endFrame unhealthy"; break; }
         if (S.cb.afterFrame) S.cb.afterFrame(*g_device);
         if (!g_vulkan) eglSwapBuffers(g_dpy, g_surf);
         const double frameEnd = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (g_perf.frame(frameStart, (frameEnd - frameStart) * 1000.0)) S.quit = true;
+        if (g_perf.frame(frameStart, (frameEnd - frameStart) * 1000.0)) {
+            loopExitReason = "benchmark frame limit"; S.quit = true;
+        }
     }
-    if (S.cb.shutdown) S.cb.shutdown();
+    // Log directly, not through the detached stdio forwarding thread:
+    // startup failures can otherwise exit before its final messages drain.
+    __android_log_print(ANDROID_LOG_INFO, "AIVERSE",
+        "[android] game loop exit: %s; backend=%s initialized=%d destroyRequested=%d gpuError=%s",
+        loopExitReason, g_vulkan ? "vulkan" : "gles", int(g_inited),
+        int(g_app->destroyRequested), g_device ? g_device->lastError().c_str() : "no device");
+    if (!detail::finishAndroidGpu(g_device.get(), [&S] {
+            if (S.cb.shutdown) S.cb.shutdown();
+        })) {
+        __android_log_print(ANDROID_LOG_ERROR, "AIVERSE",
+            "[gpu] %s idle unavailable at exit; retaining device and owners until process exit",
+            g_vulkan ? "vulkan" : "gles");
+        g_quarantineGpu = true;
+        return 0;
+    }
     g_device.reset();
     termSurface();
     if (g_ctx != EGL_NO_CONTEXT) eglDestroyContext(g_dpy, g_ctx);
@@ -785,7 +876,11 @@ void android_main(android_app* app) {
             size_t eq = kv.find('=');
             if (eq == std::string::npos || kv.compare(0, 8, "AIVERSE_") != 0) continue;
             setenv(kv.substr(0, eq).c_str(), kv.substr(eq + 1).c_str(), 1);
-            __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[adb] %s", kv.c_str());
+            // Never echo secrets (pairing codes, tokens) into logcat.
+            const std::string key = kv.substr(0, eq);
+            const bool secret = key.find("CODE") != std::string::npos || key.find("TOKEN") != std::string::npos ||
+                                key.find("SECRET") != std::string::npos;
+            __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[adb] %s", secret ? (key + "=<redacted>").c_str() : kv.c_str());
         }
         if (args.size() > 1) __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[adb] args: %s", a.c_str());
     }
@@ -793,11 +888,16 @@ void android_main(android_app* app) {
     std::vector<char*> argv;
     for (auto& s : args) argv.push_back(s.data());
     argv.push_back(nullptr);
-    aiverseMain(int(args.size()), argv.data());
+    const int result = aiverseMain(int(args.size()), argv.data());
+    __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[android] aiverseMain returned %d", result);
     app->activity->vm->DetachCurrentThread();
     // NativeActivity may call android_main again in the same process when the activity is
     // recreated, but the engine and the app keep function-level statics (platform state with
     // quit=true, the game client) that are not designed to be re-entered. Ending the process
     // gives the next launch a clean start, which is what players expect after "back".
+    if (aiverse::platform::g_quarantineGpu) {
+        std::fflush(nullptr);
+        std::_Exit(0); // bypass static client, device and EGL teardown only on a failed barrier
+    }
     std::exit(0);
 }

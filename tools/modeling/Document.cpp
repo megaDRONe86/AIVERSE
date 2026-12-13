@@ -1,5 +1,7 @@
 #include "Modeling.h"
+#include "Inspector.h"
 #include "engine/render/AnimationGraph.h"
+#include "engine/render/Subsurface.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -151,6 +153,11 @@ Build build(const Json &input, const std::atomic<bool> *cancel, GeometryCache *c
                 "material factors must be 0..1");
         mt.thinTransmission=number(j["thinTransmission"],0,key);
         require(mt.thinTransmission>=0 && mt.thinTransmission<=1,"thinTransmission must be 0..1");
+        if (j.has("subsurface")) {   // universal subsurface block: preset name or object (docs/subsurface.md)
+            std::string problem;
+            render::applySubsurfaceJson(mt.subsurface, j["subsurface"], [&](const std::string& m) { if (problem.empty()) problem = m; });
+            require(problem.empty(), "material '" + key + "': " + problem);
+        }
         mt.doubleSided = j.getBool("doubleSided");
         mt.emissive = vector3(j["emissive"], {}, key);
         mt.alpha = mt.baseColor.w < 1 ? AlphaMode::Blend : AlphaMode::Opaque;
@@ -266,6 +273,7 @@ Build build(const Json &input, const std::atomic<bool> *cancel, GeometryCache *c
         m->meshes.push_back(md);
     }
     m->finalize();
+    if (doc.has("inspector")) inspectModel(*m,doc["inspector"]);
     for (const auto &matrix : m->bindWorld)
         for (float f : matrix.m)
             require(std::isfinite(f) && std::abs(f) <= 1e9f, "hierarchy transform exceeds numeric limits");

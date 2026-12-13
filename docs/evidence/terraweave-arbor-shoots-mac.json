@@ -1,0 +1,14 @@
+{
+  "sha": "29fd753523dc5b1f50f147ecb14717356b465a6a",
+  "argv": [
+    "ctest",
+    "--test-dir",
+    "$BUILD_VOLUME/AIVERSE-builds/pr276-grazing-20261202/build",
+    "-R",
+    "^terraweave_arbor$",
+    "--output-on-failure"
+  ],
+  "exit_code": 0,
+  "log": "docs/evidence/terraweave-arbor-shoots-mac.log.txt",
+  "sha256": "c749b2c23e82cbb45039c93ae9f5d59626418f74343cc5c2dca50f3a76268ece"
+}

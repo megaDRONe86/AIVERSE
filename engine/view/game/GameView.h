@@ -1,12 +1,22 @@
 #include "engine/render/ModelTextureCache.h"
+#include "engine/render/StrataFrameStats.h"
 #include "engine/render/RenderDeviceLifetime.h"
 #include "engine/render/FramePublicationEpoch.h"
 #include "engine/render/ModelImageUploadTransaction.h"
 #include "engine/render/graph/TextureGraphNativeImageAccess.h"
 #include "engine/view/AppearanceAssetRegistry.h"
-// LEGACY compatibility adapter for historical RTS/editor scene presentation.
+#include "engine/view/game/GameViewTypes.h"
+#include "engine/view/game/FieldSceneLayer.h"
+#include "engine/view/game/ViewCanvas.h"
+#include "engine/view/game/GamePlanetCamera.h"
+#include "engine/view/game/GameSpriteShadow.h"
+#include "engine/world/nereid/NereidSwellFrame.h"
+#include "engine/render/RenderTexture.h"
+#include "engine/render/PaintLayer.h"
+#include "engine/core/Indirect.h"
+// LEGACY compatibility adapter for historical unit/editor scene presentation.
 // Generic game-agnostic View is now <engine/view/View.h> / aiverse::View.
-// Keep genre-specific authoring/overlays here temporarily; do NOT add new
+// Keep game-specific authoring/overlays here temporarily; do NOT add new
 // common rendering, animation, culling or batching systems to this class.
 // Objects are drawn from their type's "view" block in rules.json, e.g.
 //   "view": { "shape": "soldier", "scale": 1.0, "color": [0.8, 0.7, 0.5] }
@@ -19,10 +29,6 @@
 //   units:      worker, soldier, ranged, vehicle, tank, flyer, mushroom, generic
 //   structures: hall, house, barracks, workshop, factory, tower, mine, tree, rock, mushroomhouse, structure
 #pragma once
-namespace kingston { class TowHost; }
-namespace kingston { class BulletFxHost; }
-namespace kingston { struct CabinResidentDraw; }
-#include "engine/render/GeometryScene.h"
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -38,30 +44,35 @@ namespace kingston { struct CabinResidentDraw; }
 #include <vector>
 #include "../../render/Animation.h"
 #include "../../render/Renderer3D.h"
+#include "../../render/SunShadowActorSource.h"
 #include "../../sim/Simulation.h"
 #include "../../game/GameData.h"
 #include "../../game/MapGrid.h"
-#include "Game2DView.h"
 #include "engine/render/graph/GraphTelemetry.h"
-#include "GameGroundFx.h"
-#include "GamePaintLayers.h"
-#include "GameGroundCanvas.h"
-#include "GameLights.h"
-#include "GameFog.h"
-#include "GameFieldView.h"
-#include "GamePlanetGroundFx.h"
-#include "GamePlanetRender.h"
 #include "GamePlanetFlora.h"
-#include "GameOverlays.h"
 #include "GameModelResourceProvider.h"
 #include "GameModelResourceCache.h"
 #include "GameModelPreparationService.h"
-#include "GameTerrainRender.h"
 #include "ProjectileAppearance.h"
 #include "engine/view/ProjectilePresentation.h"
+#include "engine/view/VehicleBodyPresentation.h"
 #include "EntityFx.h"
 
+namespace aiverse::terraweave { struct PlanetSnowSurfaceSnapshot; }
 namespace aiverse::render { class CameraModelSnapshot; }
+// Held through Indirect<T> (engine/core/Indirect.h), defined in GameViewParts.h: a unit that only
+// talks to GameView does not compile the terrain / planet / overlay / fog renderers (build memory).
+namespace aiverse::render { class GeometryScene; class SunVsmEnvelopeBuilder; }
+namespace aiverse::game::terrain { struct DetailSurface; }
+namespace aiverse::world { class NereidWaterScene; }
+namespace aiverse::view { struct VisibilityLook; class VisibilityField; }
+namespace aiverse::game {
+class TerrainRenderer; class GameLights; class GamePaintLayers; class GameGroundCanvas; class GameGroundFx;
+class GameOverlays; struct OverlayContext; class GameFieldView; class PlanetRenderer; class GamePlanetGroundFx;
+class Rts2DView;
+using FogLook=::aiverse::view::VisibilityLook;
+using FogOfWar=::aiverse::view::VisibilityField;
+}
 namespace aiverse::render::texture_graph { class TextureGraphGpuOwner; }
 namespace aiverse::view {
 class View;
@@ -86,9 +97,9 @@ struct SceneObject {
     float build = 1;             // construction progress 0..1
     int garrison = -1;           // shown when >= 0
     float carry = 0;             // > 0: carrying resources
-    std::string heldWeapon; bool weaponAim=false; // Kingston selected arsenal item
+    std::string heldWeapon; bool weaponAim=false; // selected arsenal item
     int16_t carryRes = -1;       // resource index of the cargo
-    int8_t shotWeapon = -1;      // projectiles: weapon index (of the shooter's type) that fired it; -1: unknown
+    int8_t shotWeapon = -1;      // projectiles: weapon index (of the firer's type) that fired it; -1: unknown
     bool selected = false, hovered = false, visible = true, isProjectile = false;
     bool selectable(const Rules& rules) const {
         return visible && !isProjectile && type < rules.types.size() && rules.types[type].selectable;
@@ -103,14 +114,20 @@ struct SceneObject {
     bool producing = false;      // structure training / researching
     bool hasTarget = false;      // combat target (turrets aim at it)
     float steer = 0;             // vehicles (rules "driving"): steering angle of the front wheels, rad, + = left
+    // vehicles with suspension (rules "driving", VehicleSuspensionConfig): body pitch / roll / drop and per-wheel lifts,
+    // interpolated between ticks (view::VehicleBodyPose); inactive for everything else. vehicleUnitsPerMetre: world
+    // units per metre of the controller (1 / metersPerCell on grid maps).
+    view::VehicleBodyPose vehicleBody;
+    float vehicleUnitsPerMetre = 1;
     render::float3 target;
     Entity source;               // projectiles: who fired (muzzle point)
     projectile::FlightOrigin projectileOrigin = projectile::FlightOrigin::Emission;
     uint16_t shotTargetType = UINT16_MAX; // eligible straight flight; target holds interpolated ground coordinates
-    uint16_t shooterType = UINT16_MAX; // projectiles: type of the unit that fired it (lights)
+    uint16_t firerType = UINT16_MAX; // projectiles: type of the unit that fired it (lights)
     // planets: body index and pos / facing / target body-local (origin = body centre); -1 = flat map
     // coordinates; kBodyTransit = between bodies: pos is the world position, facing the travel direction
     int16_t body = -1;
+    float navalSwell = 0; // body-local radial displacement, presentation only
     static constexpr int16_t kBodyTransit = -2;
     // Optional stable identity supplied by editor/native scene sources whose
     // SceneObject::entity is invalid. Zero uses ECS entity identity or transient.
@@ -129,7 +146,7 @@ struct Production;
 void projectProductionAppearance(SceneObject& object, const Rules& rules, const Production& production);
 
 // World-space premultiplier for SceneObject's authored pose. `facingYaw` is the
-// RTS draw yaw (models face +X: yaw = authored Y rotation + 90 degrees), `p`
+// unit draw yaw (models face +X: yaw = authored Y rotation + 90 degrees), `p`
 // the object's pivot. Identity when the object has no tilt / scale.
 inline render::mat4 authoredPoseFrame(const SceneObject& o, float facingYaw, render::float3 p) {
     using render::mat4;
@@ -138,7 +155,7 @@ inline render::mat4 authoredPoseFrame(const SceneObject& o, float facingYaw, ren
     const bool scaled = o.poseScale.x != 1.0f || o.poseScale.y != 1.0f || o.poseScale.z != 1.0f;
     if (!tilt && !scaled) return mat4{};
     // Studio order R = Ry(yaw) * Rx * Rz with yaw the authored Y rotation; the
-    // RTS draw already applies Ry(facingYaw) = Ry(yaw + 90 deg), so tilt/scale
+    // unit draw already applies Ry(facingYaw) = Ry(yaw + 90 deg), so tilt/scale
     // are expressed in the authored frame and conjugated by the authored yaw.
     constexpr float kDeg = 0.017453292f;
     const float yaw = facingYaw - 1.5707963f;
@@ -152,6 +169,7 @@ struct GameScene {
     // view.entity_fx overrides (scale, opacity, colour) by entity; null = none (EntityFx.h)
     std::shared_ptr<EntityFxStore> entityFx;
     std::vector<SceneObject> objects;
+    std::vector<lib::nereid::SwellFrame> planetSwells;
     PlanetForestVisualSnapshot planetForest;
     PlanetForestMotionHistory planetForestMotion;
     std::map<uint64_t, render::mat4> entityFrames; // optional final frames supplied by a native presentation host
@@ -161,6 +179,10 @@ struct GameScene {
     // turning unit (a steered car) rotates smoothly between ticks like its position does. Not simulation state.
     struct FacingTrack { uint32_t tick = 0; uint32_t seen = 0; render::float3 prev{}, cur{}; };
     std::unordered_map<uint64_t, FacingTrack> facingTracks;
+    // View-only body pose history of suspended vehicles (sceneFromSim): the poses of the last two ticks, interpolated
+    // with the same alpha as the position. Not simulation state.
+    struct VehicleBodyTrack { uint32_t tick = 0; uint32_t seen = 0; view::VehicleBodyPose prev{}, cur{}; };
+    std::unordered_map<uint64_t, VehicleBodyTrack> vehicleBodyTracks;
     uint32_t facingFrame = 0;
     bool fogRemember = false;    // set by the host from the fog look (fogOfWar.remember) before sceneFromSim
     // View-only memory of enemy structures (fogOfWar.remember): the object as it was drawn when the viewer
@@ -214,10 +236,16 @@ namespace aiverse::game {
 class GameShoreView;
 
 class GameView : public view_adapter::ModelResourceProvider {
-    friend class ::kingston::TowHost;
-    friend class ::kingston::BulletFxHost;
-    friend struct ::kingston::CabinResidentDraw;
 public:
+    // Read-only presentation queries for game-side native hosts (current frame, owner thread). They copy or
+    // borrow view data and never change it; game code uses these instead of reaching into the view.
+    struct LookModel { const render::Model* model = nullptr; render::mat4 fix; float scale = 1; };
+    bool lookModel(uint16_t type, size_t choice, LookModel& out) const;
+    // World transform of the attachment that shows the entity's held weapon, and that weapon's id.
+    bool heldAttachmentWorld(Entity entity, std::string& weapon, render::mat4& world) const;
+    // World position of the model's muzzle node plus a node-local offset.
+    bool muzzleWorld(Entity entity, render::float3 offset, render::float3& position) const;
+    const EntityFxStore* entityFx() const { return fx_; }
     // Owner-thread only, outside prepared animation transactions/draw. Copies
     // diagnostic values; never returns an instance, graph or model pointer.
     // The caller must establish the current world/entity generation.
@@ -276,7 +304,7 @@ public:
     // Safe migration switch for legacy authored whole-model LODs without
     // a validated compiled bone map. Preserve historical visual behavior
     // until native GPU parity is established, or opt into bind-pose fallback
-    // immediately. This affects only RTS adapter presentation, not sim ECS.
+    // immediately. This affects only unit adapter presentation, not sim ECS.
     enum class LegacyLodFallbackMode : uint8_t {
         PreserveWorldMatrices, BindPose
     };
@@ -294,7 +322,7 @@ public:
     LegacyLodFallbackStats legacyLodFallbackStats() const noexcept {
         return legacyLodFallbackStats_;
     }
-    // Legacy RTS renderer holds one cache read scope during draw().
+    // Legacy unit renderer holds one cache read scope during draw().
     // The counter is normally zero after the draw has returned;
     // use for host frame-lifetime and teardown diagnostics only.
     size_t activeModelReadLeases() const noexcept {
@@ -315,23 +343,7 @@ public:
         return genericRetargetScratchBudgetBytes_;
     }
     size_t genericRetargetScratchCapacityBytes() const noexcept;
-    struct AssetResidencyStats {
-        size_t loadedTypes = 0, cachedModels = 0, gpuTextures = 0, decodedCpuBytes = 0;
-        size_t retiredModels=0,retirementBatches=0,retirementPeak=0;
-        size_t retirementSoftLimit=0;
-        uint64_t estimatedRetiredGpuBytes=0,estimatedRetirementByteLimit=0;
-        uint64_t residentModelKnownBytes=0,sharedTextureRgba8Equivalent=0;
-        size_t uniqueSharedTextures=0,compressedSharedTextures=0;
-        size_t sharedGeometryModels=0;
-        uint64_t retirementTokenFailures=0,retirementFallbackFailures=0;
-        uint64_t retirementFailedFenceBatches=0;
-        size_t unresolvedFailedFences=0;
-        size_t pendingRolledBackImages=0;
-        uint64_t imageRollbackEnqueueFailures=0;
-        uint64_t imageRollbackOrphanBatches=0;
-        uint64_t stagingQueueFailures=0,stagingOrphanModels=0;
-        bool publicationBackpressured=false;
-    };
+    using AssetResidencyStats=GameViewAssetResidencyStats;   // GameViewTypes.h
     // Excludes the terrain, special renderers, FX, dedicated buffers and
     // textures not owned by ModelTextureCache.
     AssetResidencyStats assetResidencyStats() const {
@@ -394,12 +406,7 @@ public:
     // An optional host-owned device generation protects cached models even
     // when a gfx::Device address is recycled. The lease never owns the Device.
     // Supply it before init; hosted clients share the editor's generation.
-    void setGpuDeviceLease(render::RenderDeviceLifetime::Lease lease) {
-        gpuDeviceLease_=std::move(lease);
-        terrain_.setGpuDeviceLease(gpuDeviceLease_);
-        groundFx_.setGpuDeviceLease(gpuDeviceLease_);
-        paintLayers_.setGpuDeviceLease(gpuDeviceLease_);
-    }
+    void setGpuDeviceLease(render::RenderDeviceLifetime::Lease lease);
     bool typeLoaded(uint16_t type) const { return type < loadedTypes_.size() && loadedTypes_[type]; }
     void loadType(uint16_t type);
     void trimTypes(const std::vector<bool>& keep, bool compact = false);
@@ -408,6 +415,17 @@ public:
     // Call between submitted frames, never during presentation worker dispatch.
     // Returns the number of cache keys invalidated (including failed loads).
     size_t reloadModelSources(const std::vector<std::string>& sources);
+    // LivePatch Stage 32 (local Debug hosts): serve uploaded bytes for one authored model source path to the model
+    // loaders (sync and async), then call reloadModelSources({path}). Null bytes remove the override. Never
+    // persisted: the accepted file reaches the project through the carry-over record. Unknown paths refused.
+    bool setModelSourceOverride(const std::string& path, std::shared_ptr<const std::string> bytes);
+    std::shared_ptr<const std::string> modelSourceOverride(const std::string& path) const {
+        if (!modelOverrides_) return {};
+        const auto it = modelOverrides_->find(path);
+        return it == modelOverrides_->end() ? nullptr : it->second;
+    }
+    // Authored model source paths of a rules type (models, LODs, stages, attachments), in authored order.
+    std::vector<std::string> modelSourcesOf(size_t type) const;
     // Rebuild appearances for affected authored types without evicting or
     // re-uploading their Model resources. Graph and material changes are
     // staged first; on compile/parse failure existing animations stay alive.
@@ -426,18 +444,71 @@ public:
         appearancePipelineValidator_=std::move(validator);
     }
     bool gpuAppearancePending() const noexcept {return gpuAppearancePending_;}
+    // LivePatch entity look (Stage 40, presentation only): show one object with another type's model, a chosen
+    // model choice of the shown type and a scale. Keyed by packed entity id; the simulation is untouched.
+    struct EntityLook {
+        int type = -1, variant = -1;
+        render::float3 scale{1, 1, 1};
+        // This object's own materials: slot name (or "*") -> materials.json name. Presentation only.
+        std::map<std::string, std::string> materials;
+    };
+    // Validates (type loaded, variant within the shown type's choices); false leaves the table unchanged.
+    bool setEntityLook(uint64_t entity, uint16_t entityType, const std::optional<EntityLook>& look);
+    std::optional<EntityLook> entityLook(uint64_t entity) const {
+        auto it = entityLooks_.find(entity);
+        return it == entityLooks_.end() ? std::nullopt : std::optional<EntityLook>(it->second);
+    }
+    void applyEntityLooks(GameScene& scene) const;   // after sceneFromSim: model type and scale per entity
+    // Names of the project's materials.json library (LivePatch look edits, MARKUP task text).
+    std::vector<std::string> materialLibraryNames() const {
+        std::vector<std::string> out;
+        if(materialLib_.isObject())for(const auto& [name,value]:materialLib_.members()){(void)value;out.push_back(name);}
+        return out;
+    }
     bool reloadAppearanceTypes(const std::set<size_t>& types,
                                bool reloadMaterialLibrary=false,
-                               size_t* refreshed=nullptr);
+                               size_t* refreshed=nullptr,
+                               bool stageOnly=false);
+    // Stage the types' current authoring like reloadAppearanceTypes and discard the result: pipelines warm up and
+    // nothing is published (LivePatch look edits poll this until Ready). Pending: GPU compilation still running.
+    enum class AppearanceReadiness : uint8_t { Ready, Pending, Failed };
+    AppearanceReadiness stageAppearanceTypes(const std::set<size_t>& types) {
+        if(reloadAppearanceTypes(types,false,nullptr,true))return AppearanceReadiness::Ready;
+        return gpuAppearancePending_?AppearanceReadiness::Pending:AppearanceReadiness::Failed;
+    }
     // Thin compatibility adapter: the shared engine appearance transaction
     // owns publication; this adapter only resolves an already resident choice.
-    struct GraphMaterialTargetInfo {
-        view::LiveAppearanceMaterialTarget identity;
-        std::string modelPath,materialName;
-        int variant=-1;
-        size_t proceduralLive=0,proceduralTombstones=0,pendingImageRetirement=0;
-    };
+    using GraphMaterialTargetInfo=GameViewGraphMaterialTargetInfo;   // GameViewTypes.h
     std::optional<GraphMaterialTargetInfo> graphMaterialTarget(size_t type,size_t choice,size_t material) const;
+#if !defined(NDEBUG)
+    // Scalar edits of already-resident plain PBR appearance. No image
+    // ownership change, no animation reset, exact optimistic publication.
+    struct ScalarPbrState {
+        view::LiveAppearanceMaterialTarget identity;
+        std::array<float,3> color{};
+        float roughness{},metallic{};
+    };
+    std::optional<ScalarPbrState> scalarPbrState(size_t type,size_t choice,size_t material) const;
+    // Retains original material generation pins for the lifetime of a
+    // preview. Host must keep the original model owner alive and re-resolve
+    // exact publication on restore; never restore into a replacement model.
+    std::optional<render::Material> livePatchMaterialCopy(size_t type,size_t choice,
+        const view::LiveAppearanceMaterialTarget& target) const;
+    bool publishLivePatchCpuTextures(size_t type,size_t choice,
+        const view::LiveAppearanceMaterialTarget& target,const render::texture_graph::Program& program,
+        const std::vector<render::Image>& images,std::string_view generation);
+    // Shader preview uses the same resident appearance identity, but may
+    // retain an existing graph. Warm the complete candidate material vector
+    // using the renderer's existing asynchronous pipeline validator.
+    std::optional<render::Material> livePatchShaderMaterialCopy(size_t type,size_t choice,
+        const view::LiveAppearanceMaterialTarget& target) const;
+    render::Renderer3D::PipelineWarmStatus warmLivePatchShaderMaterial(size_t type,size_t choice,
+        const view::LiveAppearanceMaterialTarget& target,const render::Material& candidate);
+    bool restoreLivePatchMaterial(size_t type,size_t choice,
+        const view::LiveAppearanceMaterialTarget& target,const render::Material& original);
+    bool publishScalarPbr(size_t type,size_t choice,const view::LiveAppearanceMaterialTarget& target,
+                          const std::array<float,3>& color,float roughness,float metallic);
+#endif
     // Exact appearance identity, owner-thread and synchronous borrow only.
     // The scope must be released before the next mutation/frame/shutdown.
     render::texture_graph::NativeGraphImageRead readGraphMaterialImage(
@@ -455,7 +526,7 @@ public:
     bool applyCompletedGraphMaterial(size_t type,size_t choice,const view::LiveAppearanceMaterialTarget& target,
         render::texture_graph::TextureGraphGpuOwner& owner,const std::string& scope,const std::string& request,
         std::string* error=nullptr);
-    using GraphImageRootProvider=std::function<bool(const render::Model&,std::vector<std::span<const render::Material>>&)>;
+    using GraphImageRootProvider=GameViewGraphImageRootProvider;   // GameViewTypes.h
     // Explicit external root proof required. The optional host inspection
     // enumerates additional owner roots after the live target is resolved;
     // false refuses reclamation. No reentry or mutation of returned spans.
@@ -505,24 +576,12 @@ public:
     }
     // Generic canvas GPU buffers/images/programs retire at host frame boundaries
     // alongside model/renderer/PostFx queues, before new render passes.
-    size_t pendingPaintGpuRetirements() const noexcept {
-        return paintLayers_.pendingGpuRetirements();
-    }
-    bool collectRetiredPaintGpuResources() {
-        return paintLayers_.collectRetiredGpuResources();
-    }
-    uint64_t paintGpuRetirementOrphans() const noexcept {
-        return paintLayers_.gpuRetirementOrphans();
-    }
-    render::CanvasGpuRetirement::Stats paintGpuRetirementStats() const noexcept {
-        return paintLayers_.gpuRetirementStats();
-    }
-    uint64_t paintGpuRetirementEnqueueFailures() const noexcept {
-        return paintLayers_.gpuRetirementEnqueueFailures();
-    }
-    render::RenderTexture::SubmissionStats paintGpuCanvasSubmitStats() const noexcept {
-        return paintLayers_.canvasSubmitStats();
-    }
+    size_t pendingPaintGpuRetirements() const noexcept;
+    bool collectRetiredPaintGpuResources();
+    uint64_t paintGpuRetirementOrphans() const noexcept;
+    render::CanvasGpuRetirement::Stats paintGpuRetirementStats() const noexcept;
+    uint64_t paintGpuRetirementEnqueueFailures() const noexcept;
+    render::RenderTexture::SubmissionStats paintGpuCanvasSubmitStats() const noexcept;
     void setModelRetirementDiagnosticObserver(
             render::ModelResourceCache::RetirementDiagnosticObserver observer) {
         resources_.setRetirementDiagnosticObserver(std::move(observer));
@@ -584,40 +643,26 @@ public:
         const std::vector<uint8_t>* vision);
     // Optional painted material layer per cell (map key "terrainMaterial": rows of digits 0..3, '.' =
     // by cell kind; see docs/game-format.md). Takes effect at the next buildTerrain().
-    void setTerrainMaterial(const Json& rows, int w, int h) {
-        framePublication_.invalidate();
-        terrain_.setMaterialLayer(parseMaterialRows(rows, w, h));
-    }
+    void setTerrainMaterial(const Json& rows, int w, int h);
     // Visual detail heightmap of the map (terrain.detail, docs/terrain.md; files read with the view's
     // reader). Without one, terrain.style "smooth" synthesises the detail. Takes effect at buildTerrain().
-    void setMapSurfaceEnabled(bool enabled){terrain_.setMapSurfaceEnabled(enabled);}
+    void setMapSurfaceEnabled(bool enabled);
     void setTerrainDetail(const Json& map);
-    void setTerrainDetail(const terrain::DetailSurface* d, const std::vector<uint8_t>* splat) {
-        framePublication_.invalidate();
-        terrain_.setDetail(d, splat);
-    }
-    const TerrainRenderer& terrainRenderer() const { return terrain_; }
+    void setTerrainDetail(const terrain::DetailSurface* d, const std::vector<uint8_t>* splat);
+    const TerrainRenderer& terrainRenderer() const { return *terrain_; }
     // Water drawn by NEREID from the map cells this frame (0 = legacy or none).
-    const world::NereidWaterScene& nereidMapWater() const { return nereidLegacy_; }
+    const world::NereidWaterScene& nereidMapWater() const { return *nereidLegacy_; }
     // After a synchronous map-size transition, all resource owners already
     // agree on dimensions. GroundFX mesh fills still await primary draw.
-    bool surfacePresentationMapReady(const MapGrid& grid) const noexcept {
-        return terrain_.mapMatches(grid.w,grid.h) &&
-               groundFx_.mapMatches(grid.w,grid.h) &&
-               fog_.sheetMatches(grid.w,grid.h);
-    }
+    bool surfacePresentationMapReady(const MapGrid& grid) const noexcept;
     // Optional one-shot render-owner prewarm for a built map. A successful
     // call keeps all five owners' GPU/CPU candidates UNPUBLISHED in a lease.
     // The next matching primary draw consumes and publishes them exactly once,
     // with no second GPU preparation. Any changed map, scene, camera, viewer,
     // visibility, owner revision or time drops the lease and re-prepares.
     // Neither prewarm nor its lease makes a secondary camera epoch ready.
-    void setTerrainTopologyPreparationBudgetBytes(size_t bytes) {
-        terrain_.setTopologyPreparationBudgetBytes(bytes);
-    }
-    size_t terrainTopologyPreparationBytes() const noexcept {
-        return terrain_.topologyPreparationBytes();
-    }
+    void setTerrainTopologyPreparationBudgetBytes(size_t bytes);
+    size_t terrainTopologyPreparationBytes() const noexcept;
     bool prepareMapFrame(render::Renderer3D& renderer,const GameScene& scene,
                          double time,const std::vector<uint8_t>* vision,
                          const MapGrid& grid);
@@ -660,7 +705,7 @@ public:
     // ImGui: bars, counts. ox/oy: top-left of the view on screen; drawList: ImDrawList* (default: background list)
     void drawOverlays(const render::Camera& cam, const GameScene& s, float viewW, float viewH, float ox = 0, float oy = 0, void* drawList = nullptr);
     // view.draw triangles of the view scripts (ViewCanvas.h), after drawOverlays
-    void drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox = 0, float oy = 0, void* drawList = nullptr) { overlays_.drawCanvas(batches, ox, oy, drawList); }
+    void drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox = 0, float oy = 0, void* drawList = nullptr);
     // view.draw_ground triangles of the view scripts (GameGroundCanvas.h): call between draw() and Renderer3D::render
     // Also draws the types' "groundShadow" images collected by the last draw() (layer -1).
     void drawGround(render::Renderer3D& r, const std::vector<ViewGroundBatch>& batches);
@@ -690,11 +735,43 @@ public:
     // Problems found while loading view blocks ("type 'knight': models/knight.glb: file not found").
     const std::vector<std::string>& warnings() const { return warnings_; }
     // Read-only static geometry scene (HLOD / opt-in STRATA counters).
-    const render::GeometryScene& geometryScene() const { return geometryScene_; }
+    const render::GeometryScene& geometryScene() const { return *geometryScene_; }
+    // Independent authored source proof. The declared instance count is
+    // published only on a successful GameView init, not inferred from GPU
+    // residency or a rejected transactional replacement.
+    bool appendSunVsmGeometryBounds(render::SunVsmEnvelopeBuilder&)const;
+    // Restricted fixed-terrain/actor/resident geometry benchmark; no
+    // unproven custom surface owners, filtered audience or stale epoch.
+    bool sunVsmCheckedReplayEligible(const GameScene&,const MapGrid&,double,uint64_t,uint64_t)const;
+    bool submitSunVsmCheckedGeometryReplay(render::Renderer3D&,const GameScene&,
+        const MapGrid&,double,uint64_t,uint64_t)const;
+    bool submitSunVsmCheckedResidentReplay(render::Renderer3D&,const GameScene&,
+        const MapGrid&,double,uint64_t,uint64_t,uint64_t view,
+        render::SunVsmResidentSelection selection=render::SunVsmResidentSelection::ExactOnly,
+        float errorPixels=1.f);
+    bool finishSunVsmCheckedResidentReplay(render::Renderer3D&);
+    uint64_t sunVsmGeometryRevision()const noexcept{return sunVsmGeometryRevision_;}
+    bool sunVsmGeometryPublished()const noexcept{return sunVsmExpectedGeometry_.has_value();}
+    // Narrow complete GameView owner: the existing geometry-only mode
+    // suppresses surface passes, and actor/sprite/event owners must be empty.
+    // Other host owners still require their own independent certificate.
+    bool appendSunVsmStaticViewBounds(render::SunVsmEnvelopeBuilder&,const GameScene&,
+        const std::vector<uint8_t>* vision,const render::Renderer3D&)const;
     // Geometry-only test view (AIVERSE_GEOMETRY_ONLY): draw the static
     // geometry scene and nothing of the map surface (terrain, water, roads,
     // ground effects). Used for clean STRATA/LOD geometry benchmarks.
     void setGeometryOnly(bool on) { geometryOnly_ = on; }
+    // Explicit benchmark extension; all other surface providers remain
+    // suppressed exactly as in geometry-only mode. Not general gameplay.
+    void setGeometryTerrainBenchmark(bool on){geometryTerrainBenchmark_=on;}
+    void setGeometrySurfaceBenchmark(bool on){geometrySurfaceBenchmark_=on;}
+    void setGeometryGroundBenchmark(bool on){geometryGroundBenchmark_=on;}
+    void setGeometryActorBenchmark(bool on){geometryActorBenchmark_=on;}
+    bool geometryActorBenchmark()const noexcept{return geometryOnly_&&geometryTerrainBenchmark_&&geometryActorBenchmark_;}
+    bool geometryGroundBenchmark()const noexcept{return geometryOnly_&&geometryTerrainBenchmark_&&geometryGroundBenchmark_;}
+    bool appendSunVsmTerrainBenchmarkBounds(render::SunVsmEnvelopeBuilder&,
+        const GameScene&,render::Renderer3D&,const MapGrid&,double time,
+        bool deferredLens=false,bool production=false);
     // Corner panel for STRATA benchmarks/screenshots: route (STRATA/LOD),
     // cooked or built, debug view mode, this frame's triangles, draw calls
     // and frame time. Drawn when AIVERSE_GEOMETRY_ONLY or AIVERSE_STRATA_DEBUG is set.
@@ -744,14 +821,14 @@ public:
     // Prefix for content paths (editor: "<project dir>/"); call before init().
     void setContentBase(const std::string& base) { contentBase_ = base; }
     // The map's "tiles" block (null = none); takes effect at the next buildTerrain().
-    void setTiles(const Json& tiles) { if (twoD_) twoD_->setTiles(tiles); }
-    bool hasTiles() const { return twoD_ && twoD_->hasTiles(); }
+    void setTiles(const Json& tiles);
+    bool hasTiles() const;
     // Screen-space hit test for sprite objects (they are drawn above their ground point).
     // drawn as a 2D sprite (grounded by Rts2DView's own projected blobs / sun-shadow casters)
-    bool isSprite(uint16_t type) const { return twoD_ && twoD_->hasSprite(type); }
+    bool isSprite(uint16_t type) const;
     bool spriteHit(const render::Camera& cam, const SceneObject& o, const MapGrid& grid, float sx, float sy, float w, float h) const;
-    GameLights& lights() { return lights_; }
-    const FogLook& fogLook() const { return fog_.look(); }
+    GameLights& lights() { return *lights_; }
+    const FogLook& fogLook() const;
 
     // ---- planets (GamePlanetView.cpp): maps with a `world` block (docs/planets.md)
     // Reads map["world"]; no block = the flat view, unchanged. Call before buildTerrain().
@@ -759,15 +836,16 @@ public:
     // Editor: the world block changed (sculpt / paint): same bodies -> only changed chunks rebuild and the
     // camera stays; different bodies -> setWorld.
     void updateWorld(const Json& map);
-    bool planetMode() const { return planets_.active(); }
+    bool planetMode() const;
     PlanetCamera& planetCamera() { return planetCam_; }
     const PlanetCamera& planetCamera() const { return planetCam_; }
-    PlanetRenderer& planets() { return planets_; }
-    const PlanetRenderer& planets() const { return planets_; }
+    PlanetRenderer& planets() { return *planets_; }
+    const PlanetRenderer& planets() const { return *planets_; }
     // Non-owning native world presentation callback; detach before owner teardown.
     using PlanetCaveDraw=std::function<void(render::Renderer3D&,const render::SphereViewFrame&,double)>;
     void setPlanetCaveDraw(PlanetCaveDraw draw){planetCaveDraw_=std::move(draw);}
     bool hasPlanetCaveDraw()const noexcept{return bool(planetCaveDraw_);}
+    bool preparePlanetHybridAoCoverage(const GameScene& scene,uint32_t primitiveBudget,uint32_t triangleBudget);
     // Native hosts drawing their own planet pass reuse the same callback.
     void drawPlanetCaves(render::Renderer3D& renderer,const render::SphereViewFrame& frame,double seconds){
         if(planetCaveDraw_)planetCaveDraw_(renderer,frame,seconds);
@@ -781,6 +859,14 @@ public:
     void setSimWorld(std::shared_ptr<const Surface> surf, const MapGrid& grid, const Json& map);
     // Render-owner barrier; compares immutable snapshot identity (also rollback).
     bool syncSimPlanetTerrain(const MapGrid& grid);
+    // Explicit owner barrier for a derived snow-top surface. Null restores
+    // canonical substrate. The actual Simulation MapGrid remains unchanged.
+    // Requires matching native collision publication and reader exclusion;
+    // changed bodies currently require the coarse corner terrain (no detail).
+    bool bindPlanetSnowSurface(const MapGrid& grid,
+        std::shared_ptr<const terraweave::PlanetSnowSurfaceSnapshot> snow,
+        const std::function<bool()>& exclusive);
+    bool planetSnowSurfaceQuarantined()const noexcept{return planetSnowQuarantined_;}
     // Sim-space positions (anchor(body) + local, Surface.h) <-> body + body-local position.
     static bool simToBody(render::float3 sim, int& body, render::float3& local);
     static render::float3 bodyToSim(int body, render::float3 local) { return anchorF(body) + local; }
@@ -810,17 +896,13 @@ public:
     bool planetFxTerrain(render::float3 local,float& relief,float& clearance,render::float3& up) const;
     // Object frame in the view world (columns: east, up, south, ground point); false when not on a body.
     bool planetPlacement(const SceneObject& o, render::mat4& out) const;
-    void setFogLook(const FogLook& l) {
-        framePublication_.invalidate();
-        fog_.setLook(l);
-        fogMeshDirty_=true;
-    }
+    void setFogLook(const FogLook& l);
     // Overlays (GameOverlays): selection rings, bars, markers and every game-defined helper element.
     // The client / editor pass the local input state once per frame, before draw().
-    void setOverlayContext(const OverlayContext& c) { overlays_.setContext(c); }
-    GameOverlays& overlays() { return overlays_; }
-    GameFieldView& fieldView() { return fieldView_; }   // grid field overlays; takeEffects() = particles for the host
-    const GameOverlays& overlays() const { return overlays_; }
+    void setOverlayContext(const OverlayContext& c);
+    GameOverlays& overlays() { return *overlays_; }
+    GameFieldView& fieldView() { return *fieldView_; }   // grid field overlays; takeEffects() = particles for the host
+    const GameOverlays& overlays() const { return *overlays_; }
     // Screen point above an object where its bars / labels go (false: behind the camera).
     bool overlayTop(const render::Camera& cam, const SceneObject& o, size_t index, float w, float h, render::float2& out) const;
 
@@ -848,6 +930,8 @@ private:
         render::mat4 local;
         uint32_t when = 0;             // ProcState bits, 0 = always
         int carry = -2;                // -2 not cargo, -1 any cargo, >= 0 resource index
+        uint64_t modelGeneration=0;
+        bool socketValid=true;
     };
     struct Fx { std::string effect; int node = -1; render::float3 offset; uint32_t when = 0; float hpBelow = 2, intensity = 1; };
     struct AdditiveSpec { int clip = -1; uint32_t when = 0; float weight = 1; };
@@ -871,7 +955,9 @@ private:
         bool staticAnimateEligible = false;      // additionally excludes authored model clips
         int variant = -1;                         // KHR_materials_variants index
         std::vector<Attachment> attach;
+        bool attachmentsComplete=true;
         std::vector<WeaponPose> weaponPoses; int weaponMask=-1;
+        std::vector<std::string> weaponClipSets;   // "weaponClipSets": clip suffixes picked by the weaponClipSet parameter
         std::vector<Fx> fx;
         std::vector<AdditiveSpec> additive;
         std::vector<LegIK> legs;
@@ -970,6 +1056,7 @@ private:
         float castAge = 1e9f;
         render::float3 lastPos;
         bool initialized = false, dead = false;
+        int forcedChoice = -1;   // LivePatch entity look: model choice pinned for this entity (-1: hashed)
         float deathAge = 0;
         int baseKind = -1;
         uint64_t seen = 0;
@@ -1003,7 +1090,7 @@ private:
 
     // Short-lived, Model-pointer-free presentation clock handoff while a
     // source/graph/visual LOD reimport destroys and rebuilds a TypeLook.
-    // Indexed by full entity generation ID, not genre-specific Model paths.
+    // Indexed by full entity generation ID, not game-specific Model paths.
     // The old Graph/Animator/pose/native solver state never escapes.
     struct ReloadPlayback {
         uint16_t type=0;
@@ -1048,7 +1135,8 @@ public:
 private:
     void configureExtras(gfx::Device& dev, const UnitType& t, const Json& view, ModelChoice& c);
     render::Model* loadModelCached(gfx::Device& dev, const UnitType& t, const std::string& path);
-    int loadTexture(gfx::Device& dev, const UnitType& t, render::Model& m, const std::string& path);
+    int loadTexture(gfx::Device& dev, const UnitType& t, render::Model& m, const std::string& path,
+                    bool macroNormalSource=false);
     void parseProcedural(const UnitType& t, const Json& list, ModelChoice& c);
     void defaultProcedural(const UnitType& t, const TypeLook& look, ModelChoice& c);
     void finishChoice(const UnitType& t, ModelChoice& c);
@@ -1070,17 +1158,59 @@ private:
     uint32_t stateBits(const EntityAnim& st, const SceneObject& o, bool moving) const;
 
     const Rules* rules_ = nullptr;
+    std::unordered_map<uint64_t, EntityLook> entityLooks_;
+    // Stage 43: per-object material vectors built for the drawn choice (rebuilt when the shown model changes).
+    struct EntityMaterials { const render::Model* model = nullptr; const void* source = nullptr; std::vector<render::Material> materials; };
+    std::unordered_map<uint64_t, EntityMaterials> entityMaterials_;
+    const std::vector<render::Material>* entityMaterialsFor(const SceneObject& o, const UnitType& t, const render::Model* model,
+                                                            const std::vector<render::Material>& base);
     render::FileReader read_;
+    // LivePatch model source overrides (path -> bytes); copied into reader lambdas by shared pointer.
+    std::shared_ptr<const std::map<std::string, std::shared_ptr<const std::string>>> modelOverrides_;
+    render::FileReader modelReader(const render::FileReader& base) const {
+        if (!modelOverrides_ || modelOverrides_->empty()) return base;
+        return [overrides = modelOverrides_, base](const std::string& path, std::string& out) {
+            if (auto it = overrides->find(path); it != overrides->end() && it->second) { out = *it->second; return true; }
+            return base && base(path, out);
+        };
+    }
     view_adapter::GameModelResourceCache resources_;
     Json materialLib_ = Json::object();   // materials.json "materials"
     gfx::Device* dev_ = nullptr;
     render::RenderDeviceLifetime::Lease gpuDeviceLease_;
 
-    render::GeometryScene geometryScene_;
+    Indirect<render::GeometryScene> geometryScene_;
+    std::optional<size_t> sunVsmExpectedGeometry_;
+    uint64_t sunVsmGeometryRevision_=0;
+    struct SunVsmViewReceipt {
+        uint64_t revision=0;
+        const GameScene* scene=nullptr;
+        const render::Renderer3D* renderer=nullptr;
+        bool terrainBenchmark=false;
+        const MapGrid* grid=nullptr;
+        uint64_t terrainGeneration=0,gridSignature=0;
+        bool topologyCandidate=false,deferredLens=false;
+        bool surfaces=false,road=false,shore=false,ground=false;
+        std::optional<render::SunVsmActorRoster> actors;
+        bool production=false;
+    };
+    mutable std::optional<SunVsmViewReceipt> sunVsmViewReceipt_;
+    bool sunVsmStaticViewEligible(const GameScene&,const std::vector<uint8_t>*,
+        bool allowDeferredLens=false,bool production=false)const;
+    bool geometryTerrainBenchmark_=false,geometrySurfaceBenchmark_=false,geometryGroundBenchmark_=false;
+    bool geometryActorBenchmark_=false;
+    render::SunVsmActorRoster* sunVsmActorFrame_=nullptr; // synchronous draw scope only
+    bool sunVsmActorIds(const GameScene&,std::vector<uint64_t>&)const;
     bool geometryOnly_ = false, strataDebugInset_ = false, insetFlipY_ = false;
     uint32_t insetTexture_ = 0;
     struct StrataHudFrame { double tris = 0, legacyTris = 0, draws = 0, ms = 0; } strataHud_;
     uint64_t strataHudLastTris_ = 0;
+    render::strata::FrameStats strataFrames_;
+    void resetStrataDiagnostics() {
+        strataFrames_ = {};
+        strataHud_ = {};
+        strataHudLastTris_ = 0;
+    }
     double renderedTris_ = 0, renderedShadowTris_ = 0, renderedDraws_ = 0;
     std::vector<TypeLook> looks_;
     // Immutable per-type reveal policy; avoid string prefix checks on every draw.
@@ -1130,8 +1260,8 @@ private:
     render::CameraModelSnapshot* cameraPreparedCapture_=nullptr;
     bool genericViewEnabled_=true; // opt-in per-object safety predicate
     render::Mesh projectile_;
-    TerrainRenderer terrain_;    // chunked terrain + water (GameTerrainRender.cpp)
-    world::NereidWaterScene nereidLegacy_;   // map water cells drawn by NEREID (GameWaterNereid.h)
+    Indirect<TerrainRenderer> terrain_;    // chunked terrain + water (GameTerrainRender.cpp)
+    Indirect<world::NereidWaterScene> nereidLegacy_;   // map water cells drawn by NEREID (GameWaterNereid.h)
     std::string nereidLegacySignature_;
     void drawNereidLegacyWater(render::Renderer3D& r,bool terrainReady);
     bool hasTerrain_ = false;
@@ -1155,9 +1285,9 @@ private:
     uint32_t groundCacheHits_ = 0, groundCacheMisses_ = 0;
     uint64_t terrainGeneration_ = 1;
     uint32_t staticAnimateFastHits_ = 0;
-    GameLights lights_;
-    GamePaintLayers paintLayers_;
-    GameGroundCanvas groundCanvas_;
+    Indirect<GameLights> lights_;
+    Indirect<GamePaintLayers> paintLayers_;
+    Indirect<GameGroundCanvas> groundCanvas_;
     std::vector<ViewGroundBatch> shadowDraws_, groundMerged_;   // "groundShadow" quads of this frame (one batch per image)
     void addGroundShadow(const TypeLook& L, const EntityAnim& st, render::float3 pos, float ground, const EntityFxValues* fx = nullptr);
     std::function<void(Entity,render::AnimationEnvironment&)> animationEnvironmentQuery_;
@@ -1219,10 +1349,10 @@ private:
     // rollback. Do not drop their owner until a later host recovery/shutdown.
     std::unique_ptr<roads::RoadView> pendingRoadRecovery_;
     std::unique_ptr<GameShoreView> pendingShoreRecovery_;
-    GameGroundFx groundFx_;   // territory, diggable rock, lanes, roads (GameGroundFx.cpp)
-    FogOfWar fog_;           // fog of war look + sheet (GameFog.cpp)
-    GameOverlays overlays_;   // data-driven overlays (GameOverlays.cpp)
-    GameFieldView fieldView_; // grid field overlays (GameFieldView.cpp)
+    Indirect<GameGroundFx> groundFx_;   // territory, diggable rock, lanes, roads (GameGroundFx.cpp)
+    Indirect<FogOfWar> fog_;       // fog of war look + sheet (GameFog.cpp)
+    Indirect<GameOverlays> overlays_;   // data-driven overlays (GameOverlays.cpp)
+    Indirect<GameFieldView> fieldView_; // grid field overlays (GameFieldView.cpp)
     const std::vector<GridFieldDef>* fieldDefsSeen_ = nullptr;
     size_t fieldDefsCount_ = 0;
     bool fogMeshDirty_ = false;
@@ -1234,13 +1364,16 @@ private:
     render::mat4 viewProj_;
     render::float3 camPos_;
     // planets
-    PlanetRenderer planets_;
+    Indirect<PlanetRenderer> planets_;
+    std::shared_ptr<const terraweave::PlanetSnowSurfaceSnapshot> planetSnowSurface_;
+    bool planetSnowQuarantined_=false;
+    bool syncPlanetGeometry(const MapGrid& grid,std::shared_ptr<const Surface> geometry);
     // Authored visual detail retained only for bodies with explicit fine relief.
     struct PlanetDetailBaseline { std::vector<int16_t> corners,detail; int scale=0; };
     std::vector<PlanetDetailBaseline> planetDetailBaseline_;
     PlanetCaveDraw planetCaveDraw_;
-    GamePlanetGroundFx planetGroundFx_;   // territory, rock, roads, lanes on sphere faces
-    PlanetFlora planetFlora_;            // TerraWeave trees and rocks on planet bodies
+    Indirect<GamePlanetGroundFx> planetGroundFx_;   // territory, rock, roads, lanes on sphere faces
+    Indirect<PlanetFlora> planetFlora_;          // TerraWeave trees and rocks on planet bodies
     void rebuildPlanetFlora();
     PlanetCamera planetCam_;
     render::SphereViewFrame pframe_;

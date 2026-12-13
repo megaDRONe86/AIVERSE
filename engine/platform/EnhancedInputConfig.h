@@ -5,6 +5,7 @@
 #include "Gamepad.h"
 #include "input/InputFlowCore.h"
 #include "engine/data/Json.h"
+#include "HapticsData.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -20,6 +22,16 @@
 
 namespace aiverse::platform::enhanced_config {
 namespace ei = aiverse::lib::gameplay::inputflow;
+
+// Context names published before the engine dropped genre names. Assets and rebind profiles that still use
+// them load under the current name; saving writes the current name.
+inline std::string canonicalContextName(const std::string& name) {
+    if(name=="FPS")return "Character";
+    if(name=="RTS.TopDown")return "Units.DirectControl";
+    if(name=="RTS.TopDownAbilities")return "Units.DirectControlAbilities";
+    if(name.rfind("RTS.",0)==0)return "Units."+name.substr(4);
+    return name;
+}
 
 struct ContextConfig {
     ei::MappingContext context;
@@ -37,6 +49,9 @@ struct Rebind {
 };
 struct Profile {
     std::vector<Rebind> rebindings;
+    // Player haptic preference (HapticsData.h: on/off, strength, gamepad / phone). Absent = engine defaults;
+    // files without it keep loading and are written back without it.
+    std::optional<haptics::Settings> haptics = std::nullopt;
 };
 
 namespace detail {
@@ -103,13 +118,14 @@ inline std::string deviceName(ei::Device d) {
     case ei::Device::GamepadButton:return "gamepadButton";
     case ei::Device::GamepadAxis:return "gamepadAxis";
     case ei::Device::Touch:return "touch";
+    case ei::Device::Voice:return "voice";
     }
     return "";
 }
 inline bool deviceFromName(const std::string& name,ei::Device& out) {
     for (ei::Device device : {ei::Device::Keyboard,ei::Device::MouseButton,ei::Device::MouseAxis,
                                ei::Device::MouseWheel,ei::Device::GamepadButton,
-                               ei::Device::GamepadAxis,ei::Device::Touch})
+                               ei::Device::GamepadAxis,ei::Device::Touch,ei::Device::Voice})
         if (deviceName(device)==name) {out=device;return true;}
     return false;
 }
@@ -148,6 +164,8 @@ inline bool readControl(const Json& value,ei::Control& out,
             break;
         case ei::Device::Touch:
             return fail(error,path+".code","touch code must be integer");
+        case ei::Device::Voice:
+            return fail(error,path+".code","voice code must be the integer voice command id");
         }
     } else {
         std::int64_t parsed=0;
@@ -162,6 +180,7 @@ inline bool readControl(const Json& value,ei::Control& out,
     case ei::Device::GamepadButton:maxCode=int(PadButton::Count)-1;break;
     case ei::Device::GamepadAxis:maxCode=int(PadAxis::Count)-1;break;
     case ei::Device::Touch:maxCode=16;break;
+    case ei::Device::Voice:maxCode=4095;break;
     }
     if(code>maxCode || (out.device==ei::Device::Keyboard&&code==0))
         return fail(error,path+".code","control code out of range");
@@ -170,7 +189,7 @@ inline bool readControl(const Json& value,ei::Control& out,
     if(value.has("deviceIndex")&&!integer(value["deviceIndex"],index,0,31,path+".deviceIndex",error))
         return false;
     const int indexLimit=out.device==ei::Device::Touch?31:
-        (out.device==ei::Device::GamepadButton||out.device==ei::Device::GamepadAxis?3:0);
+        (out.device==ei::Device::GamepadButton||out.device==ei::Device::GamepadAxis||out.device==ei::Device::Voice?3:0);
     if(index>indexLimit) return fail(error,path+".deviceIndex","invalid device index");
     out.deviceIndex=int(index);
     return true;
@@ -197,7 +216,7 @@ inline Json writeControl(const ei::Control& control) {
     case ei::Device::GamepadAxis:
         if(control.code>=0&&control.code<int(PadAxis::Count))name=kPadAxes[std::size_t(control.code)];
         break;
-    case ei::Device::Touch:break;
+    case ei::Device::Touch:case ei::Device::Voice:break;
     }
     if(name.empty())j.set("code",Json::number(std::int64_t(control.code)));
     else j.set("code",Json::string(name));
@@ -380,6 +399,7 @@ inline bool readAsset(const Json& json,Asset& out,std::string* error=nullptr) {
         if(!fields(j,{"name","priority","active","mappings"},at,error))return false;
         ContextConfig config;
         if(!text(j["name"],config.context.name,at+".name",error))return false;
+        config.context.name=canonicalContextName(config.context.name);
         if(!contexts.insert(config.context.name).second)return fail(error,at+".name","duplicate context");
         std::int64_t priority=0;
         if(j.has("priority")&&!integer(j["priority"],priority,-10000,10000,at+".priority",error))return false;
@@ -474,7 +494,7 @@ inline Json writeAsset(const Asset& asset) {
 }
 inline bool readProfile(const Json& json,Profile& out,std::string* error=nullptr) {
     using namespace detail;
-    if(!fields(json,{"version","rebindings"},"inputProfile",error))return false;
+    if(!fields(json,{"version","rebindings","haptics"},"inputProfile",error))return false;
     std::int64_t version=0;
     if(!integer(json["version"],version,1,1,"inputProfile.version",error))return false;
     const Json& entries=json["rebindings"];
@@ -487,6 +507,7 @@ inline bool readProfile(const Json& json,Profile& out,std::string* error=nullptr
         if(!fields(j,{"context","id","control"},at,error))return false;
         Rebind entry;
         if(!text(j["context"],entry.context,at+".context",error))return false;
+        entry.context=canonicalContextName(entry.context);
         std::int64_t id=0;
         if(!integer(j["id"],id,1,1000000000,at+".id",error))return false;
         entry.mappingId=std::uint64_t(id);
@@ -494,6 +515,11 @@ inline bool readProfile(const Json& json,Profile& out,std::string* error=nullptr
             return fail(error,at,"duplicate rebinding");
         if(!readControl(j["control"],entry.control,at+".control",error))return false;
         result.rebindings.push_back(std::move(entry));
+    }
+    if(json.has("haptics")){
+        haptics::Settings h;std::string reason;
+        if(!haptics::parseSettings(json["haptics"],h,&reason))return fail(error,"inputProfile."+reason,"invalid haptics setting");
+        result.haptics=h;
     }
     out=std::move(result);return true;
 }
@@ -509,6 +535,7 @@ inline Json writeProfile(const Profile& profile) {
         list.push(std::move(item));
     }
     root.set("rebindings",std::move(list));
+    if(profile.haptics)root.set("haptics",haptics::writeSettings(*profile.haptics));
     return root;
 }
 inline bool applyProfile(ei::InputFlow& input,const Profile& profile,std::string* error=nullptr) {

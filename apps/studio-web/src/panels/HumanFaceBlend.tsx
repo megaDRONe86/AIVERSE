@@ -2,10 +2,11 @@
 // region sliders limit which parts of the face follow the blend.
 import { useEffect, useRef, useState } from 'react';
 import type { HumanFaceShape, HumanLookInfo } from '../types';
-import { invoke, onNativeEvent } from '../bridge';
+import { onNativeEvent } from '../bridge';
+import { invokeHuman } from '../humanCreatorApi';
 import { StudioAlert } from '../ui';
 import { HcCard } from './HumanCreatorUi';
-import { FACE_ARCHETYPES, FACE_REGIONS, archetypePoint, blendFace, blendWeights, faceRegionAt, guessFaceMeshes } from './humanCreatorSchema';
+import { FACE_ARCHETYPES, FACE_REGIONS, archetypePoint, blendFace, blendWeights, mergeFaceRegion, faceRegionAt, guessFaceMeshes } from './humanCreatorSchema';
 import { HcSwitch } from './HumanCreatorUi';
 
 const R = 110, C = 150; // ring radius and centre in the 300x300 SVG
@@ -24,9 +25,9 @@ export default function HumanFaceBlend({ guid, face, schema, disabled, onCommit 
   const setShown = (h: [number, number]) => { if (focus) setPartHandles(p => ({ ...p, [focus]: h })); else setHandle(h); };
   const pickMode = (on: boolean) => {
     setError('');
-    void invoke('studio.humanFacePick', { enabled: on }).then(r => setPicking(r.enabled)).catch(e => { setPicking(false); setError(String(e).replace(/^Error: /, '')); });
+    void invokeHuman('studio.humanFacePick', { enabled: on }).then(r => setPicking(r.enabled)).catch(e => { setPicking(false); setError(String(e).replace(/^Error: /, '')); });
   };
-  useEffect(() => () => { void invoke('studio.humanFacePick', { enabled: false }).catch(() => {}); }, []);
+  useEffect(() => () => { void invokeHuman('studio.humanFacePick', { enabled: false }).catch(() => {}); }, []);
   useEffect(() => onNativeEvent((event, payload) => {
     if (event !== 'human.facePick') return;
     const p = (payload ?? {}) as { hit?: boolean; point?: [number, number, number]; error?: string };
@@ -41,17 +42,19 @@ export default function HumanFaceBlend({ guid, face, schema, disabled, onCommit 
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
     return [x, y];
   };
-  const commit = async (h: [number, number], reg = regions) => {
+  const commit = async (h: [number, number], reg = regions, region = focus) => {
     setError('');
     try {
       let meshes = face?.meshes ?? [];
       if (!meshes.length) {
         if (!guid) throw Error('Сначала выберите персонажа в «Пресетах»');
-        meshes = guessFaceMeshes((await invoke('studio.humanWardrobeInfo', { guid })).meshes);
+        meshes = guessFaceMeshes((await invokeHuman('studio.humanWardrobeInfo', { guid })).meshes);
         if (!meshes.length) throw Error('Не нашёл меш лица: отметьте его во вкладке «Пропорции»');
       }
       const parts = focus ? { ...partHandles, [focus]: h } : partHandles;
-      onCommit({ version: 1, meshes, landmarks: face?.landmarks ?? [], values: blendFace(focus ? handle : h, reg, schema, FACE_ARCHETYPES, parts) });
+      const blended = blendFace(focus ? handle : h, reg, schema, FACE_ARCHETYPES, parts);
+      const values = mergeFaceRegion(face?.values ?? {}, blended, region);
+      onCommit({ version: 1, meshes, identities: face?.identities, landmarks: face?.landmarks ?? [], values });
     } catch (e) { setError(String(e)); }
   };
   const top = weights.map((w, i) => ({ w, a: FACE_ARCHETYPES[i] })).sort((a, b) => b.w - a.w).filter(x => x.w > .05).slice(0, 3);
@@ -87,7 +90,7 @@ export default function HumanFaceBlend({ guid, face, schema, disabled, onCommit 
       <label htmlFor={'blend-' + r}>{r}</label>
       <input id={'blend-' + r} type="range" min={0} max={1} step={.01} value={regions[r]} disabled={disabled}
         onChange={e => setRegions(v => ({ ...v, [r]: Number(e.target.value) }))}
-        onPointerUp={() => void commit(shown, regions)}/>
+        onPointerUp={() => void commit(shown, regions, r)} onKeyUp={() => void commit(shown, regions, r)}/>
       <output className="hc-mono">{Math.round(regions[r] * 100)}%</output><span/></div>)}</div>
   </HcCard></>;
 }

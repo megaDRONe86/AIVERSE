@@ -40,6 +40,35 @@ as geometry LOD; adding triangles alone does not recover discarded needle alpha.
 Preserve authored compressed mips/nearest. Dynamic texture atlases must opt out
 before upload; do not patch only level0 of manual coverage chains.
 
+Natural broadleaf limbs: `botanicalArborMeshSettings` now sets
+`limbCurvaturePermille` (oak/maple/willow 850, birch 600, poplar 350) and 6+ curve
+rings: seeded kinks at every ~1.1 m growth node, a gravitropic belly with an
+upturned tip, kinked twigs and a gently wandering trunk inside the crown. It is a
+presentation curve over the unchanged integer skeleton; children, sprays, wind
+pivots and colliders all sample the same curve. 0 keeps the legacy chord.
+
+Continuous life of one hero tree (preferred for anything that animates age):
+`planArborLife(preset.profile, seed)` uses the MATURE skeleton as the one topology for
+the whole life; `arborLifeStateAt(preset, env)` -> `arborGrowthView(plan, state)` gives
+each branch's visible fraction of its mature curve (born when the parent tip passes,
+extends, thickens, sheds from the tip, snaps; most scaffold limbs stay as stubs, the
+trunk top breaks), leaf scale/colour (turn and drop one by one) and bark tints
+(young olive, brown, dead silver-grey, moss; materials x `kArbor*TintHeadroom`).
+`buildArborGrowthMesh` has an identical layout for every state, so
+`engine/render/TerraWeaveArborLifeModel.h` (`makeArborLifeKeys`, `blendArborLifeKeys`,
+`ArborLifeResident`: one dynamic VB) blends keys per frame with no popping;
+`arborBarkSurface` gives normal/roughness per age; `treeLimbCapsules(view, ...)`
+gives colliders of the current pose. Broadleaf (naturalBroadleaf) only.
+
+Discrete stage recipes (offline stills): `treeProfileAtGrowth(preset, env, seed)`
+(monotonic height, fewer limbs and orders while young), `treeCanopyAtGrowth`,
+`treeDeadwoodAtAge` -> `ArborMeshSettings::deadwoodPermille` (`senescentTree`:
+twigs shed, limbs break into stubs, trunk snaps into a snag; branch indices stay
+stable). Live forests keep ForestEcology/setDeadTrees; do not apply both.
+Walkable trees: `TerraWeaveTreeLimbColliders.h` capsules along the visible trunk
+and limbs, `makeTreeLimbBox3DBody` for Box3D (forests keep one trunk capsule).
+Reference host: `apps/renderbench/WalkTree.h` (museum walk bar).
+
 ## Grass
 
 Use `engine/render/TerraWeaveGrassRender.h` over existing aggregate GrassPatch state.
@@ -75,6 +104,11 @@ the species Arbor skeleton — do not hand-place collider entities per tree. Pin
 collision tiles come from `TerraWeaveStreamingPlanner` (`engine/world/TerraWeaveStreaming.h`,
 `publishNativeTerraWeaveFrameAuto`). Exported tree entities have no LOD/impostor chain in the editor
 path (docs/terrain/qa-2026-11-22-terra-next.md): prefer the live ForestScene for large forests.
+
+Studio flat Scene preview retains overlapping scatter tiles and publishes trunk bounds from the same
+masked placements into an isolated SpatialWorld. The nature showcase reports forestTiles, forestTrunks
+and forestTrunkInSight (eye to orbit target). These bounds are for editor queries only. Game hosts must
+pin simulation tiles independently of the camera.
 
 ## Rocks and offline export
 
@@ -141,3 +175,14 @@ compiler). Read vegetation-authoring.md: six layers stay117nodes/13samples/
 3sources, using albedo alpha as physical height and explicit opaque color.
 Retain normalScale0 override in this mode to avoid double normal mapping.
 This is PBR shading only; terrain/entity/erosion ownership stays native Terra.
+
+For individual botanical shoots in a close view, call
+`buildArborShootLayout(tree, preset, botanicalArborMeshSettings(preset))`
+from `engine/world/TerraWeaveArborShoots.h`. Use the same native TreeSkeleton
+that supplies the trunk. Emit woody axes and lateral shoots in array order.
+A shoot's base/mid/tip are in centimetres; its midpoint is at station 0.5.
+A petiole starts at its leaf's baseCm and extends along direction by petioleCm.
+The lamina's U axis is side and its V axis is direction. Group by stable IDs
+for near-field detail. Use the existing branch LODs and impostor for distance.
+
+Use `seasonalCanopy(preset, CanopySeason)` to map the host season to native tint and cover. The renderbench model and distant spray consume the same palette exported by `terra_apple_export --seasons`. Larch follows the deciduous winter cover.

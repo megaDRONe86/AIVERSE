@@ -1,11 +1,25 @@
 <p align="center">
-  <img src="docs/images/aiverse-logo-original.png" alt="AIVERSE" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/aiverse-engine-dark.svg">
+    <img src="docs/images/aiverse-engine-light.svg" alt="AIVERSE ENGINE" width="480">
+  </picture>
+</p>
+
+<p align="center">
+  <img alt="Release 3.1.0" src="https://img.shields.io/badge/release-3.1.0-2ea44f">
+  <img alt="307 agent skills" src="https://img.shields.io/badge/agent%20skills-307-d97757">
+  <img alt="161 libraries" src="https://img.shields.io/badge/libraries-161-6a3de8">
+  <img alt="Deterministic" src="https://img.shields.io/badge/simulation-deterministic-111">
+</p>
+
+<p align="center">
+  <a href="https://chromealex.github.io/AIVERSE/en/"><img alt="Open the website" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20the%20website-chromealex.github.io%2FAIVERSE-2ea44f?style=for-the-badge"></a>
 </p>
 
 <h3 align="center">Uma engine de jogos para qualquer gênero, em que um agente de IA constrói o jogo com dados, não com código</h3>
 
 <p align="center">
-  qualquer gênero · módulos completos de RTS e FPS · 88 bibliotecas de mecânicas · simulação determinística · ~190 ferramentas MCP · 6 plataformas
+  qualquer gênero · módulos completos de RTS e FPS · 161 bibliotecas de mecânicas · simulação determinística · ~190 ferramentas MCP · 6 plataformas
 </p>
 
 <p align="center">
@@ -31,28 +45,33 @@
   <a href="docs/pt-BR/overview.md">Visão completa</a>
 </p>
 
----
-
-## Capturas de tela
-
-<p align="center">
-  <img src="docs/images/readme/sponza.jpg" alt="Sponza" width="860"><br>
-  <sub>Sponza: PBR, sombras, oclusão de ambiente</sub>
-</p>
-
-<p align="center">
-  <img src="docs/images/readme/sponza-light-shafts.png" alt="Sponza light shafts" width="860"><br>
-  <sub>Raios de luz na névoa: desligado / ligado</sub>
-</p>
-
-<p align="center">
-  <img src="docs/images/readme/city-roads.jpg" alt="City" width="860"><br>
-  <sub>Cidade construída por um agente com as skills <code>aiverse-roads</code> e <code>aiverse-city-blocks</code>: estradas spline, faixas de pedestres, quarteirões</sub>
-</p>
+> **Usando o AIVERSE a partir de outro projeto?** Agentes e pessoas que começam num projeto vazio: comecem por [docs/agents/using-aiverse.md](docs/agents/using-aiverse.md). Ele traz o primeiro comando, quais regras se aplicam e como encontrar um recurso pronto da engine pela intenção.
 
 ---
 
-## Em resumo
+## 📸 Capturas de tela
+
+<p align="center">
+  <img src="docs/images/readme/museum-atrium.jpg" alt="AIVERSE museum atrium: GI, reflections, volumetric light and a tree" width="860">
+</p>
+
+<p align="center">
+  <img src="docs/images/readme/sponza-night.jpg" alt="Sponza at night: PBR materials, particles and light" width="420">
+  <img src="docs/images/readme/planets-coasts.jpg" alt="Spherical planet with generated coastlines" width="420">
+</p>
+
+<p align="center">
+  <img src="docs/images/readme/rts-fps-campaign.png" alt="Campaign encounter: RTS HUD and first-person view" width="420">
+  <img src="docs/images/readme/nereid-river.jpg" alt="River with reflections and fog" width="420">
+</p>
+
+<p align="center">
+  <img src="docs/images/readme/city-roads.jpg" alt="City built by an agent with the aiverse-roads and aiverse-city-blocks skills" width="860">
+</p>
+
+---
+
+## ✨ Em resumo
 
 **AIVERSE** é uma engine em C++20 escrita do zero com um único objetivo: um jogo **de qualquer gênero**
 deve poder ser **descrito**, e não programado do zero.
@@ -70,7 +89,7 @@ builds para as lojas.
 
 ---
 
-## Por que ela existe
+## 💡 Por que ela existe
 
 O que torna um jogo difícil não são os gráficos. O difícil está por baixo: movimento, combate, IA, rede,
 balanceamento, progressão. Engines de uso geral entregam um renderizador e deixam todo o resto para você.
@@ -78,17 +97,17 @@ A AIVERSE entrega as próprias mecânicas — e permite que um agente trabalhe n
 
 | Problema | Como a AIVERSE resolve |
 |---|---|
-| **Engines de uso geral não trazem gameplay.** Unity, Unreal e Godot oferecem renderização e física; pathfinding para multidões, combate com combos e aparos, IA inimiga, ordem de turnos, regras de cartas, economia — cada estúdio passa meses escrevendo tudo isso. | As mecânicas são os blocos da engine: módulos completos de RTS e FPS e mais 88 bibliotecas determinísticas para outros gêneros. São configuradas com dados e, quando isso não basta, estendidas com Lua ou com o C++ do próprio projeto. |
+| **Engines de uso geral não trazem gameplay.** Unity, Unreal e Godot oferecem renderização e física; pathfinding para multidões, combate com combos e aparos, IA inimiga, ordem de turnos, regras de cartas, economia — cada estúdio passa meses escrevendo tudo isso. | As mecânicas são os blocos da engine: módulos completos de RTS e FPS e mais 161 bibliotecas determinísticas para outros gêneros. São configuradas com dados e, quando isso não basta, estendidas com módulos C++ do próprio projeto; Lua fica para a lógica de interface. |
 | **Engines clássicas são ruins para agentes de IA.** Cenas binárias, tudo por GUI, sem feedback rápido — o agente trabalha às cegas. | O projeto é feito de arquivos de texto legíveis. ~190 ferramentas MCP cobrem mapas, regras, terreno, UI, efeitos, iluminação e builds. O agente confere o próprio trabalho: partidas entre bots, cenários com verificação de aprovação/reprovação, matrizes de balanceamento, um linter de regras com dicas "did you mean…", capturas de tela. |
 | **Multiplayer significa dessincronização sem fim.** Basta um `float` para uma partida entre um iPhone e um Android sair de sincronia. | A simulação é idêntica bit a bit em todo lugar: ponto fixo em vez de ponto flutuante, gerador aleatório próprio, checksums. A CI compara partidas em Linux x64/ARM64, Windows e macOS a cada push. Só comandos trafegam pela rede; há lockstep com rollback e um servidor com matchmaking e veredito por replay. |
 | **GPUs móveis são fracas, mas o jogo precisa ser bonito.** | Todo recurso caro — sombras, partículas, terreno, pós-processamento — tem níveis de qualidade e se adapta à GPU, das antigas Mali e Adreno ao Apple Silicon. |
 | **Lançar em todas as plataformas é um projeto à parte.** Assinaturas, ícones, SDKs de lojas e anúncios. | O `aiversebuild` gera .app, projeto Xcode, Gradle/APK, web e .exe com um único comando. Ícones e telas de abertura são gerados automaticamente. Plugins para App Store, Google Play, RuStore, Yandex Games, Steam, AdMob, AppLovin e outros — o build leva só os que o jogo escolher. |
-| **Todo jogo novo começa do zero.** | Mais de 30 templates jogáveis, kits de gênero com checklists de aceitação e 303 skills para agentes. Um jogo novo começa a partir de um que já funciona. |
+| **Todo jogo novo começa do zero.** | Mais de 30 templates jogáveis, kits de gênero com checklists de aceitação e 307 skills para agentes. Um jogo novo começa a partir de um que já funciona. |
 | **Meta e LiveOps são reescritos em cada projeto.** | `aiverse::meta`: loja, moedas, missões, passes, recompensas diárias, energia, clãs, torneios, baús com garantia — configurados em JSON. |
 
 ---
 
-## Qualquer gênero
+## 🧭 Qualquer gênero
 
 Dois gêneros têm módulos completos na engine, com editor, bots e templates. Todo o resto é montado com as
 bibliotecas de mecânicas — cada uma determinística, testada, com salvamento/restauração e configuração
@@ -110,12 +129,12 @@ validável.
 | **Corrida, veículos** | `vehicle-controllers`: carros (torque, marchas, tração, drift), tanques, hovercrafts, aviões, assentos, zonas de dano; sessão de corrida: grid de largada, contagem regressiva, checkpoints em ordem, voltas, posições, contramão, bots de corrida; bloco `race` do mapa em qualquer projeto, HUD comum e câmera de perseguição, 2 templates |
 | **Qualquer jogo mobile** | `aiverse::meta` e LiveOps, tutoriais, telas de UI, plugins de lojas e anúncios |
 
-Jogos de esporte, barcos, pit stops e penalidades ainda estão no [roadmap](docs/genre-mechanics-roadmap.md). Lista completa de
+Barcos e pit stops ainda estão no [roadmap](docs/genre-mechanics-roadmap.md). As regras esportivas já estão em `sports-rules`. Lista completa de
 bibliotecas: [`libraries/catalog.json`](libraries/catalog.json) e [pacotes de gênero](docs/mechanics-packages.md).
 
 ---
 
-## Como funciona
+## ⚙️ Como funciona
 
 ```mermaid
 flowchart LR
@@ -143,14 +162,14 @@ constrói cinco edificações e luta com uma picareta.
 }
 ```
 
-Quando os dados não bastam, há três degraus: **gatilhos** em JSON → **Lua** (um sandbox com matemática
-determinística e recarga a quente) → **módulos nativos em C++** do próprio projeto, que usam as
-bibliotecas acima. A engine em si não muda: mecânicas entram nela só de forma genérica, nunca para um jogo
+Quando os dados não bastam, há dois degraus: **gatilhos** em JSON → **módulos nativos em C++** do próprio
+projeto, que usam as bibliotecas acima. A lógica de jogo é C++; **Lua** (um sandbox com matemática
+determinística e recarga a quente) fica para a lógica de interface e pré-visualizações ao vivo. A engine em si não muda: mecânicas entram nela só de forma genérica, nunca para um jogo
 específico.
 
 ---
 
-## Vindo do Unity
+## 🔁 Vindo do Unity
 
 Aponte o importador para um projeto Unity e receba um projeto AIVERSE. Assets, cenas e parâmetros são migrados automaticamente; o resto vai para um relatório que um agente usa para concluir a migração via MCP. Também disponível no editor em **Projeto → Importar projeto de engine** e via MCP com `port_scan` / `port_import` / `port_report` / `port_resolve`.
 
@@ -163,7 +182,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 | Cena | mapa `maps/*.json`: posicionamento de objetos, câmera, modo 2D ou 3D |
 | Prefab, prefabs aninhados e variantes | tipo de objeto em `rules.json`; campos serializados (`hp`, `speed`, `damage`, `fireRate`, …) viram blocos de dados |
 | ScriptableObject | dados de regras |
-| Lógica de MonoBehaviour em C# | portada pelo agente: blocos de dados → Lua → módulo nativo em C++ |
+| Lógica de MonoBehaviour em C# | portada pelo agente: blocos de dados → módulo nativo em C++ |
 | Modelos, texturas, materiais, áudio | copiados como estão; materiais PBR, glTF/FBX/OBJ carregam diretamente |
 | Sprites e Tilemap | sprites de atlas e mapas de tiles |
 | ParticleSystem | `fx/*.json`, quase todos os módulos são suportados |
@@ -175,7 +194,7 @@ O relatório marca cada item como migrado com exatidão, de forma aproximada ou 
 
 ---
 
-## Templates prontos
+## 🎮 Templates prontos
 
 Cada template é um jogo totalmente jogável com bots. Abra no editor e comece a modificar.
 
@@ -193,7 +212,7 @@ Os templates são pacotes do [catálogo](https://chromealex.github.io/AIVERSE/ca
 
 ---
 
-## O que tem dentro
+## 🧩 O que tem dentro
 
 <table>
 <tr>
@@ -202,7 +221,7 @@ Os templates são pacotes do [catálogo](https://chromealex.github.io/AIVERSE/ca
 **Gameplay**
 - Simulação ECS em ponto fixo, replays, snapshots para rollback
 - Módulos de gênero: RTS (economia, construção, exércitos, IA) e FPS (servidor autoritativo, mundos grandes)
-- 88 bibliotecas: movimento, combate, armas, sentidos, diálogos, turnos, cartas, quebra-cabeças, runs, ritmo, produção
+- 161 bibliotecas: movimento, combate, armas, sentidos, diálogos, turnos, cartas, quebra-cabeças, runs, ritmo, produção
 - Pathfinding: A\*, HPA\*, flow fields, navmesh, ORCA/RVO2
 - Terreno com declives e linha de visão, mapas de até 2048², planetas esféricos
 - Gatilhos, Lua 5.4, módulos nativos em C++
@@ -227,7 +246,7 @@ Os templates são pacotes do [catálogo](https://chromealex.github.io/AIVERSE/ca
 - Editor com janelas encaixáveis no estilo Unity: cena, inspetor, terreno, efeitos, iluminação, UI, teste de jogo e simulador de dispositivos
 - `aiversemcp` — servidor MCP para agentes — configuração PHYSIS de mapas, validação e Undo/Redo
 - Assistente **Criar um jogo**
-- 303 skills para agentes e kits de gênero com checklists de aceitação
+- 307 skills para agentes e kits de gênero com checklists de aceitação
 - Importadores de assets de jogos clássicos a partir da sua própria cópia
 
 </td>
@@ -247,7 +266,7 @@ Os templates são pacotes do [catálogo](https://chromealex.github.io/AIVERSE/ca
 
 ---
 
-## Início rápido
+## 🚀 Início rápido
 
 **1. Compile a engine** (macOS; requer Xcode e CMake):
 
@@ -293,7 +312,7 @@ inverno, confira com bots o balanceamento de três facções e gere uma versão 
 
 ---
 
-## Status
+## 📊 Status
 
 A engine está em desenvolvimento ativo. O que já foi verificado:
 
@@ -308,7 +327,7 @@ Detalhes por subsistema em
 
 ---
 
-## Documentação
+## 📚 Documentação
 
 Os documentos de referência estão em inglês. A visão completa, o assistente de jogos, a migração do Unity e os pacotes de gênero também estão em português.
 
@@ -319,15 +338,16 @@ Os documentos de referência estão em inglês. A visão completa, o assistente 
 | [Pacotes de gênero](docs/mechanics-packages.md) · [Bibliotecas](docs/libraries.md) | mecânicas para qualquer gênero |
 | [Assistente Criar um jogo](docs/pt-BR/game-wizard.md) | como ideia e arte viram um projeto pronto |
 | [Scripting](docs/scripting.md) · [Módulos C++](docs/native-modules.md) | quando os dados não bastam |
-| [Terreno](docs/terrain.md) · [Planetas](docs/planets.md) · [Pathfinding](docs/pathfinding.md) | mundo e movimento |
+| [Terreno](docs/terrain.md) · [Planetas](docs/planets.md) · [Pathfinding](docs/nav.md) | mundo e movimento |
 | [Partículas](docs/particles.md) · [Modelos](docs/models.md) · [Shader Graph](docs/shader-graph.md) | visual |
 | [Meta](docs/meta-game.md) · [LiveOps](docs/meta-liveops.md) · [Plugins](docs/plugins.md) | monetização e lojas |
 | [FPS](docs/fps.md) · [Mundos grandes](docs/large-worlds.md) | módulo FPS |
-| [Heróis em visão de cima](docs/topdown.md) · [Direção](docs/driving.md) · [Trânsito urbano](docs/traffic.md) | jogos de cidade: carros, semáforos, pedestres, serviços, moradores com emprego |
+| [Heróis em visão de cima](docs/direct-control.md) · [Direção](docs/driving.md) · [Trânsito urbano](docs/traffic.md) | jogos de cidade: carros, semáforos, pedestres, serviços, moradores com emprego |
 | [AGENTS.md](AGENTS.md) | regras para agentes que alteram a própria engine |
+| [Using AIVERSE](docs/agents/using-aiverse.md) | usar a engine a partir de outro projeto: primeiros passos, regras, busca por intenção |
 | [Migrando do Unity](docs/pt-BR/engine-import.md) | importar cenas, prefabs e assets, e portar a lógica com um agente |
 
-## Licença
+## 📄 Licença
 
 [MIT](LICENSE). Bibliotecas de terceiros ficam em `third_party/` com suas próprias licenças (incluindo MIT, MIT-0, BSD, ISC, zlib, OFL, CC0 e CC-BY). Assets originais de jogos comerciais não estão incluídos: os importadores
 os leem da sua própria cópia.

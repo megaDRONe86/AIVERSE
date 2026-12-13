@@ -2,6 +2,8 @@
 // GLES3/Vulkan/Metal PortableSource CPU-LOD and borrowed source VB route.
 // No production Strata GPU compute or competing raster implementation.
 #include "engine/render/Renderer3D.h"
+#include "engine/render/GeometryScene.h"
+#include "engine/render/StrataCooked.h"
 #include "engine/render/StrataPortableRender.h"
 #include "engine/render/GlobalGeometryPool.h"
 #include "engine/platform/Platform.h"
@@ -12,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +41,9 @@ struct Fixture {
     Model source, fine, coarse;
     strata::ModelAsset asset;
     strata::PortableSource portable;
+    std::unique_ptr<strata::ResidentViewPacketPool> auxiliaryPool;
+    uint64_t activeAuxiliaryTicket=0;
+    size_t auxiliarySubmitted=0,auxiliaryCollected=0;
     Mesh floor{};
     uint32_t firstIndex = 0;
     int frame = 0;
@@ -54,6 +60,45 @@ struct Fixture {
         failed = true;
         failure = msg;
         std::fprintf(stderr, "[strata-portable] FAIL: %s\n", msg.c_str());
+    }
+
+    bool checkCookedLoad(gfx::Device& d) {
+        // No runtime build even when a source changes between export and play.
+        const auto scene=Json::parse(R"({"version":1,"strata":{"cooked":"cache","select":"all"},
+            "instances":[{"id":"quad","model":"quad.obj"}]})");
+        const std::string file="quad.obj";
+        std::string archive;
+        int reads=0;
+        FileReader read=[&](const std::string& path,std::string& data) {
+            if (path==file) {
+                data="v -1 -1 0\nv 1 -1 0\nv -1 1 0\nv 1 1 0\nf 1 2 3\nf 2 4 3\n";
+                return true;
+            }
+            if (path!="cache/"+strata::cookedFilename(file)) return false;
+            ++reads;
+            data=archive;
+            return !data.empty();
+        };
+        auto model=loadModel(file,read);
+        strata::prepareStrataOnlySource(*model);
+        strata::SceneStaging editor;
+        editor.setAllowPreparedRootLods(true);
+        editor.setTolerateSourceSeamDefects(true);
+        if (!editor.stage(file,*model)) return false;
+        archive=strata::encodeCookedAsset(*editor.find(file),strata::cookKey(*model,{},true,true));
+        for (int pass=0;pass<3;++pass) {
+            if (pass==1) archive.clear();
+            if (pass==2) archive="corrupt";
+            GeometryScene live;
+            live.load(d,scene,read);
+            const auto& s=live.stats();
+            const bool ok=s.strataBuildMs==0 && s.strataCookWrittenSources==0 &&
+                s.strataCookedSources==unsigned(pass==0) && s.strataPortableSources==unsigned(pass==0) &&
+                s.strataCookMissingSources==unsigned(pass==1) && s.strataCookRejectedSources==unsigned(pass==2);
+            live.shutdown(d);
+            if (!ok) return false;
+        }
+        return reads==3;
     }
 
     void makeSource() {
@@ -97,17 +142,21 @@ struct Fixture {
         // Parent and both children cover EXACTLY the original two
         // triangles, including winding, UVs, normals and material.
         // No LOD simplification tolerance is involved in this strict probe.
-        a.indices = {0,1,2, 1,3,2, 0,1,2, 1,3,2};
+        // Degenerates force a second mesh threadgroup. Only its last
+        // triangle fills the other half, so omitting the tail fails parity.
+        a.indices = {0,1,2};
+        a.indices.resize(96,0);
+        a.indices.insert(a.indices.end(),{1,3,2, 0,1,2, 1,3,2});
         a.roots = {0};
         a.nodes.resize(3);
         a.bounds.resize(3);
         a.nodes[0].firstIndex = 0;
-        a.nodes[0].indexCount = 6;
+        a.nodes[0].indexCount = 99;
         a.nodes[0].firstChild = 1;
         a.nodes[0].childCount = 2;
         a.nodes[0].geometricError = 0.25f;
-        a.nodes[1].firstIndex = 6; a.nodes[1].indexCount = 3;
-        a.nodes[2].firstIndex = 9; a.nodes[2].indexCount = 3;
+        a.nodes[1].firstIndex = 99; a.nodes[1].indexCount = 3;
+        a.nodes[2].firstIndex = 102; a.nodes[2].indexCount = 3;
         for (size_t i=0; i<3; ++i) {
             a.nodes[i].resident = true;
             a.nodes[i].materialGroup = 0;
@@ -143,6 +192,9 @@ struct Fixture {
 
         bool initialize(gfx::Device& d) {
         device = &d;
+        if(const char* auxiliary=std::getenv("AIVERSE_STRATA_AUX_PACKET");
+           auxiliary&&std::string(auxiliary)=="1")
+            auxiliaryPool=std::make_unique<strata::ResidentViewPacketPool>(d);
         if (d.info().backend != gfx::Backend::Metal ||
             !d.supportsMultiDrawIndirect() ||
             !renderer.init(d)) {
@@ -164,7 +216,31 @@ struct Fixture {
         renderer.setStaticCrossModelBatchMode(
             Renderer3D::StaticCrossModelBatchMode::Forbid);
         renderer.lighting.fogDensity = 0.f;
+        if (!checkCookedLoad(d)) {
+            fail("automatic cooked STRATA selection or original-model fallback failed");
+            return false;
+        }
         makeSource();
+        if (!std::getenv("AIVERSE_TEST_RAW_INDICES")) {
+            const auto key=strata::cookKey(source,{},true,true);
+            const auto bytes=strata::encodeCookedAsset(asset,key);
+            std::string why;
+            if (!strata::decodeCookedAsset(bytes,key,asset,&why)) {
+                fail("table fixture cook rejected: "+why);
+                return false;
+            }
+            const auto& part=asset.primitives.front();
+            // Physical groups follow the full-detail cut. Look up the root
+            // via the node directory, independent of its storage order.
+            const size_t root=part.meshGroups.empty()?0:size_t(part.meshGroups[0].first)*4;
+            if (part.meshGroups.size()!=3 || part.meshGroups[0].count!=1 ||
+                part.meshGroups[1].first+part.meshGroups[1].count!=part.meshGroups[2].first ||
+                root+4>part.meshWords.size() ||
+                part.meshWords[root+2]!=4 || part.meshWords[root+3]!=33) {
+                fail("expected 4 unique vertices for the 99-index root");
+                return false;
+            }
+        }
         if (!uploadModelToGeometryPool(d, source)) {
             fail("source not admitted to existing shared GlobalGeometryPool");
             return false;
@@ -288,6 +364,7 @@ struct Fixture {
 
     void runFrame(gfx::Device& d) {
         ++frame;
+        if(auxiliaryPool)auxiliaryCollected+=auxiliaryPool->collect();
         if (failed) { platform::requestQuit(); return; }
         if (frame > 90) { fail("GPU screenshot capture timeout"); platform::requestQuit(); return; }
         if (frame > 43) {
@@ -316,6 +393,40 @@ struct Fixture {
                 if (!checkSelectedRanges(cam,mode==Mode::Fine)) {
                     platform::requestQuit(); return;
                 }
+            if(auxiliaryPool&&(mode==Mode::Fine||mode==Mode::Coarse)){
+                const bool leaves=mode==Mode::Fine;
+                const float errorPixels=leaves?.01f:10000.f;
+                const std::vector<strata::PortablePassView> views{
+                    {renderer.viewProj(),kWidth,kHeight,true,errorPixels},
+                    {renderer.lightViewProj(),renderer.shadowMapSize(),renderer.shadowMapSize(),true,errorPixels}};
+                const uint64_t cameraId=leaves?2:3;
+                std::string error;
+                auto packet=portable.prepareResidentViewPacket(cameraId,mat4::identity(),views,false,&error);
+                if(!packet||!(activeAuxiliaryTicket=auxiliaryPool->adopt(packet))){
+                    fail("auxiliary resident packet preparation/admission failed: "+error);
+                    platform::requestQuit();return;
+                }
+                const auto* current=auxiliaryPool->current(activeAuxiliaryTicket);
+                if(!current||!current->matches(d,cameraId,mat4::identity(),views,false)||
+                   current->model().vb!=drawn->vb||current->model().ib!=drawn->ib||
+                   current->model().gpuFirstIndex!=drawn->gpuFirstIndex||
+                   current->model().gpuBaseVertex!=drawn->gpuBaseVertex||
+                   current->model().meshes.size()!=1||
+                   current->model().meshes[0].primitives.size()!=drawn->meshes[0].primitives.size()){
+                    fail("auxiliary packet mismatched the ordinary resident frontier");
+                    platform::requestQuit();return;
+                }
+                const auto& expected=drawn->meshes[0].primitives;
+                const auto& selected=current->model().meshes[0].primitives;
+                for(size_t i=0;i<expected.size();++i)
+                    if(expected[i].firstIndex!=selected[i].firstIndex||
+                       expected[i].indexCount!=selected[i].indexCount){
+                        fail("auxiliary packet selected a different index range");
+                        platform::requestQuit();return;
+                    }
+                drawn=&current->model();
+                ++auxiliarySubmitted;
+            }
             ModelDraw draw{};
             draw.model = drawn;
             renderer.drawModel(draw);
@@ -335,18 +446,62 @@ struct Fixture {
         if (frame == 37) capture(d,Mode::Coarse);
         if (!renderer.modelError().empty()) fail(renderer.modelError());
         d.endPass();
+        if(activeAuxiliaryTicket){
+            // This fixture has no external snapshot/replay consumers. All
+            // capture commands are already encoded; callbacks only own bytes.
+            // Remove renderer CPU references and pointer-keyed caches before
+            // acknowledging detachment. Keep the alias until GPU completion.
+            if(!renderer.detachCompletedGraphImageReplay()){
+                fail("auxiliary packet renderer detachment failed");
+                platform::requestQuit();return;
+            }
+            renderer.invalidateModelCachesFor(drawn);
+            if(!auxiliaryPool->markCpuDetached(activeAuxiliaryTicket)){
+                fail("auxiliary packet CPU retirement failed");
+                platform::requestQuit();return;
+            }
+            activeAuxiliaryTicket=0;
+        }
     }
 
     void shutdown() {
         if (!device) return;
+        if(auxiliaryPool&&!device->waitForResourceIdle()){
+            fail("auxiliary packet native idle barrier failed");return;
+        }
         device->destroyBuffer(floor.vb);
         device->destroyBuffer(floor.ib);
         renderer.shutdown();
+        if(auxiliaryPool){
+            // On an aborted frame renderer shutdown is the final CPU
+            // detachment barrier. The source remains alive until drain.
+            if(activeAuxiliaryTicket){
+                if(!auxiliaryPool->markCpuDetached(activeAuxiliaryTicket)){
+                    fail("auxiliary packet final detachment failed");return;
+                }
+                activeAuxiliaryTicket=0;
+            }
+            auxiliaryCollected+=auxiliaryPool->collect();
+            if(!auxiliaryPool->empty()||auxiliaryPool->retainsSource(source)||
+               (!failed&&(!auxiliarySubmitted||auxiliaryCollected!=auxiliarySubmitted))){
+                fail("auxiliary packet native retirement did not drain");return;
+            }
+            std::printf("[strata-portable] auxiliary submitted=%zu collected=%zu\n",
+                        auxiliarySubmitted,auxiliaryCollected);
+            auxiliaryPool.reset();
+        }
         device->setScreenReadable(false);
         // Only the original Model owns GPU vertices. Drop all borrowed
         // alias page references before releasing the portable sidecar.
         fine=Model{};
         coarse=Model{};
+        std::printf("[strata-portable] table draws=%llu\n",(unsigned long long)device->meshletTableDrawCount());
+        if (std::getenv("AIVERSE_REQUIRE_MESH") && !std::getenv("AIVERSE_TEST_RAW_INDICES") &&
+            (!device->meshletTableDrawCount() || device->meshletTableDrawCount()!=device->meshDrawCount()))
+            fail("missing cooked meshlet dispatch");
+        std::printf("[strata-portable] mesh draws=%llu\n",(unsigned long long)device->meshDrawCount());
+        if (std::getenv("AIVERSE_REQUIRE_MESH") && !device->meshDrawCount())
+            fail("required Metal mesh dispatch was never encoded");
         portable.shutdown(*device);
         releaseModelGeometryPool(*device,source);
         // Never release borrowed fine/coarse model GPU handles.

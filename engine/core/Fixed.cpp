@@ -38,7 +38,10 @@ Fixed Fixed::parse(const std::string& s, bool* ok) {
     bool neg = false, good = false;
     if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
     int64_t ip = 0;
-    while (i < s.size() && s[i] >= '0' && s[i] <= '9') { ip = ip * 10 + (s[i] - '0'); ++i; good = true; }
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+        if (ip <= (INT64_MAX >> kFracBits)) ip = ip * 10 + (s[i] - '0'); // past the Fixed range: rejected below
+        ++i; good = true;
+    }
     int64_t frac = 0, scale = 1;
     if (i < s.size() && s[i] == '.') {
         ++i;
@@ -49,8 +52,40 @@ Fixed Fixed::parse(const std::string& s, bool* ok) {
     }
     if (i != s.size()) good = false; // exponents etc. are not supported in gameplay data
     if (ok) *ok = good;
-    int64_t raw = ip * kOne + (frac * kOne + scale / 2) / scale; // round to nearest
+    const int64_t fracRaw = (frac * kOne + scale / 2) / scale; // round to nearest
+    if (ip > ((INT64_MAX - fracRaw) >> kFracBits)) { // raw would overflow int64
+        if (ok) *ok = false;
+        return fromRaw(neg ? -INT64_MAX : INT64_MAX);
+    }
+    int64_t raw = ip * kOne + fracRaw;
     return fromRaw(neg ? -raw : raw);
+}
+
+FloatReal FloatReal::parse(const std::string& s, bool* ok) {
+    // Same grammar as Fixed::parse; digits accumulate in integers, one division at the end.
+    size_t i = 0;
+    bool neg = false, good = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) { neg = s[i] == '-'; ++i; }
+    double ip = 0.0;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') { ip = ip * 10.0 + (s[i] - '0'); ++i; good = true; }
+    int64_t frac = 0, scale = 1;
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+            if (scale < 1000000000000000000LL / 10) { frac = frac * 10 + (s[i] - '0'); scale *= 10; }
+            ++i; good = true;
+        }
+    }
+    if (i != s.size()) good = false;
+    if (ok) *ok = good;
+    const double v = ip + static_cast<double>(frac) / static_cast<double>(scale);
+    return fromDouble(neg ? -v : v);
+}
+
+std::string FloatReal::toString() const {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.4f", v);
+    return buf;
 }
 
 std::string Fixed::toString() const {
@@ -59,8 +94,8 @@ std::string Fixed::toString() const {
     return buf;
 }
 
-bool moveTowards(Vec3& from, Vec3 to, Fixed step) {
-    Vec3 d = to - from;
+bool moveTowards(FxVec3& from, FxVec3 to, Fixed step) {
+    FxVec3 d = to - from;
     Fixed dist = d.length();
     if (dist <= step || dist.raw == 0) { from = to; return true; }
     from += d * (step / dist);

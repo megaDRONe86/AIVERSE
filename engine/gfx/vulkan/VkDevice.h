@@ -5,10 +5,13 @@
 #include "VkApi.h"
 #include "VkShaderCompiler.h"
 #include "VkScopeTiming.h"
+#include "../RayTracing.h"
 #include <deque>
 
 #include <array>
 #include <functional>
+#include <future>
+#include <memory>
 #include <map>
 #include <string>
 #include <vector>
@@ -52,6 +55,9 @@ struct Allocation {
 class MemoryAllocator {
 public:
     void init(VkPhysicalDevice gpu, VkDevice device);
+    // Ray tracing devices: buffer (linear) memory is allocated with DEVICE_ADDRESS so geometry,
+    // scratch and AS storage buffers can be addressed. Set before the first allocation.
+    void setBufferDeviceAddress(bool on) { bufferDeviceAddress_ = on; }
     void shutdown();
     bool allocate(const VkMemoryRequirements& req, VkMemoryPropertyFlags want, bool linear, Allocation& out);
     void release(Allocation& a);
@@ -62,6 +68,7 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties props_{};
     std::vector<Block> blocks_;
+    bool bufferDeviceAddress_ = false;
 };
 
 struct VBuffer {
@@ -99,6 +106,8 @@ struct VTexture {
     int samples = 1; // multisampled render-only images cannot be bound as sampled textures
     TextureDimension dimension = TextureDimension::Texture2D;
     bool depth = false, renderTarget = false, generateMips = false, compressed = false, storage = false;
+    bool compareSampler = false;
+    bool depthReadback = false; // exact D32 transfer-source usage was admitted
 };
 
 struct VCompute {
@@ -107,7 +116,60 @@ struct VCompute {
     VkDescriptorSetLayout descriptorLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     bool bufferPushConstants = false,storageUniforms=false;
+    bool writesVertexInput=false;
+    bool rayQuery = false;            // TextureResourcesRayQuery: TLAS at binding 17
     uint32_t bufferBindings = 4;
+    uint32_t sampledBindings = 8;
+    uint32_t localSizeX=64,localSizeY=1;
+    // Opt-in bindless texture table at set = 1 (ComputeDesc::textureTableCapacity).
+    VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
+    uint32_t tableCapacity = 0;
+};
+// Bindless sampled-texture table: one update-after-bind descriptor set (VkTextureTable.cpp).
+struct VTextureTable {
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    uint32_t capacity = 0;
+};
+
+// Acceleration structure (VkRayTracing.cpp). One native AS + its storage buffer; TLAS also own
+// their build/update scratch and a small ring of host-visible instance buffers.
+struct VAccel {
+    VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    Allocation alloc{};
+    VkDeviceAddress address = 0;
+    bool topLevel = false;
+    AccelState state = AccelState::Empty;
+    uint32_t flags = 0;
+    size_t bytes = 0, uncompactedBytes = 0, scratchBytes = 0;
+    uint64_t primitives = 0;
+    uint64_t buildSerial = 0;
+    uint64_t initialBuildByteLimit=0,initialBuildBytes=0;
+    bool initialBuildAttempted=false;
+    size_t updateScratchBytes = 0;
+    std::vector<uint32_t> primitiveCounts;       // per geometry: refit must match
+    VkQueryPool compactQuery = VK_NULL_HANDLE;   // BLAS with kAccelAllowCompaction
+    // TLAS
+    uint32_t capacity = 0;
+    VkBuffer scratch = VK_NULL_HANDLE;
+    Allocation scratchAlloc{};
+    struct InstanceBuffer { VkBuffer buffer = VK_NULL_HANDLE; Allocation alloc{}; size_t bytes = 0; uint64_t serial = 0; };
+    std::vector<InstanceBuffer> instanceRing;
+    std::vector<VkDeviceAddress> lastBlasAddresses;   // refit only with identical BLAS storage
+    bool built = false;
+};
+
+struct RayTracingFns {
+    PFN_vkGetBufferDeviceAddressKHR getBufferDeviceAddress = nullptr;
+    PFN_vkCreateAccelerationStructureKHR createAccelerationStructure = nullptr;
+    PFN_vkDestroyAccelerationStructureKHR destroyAccelerationStructure = nullptr;
+    PFN_vkGetAccelerationStructureBuildSizesKHR getBuildSizes = nullptr;
+    PFN_vkCmdBuildAccelerationStructuresKHR cmdBuild = nullptr;
+    PFN_vkGetAccelerationStructureDeviceAddressKHR getAccelerationStructureAddress = nullptr;
+    PFN_vkCmdWriteAccelerationStructuresPropertiesKHR cmdWriteProperties = nullptr;
+    PFN_vkCmdCopyAccelerationStructureKHR cmdCopy = nullptr;
 };
 struct VTextureView { VkImageView native = VK_NULL_HANDLE; uint32_t parentId = 0; };
 struct VSampler { VkSampler native = VK_NULL_HANDLE; };
@@ -164,6 +226,11 @@ struct FrameSlot {
     VkQueryPool scopeTiming=VK_NULL_HANDLE;
     ScopeTimingFrame scopeRecords;
     bool scopeSubmitted=false;
+    // Whole-frame timer (Device::timeGpuFrame, GpuTimingRouter): query 0 = top of the main command buffer
+    // (written at every beginFrame when timestamps are supported), query 1 = its end (only with tags).
+    VkQueryPool frameTiming=VK_NULL_HANDLE;
+    bool frameTimingStarted=false, frameTimingSubmitted=false;
+    std::vector<uint64_t> frameTimingTags;
 };
 
 class VulkanDevice final : public Device {
@@ -186,10 +253,16 @@ public:
         gpuProps_.limits.maxComputeWorkGroupSize[0] >= 64; }
     bool supportsStorageTexture(PixelFormat,TextureDimension) const override;
     bool supportsStorageUniformCompute(uint32_t slots) const override;
+    bool supportsBufferPushConstantCompute(uint32_t slots) const override;
     ComputeHandle createCompute(const ComputeDesc&) override;
     void destroyCompute(ComputeHandle) override;
     bool beginCompute(ComputeHandle) override;
     void setComputeBuffer(int,BufferHandle) override;
+    bool supportsComputeGeometryRead() const override;
+    bool computeGeometryReadable(BufferHandle) const override;
+    bool computeVertexStreamReadable(BufferHandle) const override;
+    bool computeIndexStreamReadable(BufferHandle) const override;
+    bool bindComputeGeometryRead(int,BufferHandle) override;
     void setComputeTexture(int,TextureHandle) override;
     bool bindComputeStorageTexture(int,TextureHandle) override;
     void setComputeUniforms(const void*,size_t) override;
@@ -202,6 +275,12 @@ public:
     bool readBufferAsync(BufferHandle,size_t,BufferReadFn) override;
     bool readBufferRangeAsync(BufferHandle,size_t,size_t,BufferReadFn) override;
     void endCompute() override;
+    TextureTableCaps textureTableCaps() const override;
+    TextureTableHandle createTextureTable(uint32_t capacity,const char* label) override;
+    bool writeTextureTable(TextureTableHandle,uint32_t first,const TextureHandle* textures,uint32_t count) override;
+    void destroyTextureTable(TextureTableHandle) override;
+    bool bindComputeTextureTable(TextureTableHandle) override;
+    VkDescriptorSetLayout createTextureTableLayout(uint32_t capacity);
     bool supportsTextureViews() const override { return true; }
     bool supportsTextureDimension(TextureDimension d) const override {
         return d != TextureDimension::CubeArray || cubeArray_;
@@ -231,17 +310,39 @@ public:
     SamplerHandle createSampler(const SamplerDesc& desc) override;
     void destroySampler(SamplerHandle h) override;
     bool bindTextureView(int slot, TextureViewHandle view, SamplerHandle sampler = {}) override;
+    // Host GLSL defines (as the GL backend): GameClient's mobile switches (AIVERSE_HW_SHADOW,
+    // AIVERSE_NO_LIGHT_GRID) reach the SPIR-V programs too. Set before the pipelines that read them.
+    void setGlslPrelude(const std::string& defines) override { glslPrelude_ = defines; }
     ShaderHandle createShader(const ShaderDesc& d) override;
+    // GLSL -> SPIR-V on a worker thread (compileProgram is thread-safe); the job's poll on the device
+    // thread creates the modules. Renderer3D::warmModelPipelinesChecked uses it at load / publish.
+    ShaderJob createShaderAsync(const ShaderDesc& d) override;
     void destroyShader(ShaderHandle h) override;
     PipelineHandle createPipeline(const PipelineDesc& d) override;
     void destroyPipeline(PipelineHandle h) override;
+    // Colour-target warm-up (RGBA16F = the HDR scene passes): builds the pipeline's variants for every
+    // HDR / RGBA16F pass configuration this device has drawn so far, so a material that first appears
+    // on a camera turn does not build its VkPipeline (and the HDR SPIR-V) inside the frame.
+    PipelineColorWarmStatus warmPipelineColorStatus(PipelineHandle h, PixelFormat format) override;
+    bool warmPipelineColor(PipelineHandle h, PixelFormat format) override {
+        return warmPipelineColorStatus(h, format) != PipelineColorWarmStatus::Pending;
+    }
+    PipelineBuildStats pipelineBuildStats() const override { return buildStats_; }
+    // Persistent VkPipelineCache + SPIR-V program cache folder (createVulkanDevice sets a per-user
+    // default for windowed desktop devices; AIVERSE_VK_CACHE_DIR overrides, "off" disables).
+    void setPipelineCacheDirectory(const std::string& dir) { cacheDir_ = dir; }
     bool copyColor(TextureHandle from, TextureHandle to) override;
     bool readTextureAsync(TextureHandle, TextureReadbackDesc, TextureReadFn) override;
+    bool readDepthTextureAsync(TextureHandle, DepthReadFn) override;
     bool gpuHealthy() const override { return healthy_; }
     bool waitIdle() override;
     bool beginGpuScope(uint64_t tag) override;
     void endGpuScope() override;
     std::vector<GpuTiming> takeGpuScopeTimings() override;
+    // Whole-frame GPU time of the recording frame's main command buffer (timestamps; Metal: GPUStartTime /
+    // GPUEndTime of the command buffer). Several tags per frame are allowed; results via takeGpuTimings.
+    bool timeGpuFrame(uint64_t tag) override;
+    std::vector<GpuTiming> takeGpuTimings() override;
     // serial_ names the currently recording VkFence-backed frame. This is
     // NOT evidence of completion. completed_ advances only after a real
     // vkWaitForFences return of VK_SUCCESS for its recorded frame slot.
@@ -272,11 +373,13 @@ public:
 
     void beginPass(const PassDesc& d) override;
     bool supportsRenderTargetPasses() const override { return true; }
+    bool supportsPersistentDepthAtlas() const override { return depthStore_; }
     bool beginRenderTargets(const RenderTargetPassDesc& desc) override;
     void endPass() override;
     void setViewport(const Rect& r) override;
     void setScissor(const Rect& r) override;
     void setPipeline(PipelineHandle p) override;
+    bool setPipelineChecked(PipelineHandle p) override;
     void setVertexBuffer(BufferHandle b, size_t offset) override;
     void setIndexBuffer(BufferHandle b, size_t offset) override;
     void setTexture(int slot, TextureHandle t) override;
@@ -285,6 +388,7 @@ public:
     void drawIndexed(uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex, uint32_t instanceCount) override;
     void drawIndexedCanonical(uint32_t indexCount, uint32_t firstIndex,
                               int32_t baseVertex, uint32_t instanceCount) override;
+    bool drawIndexedChecked(uint32_t,uint32_t,int32_t,uint32_t,bool) override;
     bool supportsMultiDrawIndirect() const override { return multiDrawIndirect_; }
     bool drawIndexedIndirect(BufferHandle commands, size_t offset,
                              uint32_t drawCount, uint32_t stride) override;
@@ -296,7 +400,51 @@ public:
     }
     bool drawIndexedGpuIndirect(BufferHandle arguments, size_t offset) override;
 
+    // Ray tracing (VkRayTracing.cpp): VK_KHR_acceleration_structure + VK_KHR_ray_query.
+    AccelerationStructureHandle createBottomLevelAccel(const BottomLevelAccelDesc& desc) override;
+    AccelerationStructureHandle createTopLevelAccel(const TopLevelAccelDesc& desc) override;
+    bool buildTopLevelAccel(AccelerationStructureHandle tlas, const AccelInstance* instances,
+                            uint32_t count, bool refit) override;
+    bool compactBottomLevelAccel(AccelerationStructureHandle blas) override;
+    bool refitBottomLevelAccel(AccelerationStructureHandle blas, const BottomLevelAccelDesc& desc) override;
+    void destroyAccel(AccelerationStructureHandle h) override;
+    bool accelInfo(AccelerationStructureHandle h, AccelStructureInfo& out) const override;
+    RayTracingStats rayTracingStats() const override { return rtStats_; }
+    bool bindComputeAccel(int slot, AccelerationStructureHandle tlas) override;
+    uint64_t bufferDeviceAddress(BufferHandle buffer) override;
+    bool useComputeBuffers(const BufferHandle*, uint32_t) override { return rayTracing_ && activeComputeId_ != 0; }
+
 private:
+    // VkRayTracing.cpp
+    // Before vkCreateDevice: when every required extension/feature is present (and
+    // AIVERSE_VK_RAYTRACING is not 0) appends the extensions and returns the feature chain.
+    const void* prepareRayTracing(const std::vector<VkExtensionProperties>& available,
+                                  std::vector<const char*>& extensions);
+    void finishRayTracing();   // after vkCreateDevice: functions, limits, DeviceInfo flags
+    void shutdownRayTracing(); // device teardown (after idle)
+    bool rayTracingReady(const char* what);
+    VkDeviceAddress bufferAddress(VkBuffer buffer) const;
+    bool ensureBlasScratch(size_t bytes);
+    bool blasGeometry(const BottomLevelAccelDesc& desc, std::vector<VkAccelerationStructureGeometryKHR>& geometries,
+                      std::vector<VkAccelerationStructureBuildRangeInfoKHR>& ranges,
+                      std::vector<uint32_t>& counts, uint64_t& triangles);
+    void accelBarrier(VkCommandBuffer cb, VkPipelineStageFlags src, VkAccessFlags srcAccess,
+                      VkPipelineStageFlags dst, VkAccessFlags dstAccess);
+    void releaseAccelNative(VAccel& a);   // immediate; callers defer
+    bool rayTracing_ = false, rayTracingHardware_ = false;
+    size_t rayTracingFirstExtension_ = 0;   // deviceExts index of the first ray tracing extension
+    RayTracingFns rt_{};
+    VkPhysicalDeviceBufferDeviceAddressFeatures rtAddressFeatures_{};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR rtAccelFeatures_{};
+    VkPhysicalDeviceRayQueryFeaturesKHR rtQueryFeatures_{};
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR rtAccelProps_{};
+    Pool<VAccel> accels_;
+    VkBuffer blasScratch_ = VK_NULL_HANDLE;
+    Allocation blasScratchAlloc_{};
+    size_t blasScratchBytes_ = 0;
+    RayTracingStats rtStats_{};
+    AccelerationStructureHandle computeAccel_{};
+
     // Shared encoder of validated indexed-indirect draws (VkDraw.cpp).
     bool encodeIndexedIndirect(BufferHandle commands, size_t offset,
                                uint32_t drawCount, uint32_t stride);
@@ -394,6 +542,9 @@ private:
     bool cubeArray_ = false;
     bool computeQueue_ = false;
     bool samplerAnisotropy_ = false;
+    // VK_EXT_descriptor_indexing subset enabled at device creation (bindless texture tables).
+    bool descriptorIndexing_ = false;
+    uint32_t maxTableTextures_ = 0;
     bool healthy_ = true;
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice gpu_ = VK_NULL_HANDLE;
@@ -404,6 +555,19 @@ private:
     bool swapchainExt_ = false, surfaceInstance_ = false;
     MemoryAllocator memory_;
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;
+    std::string cacheDir_, pipelineCachePath_;
+    PipelineBuildStats buildStats_;
+    void createPipelineCache();     // init: from <cacheDir_>/pipelines-<vendor>-<device>.bin when it matches this GPU
+    void savePipelineCache();       // teardown, before vkDestroyPipelineCache
+    struct PassConfig {
+        std::array<VkFormat, kMaxRenderTargetColors> formats{};
+        VkFormat depth = VK_FORMAT_UNDEFINED;
+        bool hdr = false;
+        int colors = 1, samples = 1;
+        uint32_t resolveMask = 0;
+        bool operator==(const PassConfig&) const = default;
+    };
+    std::vector<PassConfig> passConfigs_;   // distinct pass configurations seen by setPipeline (capped)
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     int textureSlots_ = kMaxTextureSlots;
@@ -432,6 +596,8 @@ private:
     // AIVERSE_VK_DEPS=narrow   render pass dependencies limited to the stages that really touch attachments
     // AIVERSE_VK_DEPTH_STORE=0 depth/stencil are not written back to memory after a pass
     bool gpuTiming_ = false, narrowDeps_ = false, depthStore_ = true;
+    int timingPassIndex_ = 0;   // AIVERSE_VK_GPU_TIMING: ordinal of the next ended pass in this frame
+    std::string glslPrelude_;   // setGlslPrelude: host #defines put in front of every graphics shader
     bool preUploadAllowed_ = false;   // updateTexture() inside a pass: upload via the pre-frame buffer
     double timestampNs_ = 1.0;
     uint64_t timestampMask_ = ~0ull;
@@ -444,6 +610,9 @@ private:
     std::deque<GpuTiming> completedScopes_;
     void collectScopeTiming(FrameSlot& s,bool completed);
     void pollScopeTimings();
+    std::deque<GpuTiming> completedFrameTimings_;
+    static uint64_t gpuWaitTimeoutNs();
+    void collectFrameTiming(FrameSlot& s,bool completed);
     std::vector<VkImageView> swapViews_;
     VkDescriptorSetLayout rotLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout rotPipeLayout_ = VK_NULL_HANDLE;
@@ -488,6 +657,8 @@ private:
     Pool<VShader> shaders_;
     Pool<VPipeline> pipelines_;
     Pool<VCompute> computes_;
+    Pool<VTextureTable> textureTables_;
+    uint32_t computeTable_ = 0;   // table bound to the active compute encoder
     struct PendingComputeRead {
         uint64_t serial=0;
         VkBuffer buffer=VK_NULL_HANDLE;
@@ -557,10 +728,12 @@ private:
     std::array<uint32_t, kUniformSlots> uniformOffsets_{};
     bool descriptorsDirty_ = true;
     VkDescriptorSet currentSet_ = VK_NULL_HANDLE;
+    uint32_t currentSetShadowSlots_ = 0;   // shader shadow-sampler mask the current set's dummies were written for
     uint32_t activeComputeId_ = 0;
     std::array<TextureHandle,4> computeStorage_{};
-    std::array<TextureHandle,8> computeSampled_{};
+    std::array<TextureHandle,12> computeSampled_{};
     std::array<BufferHandle,32> computeBuffers_{};
+    std::array<bool,32> computeGeometryReads_{};
     bool computeStateValid_ = false;
     std::vector<uint8_t> computeUniforms_;
 };

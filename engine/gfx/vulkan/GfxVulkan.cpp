@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <utility>
 
 namespace aiverse::gfx::vk {
@@ -153,6 +154,11 @@ bool VulkanDevice::pickDevice(std::string& error) {
     cubeArray_ = have.imageCubeArray;
     enable.samplerAnisotropy = have.samplerAnisotropy;
     samplerAnisotropy_ = have.samplerAnisotropy;
+    // AIVERSE_VK_ROBUST=1 (debugging GPU faults, rt/fixes-m3): robustBufferAccess, plus VK_EXT_robustness2
+    // robustBufferAccess2 below when the device has it. Off by default (cost); buffer device address reads
+    // (RT hit records) are not covered by either -- the kernels bound those themselves (rtrRecordOk).
+    const bool robust = envOn("AIVERSE_VK_ROBUST");
+    if (robust) enable.robustBufferAccess = have.robustBufferAccess;
     const float priority = 1.0f;
     auto qi = vkStruct<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
     qi.queueFamilyIndex = queueFamily_;
@@ -175,12 +181,106 @@ bool VulkanDevice::pickDevice(std::string& error) {
         if (hasExtension(ex, name.c_str())) deviceExts.push_back(name.c_str());
     // The spec requires enabling VK_KHR_portability_subset when a device advertises it (MoltenVK).
     if (hasExtension(ex, "VK_KHR_portability_subset")) deviceExts.push_back("VK_KHR_portability_subset");
+    // Optional bindless texture tables (RT materials, VkTextureTable.cpp): the descriptor-indexing
+    // subset below, queried through vkGetPhysicalDeviceFeatures2 (Vulkan 1.1). Absent: tables are
+    // reported unavailable, nothing else changes. AIVERSE_VK_NO_BINDLESS=1 forces that path.
+    auto indexing = vkStruct<VkPhysicalDeviceDescriptorIndexingFeaturesEXT>(
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT);
+    descriptorIndexing_ = false; maxTableTextures_ = 0;
+    {
+        auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+            vkGetInstanceProcAddr(instance_, "vkGetPhysicalDeviceFeatures2"));
+        auto properties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            vkGetInstanceProcAddr(instance_, "vkGetPhysicalDeviceProperties2"));
+        if (!envOn("AIVERSE_VK_NO_BINDLESS") && features2 && properties2 &&
+            gpuProps_.apiVersion >= VK_API_VERSION_1_1 &&
+            hasExtension(ex, VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME)) {
+            auto query = vkStruct<VkPhysicalDeviceDescriptorIndexingFeaturesEXT>(
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT);
+            auto f2 = vkStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+            f2.pNext = &query;
+            features2(gpu_, &f2);
+            auto limits = vkStruct<VkPhysicalDeviceDescriptorIndexingPropertiesEXT>(
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES_EXT);
+            auto p2 = vkStruct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+            p2.pNext = &limits;
+            properties2(gpu_, &p2);
+            const uint32_t maxTextures = std::min({limits.maxDescriptorSetUpdateAfterBindSampledImages,
+                                                   limits.maxDescriptorSetUpdateAfterBindSamplers,
+                                                   limits.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                                                   limits.maxPerStageDescriptorUpdateAfterBindSamplers,
+                                                   16384u});
+            if (query.runtimeDescriptorArray && query.descriptorBindingPartiallyBound &&
+                query.shaderSampledImageArrayNonUniformIndexing &&
+                query.descriptorBindingSampledImageUpdateAfterBind &&
+                query.descriptorBindingUpdateUnusedWhilePending && maxTextures >= 256) {
+                indexing.runtimeDescriptorArray = VK_TRUE;
+                indexing.descriptorBindingPartiallyBound = VK_TRUE;
+                indexing.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+                indexing.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+                indexing.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+                deviceExts.push_back(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME);
+                if (gpuProps_.apiVersion < VK_API_VERSION_1_1 && hasExtension(ex, "VK_KHR_maintenance3"))
+                    deviceExts.push_back("VK_KHR_maintenance3");
+                descriptorIndexing_ = true;
+                maxTableTextures_ = maxTextures;
+            }
+        }
+    }
+    // One pNext chain (instance API 1.1, so no VkPhysicalDeviceVulkan12Features anywhere):
+    //   di -> descriptor indexing (when the bindless subset is enabled) -> buffer device address ->
+    //   acceleration structure -> ray query (VkRayTracing.cpp, only when every RT feature is present).
+    // The bindless extension is pushed before prepareRayTracing, so the RT retry below keeps it and
+    // prepareRayTracing does not list VK_EXT_descriptor_indexing twice.
+    const void* rayTracingChain = prepareRayTracing(ex, deviceExts);
+    indexing.pNext = const_cast<void*>(rayTracingChain);
+    di.pNext = descriptorIndexing_ ? static_cast<const void*>(&indexing) : rayTracingChain;
+    auto robustness2 = vkStruct<VkPhysicalDeviceRobustness2FeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT);
+    if (robust && have.robustBufferAccess && hasExtension(ex, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
+        if (auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                vkGetInstanceProcAddr(instance_, "vkGetPhysicalDeviceFeatures2"))) {
+            auto query = vkStruct<VkPhysicalDeviceRobustness2FeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT);
+            auto f2 = vkStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+            f2.pNext = &query;
+            features2(gpu_, &f2);
+            if (query.robustBufferAccess2) {
+                robustness2.robustBufferAccess2 = VK_TRUE;
+                robustness2.pNext = const_cast<void*>(di.pNext);
+                di.pNext = &robustness2;
+                deviceExts.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+            }
+        }
+    }
+    if (robust) std::fprintf(stderr, "[gfx] Vulkan: robustBufferAccess %d, robustBufferAccess2 %d\n",
+                             int(enable.robustBufferAccess), int(robustness2.robustBufferAccess2));
     if (!deviceExts.empty()) {
         di.enabledExtensionCount = uint32_t(deviceExts.size());
         di.ppEnabledExtensionNames = deviceExts.data();
     }
-    if (vkCreateDevice(gpu_, &di, nullptr, &device_) != VK_SUCCESS) { error = "Vulkan: vkCreateDevice failed"; return false; }
-    if (!loadDeviceFunctions(device_)) {
+    VkResult created = vkCreateDevice(gpu_, &di, nullptr, &device_);
+    if (created != VK_SUCCESS && rayTracing_) {   // never lose the device because of ray tracing
+        std::fprintf(stderr, "[gfx] Vulkan: device creation with ray tracing failed (%d), retrying without\n", int(created));
+        rayTracing_ = false;
+        deviceExts.resize(rayTracingFirstExtension_);
+        di.enabledExtensionCount = uint32_t(deviceExts.size());
+        di.ppEnabledExtensionNames = deviceExts.empty() ? nullptr : deviceExts.data();
+        indexing.pNext = nullptr;
+        di.pNext = descriptorIndexing_ ? &indexing : nullptr;
+        created = vkCreateDevice(gpu_, &di, nullptr, &device_);
+    }
+    if (created != VK_SUCCESS && descriptorIndexing_) {   // nor because of bindless texture tables
+        std::fprintf(stderr, "[gfx] Vulkan: device creation with descriptor indexing failed (%d), retrying without\n", int(created));
+        descriptorIndexing_ = false; maxTableTextures_ = 0;
+        auto it = std::find_if(deviceExts.begin(), deviceExts.end(), [](const char* n) {
+            return std::strcmp(n, VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME) == 0; });
+        if (it != deviceExts.end()) deviceExts.erase(it);
+        di.enabledExtensionCount = uint32_t(deviceExts.size());
+        di.ppEnabledExtensionNames = deviceExts.empty() ? nullptr : deviceExts.data();
+        di.pNext = nullptr;
+        created = vkCreateDevice(gpu_, &di, nullptr, &device_);
+    }
+    if (created != VK_SUCCESS) { error = "Vulkan: vkCreateDevice failed"; return false; }
+    if (!loadDeviceFunctions(instance_, device_)) {
         if (vkDestroyDevice) vkDestroyDevice(device_, nullptr);
         device_ = VK_NULL_HANDLE;
         error = "Vulkan: device functions missing";
@@ -211,6 +311,65 @@ bool VulkanDevice::pickDevice(std::string& error) {
     return true;
 }
 
+// Persistent driver pipeline cache: a VkPipelineCache serialised to <cacheDir_>/pipelines-<vendor>-<device>.bin
+// at teardown and handed back to vkCreatePipelineCache at the next start when its header (vendor, device,
+// pipelineCacheUUID: driver version) matches this GPU. A foreign or truncated file is ignored, never fatal.
+void VulkanDevice::createPipelineCache() {
+    std::vector<char> data;
+    if (!cacheDir_.empty()) {
+        char name[64];
+        std::snprintf(name, sizeof name, "/pipelines-%04x-%04x.bin", gpuProps_.vendorID, gpuProps_.deviceID);
+        pipelineCachePath_ = cacheDir_ + name;
+        if (std::FILE* f = std::fopen(pipelineCachePath_.c_str(), "rb")) {
+            std::fseek(f, 0, SEEK_END);
+            const long size = std::ftell(f);
+            std::fseek(f, 0, SEEK_SET);
+            if (size > 32 && size < (long(512) << 20)) {
+                data.resize(size_t(size));
+                if (std::fread(data.data(), 1, data.size(), f) != data.size()) data.clear();
+            }
+            std::fclose(f);
+        }
+        // VkPipelineCacheHeaderVersionOne: length, version, vendorID, deviceID, pipelineCacheUUID[16].
+        if (data.size() >= 32) {
+            uint32_t h[4];
+            std::memcpy(h, data.data(), sizeof h);
+            if (h[0] < 32 || h[1] != 1u || h[2] != gpuProps_.vendorID || h[3] != gpuProps_.deviceID ||
+                std::memcmp(data.data() + 16, gpuProps_.pipelineCacheUUID, VK_UUID_SIZE) != 0) {
+                std::fprintf(stderr, "[gfx] Vulkan pipeline cache %s: other GPU or driver, rebuilt\n", pipelineCachePath_.c_str());
+                data.clear();
+            }
+        } else data.clear();
+    }
+    auto pc = vkStruct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
+    pc.initialDataSize = data.size();
+    pc.pInitialData = data.empty() ? nullptr : data.data();
+    if (vkCreatePipelineCache(device_, &pc, nullptr, &pipelineCache_) != VK_SUCCESS && !data.empty()) {
+        pc.initialDataSize = 0; pc.pInitialData = nullptr;   // the driver refused the blob: start empty
+        data.clear();
+        vkCreatePipelineCache(device_, &pc, nullptr, &pipelineCache_);
+    }
+    buildStats_.cacheBytesLoaded = data.size();
+    if (!data.empty())
+        std::fprintf(stderr, "[gfx] Vulkan pipeline cache: %.1f KB from %s\n", double(data.size()) / 1024.0, pipelineCachePath_.c_str());
+}
+
+void VulkanDevice::savePipelineCache() {
+    if (pipelineCachePath_.empty() || !pipelineCache_ || !healthy_) return;
+    size_t size = 0;
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &size, nullptr) != VK_SUCCESS || size < 32) return;
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(device_, pipelineCache_, &size, data.data()) != VK_SUCCESS) return;
+    data.resize(size);
+    const std::string tmp = pipelineCachePath_ + ".tmp";
+    std::FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    const bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+    if (std::fclose(f) != 0 || !ok) { std::remove(tmp.c_str()); return; }
+    std::remove(pipelineCachePath_.c_str());   // Windows rename does not replace
+    if (std::rename(tmp.c_str(), pipelineCachePath_.c_str()) != 0) std::remove(tmp.c_str());
+}
+
 bool VulkanDevice::init(const VulkanWindow& window, std::string& error) {
     window_ = window;
     if (!loadLoader()) { error = "Vulkan: loader not found"; return false; }
@@ -219,15 +378,25 @@ bool VulkanDevice::init(const VulkanWindow& window, std::string& error) {
     if (wantSurface && createPlatformSurface(instance_, window, &surface_) != VK_SUCCESS) { error = "Vulkan: surface creation failed"; return false; }
     if (!pickDevice(error)) return false;
     memory_.init(gpu_, device_);
+    finishRayTracing();
 
     info_.backend = Backend::Vulkan;
+    switch (gpuProps_.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        info_.executionKind = GpuExecutionKind::Physical; break;
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:
+        info_.executionKind = GpuExecutionKind::Software; break;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+        info_.executionKind = GpuExecutionKind::Virtual; break;
+    default: info_.executionKind = GpuExecutionKind::Unknown; break;
+    }
     info_.clipDepthZeroToOne = false;   // GL depth range, see translateGlsl
     info_.renderTargetFlipY = false;
     info_.name = std::string("Vulkan ") + gpuProps_.deviceName + " / " + std::to_string(VK_API_VERSION_MAJOR(gpuProps_.apiVersion)) + "." +
                  std::to_string(VK_API_VERSION_MINOR(gpuProps_.apiVersion)) + "." + std::to_string(VK_API_VERSION_PATCH(gpuProps_.apiVersion));
 
-    auto pc = vkStruct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
-    vkCreatePipelineCache(device_, &pc, nullptr, &pipelineCache_);
+    createPipelineCache();
     std::vector<VkDescriptorSetLayoutBinding> b;
     for (int i = 0; i < kUniformSlots; ++i)
         b.push_back({uint32_t(i), VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -351,6 +520,7 @@ void VulkanDevice::destroyDeviceObjects() {
     for(auto& slot:slots_)completeTextureCaptures(slot,false);
     collectGarbage();
     shutdownCompute();
+    shutdownRayTracing();
     for (auto& read : textureReads_) {
         if (read.buffer) vkDestroyBuffer(device_, read.buffer, nullptr);
         memory_.release(read.alloc);
@@ -391,11 +561,13 @@ void VulkanDevice::destroyDeviceObjects() {
         vkDestroyFence(device_, s.fence, nullptr);
         if (s.timing) vkDestroyQueryPool(device_, s.timing, nullptr);
         if (s.scopeTiming) vkDestroyQueryPool(device_,s.scopeTiming,nullptr);
+        if (s.frameTiming) vkDestroyQueryPool(device_,s.frameTiming,nullptr);
         vkDestroySemaphore(device_, s.acquired, nullptr);
         vkDestroyCommandPool(device_, s.pool, nullptr);
     }
     vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
     vkDestroyDescriptorSetLayout(device_, setLayout_, nullptr);
+    savePipelineCache();
     vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
     memory_.shutdown();
     vkDestroyDevice(device_, nullptr);
@@ -634,12 +806,25 @@ void VulkanDevice::abandonRetirementTokenAfterIdle(uint64_t token) {
     retirementFences_.erase(it);
 }
 
+// Bounded fence waits (rt/fixes-m3): a hung GPU must not block the process forever. AIVERSE_VK_GPU_WAIT_SECONDS
+// (default 120 s: software rasterizers are slow); a timeout marks the device unhealthy like a lost device.
+uint64_t VulkanDevice::gpuWaitTimeoutNs() {
+    static const uint64_t ns = [] {
+        const char* e = std::getenv("AIVERSE_VK_GPU_WAIT_SECONDS");
+        const double v = e ? std::atof(e) : 0.0;
+        return uint64_t((v > 0.0 ? v : 120.0) * 1e9);
+    }();
+    return ns;
+}
+
 void VulkanDevice::prepareSlot() {
     if(!healthy_)return;
     FrameSlot& s = slots_[size_t(slot_)];
-    const VkResult waited=vkWaitForFences(device_,1,&s.fence,VK_TRUE,UINT64_MAX);
-    if(waited!=VK_SUCCESS){healthy_=false;collectScopeTiming(s,false);return;}
+    const VkResult waited=vkWaitForFences(device_,1,&s.fence,VK_TRUE,gpuWaitTimeoutNs());
+    if(waited==VK_TIMEOUT)std::fprintf(stderr,"[gfx] Vulkan: frame fence wait timed out (GPU hung?), device marked unhealthy\n");
+    if(waited!=VK_SUCCESS){healthy_=false;collectScopeTiming(s,false);collectFrameTiming(s,false);return;}
     collectScopeTiming(s,true);
+    collectFrameTiming(s,true);
     completed_=std::max(completed_,s.serial);
     collectTiming(s);
     completeTextureCaptures(s,true);
@@ -903,10 +1088,24 @@ bool VulkanDevice::beginFrameInternal(int w,int h,bool offscreen) {
     s.scopeRecords.clear();s.scopeSubmitted=false;
     if(s.scopeTiming)vkCmdResetQueryPool(s.main,s.scopeTiming,0,ScopeTimingFrame::queryCount);
     s.timingCount=0;s.timingLabels.clear();
+    s.frameTimingTags.clear();s.frameTimingSubmitted=false;s.frameTimingStarted=false;
+    if(scopeTimestampBits_){   // start of the whole-frame timer (one timestamp; the end only when timeGpuFrame asked)
+        if(!s.frameTiming){
+            auto qi=vkStruct<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+            qi.queryType=VK_QUERY_TYPE_TIMESTAMP;qi.queryCount=2;
+            if(vkCreateQueryPool(device_,&qi,nullptr,&s.frameTiming)!=VK_SUCCESS)s.frameTiming=VK_NULL_HANDLE;
+        }
+        if(s.frameTiming){
+            vkCmdResetQueryPool(s.main,s.frameTiming,0,2);
+            vkCmdWriteTimestamp(s.main,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,s.frameTiming,0);
+            s.frameTimingStarted=true;
+        }
+    }
     if (!offscreen && s.timing) {
         vkCmdResetQueryPool(s.main, s.timing, 0, 128);
         s.timingCount = 0;
         s.timingLabels.clear();
+        timingPassIndex_ = 0;
         timestamp("", VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
     }
     uniformOffsets_.fill(0);
@@ -1126,6 +1325,38 @@ void VulkanDevice::pollScopeTimings(){
         else if(result!=VK_NOT_READY){healthy_=false;collectScopeTiming(s,false);}
     }
 }
+bool VulkanDevice::timeGpuFrame(uint64_t tag){
+    if(!device_||!healthy_||!recording_)return false;
+    auto& s=slots_[size_t(slot_)];
+    if(!s.frameTimingStarted||s.frameTimingTags.size()>=64)return false;
+    s.frameTimingTags.push_back(tag);
+    return true;
+}
+void VulkanDevice::collectFrameTiming(FrameSlot& s,bool completed){
+    if(!s.frameTimingSubmitted)return;
+    double ms=0;
+    if(completed&&healthy_){
+        uint64_t ticks[2]{};
+        const auto result=vkGetQueryPoolResults(device_,s.frameTiming,0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT);
+        if(result==VK_SUCCESS)ms=scopeMilliseconds(ticks[0],ticks[1],scopeTimestampBits_,timestampNs_);
+        else if(result==VK_ERROR_DEVICE_LOST)healthy_=false;
+    }
+    for(uint64_t tag:s.frameTimingTags){
+        if(completedFrameTimings_.size()>=128)completedFrameTimings_.pop_front();
+        completedFrameTimings_.push_back({tag,ms,ms>0});
+    }
+    s.frameTimingSubmitted=false;s.frameTimingTags.clear();
+}
+std::vector<Device::GpuTiming> VulkanDevice::takeGpuTimings(){
+    if(device_)for(auto& s:slots_)if(s.frameTimingSubmitted){
+        if(!healthy_){collectFrameTiming(s,false);continue;}
+        const auto result=vkGetFenceStatus(device_,s.fence);
+        if(result==VK_SUCCESS)collectFrameTiming(s,true);
+        else if(result!=VK_NOT_READY){healthy_=false;collectFrameTiming(s,false);}
+    }
+    std::vector<GpuTiming> result(completedFrameTimings_.begin(),completedFrameTimings_.end());
+    completedFrameTimings_.clear();return result;
+}
 std::vector<Device::GpuTiming> VulkanDevice::takeGpuScopeTimings(){
     if(device_)pollScopeTimings();
     std::vector<GpuTiming> result(completedScopes_.begin(),completedScopes_.end());
@@ -1156,6 +1387,9 @@ void VulkanDevice::endFrame() {
     VkCommandBuffer cbs[2];
     uint32_t count = 0;
     if (s.preRecording) { vkEndCommandBuffer(s.pre); cbs[count++] = s.pre; s.preRecording = false; }
+    if (s.frameTimingStarted && !s.frameTimingTags.empty())
+        vkCmdWriteTimestamp(s.main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.frameTiming, 1);
+    else s.frameTimingTags.clear();
     vkEndCommandBuffer(s.main);
     cbs[count++] = s.main;
     recording_ = false;
@@ -1172,8 +1406,9 @@ void VulkanDevice::endFrame() {
     vkResetFences(device_, 1, &s.fence);
     const VkResult submitResult=vkQueueSubmit(queue_, 1, &si, s.fence);
     s.scopeSubmitted=s.scopeRecords.count()!=0;
+    s.frameTimingSubmitted=!s.frameTimingTags.empty();
     if(submitResult!=VK_SUCCESS){
-        healthy_=false;swapAcquired_=false;collectScopeTiming(s,false);
+        healthy_=false;swapAcquired_=false;collectScopeTiming(s,false);collectFrameTiming(s,false);
         if(readback)vkDestroyBuffer(device_,readback,nullptr);
         memory_.release(readAlloc);
         if(capture_){auto fn=std::move(capture_);capture_=nullptr;fn(0,0,{});}
@@ -1189,7 +1424,7 @@ void VulkanDevice::endFrame() {
         swapAcquired_ = false;
     }
     if (!offscreenFrame_ && capture_) {
-        const bool captureOk=submitResult==VK_SUCCESS&&vkWaitForFences(device_, 1, &s.fence, VK_TRUE, UINT64_MAX)==VK_SUCCESS&&readAlloc.mapped;
+        const bool captureOk=submitResult==VK_SUCCESS&&vkWaitForFences(device_, 1, &s.fence, VK_TRUE, gpuWaitTimeoutNs())==VK_SUCCESS&&readAlloc.mapped;
         std::vector<uint8_t> px(captureOk?size_t(cw)*size_t(ch)*4:0);
         const size_t row = size_t(cw) * 4;
         const auto* src = static_cast<const uint8_t*>(readAlloc.mapped);
@@ -1210,9 +1445,40 @@ void VulkanDevice::endFrame() {
 
 namespace aiverse::gfx {
 
+namespace {
+// Per-user cache folder for windowed desktop devices (the first launch compiles every GLSL program
+// and builds every pipeline; later launches load both): AIVERSE_VK_CACHE_DIR (or "off"), else
+// %LOCALAPPDATA%\AIVERSE\vk-cache on Windows, $XDG_CACHE_HOME/aiverse/vk-cache or ~/.cache/aiverse/vk-cache.
+// The SPIR-V entries live in a sub-folder named after the shader translator build, so a changed
+// translator never reads programs it did not write.
+std::string defaultVulkanCacheDir() {
+    if (const char* e = std::getenv("AIVERSE_VK_CACHE_DIR"); e && *e)
+        return std::string(e) == "off" || std::string(e) == "0" ? std::string() : std::string(e);
+#ifdef _WIN32
+    if (const char* l = std::getenv("LOCALAPPDATA"); l && *l) return std::string(l) + "\\AIVERSE\\vk-cache";
+#else
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return std::string(x) + "/aiverse/vk-cache";
+    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.cache/aiverse/vk-cache";
+#endif
+    return {};
+}
+}
+
 std::unique_ptr<Device> createVulkanDevice(const VulkanWindow& window, std::string* error) {
     auto d = std::make_unique<vk::VulkanDevice>();
-    if (!window.shaderCacheDir.empty()) vk::setShaderCacheDir(window.shaderCacheDir);
+    std::string cacheDir = window.shaderCacheDir;
+    const bool desktopDefault = cacheDir.empty() && window.kind != VulkanWindow::Kind::None &&
+                                window.kind != VulkanWindow::Kind::Android;
+    if (desktopDefault) cacheDir = defaultVulkanCacheDir();
+    if (!cacheDir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(cacheDir, ec);
+        if (ec) cacheDir.clear();
+    }
+    if (!cacheDir.empty()) {
+        d->setPipelineCacheDirectory(cacheDir);
+        vk::setShaderCacheDir(desktopDefault ? cacheDir + "/spv-" + vk::shaderTranslatorBuildId() : cacheDir);
+    }
     std::string err;
     if (!d->init(window, err)) { if (error) *error = err; return nullptr; }
     return d;

@@ -1,5 +1,5 @@
-// Strategic layer (agent-mech stage 5, TB): a turn-based campaign map of provinces and armies that launches RTS
-// battles on the same game data and takes their result back (Total War, Company of Heroes 3, Empire at War).
+// Strategic layer (agent-mech stage 5, TB): a turn-based campaign map of provinces and armies that launches unit
+// battles on the same game data and takes their result back.
 //
 // Deterministic like the simulation (Fixed math, seeded RNG, fixed iteration order); the whole state is JSON
 // (toJson / fromJson) so it can be saved, shown through MCP and hashed. Battles are either auto-resolved
@@ -12,6 +12,7 @@
 #include <vector>
 #include "engine/core/Fixed.h"
 #include "engine/data/Json.h"
+#include "engine/game/StrategicDiplomacy.h"
 
 namespace aiverse::strategic {
 
@@ -41,7 +42,7 @@ struct BattleReport {
 
 class StrategicGame {
 public:
-    // def: the campaign map (see docs/game-format.md "Strategic map"); rules: the RTS rules.json used for battles.
+    // def: the campaign map (see docs/game-format.md "Strategic map"); rules: the unit rules.json used for battles.
     static StrategicGame create(const Json& def, const Json& rules, uint64_t seed = 1);   // throws std::runtime_error
     static StrategicGame fromJson(const Json& state, const Json& rules);                  // a saved toJson()
     Json toJson() const;
@@ -62,12 +63,17 @@ public:
     const std::vector<Army>& armies() const { return armies_; }
     const std::vector<BattleReport>& battles() const { return battles_; }
     Fixed treasury(int player, int res) const;
+    bool mayEnterProvince(int player,int province) const;
+    bool mayConquerProvince(int player,int province) const;
+    bool diplomaticOrder(int player,const Json& order,std::string* err=nullptr);
+    bool canBotPlay(int player) const;
+    Json diplomacyView() const;
 
     // battles: "auto" (default) or "simulate"; simulate runs GameCore with bots for at most `battleSeconds`
     std::string battleMode = "auto";
     int battleSeconds = 240;
     int battleW = 48, battleH = 32;
-    // builds the RTS map JSON of a battle (attacker = player 1 on the left, defender = player 2 on the right)
+    // builds the unit map JSON of a battle (attacker = player 1 on the left, defender = player 2 on the right)
     Json battleMap(const Army& attacker, const Army& defender, int province) const;
 
 private:
@@ -77,9 +83,15 @@ private:
     Fixed strength(const Army& a) const;
     int armyIndexAt(int province, int ownerNot) const;   // a hostile army there, -1 none
     void checkWinner();
+    enum class Entry : uint8_t { Denied, Transit, Conquer };
+    Entry provinceEntry(int player,int province) const;
+    CampaignDiplomacy::Facts diplomacyFacts() const;
+    std::set<CampaignDiplomacy::Pair> tradeRoutes() const;
+    bool advanceDiplomacy(int round);
     int typeIndex(const std::string& id) const;
 
     Json rules_;
+    std::optional<CampaignDiplomacy> diplomacy_;
     std::vector<std::string> resources_;
     std::vector<std::string> playerNames_;
     std::vector<Province> provinces_;

@@ -1,16 +1,18 @@
-// Genre-independent navigation mesh (docs/navmesh.md).
+// Navigation mesh of the NAV library (docs/nav.md): walkability source -> rectangles + portals, A* + funnel,
+// tile refresh, off-mesh links. Searches run on BestFirstSearch.h.
 //
 // A module describes walkability as a raster of columns on the XZ plane; every column holds zero or more walkable
 // spans (surfaces at a height) and the module answers whether an agent can cross between spans of orthogonal
 // neighbour columns (nav::Source). The mesh merges linked spans into rectangles (never across tile borders, so a
 // change rebuilds only its tiles), links rectangles through portals (with wall corners marked), searches A* over
-// rectangles and pulls the corridor into an any-angle path (funnel). RTS feeds it map cells, FPS feeds it spans
-// from AABB collision; nothing here knows a genre.
+// rectangles and pulls the corridor into an any-angle path (funnel). The map grid feeds it cells, the bots library
+// feeds it spans from AABB collision; nothing here knows a game type.
 //
 // Deterministic: Fixed / integer math only, fixed iteration order, ties broken by ids. Pure function of the source:
 // an incrementally refreshed mesh equals a mesh built from scratch (rectangles and portals are tile-local).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -18,6 +20,8 @@
 #include <vector>
 #include "engine/core/Fixed.h"
 #include "engine/core/Hash.h"
+#include "engine/nav/BestFirstSearch.h"
+#include "engine/spatial/IntegerCellRange.h"
 
 namespace aiverse::nav {
 
@@ -45,7 +49,7 @@ struct Config {
     uint32_t maxSpans = 1u << 24;      // build fails beyond this (explicit, never truncated)
     // Tile classification (0: off): a tile whose merge gives more than maxRectRatio rectangles per span is "coarse" -
     // a maze where rectangles shrink to cells and buy nothing. It keeps no rectangles; callers route through it with
-    // their own solver (RTS hybrid pathing: grid A*). Pure function of the tile, so classes refresh with the tile.
+    // their own solver (the map grid's composite pathing: grid A*). Pure function of the tile, so classes refresh with the tile.
     Fixed maxRectRatio;
 };
 
@@ -77,6 +81,35 @@ struct Query {
     // maps). true: A* over portal points (both shrunk ends + middle) - the best corridor of those points, paths a few
     // % shorter than string-pulled grid paths at about grid speed in open areas; slow in mazes (many tiny portals).
     bool bestCorridor = false;
+    // Area filter: rectangles of area a < 64 are entered only when bit a is set (agent types: e.g. no water for
+    // walkers). Areas >= 64 always pass. The start and goal rectangles are not filtered.
+    uint64_t areaMask = ~0ull;
+};
+
+// Off-mesh link between two points on the mesh (NAV stage 2): jump, drop, ladder, door, teleport. Ends are located
+// on the mesh at query time (so links survive refreshes); a link whose end is off the mesh is unused.
+struct MeshLink {
+    Vec3 from, to;
+    Fixed cost;                 // added on top of walking to `from`; 0 = straight distance from -> to
+    bool bidirectional = false;
+    bool enabled = true;
+    uint16_t area = 0;          // filtered by Query::areaMask like rectangles
+    uint32_t user = 0;          // owner id (e.g. nav-links id)
+};
+// A route: walk legs (funnelled points, first = where the leg starts) and link legs ({takeoff, landing}).
+struct RouteLeg {
+    std::vector<Vec3> points;
+    uint32_t link = 0xFFFFFFFFu;   // link index for link legs
+    bool reverse = false;          // two-way link crossed to -> from
+    bool isLink() const { return link != 0xFFFFFFFFu; }
+};
+inline constexpr uint32_t kRouteViaLink = 0x80000000u;   // Route::via: link step (| link index, | 1 << 30 reversed)
+struct Route {
+    std::vector<RouteLeg> legs;
+    std::vector<uint32_t> corridor;   // rectangles in order (a link jumps between two of them)
+    std::vector<uint32_t> via;        // per corridor entry: portal index in the previous rectangle's portals, or
+                                      // kRouteViaLink | link (| 1 << 30 when reversed); via[0] = kNone
+    Fixed cost;                       // search cost (walk distances x area cost + link costs)
 };
 
 struct RefreshTelemetry {
@@ -84,6 +117,44 @@ struct RefreshTelemetry {
     size_t rebuiltTiles=0,portalTiles=0,rectangles=0;
     std::vector<uint32_t> tileIds; // bounded sample, not stable polygon identities
 };
+// Simple stupid funnel (string pulling through a chain of gates): gates[0] is
+// the start (l == r), the last gate the goal; every gate's l / r are its left
+// and right ends as seen walking through it. corners receives each funnel
+// corner in order as (gate index, side 0 = left end, 1 = right end). Pure
+// fixed point; Mesh::funnel runs it on the portal chain and the GPU twin
+// (GpuNavFunnel.h) reproduces it bit for bit.
+struct FunnelGate { Vec2 l, r; };
+inline Fixed funnelCross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
+inline void funnelCorners(const std::vector<FunnelGate>& gates, std::vector<std::pair<uint32_t, uint8_t>>& corners) {
+    corners.clear();
+    if (gates.empty()) return;
+    Vec2 apex = gates[0].l, L = apex, R = apex;
+    size_t ai = 0, li = 0, ri = 0;
+    for (size_t i = 1; i < gates.size(); ++i) {
+        const FunnelGate& gt = gates[i];
+        // right edge
+        if (funnelCross(R - apex, gt.r - apex) >= Fixed{}) {
+            if (apex == R || funnelCross(L - apex, gt.r - apex) <= Fixed{}) { R = gt.r; ri = i; }
+            else {
+                corners.push_back({uint32_t(li), 0});
+                apex = L; ai = li; R = L; ri = li;
+                i = ai;
+                continue;
+            }
+        }
+        // left edge
+        if (funnelCross(L - apex, gt.l - apex) <= Fixed{}) {
+            if (apex == L || funnelCross(R - apex, gt.l - apex) >= Fixed{}) { L = gt.l; li = i; }
+            else {
+                corners.push_back({uint32_t(ri), 1});
+                apex = R; ai = ri; L = R; li = ri;
+                i = ai;
+                continue;
+            }
+        }
+    }
+}
+
 class Mesh {
 public:
     static constexpr uint32_t kNone = 0xFFFFFFFFu;
@@ -116,8 +187,12 @@ public:
         if (!built_) return;
         x0 = std::max(0, x0); z0 = std::max(0, z0); x1 = std::min(cfg_.width - 1, x1); z1 = std::min(cfg_.depth - 1, z1);
         if (x0 > x1 || z0 > z1) return;
-        for (int32_t tz = z0 / cfg_.tile; tz <= z1 / cfg_.tile; ++tz)
-            for (int32_t tx = x0 / cfg_.tile; tx <= x1 / cfg_.tile; ++tx) tiles_[size_t(tz * tw_ + tx)].dirty = true;
+        std::array<int64_t,2> lo{},hi{};
+        if(!aiverse::spatial::boundedCellRange(std::array<int64_t,2>{x0,z0},
+                std::array<int64_t,2>{x1,z1},cfg_.tile,tiles_.size(),lo,hi))return;
+        aiverse::spatial::visitCellRange(lo,hi,[&](const auto& cell){
+            tiles_[size_t(cell[1])*size_t(tw_)+size_t(cell[0])].dirty=true;
+        });
         anyDirty_ = true;
     }
     void markAllDirty() { for (auto& t : tiles_) t.dirty = true; anyDirty_ = !tiles_.empty(); }
@@ -213,10 +288,10 @@ public:
     // Rectangle under a point: its column, the span nearest in height within the tolerance.
     std::optional<uint32_t> locate(Vec3 p, Fixed yTolerance = Fixed::fromInt(1)) const {
         if (!built_ || anyDirty_ || base_.empty()) return {};
-        if (p.x < cfg_.originX || p.z < cfg_.originZ) return {};
-        const int64_t cx = (p.x - cfg_.originX).raw / cfg_.cell.raw, cz = (p.z - cfg_.originZ).raw / cfg_.cell.raw;
-        if (cx >= cfg_.width || cz >= cfg_.depth) return {};
-        const uint32_t ti = tileIndex(int32_t(cx), int32_t(cz));
+        int32_t cx=0,cz=0;
+        if(!aiverse::spatial::boundedOriginCell(p.x.raw,cfg_.originX.raw,cfg_.cell.raw,cfg_.width,cx)||
+           !aiverse::spatial::boundedOriginCell(p.z.raw,cfg_.originZ.raw,cfg_.cell.raw,cfg_.depth,cz))return {};
+        const uint32_t ti = tileIndex(cx,cz);
         const Tile& t = tiles_[ti];
         const uint32_t col = uint32_t((int32_t(cz) - t.z0) * t.w + (int32_t(cx) - t.x0));
         uint32_t best = kNone;
@@ -231,67 +306,311 @@ public:
 
     // Any-angle path from -> to: out = from, corners..., to. corridor (optional): the rectangles crossed.
     // False: a point off the mesh, no connection, or the visit budget ran out.
-    bool findPath(Vec3 from, Vec3 to, const Query& q, std::vector<Vec3>& out, std::vector<uint32_t>* corridor = nullptr) const {
+    // via (optional): per corridor entry the portal index in the previous rectangle's portals (via[0] = kNone).
+    bool findPath(Vec3 from, Vec3 to, const Query& q, std::vector<Vec3>& out, std::vector<uint32_t>* corridor = nullptr,
+                  std::vector<uint32_t>* via = nullptr) const {
         out.clear();
         if (corridor) corridor->clear();
+        if (via) via->clear();
         auto s = locate(from, q.yTolerance), g = locate(to, q.yTolerance);
         if (!s || !g) return false;
         if (*s == *g) {
             out = {from, to};
             if (corridor) corridor->push_back(*s);
+            if (via) via->push_back(kNone);
             return true;
         }
-        if (q.bestCorridor) return portalSearch(from, to, *s, *g, q, out, corridor);
+        if (q.bestCorridor) return portalSearch(from, to, *s, *g, q, out, corridor, via);
         const size_t n = rectCount();
         if (gCost_.size() != n) { gCost_.assign(n, Fixed{}); stamp_.assign(n, 0); parent_.assign(n, kNone); via_.assign(n, kNone); entry_.assign(n, Vec2{}); closed_.assign(n, 0); }
         if (++search_ == 0) { std::fill(stamp_.begin(), stamp_.end(), 0u); search_ = 1; }
         struct Node { Fixed f; uint32_t id; };
-        auto worse = [](const Node& a, const Node& b) { return a.f != b.f ? a.f > b.f : a.id > b.id; };
-        std::vector<Node> heap;
+        struct Worse { bool operator()(const Node& a, const Node& b) const { return a.f != b.f ? a.f > b.f : a.id > b.id; } };
+        SearchFrontier<Node, Worse> heap;   // SPATIUM best-first search (BestFirstSearch.h)
         const Vec2 goal = to.xz();
         auto open = [&](uint32_t id, Fixed gc, Vec2 at, uint32_t par, uint32_t via) {
             stamp_[id] = search_; closed_[id] = 0; gCost_[id] = gc; entry_[id] = at; parent_[id] = par; via_[id] = via;
-            heap.push_back({gc + (goal - at).length(), id});
-            std::push_heap(heap.begin(), heap.end(), worse);
+            heap.push({gc + (goal - at).length(), id});
         };
         open(*s, Fixed{}, from.xz(), kNone, kNone);
         size_t visits = q.maxVisits;
         bool found = false;
-        while (!heap.empty()) {
-            std::pop_heap(heap.begin(), heap.end(), worse);
-            const Node cur = heap.back();
-            heap.pop_back();
-            if (closed_[cur.id]) continue;
-            closed_[cur.id] = 1;
-            if (cur.id == *g) { found = true; break; }
-            if (visits == 0) break;
-            --visits;
-            const Rect& r = rect(cur.id);
-            const Fixed mul = q.areaCost && r.area < q.areaCost->size() ? (*q.areaCost)[r.area] : Fixed::fromInt(1);
-            const auto& ps = portals(cur.id);
-            for (uint32_t pi = 0; pi < ps.size(); ++pi) {
-                const Portal& p = ps[pi];
-                const uint32_t nb = idOf(p.tile, p.rect);
-                if (stamp_[nb] == search_ && closed_[nb]) continue;
-                const Vec2 at = crossing(p, entry_[cur.id], goal, q.margin);
-                const Fixed gc = gCost_[cur.id] + (at - entry_[cur.id]).length() * mul;
-                if (stamp_[nb] == search_ && gc >= gCost_[nb]) continue;
-                open(nb, gc, at, cur.id, pi);
-            }
-        }
+        runBestFirstSearch(heap,
+            [&](const Node& cur) {
+                if (closed_[cur.id]) return SearchStep::Skip;
+                closed_[cur.id] = 1;
+                if (cur.id == *g) { found = true; return SearchStep::Stop; }
+                if (visits == 0) return SearchStep::Stop;
+                --visits;
+                return SearchStep::Expand;
+            },
+            [&](const Node& cur, auto&) {
+                const Rect& r = rect(cur.id);
+                const Fixed mul = q.areaCost && r.area < q.areaCost->size() ? (*q.areaCost)[r.area] : Fixed::fromInt(1);
+                const auto& ps = portals(cur.id);
+                for (uint32_t pi = 0; pi < ps.size(); ++pi) {
+                    const Portal& p = ps[pi];
+                    const uint32_t nb = idOf(p.tile, p.rect);
+                    if (stamp_[nb] == search_ && closed_[nb]) continue;
+                    if (!areaAllowed(q, rect(nb).area) && nb != *g) continue;
+                    const Vec2 at = crossing(p, entry_[cur.id], goal, q.margin);
+                    const Fixed gc = gCost_[cur.id] + (at - entry_[cur.id]).length() * mul;
+                    if (stamp_[nb] == search_ && gc >= gCost_[nb]) continue;
+                    open(nb, gc, at, cur.id, pi);
+                }
+            });
         lastVisits_ = q.maxVisits - visits;
         if (!found) return false;
         std::vector<const Portal*> chain;
         for (uint32_t id = *g; parent_[id] != kNone; id = parent_[id]) {
             chain.push_back(&portals(parent_[id])[via_[id]]);
             if (corridor) corridor->push_back(id);
+            if (via) via->push_back(via_[id]);
         }
         if (corridor) { corridor->push_back(*s); std::reverse(corridor->begin(), corridor->end()); }
+        if (via) { via->push_back(kNone); std::reverse(via->begin(), via->end()); }
         std::reverse(chain.begin(), chain.end());
         std::vector<uint32_t> ids;
         for (uint32_t id = *g;; id = parent_[id]) { ids.push_back(id); if (parent_[id] == kNone) break; }
         funnel(from, to, chain, ids, q.margin, out);
         return true;
+    }
+
+    // ---- Off-mesh links (NAV stage 2) ----
+    void setLinks(std::vector<MeshLink> links) { links_ = std::move(links); }
+    const std::vector<MeshLink>& links() const { return links_; }
+    void setLinkEnabled(uint32_t i, bool on) { if (i < links_.size()) links_[i].enabled = on; }
+    static Fixed linkCost(const MeshLink& l) { return l.cost.raw > 0 ? l.cost : (l.to - l.from).length(); }
+
+    // Route from -> to over rectangles and off-mesh links: A* over rectangles (entry points as findPath) where a
+    // rectangle holding a link's takeoff also reaches the landing rectangle (cost: walk to the takeoff x area cost +
+    // link cost). The bound is the straight distance relaxed through the links (admissible with teleports). Walk legs
+    // are funnelled like findPath. Without usable links it returns findPath's path as one walk leg.
+    bool findRoute(Vec3 from, Vec3 to, const Query& q, Route& out) const {
+        out = Route{};
+        auto s = locate(from, q.yTolerance), g = locate(to, q.yTolerance);
+        if (!s || !g) return false;
+        struct Hop { uint32_t rect, link; bool reverse; uint32_t land; Vec3 at, dest; };
+        std::vector<Hop> hops;
+        for (uint32_t i = 0; i < links_.size(); ++i) {
+            const MeshLink& l = links_[i];
+            if (!l.enabled || !areaAllowed(q, l.area)) continue;
+            auto a = locate(l.from, q.yTolerance), b = locate(l.to, q.yTolerance);
+            if (!a || !b) continue;
+            hops.push_back({*a, i, false, *b, l.from, l.to});
+            if (l.bidirectional) hops.push_back({*b, i, true, *a, l.to, l.from});
+        }
+        if (hops.empty()) {
+            std::vector<Vec3> pts;
+            if (!findPath(from, to, q, pts, &out.corridor, &out.via)) return false;
+            for (size_t i = 1; i < pts.size(); ++i) out.cost += (pts[i] - pts[i - 1]).xz().length();
+            out.legs.push_back({std::move(pts)});
+            return true;
+        }
+        std::stable_sort(hops.begin(), hops.end(), [](const Hop& a, const Hop& b) { return a.rect < b.rect; });
+        // relaxed bound: W[h] = cost of hop h + bound from its landing
+        const Vec2 goal = to.xz();
+        std::vector<Fixed> W(hops.size());
+        {
+            std::vector<uint8_t> done(hops.size(), 0);
+            for (size_t i = 0; i < hops.size(); ++i) W[i] = linkCost(links_[hops[i].link]) + (goal - hops[i].dest.xz()).length();
+            for (size_t it = 0; it < hops.size(); ++it) {
+                size_t u = hops.size();
+                for (size_t i = 0; i < hops.size(); ++i) if (!done[i] && (u == hops.size() || W[i] < W[u])) u = i;
+                if (u == hops.size()) break;
+                done[u] = 1;
+                for (size_t f = 0; f < hops.size(); ++f) if (!done[f]) {
+                    const Fixed c = linkCost(links_[hops[f].link]) + (hops[u].at.xz() - hops[f].dest.xz()).length() + W[u];
+                    if (c < W[f]) W[f] = c;
+                }
+            }
+        }
+        auto bound = [&](Vec2 p) {
+            Fixed h = (goal - p).length();
+            for (size_t i = 0; i < hops.size(); ++i) h = fxMin(h, (hops[i].at.xz() - p).length() + W[i]);
+            return h;
+        };
+        const size_t n = rectCount();
+        std::vector<Fixed> gc(n);
+        std::vector<uint32_t> par(n, kNone), via(n, kNone), stamp(n, 0);
+        std::vector<Vec2> entry(n);
+        std::vector<Fixed> entryY(n);
+        std::vector<uint8_t> closed(n, 0);
+        struct Node { Fixed f; uint32_t id; };
+        struct Worse { bool operator()(const Node& a, const Node& b) const { return a.f != b.f ? a.f > b.f : a.id > b.id; } };
+        SearchFrontier<Node, Worse> heap;
+        auto open = [&](uint32_t id, Fixed c, Vec2 at, Fixed y, uint32_t p, uint32_t v) {
+            stamp[id] = 1; closed[id] = 0; gc[id] = c; entry[id] = at; entryY[id] = y; par[id] = p; via[id] = v;
+            heap.push({c + bound(at), id});
+        };
+        open(*s, Fixed{}, from.xz(), from.y, kNone, kNone);
+        size_t visits = q.maxVisits;
+        bool found = false;
+        constexpr uint32_t kHop = 0x80000000u;
+        runBestFirstSearch(heap,
+            [&](const Node& cur) {
+                if (closed[cur.id]) return SearchStep::Skip;
+                closed[cur.id] = 1;
+                if (cur.id == *g) { found = true; return SearchStep::Stop; }
+                if (visits == 0) return SearchStep::Stop;
+                --visits;
+                return SearchStep::Expand;
+            },
+            [&](const Node& cur, auto&) {
+                const Rect& r = rect(cur.id);
+                const Fixed mul = q.areaCost && r.area < q.areaCost->size() ? (*q.areaCost)[r.area] : Fixed::fromInt(1);
+                const auto& ps = portals(cur.id);
+                for (uint32_t pi = 0; pi < ps.size(); ++pi) {
+                    const Portal& p = ps[pi];
+                    const uint32_t nb = idOf(p.tile, p.rect);
+                    if (stamp[nb] && closed[nb]) continue;
+                    if (!areaAllowed(q, rect(nb).area) && nb != *g) continue;
+                    const Vec2 at = crossing(p, entry[cur.id], goal, q.margin);
+                    const Fixed c = gc[cur.id] + (at - entry[cur.id]).length() * mul;
+                    if (stamp[nb] && c >= gc[nb]) continue;
+                    open(nb, c, at, p.y, cur.id, pi);
+                }
+                auto it = std::lower_bound(hops.begin(), hops.end(), cur.id, [](const Hop& h, uint32_t r) { return h.rect < r; });
+                for (; it != hops.end() && it->rect == cur.id; ++it) {
+                    const uint32_t nb = it->land;
+                    if (stamp[nb] && closed[nb]) continue;
+                    const Fixed c = gc[cur.id] + (it->at.xz() - entry[cur.id]).length() * mul + linkCost(links_[it->link]);
+                    if (stamp[nb] && c >= gc[nb]) continue;
+                    open(nb, c, it->dest.xz(), it->dest.y, cur.id, kHop | uint32_t(it - hops.begin()));
+                }
+            });
+        lastVisits_ = q.maxVisits - visits;
+        if (!found) return false;
+        out.cost = gc[*g] + (goal - entry[*g]).length();
+        std::vector<uint32_t> ids;
+        for (uint32_t id = *g;; id = par[id]) { ids.push_back(id); if (par[id] == kNone) break; }
+        std::reverse(ids.begin(), ids.end());
+        out.corridor = ids;
+        out.via.assign(1, kNone);
+        for (size_t i = 1; i < ids.size(); ++i) {
+            const uint32_t v = via[ids[i]];
+            out.via.push_back(v & kHop ? kRouteViaLink | hops[v & ~kHop].link | (hops[v & ~kHop].reverse ? 1u << 30 : 0u) : v);
+        }
+        // split at hops
+        Vec3 legFrom = from;
+        std::vector<const Portal*> chain;
+        std::vector<uint32_t> segIds{ids[0]};
+        auto flush = [&](Vec3 legTo) {
+            RouteLeg leg;
+            std::vector<uint32_t> rev(segIds.rbegin(), segIds.rend());
+            funnel(legFrom, legTo, chain, rev, q.margin, leg.points);
+            out.legs.push_back(std::move(leg));
+            chain.clear();
+        };
+        for (size_t i = 1; i < ids.size(); ++i) {
+            const uint32_t v = via[ids[i]];
+            if (v & kHop) {
+                const Hop& h = hops[v & ~kHop];
+                flush(h.at);
+                RouteLeg leg; leg.points = {h.at, h.dest}; leg.link = h.link; leg.reverse = h.reverse;
+                out.legs.push_back(std::move(leg));
+                legFrom = h.dest;
+                segIds.assign(1, ids[i]);
+            } else {
+                chain.push_back(&portals(ids[i - 1])[v]);
+                segIds.push_back(ids[i]);
+            }
+        }
+        flush(to);
+        return true;
+    }
+
+    // ---- Corridor helpers (NAV stage 2c, PathCorridor.h) ----
+    // Closed world bounds of a rectangle: min x, min z, max x, max z.
+    std::array<Fixed, 4> rectBounds(uint32_t id) const {
+        const Rect& r = rect(id);
+        return {worldX(r.x0), worldZ(r.z0), worldX(r.x1 + 1), worldZ(r.z1 + 1)};
+    }
+    // Surface height of rectangle `id` at p (its span in p's column; rectangle height when p is outside it).
+    Fixed surfaceY(uint32_t id, Vec2 p) const {
+        auto [ti, local] = split(id);
+        const Tile& t = tiles_[ti];
+        const Rect& r = t.rects[local];
+        int32_t cx = 0, cz = 0;
+        if (!aiverse::spatial::boundedOriginCell(p.x.raw, cfg_.originX.raw, cfg_.cell.raw, cfg_.width, cx) ||
+            !aiverse::spatial::boundedOriginCell(p.y.raw, cfg_.originZ.raw, cfg_.cell.raw, cfg_.depth, cz))
+            return r.y;
+        cx = std::clamp(cx, r.x0, r.x1); cz = std::clamp(cz, r.z0, r.z1);
+        const uint32_t col = uint32_t((cz - t.z0) * t.w + (cx - t.x0));
+        for (uint32_t sp = t.colFirst[col]; sp < t.colFirst[col + 1]; ++sp)
+            if (t.spanRect[sp] == local) return t.spans[sp].y;
+        return r.y;
+    }
+    // Straight walk over the surface from `from` (inside rectangle `start`) toward `to`, crossing portals.
+    // reached: no wall on the way; else t = fraction where the walk leaves the last rectangle (wall).
+    // visited / via: rectangles entered (start first) and the portal index used to enter each (via[0] = kNone).
+    struct RayHit { bool reached = false; Fixed t; uint32_t rect = kNone; uint8_t side = 0; };
+    RayHit raycast(uint32_t start, Vec2 from, Vec2 to, std::vector<uint32_t>* visited = nullptr, std::vector<uint32_t>* via = nullptr,
+                   uint32_t maxSteps = 256) const {
+        RayHit hit;
+        if (visited) visited->assign(1, start);
+        if (via) via->assign(1, kNone);
+        const Vec2 d = to - from;
+        const Fixed one = Fixed::fromInt(1);
+        uint32_t cur = start;
+        for (uint32_t step = 0; step < maxSteps; ++step) {
+            const auto b = rectBounds(cur);
+            Fixed tx = one, tz = one;
+            uint8_t sx = 0, sz = 2;
+            if (d.x.raw > 0) { tx = (b[2] - from.x) / d.x; sx = 1; } else if (d.x.raw < 0) { tx = (b[0] - from.x) / d.x; sx = 0; }
+            if (d.y.raw > 0) { tz = (b[3] - from.y) / d.y; sz = 3; } else if (d.y.raw < 0) { tz = (b[1] - from.y) / d.y; sz = 2; }
+            if (d.x.raw == 0) tx = one + one;
+            if (d.y.raw == 0) tz = one + one;
+            const Fixed te = fxMax(Fixed{}, fxMin(tx, tz));
+            hit.rect = cur;
+            if (te >= one) { hit.reached = true; hit.t = one; return hit; }
+            const Vec2 e{from.x + d.x * te, from.y + d.y * te};
+            uint32_t next = kNone, pi = kNone;
+            for (int pass = 0; pass < 2 && next == kNone; ++pass) {
+                const bool useX = pass == 0 ? tx <= tz : tx > tz;
+                if (pass == 1 && tx != tz) break;   // only a corner exit tries the other side
+                const uint8_t side = useX ? sx : sz;
+                // the exit point is rounded; the true one lies on this side, so clamp it to the side's extent
+                const Fixed along = side < 2 ? fxMin(b[3], fxMax(b[1], e.y)) : fxMin(b[2], fxMax(b[0], e.x));
+                const auto& ps = portals(cur);
+                for (uint32_t k = 0; k < ps.size(); ++k)
+                    if (ps[k].side == side && ps[k].lo <= along && along <= ps[k].hi) { next = idOf(ps[k].tile, ps[k].rect); pi = k; hit.side = side; break; }
+                if (next == kNone) hit.side = side;
+            }
+            if (next == kNone) { hit.t = te; return hit; }
+            cur = next;
+            if (visited) visited->push_back(cur);
+            if (via) via->push_back(pi);
+        }
+        hit.t = Fixed{};
+        return hit;
+    }
+    // Detour-style moveAlongSurface: the reachable point nearest to `to` along the walk (slides along the wall
+    // rectangle it stops in). Returns the end rectangle; visited / via as raycast.
+    uint32_t moveAlongSurface(uint32_t start, Vec2 from, Vec2 to, Vec2& result, std::vector<uint32_t>* visited = nullptr,
+                              std::vector<uint32_t>* via = nullptr) const {
+        const RayHit h = raycast(start, from, to, visited, via);
+        if (h.reached) { result = to; return h.rect; }
+        const auto b = rectBounds(h.rect);
+        result = {fxClamp(to.x, b[0], b[2]), fxClamp(to.y, b[1], b[3])};
+        return h.rect;
+    }
+    // Funnel over a corridor stretch: ids[0..n) with via[i] the portal index of ids[i - 1] (findPath's corridor and
+    // via, or a PathCorridor leg). Same points as findPath over that corridor.
+    void corridorPoints(Vec3 from, Vec3 to, const uint32_t* ids, const uint32_t* via, size_t n, Fixed margin, std::vector<Vec3>& out) const {
+        std::vector<const Portal*> chain;
+        for (size_t i = 1; i < n; ++i) chain.push_back(&portals(ids[i - 1])[via[i]]);
+        std::vector<uint32_t> rev(ids, ids + n);
+        std::reverse(rev.begin(), rev.end());
+        funnel(from, to, chain, rev, margin, out);
+    }
+    // Portal of rectangle `from` that leads back into `to` across the portal `forward` of `to` (kNone: none).
+    uint32_t reversePortal(uint32_t from, uint32_t to, uint32_t forward) const {
+        const Portal& f = portals(to)[forward];
+        const auto& ps = portals(from);
+        for (uint32_t k = 0; k < ps.size(); ++k)
+            if (idOf(ps[k].tile, ps[k].rect) == to && (ps[k].side ^ 1u) == f.side && ps[k].lo <= f.hi && f.lo <= ps[k].hi) return k;
+        return kNone;
     }
 
     // Content digest (tests: incremental refresh == fresh build, determinism).
@@ -332,6 +651,8 @@ private:
     std::vector<uint32_t> slotBase_, slotOwner_, slotIndex_, slotTarget_;
     std::vector<const Portal*> slotPortal_;   // valid until the next refresh
     std::vector<uint16_t> rectArea_;
+    std::vector<MeshLink> links_;
+    static bool areaAllowed(const Query& q, uint16_t area) { return area >= 64 || ((q.areaMask >> area) & 1u); }
     mutable std::vector<Fixed> pg_;
     mutable std::vector<uint32_t> pstamp_, pparent_;
     mutable std::vector<uint8_t> pclosed_;
@@ -340,7 +661,8 @@ private:
     // A* over portal points: three points per portal (both shrunk ends and the middle), costs = straight distances
     // between points of portals of one rectangle (scaled by its area cost). The corridor of the best point route then
     // goes through the funnel. Ties by node id.
-    bool portalSearch(Vec3 from, Vec3 to, uint32_t s, uint32_t g, const Query& q, std::vector<Vec3>& out, std::vector<uint32_t>* corridor) const {
+    bool portalSearch(Vec3 from, Vec3 to, uint32_t s, uint32_t g, const Query& q, std::vector<Vec3>& out, std::vector<uint32_t>* corridor,
+                      std::vector<uint32_t>* via = nullptr) const {
         const size_t nodes = size_t(slotOwner_.size()) * 3, T = nodes;
         if (pg_.size() != nodes + 1) { pg_.assign(nodes + 1, Fixed{}); pstamp_.assign(nodes + 1, 0); pparent_.assign(nodes + 1, kNone); pclosed_.assign(nodes + 1, 0); }
         if (++psearch_ == 0) { std::fill(pstamp_.begin(), pstamp_.end(), 0u); psearch_ = 1; }
@@ -354,19 +676,19 @@ private:
         };
         auto mulOf = [&](uint32_t rid) { const uint16_t a = rectArea_[rid]; return q.areaCost && a < q.areaCost->size() ? (*q.areaCost)[a] : Fixed::fromInt(1); };
         struct Node { Fixed f; uint32_t id; };
-        auto worse = [](const Node& a, const Node& b) { return a.f != b.f ? a.f > b.f : a.id > b.id; };
-        std::vector<Node> heap;
+        struct Worse { bool operator()(const Node& a, const Node& b) const { return a.f != b.f ? a.f > b.f : a.id > b.id; } };
+        SearchFrontier<Node, Worse> heap;   // SPATIUM best-first search (BestFirstSearch.h)
         auto relax = [&](uint32_t node, Fixed gc, Fixed h, uint32_t par) {
             if (pstamp_[node] == psearch_ && (pclosed_[node] || gc >= pg_[node])) return;
             pstamp_[node] = psearch_; pclosed_[node] = 0; pg_[node] = gc; pparent_[node] = par;
-            heap.push_back({gc + h, uint32_t(node)});
-            std::push_heap(heap.begin(), heap.end(), worse);
+            heap.push({gc + h, uint32_t(node)});
         };
         uint32_t prevRect = kNone;
         auto expand = [&](uint32_t rid, Vec2 at, Fixed gc, uint32_t par) {   // from a point inside rectangle rid
             const Fixed mul = mulOf(rid);
             for (uint32_t slot = slotBase_[rid]; slot < slotBase_[rid + 1]; ++slot) {
                 if (slotTarget_[slot] == prevRect) continue;   // never straight back through the portal just crossed
+                if (!areaAllowed(q, rectArea_[slotTarget_[slot]]) && slotTarget_[slot] != g) continue;
                 const Portal& p = *slotPortal_[slot];
                 const int kinds = p.hi - p.lo > q.margin * 4 ? 3 : 1;   // short portals: their middle only
                 for (int k = 0; k < kinds; ++k) {
@@ -380,29 +702,33 @@ private:
         expand(s, from.xz(), Fixed{}, kNone);
         size_t visits = q.maxVisits * 3;
         bool found = false;
-        while (!heap.empty()) {
-            std::pop_heap(heap.begin(), heap.end(), worse);
-            const Node cur = heap.back();
-            heap.pop_back();
-            if (pclosed_[cur.id]) continue;
-            pclosed_[cur.id] = 1;
-            if (cur.id == T) { found = true; break; }
-            if (visits == 0) break;
-            --visits;
-            const uint32_t slot = cur.id / 3;
-            prevRect = slotOwner_[slot];
-            expand(slotTarget_[slot], point(slot, int(cur.id % 3)), pg_[cur.id], cur.id);
-        }
+        runBestFirstSearch(heap,
+            [&](const Node& cur) {
+                if (pclosed_[cur.id]) return SearchStep::Skip;
+                pclosed_[cur.id] = 1;
+                if (cur.id == T) { found = true; return SearchStep::Stop; }
+                if (visits == 0) return SearchStep::Stop;
+                --visits;
+                return SearchStep::Expand;
+            },
+            [&](const Node& cur, auto&) {
+                const uint32_t slot = cur.id / 3;
+                prevRect = slotOwner_[slot];
+                expand(slotTarget_[slot], point(slot, int(cur.id % 3)), pg_[cur.id], cur.id);
+            });
         if (!found) return false;
         std::vector<const Portal*> chain;
         std::vector<uint32_t> ids{g};
+        if (via) via->clear();
         for (uint32_t node = pparent_[T]; node != kNone; node = pparent_[node]) {
             const uint32_t slot = node / 3;
             chain.push_back(slotPortal_[slot]);
             ids.push_back(slotOwner_[slot]);
+            if (via) via->push_back(slotIndex_[slot]);
         }
         std::reverse(chain.begin(), chain.end());
         if (corridor) { *corridor = ids; std::reverse(corridor->begin(), corridor->end()); }
+        if (via) { via->push_back(kNone); std::reverse(via->begin(), via->end()); }
         funnel(from, to, chain, ids, q.margin, out);
         return true;
     }
@@ -599,7 +925,6 @@ private:
         v = fxClamp(v, lo, hi);
         return alongZ ? Vec2{p.fixed, v} : Vec2{v, p.fixed};
     }
-    static Fixed cross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
 
     // Simple stupid funnel over the portal chain (left/right as seen walking through each portal). The funnel runs on
     // the portal lines. Two consecutive corners on the same portal line would run along it, over a wall stretch that
@@ -653,34 +978,20 @@ private:
         gates.push_back({to.xz(), to.xz(), {}, {}, to.y});
         out.clear();
         out.push_back(from);
-        Vec2 apex = from.xz(), L = apex, R = apex;
-        size_t ai = 0, li = 0, ri = 0;
         std::vector<Vec2> offs{Vec2{}};
-        auto corner = [&](Vec2 p, Vec2 off, Fixed y) { out.push_back({p.x, y, p.y}); offs.push_back(off); };
-        for (size_t i = 1; i < gates.size(); ++i) {
-            const Gate& gt = gates[i];
-            // right edge
-            if (cross(R - apex, gt.r - apex) >= Fixed{}) {
-                if (apex == R || cross(L - apex, gt.r - apex) <= Fixed{}) { R = gt.r; ri = i; }
-                else {
-                    corner(L, gates[li].lOff, gates[li].y);
-                    apex = L; ai = li; R = L; ri = li;
-                    i = ai;
-                    continue;
-                }
-            }
-            // left edge
-            if (cross(L - apex, gt.l - apex) <= Fixed{}) {
-                if (apex == L || cross(R - apex, gt.l - apex) >= Fixed{}) { L = gt.l; li = i; }
-                else {
-                    corner(R, gates[ri].rOff, gates[ri].y);
-                    apex = R; ai = ri; L = R; li = ri;
-                    i = ai;
-                    continue;
-                }
+        {
+            std::vector<FunnelGate> fg;
+            fg.reserve(gates.size());
+            for (const Gate& g : gates) fg.push_back({g.l, g.r});
+            std::vector<std::pair<uint32_t, uint8_t>> corners;
+            funnelCorners(fg, corners);
+            for (auto [gi, side] : corners) {
+                const Gate& g = gates[gi];
+                const Vec2 p = side ? g.r : g.l;
+                out.push_back({p.x, g.y, p.y});
+                offs.push_back(side ? g.rOff : g.lOff);
             }
         }
-        (void)ai;
         if (!(out.back().x == to.x && out.back().z == to.z)) { out.push_back(to); offs.push_back({}); }
         else out.back() = to;
         // corners that run along their portal line with a neighbour: move them off the wall when both segments stay in

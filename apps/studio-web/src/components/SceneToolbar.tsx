@@ -7,6 +7,7 @@ import { StudioInput, StudioSelect } from '../ui';
 import { EcologyLayerPicker } from '../panels/SceneBrushBar';
 import { physisLayers, isPhysisLayer } from '../physisLayers';
 import type { WindDebugView, StudioGraphDocumentScope } from '../types';
+import { focusLossTimer } from '../ui/focusLoss';
 import './SceneToolbar.css';
 
 export type SceneTool = 'view' | 'move' | 'rotate' | 'scale';
@@ -20,7 +21,7 @@ const TOOLS: Array<{ id: SceneTool; key: string; label: string; icon: typeof Han
   { id: 'scale', key: 'R', label: 'Scale', icon: Expand },
 ];
 export const SCENE_TOOL_KEYS: Record<string, SceneTool> = { q: 'view', w: 'move', e: 'rotate', r: 'scale' };
-const MODEL_VIEWS = ['Shaded','Draw calls','Normals','UV','Depth','Albedo','Roughness','Metallic','Emissive','World position'];
+const MODEL_VIEWS = ['Shaded','Draw calls','Normals','UV','Depth','Albedo','Roughness','Metallic','Emissive','World position','LOD levels'];
 const isModelView = (value:unknown):value is number => typeof value==='number' && Number.isInteger(value) && value>=0 && value<MODEL_VIEWS.length;
 function readSampling(value:unknown,min:number,max:number,fallback:number) {
   return typeof value==='number' && Number.isInteger(value) && value>=min && value<=max ? value : fallback;
@@ -90,6 +91,11 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
   const [state, setState] = useState<SceneToolState>(readSceneTools);
   const [marks, setMarks] = useState<CameraBookmark[]>(() => readBookmarks(projectPath));
   const [layersOpen,setLayersOpen]=useState(false);
+  // A blur with no new focus target (window blur from UIA Invoke / Narrator, issue #240)
+  // closes the overlays only if focus has not come back into them shortly after.
+  const layersBlur=useRef<ReturnType<typeof focusLossTimer>|null>(null);
+  layersBlur.current??=focusLossTimer();
+  useEffect(()=>()=>layersBlur.current?.cancel(),[]);
   const [windDebug,setWindDebug]=useState<WindDebugView>('off');
   const [windError,setWindError]=useState('');
   useEffect(()=>{
@@ -158,13 +164,8 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
     push();
     return () => { live = false; window.clearTimeout(timer); };
   }, [enabled]);
-  // Q/W/E/R pressed in the native view, or in the HTML Scene (studio:scene-tool).
+  // Tool changes are resolved natively through Scene InputFlow.
   useEffect(() => {
-    const fromWeb = (event: Event) => {
-      const tool = (event as CustomEvent<SceneTool>).detail;
-      if (TOOLS.some(t => t.id === tool)) setState(current => { const next = { ...current, tool }; apply(next); return next; });
-    };
-    window.addEventListener('studio:scene-tool', fromWeb);
     const off = onNativeEvent((event, payload) => {
       if (event === 'viewport.natureLayers' && payload && typeof payload === 'object') {
         const patch:Partial<SceneToolState>={};
@@ -201,7 +202,7 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
         return next;
       });
     });
-    return () => { window.removeEventListener('studio:scene-tool', fromWeb); off(); };
+    return off;
   }, [apply]);
   const set = (patch: Partial<SceneToolState>) => apply({ ...state, ...patch });
   return <div className="scene-toolbar" role="toolbar" aria-label="Scene tools">
@@ -230,7 +231,11 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
       onClick={() => set({ surface: !state.surface })}><Mountain size={13}/></button>
     <button type="button" className={'scene-toolbar__toggle' + (state.gizmos ? ' is-on' : '')} disabled={!enabled} aria-pressed={state.gizmos}
       title="Show handles, selection box and the orientation gizmo" onClick={() => set({ gizmos: !state.gizmos })}><Shapes size={13}/></button>
-    <div className="scene-toolbar__marks" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setLayersOpen(false);}}
+    <div className="scene-toolbar__marks" onFocus={()=>layersBlur.current?.cancel()} onBlur={e=>{
+        const box=e.currentTarget;
+        if(box.contains(e.relatedTarget))return;
+        if(e.relatedTarget)setLayersOpen(false);
+        else layersBlur.current?.schedule(()=>setLayersOpen(false),()=>box.contains(document.activeElement));}}
       onKeyDown={e=>{if(layersOpen&&e.key==='Escape'){e.preventDefault();e.stopPropagation();e.currentTarget.querySelector('button')?.focus();setLayersOpen(false);}}}>
       <button type="button" className="scene-toolbar__toggle" aria-label="Scene overlays" title="Scene overlays"
         disabled={!enabled} aria-expanded={layersOpen} onClick={()=>{setMarksOpen(false);setLayersOpen(v=>!v);}}><Layers size={13}/> Debug</button>

@@ -1,9 +1,11 @@
 // VIVID scalable groom cards, deterministic guide topology and local
 // presentation-only secondary motion. Supports mobile card LOD fallback.
 #pragma once
+#include <cmath>
 #include "HumanDNA.h"
 #include "HumanMaterials.h"
 #include "engine/render/Model.h"
+#include "engine/spatial/SortedCellEntries.h"
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -50,18 +52,9 @@ struct GroomParticleWorkspace {
         std::uint32_t guide=0,segment=0;
         render::float3 point{};
     };
-    struct Entry {
-        Cell cell{};
-        std::size_t particle=0;
-        bool operator<(const Entry& rhs) const noexcept {
-            if(cell<rhs.cell)return true;
-            if(rhs.cell<cell)return false;
-            return particle<rhs.particle;
-        }
-    };
     std::vector<Particle> particles;
     std::vector<Cell> cells;
-    std::vector<Entry> entries;
+    spatial::SortedCellEntries<3,std::size_t> entries;   // SPATIUM (cell, particle) list
     std::vector<render::float3> corrections;
     std::vector<std::uint16_t> counts;
     void reset() noexcept {
@@ -78,22 +71,13 @@ struct GroomSegmentWorkspace {
             return z<b.z;
         }
     };
-    struct Entry {
-        Cell cell{};
-        std::size_t segment=0;
-        bool operator<(const Entry& b)const noexcept {
-            if(cell<b.cell)return true;
-            if(b.cell<cell)return false;
-            return segment<b.segment;
-        }
-    };
     // Reusable owner-local segment snapshot, avoiding per-substep allocation.
     struct Segment {
         std::size_t guide=0, first=0;
         render::float3 a{}, b{};
     };
     std::vector<Segment> segments;
-    std::vector<Entry> cells;
+    spatial::SortedCellEntries<3,std::size_t> cells;   // SPATIUM (cell, segment) list
     std::vector<std::pair<std::size_t,std::size_t>> pairs;
     std::vector<std::size_t> offsets;
     std::vector<render::float3> displacements;
@@ -107,14 +91,38 @@ struct GroomStats {
     std::size_t guides=0,segments=0,triangles=0;
     float updatedMs=0.0f;
 };
+// Optional presentation shaping of the procedural groom. The default keeps the
+// historical guides (lengths/curl in raw head units, 3.5 mm-unit cards, no
+// draping). A host that knows the head's real size passes unitsPerMeter (head
+// units per metre: 1.8 * headScale / real head height) so DNA metres become
+// metres; `drape` lays the rest curves over the scalp ellipsoid and sweeps the
+// front roots back, so static cards read as a hairstyle without a simulation.
+struct GroomShape {
+    float unitsPerMeter=1.0f;        // 0.1..100
+    float cardHalfWidthMeters=0.0035f; // 0.0005..0.05
+    bool drape=false;
+    bool valid() const noexcept {
+        return std::isfinite(unitsPerMeter)&&unitsPerMeter>=0.1f&&unitsPerMeter<=100&&
+               std::isfinite(cardHalfWidthMeters)&&cardHalfWidthMeters>=0.0005f&&cardHalfWidthMeters<=0.05f;
+    }
+};
+struct GroomCapsule {
+    render::float3 a{},b{};
+    float radius=0;
+};
 class HumanGroomRuntime {
 public:
     // Distributes root guides across an ellipsoidal scalp cap using a
     // stable low-discrepancy pattern. Does NOT grow scalp geometry into eyes.
     void generate(const HumanDNA& dna, GroomQuality quality=GroomQuality::High);
+    void generate(const HumanDNA& dna, GroomQuality quality, const GroomShape& shape);
     // Fixed-bounded verlet + constraint projection and coarse scalp
     // collision. Steps at most 1/20 second and never mutates simulation ECS.
     bool step(float dt,render::float3 wind={});
+    // Contiguous root-to-tip curves in model metres. Use a dedicated runtime
+    // for this mode and resubmit animated rest points and contacts each tick.
+    bool stepAttached(float dt,std::span<const render::float3> rest,
+                      std::size_t points,std::span<const GroomCapsule> contacts);
     bool setSelfCollision(GroomSelfCollisionConfig config) noexcept;
     GroomSelfCollisionConfig selfCollision() const noexcept {return selfCollision_;}
     GroomSelfCollisionStats selfCollisionStats() const noexcept {
@@ -142,6 +150,8 @@ public:
     const std::vector<GroomGuide>& guides() const noexcept {return guides_;}
     GroomStats stats() const noexcept {return {guides_.size(),segments_,triangleCount(),lastStepMs_};}
 private:
+    bool attached_=false;
+    bool integrate(float dt,render::float3 wind,std::span<const GroomCapsule> contacts);
     std::vector<GroomGuide> guides_;
     std::size_t segments_=0;
     GroomSelfCollisionConfig selfCollision_{};
@@ -152,6 +162,7 @@ private:
     // Scalp ellipsoid matches the DNA-generated guide root geometry.
     // Stored per instance, not inferred from a fixed human head preset.
     render::float3 scalpRadii_{0.72f,0.90f,0.75f};
+    float cardHalfWidth_=0.0035f;
     struct CollisionTriangle {render::float3 a,b,c;};
     struct CollisionNode {
         render::float3 min{},max{};

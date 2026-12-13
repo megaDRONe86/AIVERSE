@@ -59,3 +59,56 @@ TEST(aiversebuild_ios_sdk_plugins_plist_and_skadnetwork) {
     CHECK((android.names == std::vector<std::string>{"gameanalytics"}));
     fs::remove_all(out);
 }
+
+// Every folder exportSources copies (iOS / Android exports) must exist: copyTree fails on a missing one.
+// The Visual Studio path of buildWindows ships what the game runs with (exe, plugin runtime, notices, content), as the
+// MinGW path does, not the whole build/<Config> folder with every engine .lib and exes of earlier game names.
+TEST(aiversebuild_windows_output_is_runtime_only) {
+    const std::string code = readText(std::filesystem::path(AIVERSE_SOURCE_DIR) / "tools" / "aiversebuild" / "main.cpp");
+    const size_t from = code.find("void buildWindows("), to = code.find("void buildLinux(");
+    CHECK(from != std::string::npos && to != std::string::npos && from < to);
+    if (from == std::string::npos || to == std::string::npos || from >= to) return;
+    const std::string body = code.substr(from, to - from);
+    CHECK(countOf(body, "copyDir(dir, out / g.exe)") == 0);
+    CHECK(countOf(body, "copyPluginRuntime(o, \"windows\", out / g.exe)") == 2);
+    CHECK(countOf(body, "placeContent(o, out / g.exe / \"content\")") == 2);
+}
+
+TEST(aiversebuild_export_sources_folders_exist) {
+    namespace fs = std::filesystem;
+    const fs::path engine = AIVERSE_SOURCE_DIR;
+    const std::string code = readText(engine / "tools" / "aiversebuild" / "main.cpp");
+    const std::string loop = "for (const char* d : {";
+    const size_t at = code.find(loop, code.find("void exportSources("));
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) return;
+    const std::string list = code.substr(at + loop.size(), code.find('}', at) - at - loop.size());
+    size_t dirs = 0;
+    for (size_t q = list.find('"'); q != std::string::npos; q = list.find('"', list.find('"', q + 1) + 1), ++dirs) {
+        const std::string dir = list.substr(q + 1, list.find('"', q + 1) - q - 1);
+        if (!fs::is_directory(engine / dir)) std::printf("  exportSources copies missing folder: %s\n", dir.c_str());
+        CHECK(fs::is_directory(engine / dir));
+    }
+    CHECK(dirs >= 4);
+}
+
+// The Visual Studio build of a game compiles in parallel: MultiToolTask with a global cl.exe cap, -j, and no
+// MSBuild worker nodes or idle PDB server left behind. Both the native Windows build and the exported build.bat.
+TEST(aiversebuild_windows_build_is_parallel) {
+    const std::string code = readText(std::filesystem::path(AIVERSE_SOURCE_DIR) / "tools" / "aiversebuild" / "main.cpp");
+    const size_t from = code.find("void buildWindows("), to = code.find("void buildLinux(");
+    CHECK(from != std::string::npos && to != std::string::npos && from < to);
+    if (from == std::string::npos || to == std::string::npos || from >= to) return;
+    const std::string body = code.substr(from, to - from);
+    auto count = [&](const std::string& s) {
+        size_t n = 0;
+        for (size_t p = body.find(s); p != std::string::npos; p = body.find(s, p + 1)) ++n;
+        return n;
+    };
+    CHECK(count("CMAKE_VS_GLOBALS=UseMultiToolTask=true;EnforceProcessCountAcrossBuilds=true") == 2);
+    CHECK(count("/p:CL_MPCount=") == 2);
+    CHECK(count("MSBUILDDISABLENODEREUSE") == 2);
+    CHECK(count("_MSPDBSRV_=-shutdowntime 30") == 1 && count("\"_MSPDBSRV_\", \"-shutdowntime 30\"") == 1);
+    CHECK(body.find("msvcCompileJobs(o)") != std::string::npos);
+    CHECK(body.find("-j %NUMBER_OF_PROCESSORS%") != std::string::npos);
+}

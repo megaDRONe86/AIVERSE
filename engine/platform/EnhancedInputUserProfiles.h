@@ -30,7 +30,7 @@ public:
         for(unsigned char ch:projectId_){hash^=ch;hash*=1099511628211ULL;}
         std::string name="enhanced-input-"+std::to_string(hash);
         if(user!=0)name+="-user-"+std::to_string(user);
-        return root_/(name+".json"); // user 0 keeps the existing FPS path
+        return root_/(name+".json"); // user 0 keeps the existing path
     }
     const Profile* profile(UserId user) const {
         const auto it=profiles_.find(user);
@@ -89,13 +89,29 @@ public:
         return true;
     }
 
+    // Restores the project's bindings; the player's haptic preference is not a binding and is kept.
     bool reset(UserId user,lib::gameplay::inputflow::InputFlow& input,
                const lib::gameplay::inputflow::InputFlow& projectDefaults,
                std::string* error=nullptr) {
         Profile empty;
+        if(const Profile* previous=profile(user))empty.haptics=previous->haptics;
         if(!saveProfileFile(path(user),empty,error))return false;
         input=projectDefaults;
-        profiles_[user]={};
+        profiles_[user]=empty;
+        return true;
+    }
+
+    // Player haptic preference (strength, off, gamepad / phone), saved with the bindings.
+    haptics::Settings hapticSettings(UserId user) const {
+        const Profile* p=profile(user);
+        return p && p->haptics ? *p->haptics : haptics::Settings{};
+    }
+    bool setHaptics(UserId user,const haptics::Settings& settings,std::string* error=nullptr) {
+        Profile next;
+        if(const Profile* previous=profile(user))next=*previous;
+        next.haptics=settings;
+        if(!saveProfileFile(path(user),next,error))return false;
+        profiles_[user]=std::move(next);
         return true;
     }
 private:

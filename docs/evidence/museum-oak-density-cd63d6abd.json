@@ -1,0 +1,12 @@
+{
+  "sha": "cd63d6abd09171ccb078ec79af8bef0392a900a5",
+  "argv": [
+    "python3.12",
+    "tools/renderbench/verify_museum_macro.py",
+    "$BUILD_VOLUME/AIVERSE-builds/museum-desktop-web/AIVERSE Museum macOS/scene",
+    "$BUILD_VOLUME/AIVERSE-builds/museum-desktop-web/macro-review"
+  ],
+  "exit_code": 1,
+  "log": "docs/evidence/museum-oak-density-cd63d6abd.log.txt",
+  "sha256": "29697b6ac1645d4e6625e38f528219303aabd4da52fd8831ba74b64e4cc2d9af"
+}
