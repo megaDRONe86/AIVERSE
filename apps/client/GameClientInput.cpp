@@ -64,7 +64,36 @@ bool GameClient::groundAt(float sx, float sy, float3& out) const {
         out = GameView::bodyToSim(body, local);
         return true;
     }
-    return cam_.screenToGround(sx, sy, platform::windowWidth(), platform::windowHeight(), out);
+    // Flat maps with relief (cliff levels, ramps, heightfields): the point is where the ray meets the drawn ground,
+    // not the plane y = 0, otherwise a tap on a plateau lands behind what was tapped (Astra Craft, 2026-12-14).
+    // Input picking, not a computational algorithm. GPU-TWIN: exempt — one ray per tap.
+    const float w = float(platform::windowWidth()), h = float(platform::windowHeight());
+    if (!cam_.screenToGround(sx, sy, w, h, out)) return false;
+    if (!sim_) return true;
+    const auto* gs = sim_->world().resource<GameState>();
+    if (!gs) return true;
+    float3 o, d;
+    if (!cam_.screenRay(sx, sy, w, h, o, d) || d.y > -1e-4f) return true;
+    float top = 0;                                    // start the march where the ray drops below the highest ground
+    for (int i = 0; i < 64; ++i) {
+        const float k = float(i) / 63.0f;
+        top = std::max(top, view_->heightAt(gs->grid, o.x + (out.x - o.x) * k, o.z + (out.z - o.z) * k));
+    }
+    if (top <= 1e-3f) return true;
+    float t0 = std::max(0.0f, (top + 0.01f - o.y) / d.y), t1 = (0 - o.y) / d.y;
+    auto above = [&](float t) { const float3 p = o + d * t; return p.y > view_->heightAt(gs->grid, p.x, p.z); };
+    const float step = 0.05f;
+    float prev = t0;
+    for (float t = t0; t <= t1 + step; t += step) {
+        if (!above(t)) {                              // crossed the ground between prev and t: refine
+            float a = prev, b = t;
+            for (int i = 0; i < 16; ++i) { const float m = (a + b) * 0.5f; if (above(m)) a = m; else b = m; }
+            out = o + d * b;
+            return true;
+        }
+        prev = t;
+    }
+    return true;
 }
 
 #if !defined(NDEBUG)   // declared only in Debug builds (GameClient.h), like the other MARKUP hooks

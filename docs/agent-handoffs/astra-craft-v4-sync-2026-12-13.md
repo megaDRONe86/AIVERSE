@@ -42,3 +42,12 @@ The owner merges the pull request into the fork's `main` with a merge commit (a 
 upstream history and make the next sync conflict on every file). Fork PR 3 is contained in this branch and can be
 closed after the merge. Upstream `main` is 183 commits past `v4.0.0` (WebGPU work in progress); the fork stays on
 the release tag.
+
+## 2026-12-14: map taps on raised ground (branch claude/project-thread-l6r5nc)
+
+`GameClient::groundAt` (apps/client/GameClientInput.cpp) used to intersect the tap ray with the plane y = 0. On maps
+with cliff levels or heightfields a tap on a plateau then landed several cells behind what was tapped (Astra Craft:
+the enemy base plateau, level 3 = 2.85 high; focus taps on buildings and units there missed). It now marches the ray
+against the drawn ground (`GameView::heightAt`) and refines the crossing by bisection; flat ground is unchanged.
+Checked in the Linux client under Xvfb with xdotool taps on the Astra Craft enemy plateau: a tap on the extractor
+picture now gives (38.05, 18.63) for the extractor at (37.5, 19.5). The engine test suite was not run.
