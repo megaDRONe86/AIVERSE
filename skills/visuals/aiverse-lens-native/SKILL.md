@@ -54,7 +54,7 @@ For actual Metal acceptance build aiverse_lens_metal_frame and run:
 AIVERSE_LENS_METAL_VALIDATE=1 ctest --test-dir "$LENS_BUILD" -R '^lens_metal_frame$' --output-on-failure
 ```
 
-Set LENS_BUILD to the build on KINGSTON and put TMPDIR/module caches there too
+Set LENS_BUILD to the build on BUILD_VOLUME and put TMPDIR/module caches there too
 when required. A skipped GPU fixture is not acceptance. Check replay parity,
 a changed second-camera image, unchanged source epoch, allocation failure/retry
 and capture errors. Preserve `tests/render/lens_sprite_gpu_fault_injection.cpp`.
@@ -63,3 +63,15 @@ parity or a performance gain. Append actual results and exact commit to the
 LENS handoff in a separate commit after each completed stage.
 
 Existing-engine reference workflow; no independently installed runtime library.
+
+## Optional Hybrid AO integration
+
+Use the managed camera pipeline and the existing per-camera post-FX pool.
+Configure secondaryViews and secondaryMaxViews in renderLighting.hybridAo
+only when the primary host supplies complete prepared-scene coverage.
+The secondary camera must not rerun simulation, animation or FX updates.
+Unmasked, unclipped SDR texture cameras with compatible internal HDR post
+processing are the initial supported domain; unsupported outputs keep the
+ordinary rendering path. Owners are retained until proven GPU-idle shutdown,
+and a scheduler gap invalidates history. See
+`docs/LumaWeaveMobileHybridAoLens.md`.

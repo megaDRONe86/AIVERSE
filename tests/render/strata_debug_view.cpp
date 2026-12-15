@@ -6,6 +6,7 @@
 #endif
 #include "engine/render/StrataPortableRender.h"
 #include "engine/render/StrataDebugView.h"
+#include "engine/render/StrataFrameStats.h"
 #include "engine/render/Geometry.h"
 
 #include <cassert>
@@ -277,7 +278,51 @@ static void testColours() {
     assert(!validDebugViewOptions(bad));
 }
 
+static void testDepthSummary() {
+    // Root (depth 0) and two leaves (depth 1): coarseness = maxDepth - depth.
+    const ModelAsset asset = makeAsset();
+    SelectionDepthSummary leaves = summarizeSelectionDepth(asset, {{0, 1}, {0, 2}});
+    assert(leaves.clusters == 2 && leaves.minDepth == 1 && leaves.maxDepth == 1);
+    assert(leaves.hierarchyDepth == 1 && leaves.meanCoarseness == 0.0 && leaves.maxCoarseness == 0);
+    SelectionDepthSummary root = summarizeSelectionDepth(asset, {{0, 0}});
+    assert(root.clusters == 1 && root.meanCoarseness == 1.0 && root.maxCoarseness == 1 && root.meanDepth == 0.0);
+    SelectionDepthSummary mixed = summarizeSelectionDepth(asset, {{0, 0}, {0, 2}});
+    assert(mixed.clusters == 2 && std::fabs(mixed.meanCoarseness - 0.5) < 1e-12);
+    // Out-of-range picks are skipped, never counted.
+    SelectionDepthSummary bad = summarizeSelectionDepth(asset, {{3, 0}, {0, 99}});
+    assert(bad.clusters == 0 && bad.meanCoarseness == 0.0);
+}
+
+static void testFrameWindows() {
+    using namespace std::chrono;
+    FrameStats a,b;
+    const auto t=FrameStats::Clock::time_point{};
+    assert(a.observe(t)==0 && b.observe(t+seconds(8))==0);
+    assert(a.observe(t+milliseconds(16))==16);
+    for(unsigned i=0;i<300;++i){
+        auto first=a.logFrame(t+milliseconds(i*16));
+        assert(i==299 ? first && *first==16 : !first);
+        auto other=b.logFrame(t+seconds(8)+milliseconds(i*10));
+        assert(i==299 ? other && *other==10 : !other);
+    }
+    for(unsigned i=1;i<=300;++i){
+        auto next=a.logFrame(t+milliseconds(299*16+i*25));
+        assert(i==300 ? next && *next==25 : !next);
+    }
+    a.lastDraws=91;
+    assert(!a.logFrame(t+seconds(20)));
+    const FrameStats fresh; // not `a={}`: gcc 13 reports the empty optional of the temporary as maybe-uninitialized
+    a=fresh;
+    assert(a.lastDraws==0 && a.observe(t+seconds(100))==0);
+    for(unsigned i=0;i<300;++i){
+        auto after=a.logFrame(t+seconds(100)+milliseconds(i*20));
+        assert(i==299 ? after && *after==20 : !after);
+    }
+}
+
 int main() {
+    testFrameWindows();
+    testDepthSummary();
     testColours();
     testEmission();
     testSelectionCapture();

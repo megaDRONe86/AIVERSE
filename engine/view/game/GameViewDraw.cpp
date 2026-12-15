@@ -1,7 +1,7 @@
 // Drawing one object: model choice (variant, LOD, construction / damage stage), placement,
 // baked or posed skinning, dissolve, selection outline, attachments on sockets, effect anchors;
 // projectiles leaving muzzles; building ghosts and previews for portraits / editor.
-#include "GameView.h"
+#include "GameViewParts.h"
 #include "engine/render/CameraModelSnapshot.h"
 #include "GamePreviewRenderProvider.h"
 #include "GamePreviewResourceProvider.h"
@@ -22,6 +22,42 @@ float3 GameView::nodeWorldPos(const EntityAnim& st, const ModelChoice& ch, int n
     return st.drawn.transformPoint(local);
 }
 
+bool GameView::lookModel(uint16_t type, size_t choice, LookModel& out) const {
+    if (type >= looks_.size() || choice >= looks_[type].models.size()) return false;
+    const auto& look = looks_[type];
+    const auto& ch = look.models[choice];
+    if (!ch.model) return false;
+    out.model = ch.model; out.fix = ch.fix; out.scale = look.scale;
+    return true;
+}
+
+bool GameView::heldAttachmentWorld(Entity entity, std::string& weapon, mat4& world) const {
+    if (!entity.valid()) return false;
+    const auto it = anims_.find(entity.packed());
+    if (it == anims_.end() || !it->second.initialized) return false;
+    const auto& st = it->second;
+    if (st.type >= looks_.size() || st.choice < 0 || size_t(st.choice) >= looks_[st.type].models.size()) return false;
+    for (const auto& at : looks_[st.type].models[size_t(st.choice)].attach) {
+        if (at.weapon.empty() || at.weapon != st.last.heldWeapon) continue;
+        const mat4 socket = at.node >= 0 && size_t(at.node) < st.world.size() ? st.world[size_t(at.node)] : mat4{};
+        weapon = at.weapon; world = st.drawn * socket * at.local;
+        return true;
+    }
+    return false;
+}
+
+bool GameView::muzzleWorld(Entity entity, float3 offset, float3& position) const {
+    if (!entity.valid()) return false;
+    const auto it = anims_.find(entity.packed());
+    if (it == anims_.end() || !it->second.initialized) return false;
+    const auto& st = it->second;
+    if (st.type >= looks_.size() || st.choice < 0 || size_t(st.choice) >= looks_[st.type].models.size()) return false;
+    const auto& ch = looks_[st.type].models[size_t(st.choice)];
+    if (ch.muzzle < 0) return false;
+    position = nodeWorldPos(st, ch, ch.muzzle, ch.muzzleOffset + offset);
+    return true;
+}
+
 bool GameView::effectNodeOf(Entity e, const std::string& node, mat4& frame) const {
     if (!e.valid()) return false;
     const auto it=anims_.find(e.packed());
@@ -39,7 +75,7 @@ bool GameView::effectNodeOf(Entity e, const std::string& node, mat4& frame) cons
         else if(size_t(index)<choice.model->bindWorld.size())frame=frame*choice.model->bindWorld[size_t(index)];
         else return false;
     }
-    if(planets_.active()) {
+    if(planets_->active()) {
         if(st.last.body!=planetCam_.body())return false;
         const auto p=frame.transformPoint({0,0,0});
         const auto local=pframe_.dirToWorld(p-bodyToView(st.last.body,{0,0,0}));
@@ -81,7 +117,10 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
         if (o.build >= 1 && sg.hp >= 0 && o.hp <= sg.hp && (!stage || sg.hp < stage->hp)) stage = &sg;
     }
     const ModelChoice* lod = nullptr;
-    if (!stage && st.choice == 0 && !L.lods.empty() && !tintOverride) {
+    // The complete presentation capture uses the authored source model.
+    // The renderer's own per-node/STRATA camera LOD remains independent.
+    if (!stage && st.choice == 0 && !L.lods.empty() && !tintOverride &&
+        !r.wantsAutomaticOpaqueAoGeometry()) {
         const float camDist = length(camPos_ - (placement ? placement->transformPoint({0, 0, 0}) : o.pos));
         for (const auto& lc : L.lods) if (camDist >= lc.lodDistance) lod = &lc;
     }
@@ -116,7 +155,7 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
     const mat4 identity{};
     const bool immutablePlacement = cacheEnabled &&
         !hasFx && !tintOverride && !placement &&
-        !o.parented && !o.posed && !st.dead && !o.moving && o.build >= 1.0f &&
+        !o.parented && !o.posed && !o.vehicleBody.active && !st.dead && !o.moving && o.build >= 1.0f &&
         (t.structure || t.speed <= Fixed{}) && show == &ch &&
         L.stages.empty() && L.lods.empty() &&
         ch.staticPlacementEligible &&
@@ -155,6 +194,10 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
         base = mat4::translate(p) * mat4::rotateY(st.yaw) * tilt * mat4::rotateY(-st.yaw) * mat4::translate(-p) * base;
     }
     if (hasFx) base = base * mat4::scale({fx.scale(0), fx.scale(1), fx.scale(2)});
+    // V1 suspension: the sprung body's pitch / roll about its centre of gravity and its drop below the rest height
+    // (presentation of the authoritative VehicleState, interpolated in sceneFromSim). Flat maps only: planet
+    // placements keep their frame.
+    if (o.vehicleBody.active && !o.parented && !placement) base = ::aiverse::view::vehicleBodyFrame(o.vehicleBody, p, o.facing, o.vehicleUnitsPerMetre) * base;
     if (o.posed && !o.parented) base = authoredPoseFrame(o, st.yaw, p) * base;
     if (o.parented && !placement) base = o.parentFrame * mat4::scale({k, k * (t.structure ? grow : 1.f), k});
     if (placement) base = *placement * base;   // flat maps: untouched (bit-identical)
@@ -165,6 +208,9 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
     d.persistentId = o.persistentKey ? o.persistentKey :
         (o.entity.valid() ? o.entity.packed() : 0);
     d.model = show->model;
+#if !defined(NDEBUG)
+    if(o.entity.valid()&&!tintOverride)d.markupEntity=o.entity.packed();
+#endif
     if (!tintOverride && o.modelType() < actorRevealTypes_.size() && actorRevealTypes_[o.modelType()]) d.flags |= kDrawActorReveal;
     // Hot-reloaded choices pin an immutable published appearance snapshot.
     // The owning TypeLook keeps it alive across this synchronous submission.
@@ -172,6 +218,9 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
     d.geometry = appearance ? appearance->geometry : show->geometry;
     d.world = reusePlacement ? cached.world : base * st.objXf * show->fix;
     d.materials = appearance ? &appearance->materials : &show->materials;
+    // Stage 43: this object's own materials (MARKUP entity-look), same slots, so node assignments still hold.
+    if (!tintOverride && o.entity.valid() && !entityLooks_.empty())
+        if (const auto* own = entityMaterialsFor(o, t, d.model, *d.materials)) d.materials = own;
     const auto* assigned=appearance ? &appearance->nodeMaterial : &show->nodeMaterial;
     d.nodeMaterial = assigned->empty() ? nullptr : assigned;
     d.variant = appearance ? appearance->variant : show->variant;
@@ -319,7 +368,7 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
     if (tintOverride) { d.tint = *tintOverride; d.flags = kDrawNoCastShadow; d.flash = 0; d.dissolve = 0; }
     // The editor explicitly enables mesh outlines for its selection, independent
     // of game overlay configuration. Hover remains controlled by game overlays.
-    const bool sel = o.selected && (outline_ || overlays_.outlineSelected()), hov = o.hovered && overlays_.outlineHovered();
+    const bool sel = o.selected && (outline_ || overlays_->outlineSelected()), hov = o.hovered && overlays_->outlineHovered();
     if (outline_ && !st.dead && !tintOverride && (sel || hov)) {
         const float3 c = sel ? float3{0.25f, 0.62f, 1.0f} : float3{0.8f, 0.8f, 0.8f};
         d.outline = {c.x, c.y, c.z, 0.03f * std::max(1.0f, k)};
@@ -332,12 +381,27 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
         // use the renderer's opt-in revisioned CPU packet cache. ModelDraw
         // appearance fields and resolved material GPU state are compared on
         // every hit; LOD, animated or mutable-node models fall back safely.
-        // The renderer itself never depends on RTS types or game rules.
+        // The renderer itself never depends on unit types or game rules.
         d.staticPacketRevision = 1;
     }
+    const bool checkVsm=sunVsmActorFrame_&&r.wantsSunVsmCasterSources();
+    const ::aiverse::view::View::FinalModelCheck checkFinal=[&](ModelDraw& finalDraw,bool exactPose){
+        if(!checkVsm)return;
+        if(!finalDraw.vertexOverride.valid()&&!finalDraw.vertexOverrideCount)
+            finalDraw.sunVsmSourceGeneration=show->modelGeneration;
+        SunVsmWorldBounds actual;
+        try{
+            if(!exactPose||tintOverride||placement||st.dead||hasFx||
+               !ch.attachmentsComplete||!show->fx.empty()||
+               !(finalDraw.layers&r.visibilityMask())||
+               !sunVsmCertifyActorDraw(finalDraw,actual,dev_)||
+               !sunVsmActorFrame_->consume(finalDraw.persistentId,actual))
+                r.rejectSunVsmCasterSource();
+        }catch(...){r.rejectSunVsmCasterSource();}
+    };
     if(st.genericViewPose && genericView_ && !tintOverride && !placement &&
        show==&ch) {
-        // This is an adapter: the RTS module builds its authored draw packet,
+        // This is an adapter: the unit module builds its authored draw packet,
         // while the engine View owns generic model+pose submission.
         // Never submit twice or mutate an already-updated pose here.
         ::aiverse::view::Object packet;
@@ -351,11 +415,13 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
         packet.graph=ch.graph;
         if(cameraPreparedCapture_)
             cameraPreparedCapture_->recordPrepared(*genericView_,packet);
-        genericView_->submitOne(r,packet);
+        if(checkVsm)genericView_->submitOneFinal(r,packet,0,&checkFinal);
+        else genericView_->submitOne(r,packet);
     } else {
         // All other model classes (stages, LODs, baked skinning and
         // procedurally posed objects) submit through the SAME generic
         // View path, without running a second AnimationGraph.
+        if(checkVsm)checkFinal(d,true);
         ::aiverse::View::submitModel(r,d);
     }
 
@@ -366,7 +432,8 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
         (!ch.attach.empty() || (!tintOverride && !show->fx.empty()))) {
         const bool moving = !st.dead && (o.moving || st.speed > 0.15f);
         const uint32_t state = stateBits(st, o, moving);
-        for (const auto& at : ch.attach) {
+        for (size_t attachmentSlot=0;attachmentSlot<ch.attach.size();++attachmentSlot) {
+            const auto& at=ch.attach[attachmentSlot];
             if(!at.weapon.empty()&&(st.dead||at.weapon!=o.heldWeapon))continue;
             if (at.when && !(state & at.when)) continue;
             if (at.carry != -2 && !(o.carry > 0 && (at.carry == -1 || at.carry == o.carryRes))) continue;
@@ -380,11 +447,30 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
             ModelDraw parentAnchor = d;
             parentAnchor.world = st.drawn; // source model, not this frame's selected visual LOD
             ModelDraw attached;
-            if(ch.model && ::aiverse::view::composeAttachment(
+            const bool composed=ch.model && ::aiverse::view::composeAttachment(
                     parentAnchor,*ch.model,
                     std::span<const mat4>(st.world.data(),st.world.size()),
-                    ad,at.node,at.local,attached))
-                ::aiverse::View::submitModel(r,attached);
+                    ad,at.node,at.local,attached);
+            if(checkVsm){
+                try{
+                    // Validate using the parent identity; the ordinary
+                    // child retains transient persistentId=0.
+                    // GPU caster identity includes the immutable attachment
+                    // generation and exact composed world matrix.
+                    ModelDraw proof=attached;
+                    proof.persistentId=d.persistentId;
+                    proof.sunVsmSourceGeneration=at.modelGeneration;
+                    SunVsmWorldBounds actual;
+                    if(!composed||!at.socketValid||st.genericViewPose||
+                       (at.node>=0&&ch.needsPose&&st.world.size()!=ch.model->nodes.size())||
+                       attachmentSlot>std::numeric_limits<uint32_t>::max()||
+                       !sunVsmRigidActorDrawBounds(proof,actual)||
+                       !sunVsmActorFrame_->consumeAttachment(d.persistentId,uint32_t(attachmentSlot),actual))
+                        r.rejectSunVsmCasterSource();
+                    else attached.sunVsmSourceGeneration=at.modelGeneration;
+                }catch(...){r.rejectSunVsmCasterSource();}
+            }
+            if(composed)::aiverse::View::submitModel(r,attached);
         }
         // ---- effect anchors
         if (!tintOverride)
@@ -441,7 +527,7 @@ void GameView::drawProjectile(Renderer3D& r, uint64_t key, const SceneObject& o,
                               float3 up, bool useMuzzle, const MapGrid* grid) {
     EntityAnim& ps = anims_[key];
     ps.seen = frame_;
-    if(o.shooterType<looks_.size())ps.type=o.shooterType;
+    if(o.firerType<looks_.size())ps.type=o.firerType;
     const float step=std::max(0.f,dt);
     ps.phase+=step;
     if (!ps.launched) {
@@ -480,8 +566,8 @@ void GameView::drawProjectile(Renderer3D& r, uint64_t key, const SceneObject& o,
     const float3 direction = sample.direction;
     float size = 1;
     const TypeLook::ProjectileLook* appearance=nullptr;
-    if (o.shooterType < looks_.size()) {
-        const TypeLook& SL = looks_[o.shooterType];
+    if (o.firerType < looks_.size()) {
+        const TypeLook& SL = looks_[o.firerType];
         size = o.shotWeapon >= 0 && size_t(o.shotWeapon) < SL.projectileScale.size() ? SL.projectileScale[size_t(o.shotWeapon)] : SL.projectileScaleDefault;
         if(o.shotWeapon>=0 && size_t(o.shotWeapon)<SL.projectiles.size() &&
            SL.projectiles[size_t(o.shotWeapon)].model)
@@ -537,7 +623,7 @@ void GameView::drawGhost(Renderer3D& r, uint16_t type, float3 pos, bool ok, cons
     // Flat-ground, rigid ghost with a single resolved model: the host
     // supplies model assets and placement height, while View owns model
     // submission. Complex animation/planet/attachments retain legacy.
-    if(!planets_.active() && type<looks_.size()) {
+    if(!planets_->active() && type<looks_.size()) {
         loadType(type);
         const auto& look=looks_[type];
         view_adapter::StaticPreviewModel spec;
@@ -575,7 +661,7 @@ void GameView::drawGhost(Renderer3D& r, uint16_t type, float3 pos, bool ok, cons
             o.owner=description.owner;
             o.pos=description.position;
             const float4 tint=description.tint;
-            if(planets_.active()) {
+            if(planets_->active()) {
                 mat4 place;
                 if(planetPlacement(o,place))
                     drawObject(r,ghost,o,0,1,&tint,&place);
@@ -618,4 +704,27 @@ void GameView::drawPreview(Renderer3D& r, uint16_t type, uint8_t owner, double t
         });
 }
 
+
+const std::vector<render::Material>* GameView::entityMaterialsFor(const SceneObject& o, const UnitType& t,
+        const render::Model* model, const std::vector<render::Material>& base) {
+    const auto look = entityLooks_.find(o.entity.packed());
+    if (look == entityLooks_.end() || look->second.materials.empty() || !model || !dev_) return nullptr;
+    auto& cache = entityMaterials_[o.entity.packed()];
+    if (cache.model == model && cache.source == static_cast<const void*>(&base) && cache.materials.size() == base.size())
+        return &cache.materials;
+    cache.model = model;
+    cache.source = &base;
+    cache.materials = base;
+    const auto& wanted = look->second.materials;
+    const auto all = wanted.find("*");
+    // Textures of the library material attach to the shown model, like the type's own "materials" authoring.
+    auto& owner = const_cast<render::Model&>(*model);
+    for (auto& material : cache.materials) {
+        auto it = wanted.find(material.name);
+        if (it == wanted.end()) it = all;
+        if (it == wanted.end()) continue;
+        applyMaterial(*dev_, t, owner, material, Json::string(it->second));
+    }
+    return &cache.materials;
+}
 } // namespace aiverse::game

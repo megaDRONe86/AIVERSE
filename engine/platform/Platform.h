@@ -95,7 +95,7 @@ int framebufferWidth();   // pixels
 int framebufferHeight();
 float dpiScale();         // framebuffer pixels per logical point
 bool isTouchDevice();
-// Desktop FPS input; web requests must originate from a user gesture. Mobile returns false.
+// Desktop mouse-look input; web requests must originate from a user gesture. Mobile returns false.
 bool setPointerLock(bool enabled);
 bool pointerLocked();
 // Top-down straight RGBA8. Passing nullptr restores the window's default cursor.
@@ -103,6 +103,12 @@ bool setCursorImage(const uint8_t* rgba, int width, int height, int hotX, int ho
 const char* name();       // "macos", "ios", "android", "web", "windows", "linux"
 void requestQuit();        // Android's Back button arrives as Key::Escape; quit from your own menu
 void setTitle(const std::string& title);
+// Render resolution at run time, relative to this device's default (1 = default: 720 lines, 540 on a weak mobile
+// GPU; 0.5 .. 1). Fewer pixels to shade; the display scales the frame up, UI and touch keep logical points.
+// Applied between frames, a Resized event follows. Android only (window buffers / Vulkan swapchain); false
+// elsewhere and when AIVERSE_RENDER_SCALE fixes the scale. Used by render::QualityGovernor's resolution steps.
+bool setRenderScaleFactor(float factor);
+float renderScaleFactor();
 
 // --- screen ---
 // Parts of the window covered by hardware or system UI: notch / Dynamic Island, rounded corners,
@@ -169,6 +175,16 @@ struct ContentProgress {
 ContentProgress contentProgress();             // also drives downloads
 void pollContent();                            // drives downloads; called once per frame by the platform loop
 void setContentSources(const std::vector<std::string>& urls);
+// Protected build (aiversebuild --protect / game.json "protection", docs/protected-build.md): whether the
+// mounted content is encrypted, whether its key comes from a key server, and why activation failed.
+// A game shows `error` to the player instead of a generic "content missing" message.
+struct ProtectionStatus {
+    bool encrypted = false;   // the mounted content.rpak is encrypted
+    bool online = false;      // key source "server" (activation on first run)
+    bool unlocked = false;    // a key is available for the content
+    std::string error;        // activation failure, empty otherwise
+};
+ProtectionStatus protectionStatus();
 // Writable per-user directory (settings, saved replays).
 std::string userDataDir();
 // Makes recent writes to userDataDir() durable. Native platforms write through (no-op); the web
@@ -179,6 +195,15 @@ void syncUserData();
 // pasted last (Ctrl/Cmd+V is delivered after the browser handed over the pasted text).
 std::string clipboardText();
 void setClipboardText(const std::string& s);
+#if !defined(NDEBUG)
+// Development image clipboard. PNG is encoded by the caller; unsupported
+// hosts return false without replacing existing clipboard content.
+#if defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
+bool setClipboardPng(const std::vector<uint8_t>& png);
+#else
+inline bool setClipboardPng(const std::vector<uint8_t>&) { return false; }
+#endif
+#endif
 // Opens an http(s) / mailto link in the system browser / mail app (terms of use, privacy policy, store pages).
 // Other schemes are refused (false). Web: a new tab (call it from a click handler or the popup blocker may stop it).
 bool openUrl(const std::string& url);

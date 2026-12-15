@@ -6,12 +6,34 @@ name: CI
 on:
   push:
     branches: [main, 'agent-*']
+    # Site pages and media are not built or tested here (site/ has its own publish check).
+    paths-ignore: ['site/**', '**/*.png', '**/*.jpg', '**/*.jpeg', '**/*.webp', '**/*.gif', '**/*.mp4']
   pull_request:
+    paths-ignore: ['site/**', '**/*.png', '**/*.jpg', '**/*.jpeg', '**/*.webp', '**/*.gif', '**/*.mp4']
   workflow_dispatch:
+    inputs:
+      repeat_tests:
+        description: CTest regex to repeat up to 50 times on Windows MSVC after the normal tests (flake hunting)
+        type: string
+        default: ''
+      terrain_receivers:
+        description: Run Linux Vulkan receiver and Arbor acceptance plus Windows terrain contracts
+        type: boolean
+        default: false
+      graph_materials:
+        description: Run native Vulkan graph and mapped subsurface frame tests on Linux x64 GCC
+        type: boolean
+        default: false
 
+# A new push cancels the running CI of the same branch or PR, except on main: there a run always
+# finishes and GitHub keeps only the newest pending run, so each finished run covers every push up to
+# its commit (natural batching) instead of every run being cancelled by the next merge.
+# PR runs group by head branch, not PR number: agents open a new PR per stage from the same branch,
+# and runs of the superseded PR used to keep their runners. ci-cancel-closed.yml cancels runs of a PR
+# that was merged or closed.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   # sample games: official template packages of the catalog, installed by tools/pkg/fetch_templates.py
@@ -21,6 +43,11 @@ env:
   # real GPU device are excluded, by their CMake label (GPU / METAL / Metal / MetalGPU); tests without
   # such a label must pass or skip (SKIP_RETURN_CODE 77) on a headless runner.
   CTEST_GPU_LABELS: '^(GPU|METAL|Metal|MetalGPU)$'
+  # Own macOS runner (self-hosted, labels aiverse-mac): the macOS jobs use it for push/dispatch runs
+  # once the repository variable AIVERSE_MAC_RUNNER is '1' (see .github/scripts/setup-mac-runner.sh;
+  # runs-on repeats this condition because it cannot read env). Pull requests never run on it: the
+  # repository is public and fork code must not execute on a private machine.
+  AIVERSE_OWN_MAC: ${{ vars.AIVERSE_MAC_RUNNER == '1' && github.event_name != 'pull_request' }}
 
 jobs:
   # ---------------------------------------------------------------- Layers (no build)
@@ -31,6 +58,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: engine < libraries < modules < apps (docs/architecture-layers.md)
         run: python3 tools/layers/check_layers.py
+      - name: subsystem inner layers and facades (tools/layers/subsystems.json)
+        run: python3 tests/layers_subsystems_test.py
 
   # ---------------------------------------------------------------- Linux
   linux:
@@ -50,12 +79,46 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/pkg/fetch_templates.py
       - name: Dependencies
         run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build libx11-dev libegl-dev libgles-dev xvfb mesa-vulkan-drivers
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}-${{ matrix.arch }}-${{ matrix.cc }}
+          max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
       - name: Configure
         run: cmake --preset linux-release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - name: Native graph and subsurface materials on Mesa
+        if: inputs.graph_materials && matrix.arch == 'x64' && matrix.cc == 'gcc'
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: |
+          cmake -S . -B build/linux-release -DAIVERSE_TEXTURE_GRAPH_GPU_TESTS=ON -DAIVERSE_VULKAN=ON
+          cmake --build build/linux-release --parallel 3 --target aiverse_texture_graph_vulkan_gpu_test aiverse_subsurface_tests aiverse_subsurface_frame
+          build/linux-release/aiverse_texture_graph_vulkan_gpu_test
+          build/linux-release/aiverse_texture_graph_vulkan_gpu_test --offscreen
+          build/linux-release/aiverse_subsurface_tests "$GITHUB_WORKSPACE"
+          build/linux-release/aiverse_subsurface_frame gles3
+          build/linux-release/aiverse_subsurface_frame vulkan
+
+      - name: Native TerraWeave receiver and Arbor acceptance
+        if: inputs.terrain_receivers && matrix.arch == 'x64' && matrix.cc == 'gcc'
+        run: |
+          cmake --build build/linux-release --target aiverse_terraweave_mixed_luma_scene_vulkan_test aiverse_terraweave_arbor_test --parallel 3
+          build/linux-release/aiverse_terraweave_arbor_test
+          build/linux-release/aiverse_terraweave_mixed_luma_scene_vulkan_test --require-device
+
       - name: Build
         run: cmake --build build/linux-release
       - name: Tests (all CTest cases, Xvfb for tests that open a window)
-        run: xvfb-run -a ctest --test-dir build/linux-release --output-on-failure --no-tests=error -j4 -LE "$CTEST_GPU_LABELS"
+        shell: bash
+        run: |
+          # Hosted arm64 lavapipe crashes in ray-query dispatch on Mesa 25.2 and 26.0 (#262).
+          # Exercise the Vulkan fallback there. The x64 jobs run the full ray-query tests.
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            export AIVERSE_VK_RAYTRACING=0
+          fi
+          xvfb-run -a ctest --test-dir build/linux-release --output-on-failure --no-tests=error -j4 -LE "$CTEST_GPU_LABELS"
       - name: Third-party notices
         run: python3 tests/notices/notices_test.py
       - name: Bot matches
@@ -99,11 +162,23 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/pkg/fetch_templates.py
       - name: Configure
         run: cmake --preset windows-msvc
+      - name: Native TerraWeave clipmap contracts on Windows
+        if: inputs.terrain_receivers
+        shell: bash
+        run: |
+          cmake --build build/windows-msvc --config Release --parallel 3 --target aiverse_geometry_clipmap_test aiverse_geometry_clipmap_height_test aiverse_geometry_clipmap_coverage_test aiverse_geometry_clipmap_masked_test aiverse_geometry_clipmap_gpu_test
+          ctest --test-dir build/windows-msvc -C Release --output-on-failure --no-tests=error -R '^geometry_clipmap($|_(height|coverage|masked|gpu_contract)$)'
       - name: Build
         run: cmake --build build/windows-msvc --config Release
       - name: Tests (all CTest cases)
         shell: bash
         run: ctest --test-dir build/windows-msvc -C Release --output-on-failure --no-tests=error -j4 -LE "$CTEST_GPU_LABELS"
+      - name: Repeat selected tests (manual flake hunting)
+        if: inputs.repeat_tests != ''
+        shell: bash
+        env:
+          REPEAT_TESTS: ${{ inputs.repeat_tests }}
+        run: ctest --test-dir build/windows-msvc -C Release --output-on-failure --no-tests=error -R "$REPEAT_TESTS" --repeat until-fail:50
       - name: Bot matches
         shell: bash
         run: .github/scripts/headless-checksums.sh build/windows-msvc/Release/aiverse_headless.exe checksums-windows-msvc.txt
@@ -125,6 +200,12 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/pkg/fetch_templates.py
       - name: Dependencies
         run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build mingw-w64 wine64
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: windows-mingw
+          max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
         run: |
           cmake -S . -B build/mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=platform/cmake/mingw-w64.cmake -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
@@ -142,9 +223,12 @@ jobs:
   # ---------------------------------------------------------------- Apple
   macos:
     name: macOS + iOS
-    runs-on: macos-15
+    runs-on: ${{ vars.AIVERSE_MAC_RUNNER == '1' && github.event_name != 'pull_request' && fromJSON('["self-hosted","macOS","ARM64","aiverse-mac"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # On the own Mac keep the ignored build/ tree between runs so Xcode builds incrementally.
+          clean: ${{ env.AIVERSE_OWN_MAC != 'true' }}
       - name: Template packages (sample games from the package catalog)
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/pkg/fetch_templates.py
@@ -178,6 +262,12 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.10.2' }
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: android
+          max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
       - name: Host tools
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ninja-build
@@ -219,7 +309,7 @@ jobs:
         shell: bash
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/pkg/fetch_templates.py
       - uses: mymindstorm/setup-emsdk@v14
-        with: { version: 3.1.74 }
+        with: { version: 6.0.13 }
       - name: Build
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ninja-build
@@ -231,9 +321,13 @@ jobs:
           npm install --no-save playwright@1.48.2
           npx playwright install --with-deps chromium
           node platform/web/smoke.mjs build/web web-smoke
+      - name: Smoke without KHR_parallel_shader_compile
+        env:
+          AIVERSE_SMOKE_NO_PARALLEL_SHADER_COMPILE: '1'
+        run: node platform/web/smoke.mjs build/web web-smoke-no-khr
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: game-web, path: "build/web/index.*\nweb-smoke/" }
+        with: { name: game-web, path: "build/web/index.*\nweb-smoke/\nweb-smoke-no-khr/" }
 
   # ---------------------------------------------------------------- Native plugins (docs/plugins.md)
   # Compiles every plugin against the real SDKs: Gradle (Play Billing, RuStore Pay, AdMob, Yandex Ads,
@@ -280,6 +374,12 @@ jobs:
         run: |
           curl -sSfL https://static.crates.io/crates/steamworks-sys/steamworks-sys-0.12.0.crate | tar xz -C "$RUNNER_TEMP"
           echo "STEAMWORKS_SDK=$RUNNER_TEMP/steamworks-sys-0.12.0/lib/steam" >> "$GITHUB_ENV"
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: plugins-steam
+          max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
       - name: Plugin against a fake Steam client
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ninja-build libx11-dev libegl-dev libgles-dev
@@ -294,7 +394,7 @@ jobs:
 
   plugins-ios:
     name: Plugins (iOS SDKs)
-    runs-on: macos-15
+    runs-on: ${{ vars.AIVERSE_MAC_RUNNER == '1' && github.event_name != 'pull_request' && fromJSON('["self-hosted","macOS","ARM64","aiverse-mac"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Template packages (sample games from the package catalog)
@@ -303,6 +403,8 @@ jobs:
       # Current ad SDKs (ironSource 9.5) are built with Swift 6.2 and need Xcode 26 to link: use the newest
       # Xcode on the image (the default may be an older one)
       - name: Select the newest Xcode
+        # Hosted image only; the own Mac must already default to Xcode 26 (no sudo in its runner).
+        if: env.AIVERSE_OWN_MAC != 'true'
         run: |
           x=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
           sudo xcode-select -s "$x/Contents/Developer"
@@ -336,10 +438,14 @@ jobs:
   genre-native:
     name: Genre libraries, native exports and local sessions
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 60 minutes was exceeded on 2026-12-12 (cold build: native exports, meta service and actor server).
+    timeout-minutes: 90
     env:
       CC: clang
       CXX: clang++
+      # Standalone CMake projects here (tests/meta, native exports) take ccache from the environment.
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v4
       - name: Template packages (sample games from the package catalog)
@@ -347,6 +453,12 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/pkg/fetch_templates.py
       - name: Dependencies
         run: sudo apt-get update -q && sudo apt-get install -y -q clang libx11-dev libegl-dev libgles-dev
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: genre-native
+          max-size: 1G
+          save: ${{ github.ref == 'refs/heads/main' }}
       - name: Public library contracts
         run: |
           python3 tools/libraries/catalog.py check
@@ -366,8 +478,8 @@ jobs:
         run: |
           python3 tests/meta/local_match.py
           cmake -S . -B build/.temp/local-fps -DCMAKE_BUILD_TYPE=Release -DAIVERSE_BUILD_SERVER=ON -DAIVERSE_BUILD_CLIENT=OFF -DAIVERSE_BUILD_EDITOR=OFF -DAIVERSE_BUILD_TESTS=OFF -DAIVERSE_BUILD_TOOLS=OFF
-          cmake --build build/.temp/local-fps --target aiverse_fps_server --parallel 4
-          python3 tests/meta/local_match_listener.py --server build/.temp/local-fps/engine/actor/aiverse_fps_server --probe build/.temp/strategy-native/build-export/native/aiverse_session_native_probe
+          cmake --build build/.temp/local-fps --target aiverse_actor_server --parallel 4
+          python3 tests/meta/local_match_listener.py --server build/.temp/local-fps/engine/actor/aiverse_actor_server --probe build/.temp/strategy-native/build-export/native/aiverse_session_native_probe
       - uses: actions/upload-artifact@v4
         if: always()
         with:

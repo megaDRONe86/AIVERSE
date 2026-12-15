@@ -1,6 +1,6 @@
 // TerraWeave sparse terrain authoring and camera-adaptive visual geometry.
 // Gameplay owns ONE EarthworksLayer; the editor supplies authored occupancy.
-// All world coordinates are signed centimetres and no RTS/FPS map dimensions
+// All world coordinates are signed centimetres and no game-module map dimensions
 // are consulted. Collision remains at a stable separate resolution.
 #pragma once
 #include "engine/world/TerraWeaveTerrainPatch.h"
@@ -58,6 +58,7 @@ public:
             throw std::invalid_argument("TerraWeave chunk size 16..4096m");
     }
     int32_t chunkSizeMetres() const{return chunkMetres_;}
+    const EarthworksLayer& heightSource()const noexcept{return ground_;}
     size_t chunkCount() const{return chunks_.size();}
     bool contains(world::Cell cell) const{return chunks_.contains(cell);}
     std::vector<world::Cell> chunks() const {

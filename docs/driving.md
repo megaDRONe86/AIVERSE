@@ -1,6 +1,6 @@
 # Driving (the top-down hero at the wheel)
 
-The hero of a top-down game (docs/topdown.md) gets into vehicles and drives them. There is **one vehicle system**
+The hero of a top-down game (docs/direct-control.md) gets into vehicles and drives them. There is **one vehicle system**
 for every host (AGENTS.md "no genre split"): `engine/vehicles/Vehicles.{h,cpp}` (target `AIVERSE::vehicles`) and the
 race adapter `engine/vehicles/VehicleRace.{h,cpp}`. The vehicle dynamics are the controllers of the
 vehicle-controllers library (`engine/mechanics/VehicleControllers.h`, docs/mechanics-packages.md
@@ -22,7 +22,7 @@ vehicle-controllers library (`engine/mechanics/VehicleControllers.h`, docs/mecha
 - **Host interface** (`vehicles::VehicleHost`): `active`, `driverPedals`, `botPedals`, `parked`, `controllable`,
   `ground` (height / normal), `sweep` (body against the host's static world and other bodies), `placed` (host pose,
   occupants), `damage`. Hosts today: the grid map (`engine/game/Driving.cpp`: cells <-> metres, three-circle sweep
-  over grid / units / colliders / decks, the hero's stick, `kCmdTopDownEnter`) and the metre map
+  over grid / units / colliders / decks, the hero's stick, `kCmdDirectControlEnter`) and the metre map
   (`engine/actor/ActorVehicles.cpp`: `collision_` casts, `groundBelow`, seat-list glue). A new host implements this
   interface; it never steps controllers itself.
 - **API for traffic and scripts**: `vehicles::setAutopilot` / `clearAutopilot` / `setLocked` / `isLocked` /
@@ -33,12 +33,12 @@ vehicle-controllers library (`engine/mechanics/VehicleControllers.h`, docs/mecha
 - **Vehicles** are ordinary units of the types listed in `driving.vehicles`, placed by the map or spawned later.
   Each gets a `VehicleState` (metres; `metersPerCell` converts) and `kUnitPossessed`, so RTS orders and the
   movement system leave it alone. A parked car holds its handbrake.
-- **Getting in / out.** `kCmdTopDownEnter` (no units, no parameters; Lua / MCP `topdown_enter`) toggles: on foot the
+- **Getting in / out.** `kCmdDirectControlEnter` (no units, no parameters; Lua / MCP `topdown_enter`) toggles: on foot the
   hero gets into the nearest free vehicle whose body is within `enterRange`; at the wheel he gets out when the car is
   slower than `exitSpeed` and a spot next to it is passable (driver's door = left side first, then right, rear,
   front). While driving the hero is off the map (`kUnitInCargo`: not hit, not targeted) and follows the car.
   The vehicle keeps its owner. `doorUntil` (tick) tells the view how long the driver's door stays open (`doorTime`).
-- **Pedals** come from the hero's sticky `kCmdTopDown` input. `"controls": "tank"`: stick up the screen = throttle,
+- **Pedals** come from the hero's sticky `kCmdDirectControl` input. `"controls": "tank"`: stick up the screen = throttle,
   down = brake, then reverse; sideways = steering (right on screen turns right). `"stick"`: the car turns toward the
   stick direction and accelerates (touch). The fire bit is the handbrake.
 - **Collisions.** The body is three circles along the car (`length`, `width` in cells). Blocked cells push it out
@@ -116,16 +116,33 @@ them, a tunnel and a bridge over a road do not), and the view does not lift a ca
 }
 ```
 
-`wheeled` takes the library's keys (torque curve, gears, grip curves, wheels, ...); omitted ones keep its defaults.
+`wheeled` takes the library's keys (torque curve, gears, grip curves, wheels, `suspension`, ...); omitted ones keep its
+defaults. `"surfaces": {"cobbles": {"gripMilli": 800, "rollingMilli": 1500}}` adds or overrides road surfaces; map
+`"surfaces": [{"surface": "grass", "min": [x, z], "max": [x, z]}]` (cells, later zones win) puts them under the wheels
+on the ground level (decks keep the default). Cars push each other apart through the shared pair rule
+(`vehicleResolvePair`).
 
 ## Client and handling data
 
-- **Camera.** At the wheel the hero is off the map, so the top-down camera follows his car (`ClientTopDown.cpp`);
-  speed zoom and velocity look-ahead are in docs/topdown.md.
+- **Camera.** At the wheel the hero is off the map, so the top-down camera follows his car (`ClientDirectControl.cpp`);
+  speed zoom and velocity look-ahead are in docs/direct-control.md.
 - **Wheels.** View `procedural` type `"steer"` turns a node about its `axis` (default y) by the vehicle's steering
   angle (`VehicleState::steer`, `SceneObject::steer`), clamped to `limit` degrees; list it before the node's `"wheel"`
   entry so the wheel rolls in its turned frame. Mirrored (left) wheel nodes need the opposite spin axis.
   Test: `driving_steer_procedural_turns_front_wheels`.
+- **Suspension (V1 visuals).** A type with `wheeled.suspension` is drawn with its sprung body: the view reads the
+  controller's body (`vehicleBody`: pitch, roll, heave) every tick, blends the last two ticks with the position's
+  alpha (`SceneObject::vehicleBody`, `GameScene::vehicleBodyTracks`) and premultiplies the model by
+  `view::vehicleBodyFrame` (engine/view/VehicleBodyPresentation.h): pitch and roll about the centre of gravity
+  (`cgHeight`), the body lowered by heave minus the static sag (the model is authored at rest). Wheel nodes follow
+  their springs with view `procedural` type `"suspension"`: `{"type": "suspension", "node": "wheel_front_right",
+  "wheel": 1}` (the definition's wheel index; default wheels 0 front-left, 1 front-right, 2 rear-left, 3 rear-right)
+  moves the node along `axis` (default y) by compression minus sag, converted to model units of the type's `scale`
+  and the import fix; `amp` (default 1) corrects a node with its own parent scale. Without that entry the wheels stay
+  fixed to the body. Planet placements and Studio-authored hierarchy children keep their frames (children follow the
+  parent's body). No skid marks, dust or spray yet: the `vehicle-fx` library's `TyreTrails` exists but no host view
+  draws it, and no ground-FX owner consumes the wheel telemetry (`locked`, `slipping`, `surface`).
+  Tests: `vehicle_body_presentation`; capture fixture `aiverse_vehicle_body_capture`.
 - **Per-vehicle handling.** `tools/citygen/vehicle_handling.py <project>` writes `wheeled` for every vehicle from a
   table (mass, torque, top speed, grip, steering, brakes, drive layout, reverse speed) and takes the wheel positions
   from the model's `wheel_<axle>_<side>` nodes, plus the `steer` / `wheel` procedurals. The library defaults are a
@@ -134,6 +151,6 @@ them, a tunnel and a bridge over a road do not), and the view does not lift a ca
 
 ## Not done yet
 
-Client: an on-screen enter button, doors, reverse wheel spin (wheels roll forward when backing up). Sim: passengers, computer drivers, per-surface grip, skid marks and crash events for
-effects and sound.
+Client: an on-screen enter button, doors, reverse wheel spin (wheels roll forward when backing up). Sim: passengers, computer drivers, skid marks and crash events for
+effects and sound (the step telemetry reports brakes, locked wheels and skids: `VehicleHost::stepped`).
 Computer drivers also use rules `traffic` (docs/traffic.md) for cars nobody sits in.

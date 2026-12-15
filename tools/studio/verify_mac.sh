@@ -3,14 +3,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUTPUT_ROOT="${AIVERSE_STUDIO_VERIFY_ROOT:-/Volumes/KINGSTON/AIVERSE-builds/studio-html5-verify}"
-if [[ ! -d /Volumes/KINGSTON || ! -w /Volumes/KINGSTON ]]; then
-  echo "KINGSTON must be mounted and writable; no internal-disk fallback." >&2
+. "$ROOT/tools/env/build_volume.sh"
+VOLUME="$(aiverse_build_volume || true)"
+if [[ -z "$VOLUME" || ! -d "$VOLUME" || ! -w "$VOLUME" ]]; then
+  echo "The build volume (BUILD_VOLUME) must be mounted and writable; no internal-disk fallback." >&2
   exit 2
 fi
+OUTPUT_ROOT="${AIVERSE_STUDIO_VERIFY_ROOT:-$VOLUME/AIVERSE-builds/studio-html5-verify}"
 case "$OUTPUT_ROOT" in
-  /Volumes/KINGSTON/AIVERSE-builds/*) ;;
-  *) echo "Studio QA output must remain on KINGSTON." >&2; exit 2 ;;
+  "$VOLUME"/AIVERSE-builds/*) ;;
+  *) echo "Studio QA output must remain on the build volume." >&2; exit 2 ;;
 esac
 BUILD_DIR="$OUTPUT_ROOT/native"
 # The app launched from this folder is the working Studio, so it is optimized by
@@ -29,12 +31,20 @@ if [[ "$(uname -s)" != Darwin ]]; then
   echo "This native build requires macOS, WKWebView and the Apple Metal SDK." >&2
   exit 2
 fi
-for required in npm cmake ctest xcrun; do
+for required in node npm python3 cmake ctest xcrun; do
   if ! command -v "$required" >/dev/null 2>&1; then
     echo "Missing dependency: $required" >&2
     exit 2
   fi
 done
+
+if [[ "$(node -p 'Number(process.versions.node.split(".")[0])')" -lt 22 ]]; then
+  echo "Node.js 22+ required for Studio input tests." >&2
+  exit 2
+fi
+
+echo "==== Skill catalog ===="
+python3 tools/skills/catalog.py check
 
 echo "==== Step 1: HTML5 TypeScript/Vite ===="
 (
@@ -67,9 +77,12 @@ cmake --build "$BUILD_DIR" \
   --parallel 4
 
 echo "==== Step 4: studio contracts ===="
+rm -f "$OUTPUT_ROOT/studio-ctest.xml"
 ctest --test-dir "$BUILD_DIR" --output-on-failure --no-tests=error \
   --output-junit "$OUTPUT_ROOT/studio-ctest.xml" -R '^studio_'
 
+echo "==== Step 5: required Preview Sessions CTest results ===="
+python3 tools/studio/preview_acceptance.py "$OUTPUT_ROOT/studio-ctest.xml"
 echo "==== Automated verification finished; macOS visual testing still required ===="
 echo "Open the generated AiverseStudioHTML5.app with --project /path/to/project."
 echo "Manually verify Metal rendering, resizing, picking, history and native popovers."

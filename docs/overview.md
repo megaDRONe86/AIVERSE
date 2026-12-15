@@ -2,7 +2,6 @@
 
 A reference for every part of the engine: layout, building, formats, subsystems, platforms and verification status.
 The short introduction — why the engine exists and what problems it solves — is in the [README](../README.md).
-Rules for agents that change the engine are in [AGENTS.md](../AGENTS.md).
 
 ## Layout
 
@@ -170,9 +169,38 @@ import using ufbx), `legacy-models` (runtime VOX/VXL, PLY/STL, 3DS,
 DAE, MDX/MDL, 3DO and W3D loaders), `obj` (runtime OBJ loader), `blp`
 (BLP1/BLP2 texture decoding), `city-client` (persistent city server client),
 and the simulation systems that run only when their data asks for them:
-`traffic` (rules `"traffic"`), `bw-ai` (rules `ai.controller: "bw"`),
-`encounters`, `commerce`, `careers`, `arsenal` (rules blocks of those names)
-and `mapgen` (maps or world bodies with a `"generate"` block).
+`traffic` (rules `"traffic"`),
+`encounters`, `commerce`, `careers`, `arsenal`, `progression` (rules blocks of those names)
+and `mapgen` (maps or world bodies with a `"generate"` block),
+and `computer-player` (built-in local bot strategy, not registered AI controllers).
+Two presentation modules follow the same rule: `roads` (the spline road view,
+maps with a `"roadNetwork"`; the road data used by traffic and driving stays
+linked) and `2d-view` (sprite types, a `"sprite"` block in rules `types`, and
+map `"tiles"` layers). Generated maps keep both. A client built without them
+prints a readable message and draws that data without roads or sprites/tiles.
+The built-in strategy remains enabled for any implicit, computer, generated,
+unknown or unreadable seat configuration, even with an older explicit module
+list. It can be omitted for maps whose authored seats are all explicitly
+human/empty. Dynamic local seat overrides, spectator mode with implicit
+seats, fast-forward and saved built-in bots require the module; an unsupported
+local match is rejected before publication. Recorded-command replays and
+registered AI controllers keep the shared host and archive.
+The optional `actor-systems` module is the world-space simulation host,
+selected by map data (`colliders` and `spawns`), not a genre. The shared
+world, streaming, collision and vehicle libraries remain available.
+Actor project manifests, native project code, generated maps, partial actor
+markers and unknown maps retain this module conservatively. Older explicit
+module lists keep required newly introduced progression and actor modules.
+Direct packaged CMake builds can use `-DAIVERSE_GAME_WITH_ACTOR_SYSTEMS=OFF`;
+an attempt to start a world-space match in that build fails explicitly.
+The optional `voxel-systems` module supplies the authoritative block-world
+match host and its desktop presentation. It is selected by a `voxelGame`
+rules block or the voxel project manifest. Reusable voxel world, light,
+mesh, generation and query libraries are not disabled by the match-host
+gate. `-DAIVERSE_GAME_WITH_VOXEL_SYSTEMS=OFF` rejects voxel matches explicitly.
+Unreadable or unknown rules/maps and native project code conservatively
+retain the newly gated hosts, progression, built-in AI, roads and the 2D view. Existing module
+lists retain those modules whenever evidence requires them.
 `["auto"]` selects Spine and gamepad from `game.json`, FX from project JSON
 and FX assets, model importers/BLP from source files, and the simulation systems from the
 composed rules, per-map `rules` overrides and map blocks (every JSON under
@@ -184,6 +212,17 @@ runtime-generated paths, script-only calls, city connections, Strata and
 runtime LOD generation require explicit names such as
 `["auto", "city-client"]`. The absence of `engineModules` retains the
 legacy defaults.
+For Web packaging, `packaging.targets.web.exceptions` accepts `"off"` (default,
+historical small build) or `"wasm"` (native WebAssembly exception handling,
+`-fwasm-exceptions` throughout C/C++ and link). For example:
+`"packaging": {"targets": {"web": {"exceptions": "wasm"}}}`.
+This permits caught loader errors to reach existing C++ handlers, not
+uncaught exceptions. It increases binary size and may increase startup
+cost on older devices. The JS-based `-fexceptions` mode is not exposed.
+Native targets are unchanged. Repackaging without the setting resets the
+cached Web exception mode. Direct CMake builds can use
+`-DAIVERSE_WEB_EXCEPTIONS=wasm`.
+
 A target-specific
 `packaging.targets.web.engineModules` or similar overrides the shared list.
 For example, `"packaging": {"engineModules": [], "targets":
@@ -254,7 +293,7 @@ everything, in `game.json` (shared settings and per platform) or with `aiversebu
   "fillBase": false,             // true: fill the base up to baseSize (less to download)
   "base": ["maps/intro.json"],   // what must be in the base (besides the default: game.json, rules, lang, ui, atlases, first map)
   "order": ["maps/scena00*"],    // download order
-  "sources": ["https://cdn.example.com/mygame/{hash}/", "file:///Volumes/DLC/"],   // mirrors in order
+  "sources": ["https://cdn.example.com/mygame/{hash}/", "file:///opt/mygame/dlc/"],   // mirrors in order
   "autoDownload": true,          // download everything in the background right after start
   "targets": {"web": {"baseSize": "15MB"}, "windows": {"split": false}}
 }
@@ -602,7 +641,7 @@ map above the visible ground, and the shader takes light with a single texture s
 Tiers: `off`, `low` (128² map, updated every other frame), `medium` (256²), `high` (+ 8 per-pixel lights with
 specular). Chosen by GPU, like shadows; manually: `AIVERSE_LIGHTS=…`. If frames keep missing the budget during a match,
 the client lowers lights and shadows step by step (the most expensive and least noticeable first) and restores one step
-after a heavy battle; choosing shadows manually in the menu turns this off (`AIVERSE_ADAPTIVE=off`).
+after a heavy battle; choosing shadows manually in the menu turns this off (`AIVERSE_ADAPTIVE=off`). The material tier is part of the steps too (after the top shadow and light tiers, before low shadows and lights), and a frame slower than 30 fps (over 36.7 ms, 10 % allowed for display jitter) counts as over budget even on a device that was never faster, so a phone at 15–25 fps from its first frame steps down as well; a 30 fps display cap is left alone. Choosing materials in the menu also turns adaptation off.
 
 - **Type and combat lights** — `view.light` (campfires, forges, glowing mushrooms), flashes from shots, hits and
   explosions, projectile lights (`attackLight`, `projectileLight`, `hitLight`, `deathLight`), ability lights
@@ -639,7 +678,6 @@ An agent building a game without code checks mechanics precisely, not only with 
 - **`rules_schema`** — `part: "keys"`: every key the loader asks for in each block (`types.*.weapons[]`), collected
   across all games, and keys missing from `docs/game-format.md`; `part: "doc"` — the document itself.
 - The simulation event `kEvTriggerFired` (for tools and presentation only, not part of the checksum).
-- Branch `agent-mech-tools`.
 
 ## Post effects
 
@@ -747,7 +785,7 @@ The prebuilt editor and tools are published on the **`builds`** branch:
 `<platform>/AIVERSE-<version>-<commit>-<platform>.zip` (currently `windows` x86_64 and `macos` arm64; `linux` x86_64
 when the integrator publishes it). Inside is an `AIVERSE/` folder with the engine sources at that commit (templates
 `templates/`, `engine/assets`, `docs/` — the MCP server reads them) and `AIVERSE/bin/` with the programs. Packaged by
-`tools/release/package_engine.py`, published by `tools/release/publish_builds.py` (AGENTS.md §8); the Linux package may
+`tools/release/package_engine.py`, published by `tools/release/publish_builds.py`; the Linux package may
 come without the editor — only `aiversemcp` and `aiverse_headless`.
 
 The MCP server from the unpacked folder (bot matches and `balance_*` run inside aiversemcp, it does not need a separate

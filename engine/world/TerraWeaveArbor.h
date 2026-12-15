@@ -1,4 +1,4 @@
-// TerraWeave Arbor: seeded, genre-independent procedural tree skeletons.
+// TerraWeave Arbor: seeded, game-independent procedural tree skeletons.
 // The integer skeleton is authoritative for replayable world generation; GPU
 // tessellation, leaf materials and impostor atlas baking are separate stages.
 #pragma once
@@ -6,6 +6,7 @@
 #include "engine/world/TerraWeave.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <vector>
 
@@ -33,6 +34,8 @@ struct TreeProfile {
     bool roundedBroadleafCrown = false; // opt-in elliptical, not conifer taper
     uint32_t tertiaryBranches = 0; // optional branching hierarchy,0..3
     CanopyHabit canopyHabit = CanopyHabit::Automatic; // larch is a deciduous conifer
+    uint32_t crownRoundnessPermille = 1000; // blend cone to mature rounded envelope
+    uint32_t terminalDroopPermille = 0; // added downward slope on tertiary axes
 
 };
 
@@ -73,6 +76,7 @@ inline TreeSkeleton generateTree(const TreeProfile& p, uint64_t instanceSeed,
         p.primaryBranches > 256 || p.crownStartPermille >= 1000 ||
         p.branchLengthPermille > 2000 || p.branchRisePermille > 2000 ||
         p.leafRadiusCm > 100000 || p.secondaryBranches>4 || p.tertiaryBranches>3 || p.branchDroopPermille>2000 ||
+        p.terminalDroopPermille>2000 || p.crownRoundnessPermille>1000 ||
         uint8_t(p.canopyHabit)>uint8_t(CanopyHabit::Deciduous) ||
         (p.whorlSize && (p.whorlSize<2 || p.whorlSize>8 || p.shape!=CrownShape::Conifer)) ||
         (p.roundedConiferCrown && p.shape!=CrownShape::Conifer) ||
@@ -134,10 +138,10 @@ inline TreeSkeleton generateTree(const TreeProfile& p, uint64_t instanceSeed,
         // Ordered trunk heights; azimuth jittered independently. All integer.
         const int64_t remain = height - baseY;
         const int64_t crownT=baseY-crownBase;
-        int64_t envelope=p.roundedConiferCrown && available>0 ? 4*crownT*(available-crownT)/available : remain;
-        if(p.roundedBroadleafCrown && available>0) {
-            const int64_t t=baseY-crownBase;
-            envelope=4*t*(available-t)/available;
+        int64_t envelope=remain;
+        if ((p.roundedConiferCrown || p.roundedBroadleafCrown) && available>0) {
+            const int64_t rounded=4*crownT*(available-crownT)/available;
+            envelope=(remain*(1000-p.crownRoundnessPermille)+rounded*p.crownRoundnessPermille)/1000;
         }
         int64_t length = envelope * p.branchLengthPermille / 1000;
         if (p.shape == CrownShape::Conifer) length = length * 80 / 100;
@@ -193,7 +197,8 @@ inline TreeSkeleton generateTree(const TreeProfile& p, uint64_t instanceSeed,
             const int64_t horizontal=std::max(std::abs(dx),std::abs(dz))*reach/1000;
             const int64_t jitter=int64_t((h>>32)%1201)-600;
             const int64_t rise=int64_t(p.branchRisePermille/(p.branchDroopPermille?3u:1u))-p.branchDroopPermille+
-                (p.branchDroopPermille?jitter/2:jitter);
+                (p.branchDroopPermille?jitter/2:jitter) -
+                (b.parent>0 ? p.terminalDroopPermille : 0u);
             // Carry the parent's vertical growth into its children as well as
             // its azimuth. Ignoring dy flattened every fork into a leaf shelf.
             child.y1=child.y0+int32_t(dy*650*reach/1000000+horizontal*rise/1000);
@@ -215,6 +220,89 @@ inline TreeSkeleton generateTree(const TreeProfile& p, uint64_t instanceSeed,
     appendChildren(1,primaryCount,p.secondaryBranches);
     if(p.tertiaryBranches)appendChildren(primaryCount,out.branches.size(),p.tertiaryBranches);
     return out;
+}
+
+// Senescence / deadwood (presentation of an old or dead tree from the SAME
+// seeded skeleton). Pure integer and deterministic: branch indices, parents
+// and leaf owners stay stable so wind rigs, per-branch LOD and colliders keep
+// their identities. deadwoodPermille 0 returns the tree unchanged; rising
+// values first shed fine twigs, then break scaffold limbs into stubs and,
+// near 1000, snap the trunk top into a standing snag. A removed branch keeps
+// its slot as a zero-length segment (mesh builders skip it); leaves on removed
+// or broken-off wood are dropped.
+inline uint32_t arborBranchDepth(const TreeSkeleton& tree,size_t index) {
+    uint32_t depth=0;
+    for(int32_t p=tree.branches[index].parent;p>=0&&depth<64;p=tree.branches[size_t(p)].parent)++depth;
+    return depth;
+}
+inline TreeSkeleton senescentTree(const TreeSkeleton& source,uint32_t deadwoodPermille) {
+    if(deadwoodPermille>1000)throw std::invalid_argument("TerraWeave Arbor deadwood");
+    TreeSkeleton tree=source;
+    if(deadwoodPermille==0||tree.branches.empty())return tree;
+    const size_t count=tree.branches.size();
+    std::vector<uint8_t> removed(count,0);
+    std::vector<int32_t> keepPermille(count,1000); // surviving fraction of each branch
+    const auto parameterOnParent=[&](size_t i)->int64_t {
+        const auto& b=tree.branches[i];const auto& p=source.branches[size_t(b.parent)];
+        const int64_t dx=int64_t(p.x1)-p.x0,dy=int64_t(p.y1)-p.y0,dz=int64_t(p.z1)-p.z0;
+        const int64_t ll=dx*dx+dy*dy+dz*dz;
+        if(ll<=0)return 0;
+        const int64_t dot=(int64_t(b.x0)-p.x0)*dx+(int64_t(b.y0)-p.y0)*dy+(int64_t(b.z0)-p.z0)*dz;
+        return std::clamp<int64_t>(dot*1000/ll,0,1000);
+    };
+    for(size_t i=0;i<count;++i) {
+        const auto& b=source.branches[i];
+        if(b.parent>=0) {
+            const size_t parent=size_t(b.parent);
+            if(parent>=i)throw std::invalid_argument("TerraWeave Arbor deadwood requires preceding parents");
+            // Wood beyond a parent's break, or on a removed parent, falls with it.
+            if(removed[parent]||parameterOnParent(i)>keepPermille[parent]){removed[i]=1;continue;}
+        }
+        const uint64_t h=detail::mix64(source.seed^uint64_t(i+1)*0x9e3779b97f4a7c15ULL^0xdeadb00dULL);
+        const uint32_t depth=arborBranchDepth(source,i);
+        const int64_t jitter=int64_t(h%400);
+        if(depth==0) {
+            // Standing snag: the top of the trunk snaps off late in death.
+            if(deadwoodPermille>880)keepPermille[i]=int32_t(800-int64_t(deadwoodPermille-880)*2-int64_t((h>>20)%120));
+            continue;
+        }
+        // Fine twigs go first, scaffold limbs later; each one at its own age.
+        const int64_t lose=depth>=3?80+jitter/2:depth==2?180+jitter:depth==1?520+jitter:1000;
+        const int64_t snap=depth==1?320+jitter/2:depth==2?100+jitter/2:0;
+        if(int64_t(deadwoodPermille)>=lose){
+            if(depth==1&&int64_t(deadwoodPermille)<lose+300)
+                keepPermille[i]=int32_t(150+int64_t((h>>24)%300)); // broken stub
+            else removed[i]=1;
+        } else if(snap&&int64_t(deadwoodPermille)>=snap&&((h>>40)%3)==0)
+            keepPermille[i]=int32_t(450+int64_t((h>>28)%400)); // dead, snapped tip
+    }
+    for(size_t i=0;i<count;++i) {
+        auto& b=tree.branches[i];
+        if(removed[i]){b.x1=b.x0;b.y1=b.y0;b.z1=b.z0;b.startRadiusCm=b.endRadiusCm=1;continue;}
+        const int64_t k=keepPermille[i];
+        if(k>=1000)continue;
+        b.x1=int32_t(b.x0+(int64_t(b.x1)-b.x0)*k/1000);
+        b.y1=int32_t(b.y0+(int64_t(b.y1)-b.y0)*k/1000);
+        b.z1=int32_t(b.z0+(int64_t(b.z1)-b.z0)*k/1000);
+        // A break is blunt: keep the wood's thickness at the break point.
+        b.endRadiusCm=std::max<int32_t>(1,int32_t((int64_t(b.startRadiusCm)*(1000-k)+int64_t(b.endRadiusCm)*k)/1000));
+    }
+    std::vector<LeafCluster> leaves;leaves.reserve(tree.leaves.size());
+    for(const auto& leaf:tree.leaves) {
+        if(leaf.parentBranch<0||size_t(leaf.parentBranch)>=count)continue;
+        const size_t owner=size_t(leaf.parentBranch);
+        if(removed[owner])continue;
+        if(keepPermille[owner]<1000) {
+            const auto& p=source.branches[owner];
+            const int64_t dx=int64_t(p.x1)-p.x0,dy=int64_t(p.y1)-p.y0,dz=int64_t(p.z1)-p.z0;
+            const int64_t ll=dx*dx+dy*dy+dz*dz;
+            const int64_t at=ll>0?((int64_t(leaf.xCm)-p.x0)*dx+(int64_t(leaf.yCm)-p.y0)*dy+(int64_t(leaf.zCm)-p.z0)*dz)*1000/ll:0;
+            if(at>keepPermille[owner])continue;
+        }
+        leaves.push_back(leaf);
+    }
+    tree.leaves=std::move(leaves);
+    return tree;
 }
 
 // Converts one stable foliage prototype placement into a deterministic tree.

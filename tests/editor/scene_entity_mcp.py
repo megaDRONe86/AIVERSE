@@ -34,14 +34,15 @@ def main():
         try:
             request('initialize', dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='entity-test', version='1')))
             required = {'scene_entity_list', 'scene_entity_get', 'scene_component_set', 'scene_light_create',
-                        'scene_light_delete', 'scene_render_lighting_get', 'scene_render_lighting_set'}
+                        'scene_light_delete', 'scene_render_lighting_get', 'scene_render_lighting_set',
+                        'lighting_set', 'light_list'}
             assert required <= {tool['name'] for tool in request('tools/list', {})['tools']}
             call('scene_entity_list', error=True)
             for genre in ('rts', 'fps'):
                 project = root / 'templates' / genre
                 project.mkdir(parents=True, exist_ok=True)
                 (project / 'game.json').write_text(json.dumps(dict(name='MCP fixture', module=genre, maps=[dict(file='map.json')])))
-                (project / 'rules.json').write_text(json.dumps(dict(fps={}, types=dict(unit=dict(health=dict(max=100))))))
+                (project / 'rules.json').write_text(json.dumps(dict(actor={}, types=dict(unit=dict(health=dict(max=100))))))
                 document = dict(name='Fixture', size=[8, 8]) if genre == 'rts' else dict(name='Fixture', colliders=[], spawns=[[0, 1, 0]], players=[dict(name='P1', team=1)])
                 (project / 'map.json').write_text(json.dumps(document))
                 call('open_game', dict(game=str(project)))
@@ -69,12 +70,24 @@ def main():
                 settings = call('scene_render_lighting_get')
                 call('scene_render_lighting_set', dict(patch=dict(probes=3)), error=True)
                 assert call('scene_render_lighting_get') == settings
+                call('lighting_set', dict(sunVsmMode='combined', sunVsmPageJobs=16))
+                original_lighting = call('light_list')['lighting']
+                assert original_lighting['sunVsmMode'] == 'combined' and original_lighting['sunVsmPageJobs'] == 16
+                call('lighting_set', dict(sunVsmMode='unknown'), error=True)
+                call('lighting_set', dict(sunVsmPageJobs=33), error=True)
+                assert call('light_list')['lighting'] == original_lighting
+                call('lighting_set', dict(sunVsmPageJobs=8))
+                assert call('light_list')['lighting']['sunVsmPageJobs'] == 8
+                call('undo'); assert call('light_list')['lighting']['sunVsmPageJobs'] == 16
+                call('redo'); assert call('light_list')['lighting']['sunVsmPageJobs'] == 8
                 call('map_save')
                 disk = json.loads((project / 'map.json').read_text())
                 assert len(disk['lights']) == 1 and 'light:' + disk['lights'][0]['entityId'] == second
+                assert disk['lighting']['sunVsmMode'] == 'combined' and disk['lighting']['sunVsmPageJobs'] == 8
                 call('open_game', dict(game=str(project)))
                 assert call('scene_entity_get', dict(entityId=second))['name'] == 'Second'
                 assert call('scene_render_lighting_get') == settings
+                assert call('light_list')['lighting']['sunVsmPageJobs'] == 8
                 print(genre + ': MCP entity/component/GI/save/reopen PASS', flush=True)
             print('Scene entity MCP PASS', flush=True)
         finally:

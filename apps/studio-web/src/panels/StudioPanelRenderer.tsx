@@ -6,23 +6,28 @@ import type { StudioScriptMessage } from '../types';
 // AI-friendly rendering surface: keep App.tsx as the application shell.
 // For a new editor panel, register a typed panel ID in nestedDock.ts,
 // then insert one render case below. All data mutations still use Studio Bridge.
-import { useState, type ReactNode, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react';
+import { StudioButton } from '../ui';
+import GameMarkup from './GameMarkup';
+import type { StudioMarkupScope } from '../types';
 import {
   Activity,
   Focus, RotateCcw, MoreHorizontal
 } from 'lucide-react';
 import type { StudioEntity, StudioInspector, StudioSnapshot } from '../types';
 import { invoke } from '../bridge';
-import type { StudioPanel } from '../nestedDock';
+import { isPluginPanel, type StudioPanel } from '../nestedDock';
 import ViewportPlaceholder from '../components/ViewportPlaceholder';
 import MovementRoadTool from '../components/MovementRoadTool';
 import SceneToolbar from '../components/SceneToolbar';
+import { ExtensionSlot, StudioPart } from '../components/ExtensionSlot';
 import RulesPanel from './RulesPanel';
 import AssetsPanel from '../components/AssetsPanel';
 import LightingPanel from './LightingPanel';
 import LightBakePanel from './LightBakePanel';
 import MaterialsPanel from './MaterialsPanel';
 import ShaderGraphPanel from './ShaderGraphPanel';
+import AiGraphPanel from './AiGraphPanel';
 import AnimationGraphPanel from './AnimationGraphPanel';
 import FacialRigPanel from './FacialRigPanel';
 import { studioSceneMode } from './sceneState';
@@ -46,6 +51,7 @@ import EffectsPanel from './EffectsPanel';
 import ProjectImportPanel from './ProjectImportPanel';
 import AgentPanel from './AgentPanel';
 import AnimationTimeline from './AnimationTimeline';
+import MotionDirectorPanel from './MotionDirectorPanel';
 import PostFxPanel from './PostFxPanel';
 import ProjectHub from '../components/ProjectHub';
 import ExtensionsPanel from './ExtensionsPanel';
@@ -53,6 +59,7 @@ import AttachmentsPanel from './AttachmentsPanel';
 import { FrameCapturePanel, SnapshotDiffPanel, StatsPanel, TextureResourcesPanel } from './InsightPanels';
 import { AuditPanel, FogPanel, InputPanel, ScriptsPanel } from './ProjectToolPanels';
 import HistoryPanel from './HistoryPanel';
+import MarkupHistoryPanel from './MarkupHistoryPanel';
 import { LiveHierarchy, LiveInspector, PreviewInspector, LiveSwitch } from './LivePanels';
 import { useLivePlay } from './livePlay';
 
@@ -66,6 +73,7 @@ import HumanCreatorPanel from './generated/HumanCreatorPanel';
 import WorldPersistencePanel from './WorldPersistencePanel';
 import WorldExplorerPanel from './generated/WorldExplorerPanel';
 import SimulationProfilerPanel from './generated/SimulationProfilerPanel';
+import ComputeProfilerPanel from './generated/ComputeProfilerPanel';
 import TerraweaveGeneratorPanel from './generated/TerraweaveGeneratorPanel';
 import BuildingGeneratorPanel from './generated/BuildingGeneratorPanel';
 import CavernsPanel from './generated/CavernsPanel';
@@ -75,6 +83,9 @@ import FeatureReadinessPanel from './FeatureReadinessPanel';
 
 import ProjectDataPanel from './generated/ProjectDataPanel';
 export type InspectorRecord = {kind:"block";key:string;index?:number} | {kind:"player";slot:number} | {kind:"wave"|"trigger";index:number} | {kind:"area"|"region"|"body";key:string};
+
+import PluginManagerPanel from './generated/PluginManagerPanel';
+import PluginWindowPanel from './PluginWindowPanel';
 
 export interface StudioPanelContext {
   snapshot: StudioSnapshot | null;
@@ -131,6 +142,44 @@ function ScenePanel({ctx}: {ctx: StudioPanelContext}) {
   const {snapshot,connected,openProject,selected}=ctx;
   const sceneMode=studioSceneMode(connected,snapshot?.project.path);
   const [status,setStatus]=useState('');
+  const [markupScope,setMarkupScope]=useState<StudioMarkupScope|null>(null);
+  const [markupReady,setMarkupReady]=useState(false),[markupBusy,setMarkupBusy]=useState(false);
+  const ownedMarkup=useRef<StudioMarkupScope|null>(null),generation=useRef(0);
+  const document=snapshot?.graphDocument;
+  const documentKey=JSON.stringify(document??null);
+  useEffect(()=>{
+    setMarkupScope(null);setMarkupReady(false);setMarkupBusy(false);
+    return ()=>{
+      ++generation.current;
+      const owned=ownedMarkup.current;ownedMarkup.current=null;
+      if(owned)void invoke('studio.sceneMarkup',{...owned,action:'close'}).catch(()=>{});
+    };
+  },[documentKey,connected]);
+  const forgetMarkup=(owned:StudioMarkupScope)=>{
+    if(ownedMarkup.current!==owned)return;
+    ownedMarkup.current=null;setMarkupScope(null);setMarkupReady(false);
+  };
+  const startMarkup=async()=>{
+    if(!connected||!document||markupBusy||ownedMarkup.current)return;
+    const g=generation.current;
+    const base={expectedProject:document.projectPath,expectedEpoch:document.epoch,document};
+    setMarkupBusy(true);setStatus('');
+    try{
+      const result=await invoke('studio.sceneMarkup',{...base,action:'start'});
+      if(!result.active||!result.lease)throw Error(result.error||'Scene MARKUP unavailable');
+      const owned={...base,lease:result.lease};
+      if(g!==generation.current){void invoke('studio.sceneMarkup',{...owned,action:'close'}).catch(()=>{});return;}
+      ownedMarkup.current=owned;setMarkupScope(owned);
+    }catch(e){if(g===generation.current)setStatus(String(e));}
+    finally{if(g===generation.current)setMarkupBusy(false);}
+  };
+  const closeMarkup=async()=>{
+    const owned=ownedMarkup.current;if(!owned||markupBusy)return;
+    setMarkupBusy(true);
+    try{const result=await invoke('studio.sceneMarkup',{...owned,action:'close'});
+      if(result.active)throw Error('Scene MARKUP remains active');forgetMarkup(owned);
+    }catch(e){setStatus(String(e));}finally{setMarkupBusy(false);}
+  };
   const lua=useLuaMenu(ctx.commitSnapshot,ctx.showPanel,setStatus,ctx.reportError);
   const openActions=(event:MouseEvent)=>void lua.open(event,'scene','',[
     {id:'focus',label:'Focus selected object',disabled:!selected,onSelect:()=>void invoke('studio.viewportInput',{kind:'focus'}).catch(e=>ctx.reportError(String(e)))},
@@ -139,20 +188,22 @@ function ScenePanel({ctx}: {ctx: StudioPanelContext}) {
   return <>
           <div className="viewport-toolbar">
             <div className="viewport-tools">
-              <SceneToolbar documentScope={snapshot?.graphDocument} enabled={connected && sceneMode !== 'welcome'} projectPath={snapshot?.project.path ?? ''}/>
-              {connected && sceneMode !== 'welcome' && snapshot?.scene.mapRegions && snapshot.graphDocument &&
+              <SceneToolbar documentScope={snapshot?.graphDocument} enabled={connected && sceneMode !== 'welcome' && !markupScope && !markupBusy} projectPath={snapshot?.project.path ?? ''}/>
+              {connected && !markupScope && !markupBusy && sceneMode !== 'welcome' && snapshot?.scene.mapRegions && snapshot.graphDocument &&
                 <MovementRoadTool key={snapshot.graphDocument.epoch+snapshot.graphDocument.mapPath} scope={snapshot.graphDocument}/>}
               <span className="toolbar-divider"/>
               <button type="button" className="viewport-control" title="Focus selected object (F)"
-                aria-label="Focus selected Scene object" disabled={!connected || !selected}
+                aria-label="Focus selected Scene object" disabled={!connected || !selected || !!markupScope || markupBusy}
                 onClick={()=>void invoke('studio.viewportInput',{kind:'focus'}).catch(console.warn)}>
                 <Focus size={15}/></button>
               <button type="button" className="viewport-control" title="Reset Scene camera (Home)"
-                aria-label="Reset Scene camera" disabled={!connected}
+                aria-label="Reset Scene camera" disabled={!connected || !!markupScope || markupBusy}
                 onClick={()=>void invoke('studio.viewportInput',{kind:'reset'}).catch(console.warn)}>
                 <RotateCcw size={15}/></button>
-              {connected && sceneMode !== 'welcome' && <button type="button" className="viewport-control" aria-label="Scene actions" title="Scene actions (Shift + right click)" onClick={openActions}><MoreHorizontal size={15}/></button>}
+              {connected && !markupScope && !markupBusy && sceneMode !== 'welcome' && <button type="button" className="viewport-control" aria-label="Scene actions" title="Scene actions (Shift + right click)" onClick={openActions}><MoreHorizontal size={15}/></button>}
+              {sceneMode !== 'welcome' && <ExtensionSlot slot="scene.toolbar" props={{projectPath: snapshot?.project.path ?? '', selectedId: snapshot?.selectedId ?? null}}/>}
             </div>
+            {sceneMode!=='welcome'&&<StudioButton size="sm" disabled={!connected||!document||markupBusy} variant={markupScope?'primary':'secondary'} onClick={()=>void (markupScope?closeMarkup():startMarkup())}>{markupScope?'Close MARKUP':markupBusy?'Capturing…':'MARKUP'}</StudioButton>}
             <span className="render-badge"><Activity size={13}/>
               {sceneMode === 'welcome' ? 'Open project to render' : 'Native Renderer3D (experimental)'}
             </span>
@@ -161,11 +212,17 @@ function ScenePanel({ctx}: {ctx: StudioPanelContext}) {
           {status && <div role="status">{status}</div>}
           {sceneMode === 'welcome' ?
             <ProjectHub onOpened={(next, openAgent, warning) => { ctx.commitSnapshot(next); if (openAgent) ctx.showPanel('agent'); if (warning) ctx.reportError(warning); }} openOther={() => void openProject()}/> :
-            <ViewportPlaceholder title="Scene viewport" active onSceneMenu={openActions}/>}
+            <ViewportPlaceholder title="Scene viewport" active onSceneMenu={openActions} markupActive={!!markupScope||markupBusy} markupReady={markupReady} markup={markupScope&&<GameMarkup key={markupScope.lease} surface="scene" scope={markupScope} onReady={setMarkupReady} onClosed={()=>forgetMarkup(markupScope)} onError={setStatus} onClose={()=>void closeMarkup()}/>}/>}
         </>;
 }
 
 export function renderStudioPanel(panel: StudioPanel, ctx: StudioPanelContext): ReactNode {
+  if (isPluginPanel(panel)) return <PluginWindowPanel key={panel} panel={panel} projectPath={ctx.snapshot?.project.path ?? ''}/>;
+  // Plugins may wrap, replace or hide whole built-in windows (`window.<kind>`; Plugin Manager is protected).
+  return <StudioPart part={'window.'+panel} props={{panel, projectPath: ctx.snapshot?.project.path ?? ''}}>{renderBuiltinPanel(panel, ctx)}</StudioPart>;
+}
+
+function renderBuiltinPanel(panel: StudioPanel, ctx: StudioPanelContext): ReactNode {
   const {snapshot,select,connected}=ctx;
     switch (panel) {
       case 'hierarchy':
@@ -174,13 +231,14 @@ export function renderStudioPanel(panel: StudioPanel, ctx: StudioPanelContext): 
         return <AssetsPanel projectPath={snapshot?.project.path ?? ''}/>;
       case 'inspector':
         return ctx.playing ? <PlayInspector ctx={ctx}/> : <EditInspector ctx={ctx}/>;
+      case 'ai_graph': return <AiGraphPanel key={JSON.stringify([snapshot?.project.path,snapshot?.graphDocument?.epoch])} project={snapshot?.project.path??''} epoch={snapshot?.graphDocument?.epoch} assetHistoryVersion={snapshot?.project.assetHistoryVersion} playing={!!ctx.playing} liveSelection={ctx.liveSelection} onSaved={()=>void invoke('studio.snapshot',{}).then(ctx.commitSnapshot).catch(()=>{})}/>;
       case 'postfx': return <PostFxPanel snapshot={snapshot} commitSnapshot={ctx.commitSnapshot}/>;
       case 'lightbake': return <LightBakePanel key={snapshot?.graphDocument?.epoch} scope={snapshot?.graphDocument}/>;
       case 'roads': return <RoadsPanel key={snapshot?.graphDocument?.epoch} scope={snapshot?.graphDocument} advanced={<ToolPanel panel={panel} snapshot={snapshot} commitSnapshot={ctx.commitSnapshot}/>}/>;
       case 'overlays': return <OverlayPlacement selectionKey={JSON.stringify([snapshot?.selectedIds,snapshot?.scene.entities.filter(e=>e.visible===false).map(e=>e.id),snapshot?.project.historyVersion])} key={snapshot?.graphDocument?.epoch} scope={snapshot?.graphDocument} tools={<ToolPanel panel={panel} snapshot={snapshot} commitSnapshot={ctx.commitSnapshot}/>}/>;
       case 'terrain': case 'water': case 'tiles': case 'generate':
       case 'models':
-      case 'fields': case 'physis': case 'raid': case 'balance': case 'modeling':
+      case 'fields': case 'physis': case 'raid': case 'balance': case 'haptics': case 'lockstep': case 'modeling':
       case 'model_anim':
         return <ToolPanel panel={panel} snapshot={snapshot} commitSnapshot={ctx.commitSnapshot} natureRoute={panel==='physis'?ctx.natureRoute:undefined} animationRoute={panel==='modeling'?ctx.animationRoute:undefined} openAttachments={()=>ctx.showPanel('attachments')}/>;
       case 'fx_functions': return <SpectraGpuFiles key={snapshot?.project.path} project={snapshot?.project.path??''}
@@ -209,6 +267,8 @@ export function renderStudioPanel(panel: StudioPanel, ctx: StudioPanelContext): 
       case 'asset_audit': return <AuditPanel snapshot={snapshot} commitSnapshot={ctx.commitSnapshot}/>;
       case 'history':
         return <HistoryPanel snapshot={snapshot} commitSnapshot={ctx.commitSnapshot}/>;
+      case 'markup_history':
+        return <MarkupHistoryPanel key={snapshot?.project.path??''} project={snapshot?.project.path??''} connected={connected} showAgent={()=>ctx.showPanel('agent')}/>;
       case 'build':
         return <BuildPanel snapshot={snapshot} commitSnapshot={ctx.commitSnapshot}/>;
       case 'rules':
@@ -241,8 +301,11 @@ export function renderStudioPanel(panel: StudioPanel, ctx: StudioPanelContext): 
       case 'feature_readiness': return <FeatureReadinessPanel connected={connected}/>;
       case 'world_explorer': return <WorldExplorerPanel snapshot={snapshot}/>;
       case 'simulation_profiler': return <SimulationProfilerPanel snapshot={snapshot}/>;
+      case 'compute_profiler': return <ComputeProfilerPanel snapshot={snapshot}/>;
       case 'world_persistence': return <WorldPersistencePanel projectPath={snapshot?.project.path ?? ''}/>;
       case 'project_data': return <ProjectDataPanel snapshot={snapshot}/>;
+      case 'plugin_manager': return <PluginManagerPanel key={snapshot?.project.path} projectPath={snapshot?.project.path ?? ''}/>;
+      case 'motion_director': return <MotionDirectorPanel key={snapshot?.project.path} projectPath={snapshot?.project.path ?? ''} showPanel={ctx.showPanel}/>;
       // AI_PANEL_CASES: add new panel renderers above this line.
       case 'game': return <GamePanel {...ctx}/>;
       case 'animation': return <AnimationTimeline key={snapshot?.project.path} route={ctx.animationRoute} snapshot={snapshot} showPanel={ctx.showPanel}/>;

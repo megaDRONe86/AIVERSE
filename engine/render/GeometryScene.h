@@ -3,6 +3,7 @@
 #include "Renderer3D.h"
 #include "NativePresentationRetirement.h"
 #include "StrataDebugView.h"
+#include "LumaSceneCasters.h"
 #include <cmath>
 #include <map>
 #include <memory>
@@ -10,18 +11,24 @@
 #include <string>
 
 namespace aiverse::render {
-namespace strata { struct ModelAsset; struct PortableCompactBuffer; class SceneStaging; class GpuMetadataScene; struct ViewConfig; struct ViewPlan;
+namespace strata { struct ModelAsset; struct CookRecord; struct PortableCompactBuffer; class SceneStaging; class GpuMetadataScene; struct ViewConfig; struct ViewPlan;
     struct GpuSceneInstance; struct GpuPassConfig; struct GpuSelectionSubmission;
-    struct GpuSelectionReadback; class GpuClusterCulling;
+    struct GpuSelectionReadback; class GpuClusterCulling; class StrataSpatialAdaptive; class StrataSpatialBatchMask; class StrataSpatialBatchCalibration; class StrataSceneMetalProbes; struct MetalFrameCostKey; class MetalFrameCostPolicy; struct SpatialParityReport;
     class PortableSource;
+    class ResidentViewPacketPool;
     struct PortableLodHistory;
     struct RenderCandidate; enum class RenderPass : uint8_t; }
 class Renderer3D;
+class LumaMixedCasterRoster;
+class SunVsmEnvelopeBuilder;
 // Static presentation geometry, never collision or simulation objects. HLOD proxies merge
 // compatible materials and use bounded-error cluster simplification. Sources stay available.
 class GeometryScene {
 public:
     struct Stats { uint32_t instances=0, groups=0, proxies=0, submitted=0, surfaceProxiesSubmitted=0;
+        size_t sunVsmStreamingDemandRecords=0,sunVsmStreamingDemandTests=0;
+        uint64_t sunVsmDiskReferenceBytes=0; // retained existing CPU index capacity
+        uint32_t sunVsmOriginalInstances=0; // original source capture attempts, not GPU acceptance
         uint32_t strataSources=0, strataPrimitives=0, strataSkippedSources=0,
                  strataSkippedPrimitives=0, strataFailures=0;
         uint64_t strataNodes=0, strataMeshlets=0, strataIndexBytes=0;
@@ -47,7 +54,14 @@ public:
         // Cooked STRATA: sources loaded from strata.cooked / written by a cook
         // pass / rejected as stale; time spent reading vs building.
         uint32_t strataCookedSources=0, strataCookWrittenSources=0, strataCookStaleSources=0;
+        uint32_t strataCookMissingSources=0, strataCookRejectedSources=0;
         float strataCookedLoadMs=0, strataBuildMs=0;
+        // Sources whose cooked read / build already ran on a worker
+        // (stageStrataSourcesOffThread) and the owner-thread load phases.
+        uint32_t strataPrestagedSources=0;
+        float strataSourceUploadMs=0;   // uploadModel of the source models (GPU VB/IB, textures)
+        float strataPortableStageMs=0;  // portable STRATA index streams (GPU upload of cluster indices)
+        float strataLoadMs=0;           // whole owner-thread load (loadImpl)
         uint64_t strataCompactUploads=0, strataCompactReuses=0, strataPlanReuses=0;
         uint64_t strataPortableSharedReuses=0;
         uint64_t strataPortableDraws=0, strataPortableFallbacks=0;
@@ -88,6 +102,12 @@ public:
         // Stage16.3 opt-in exclusive GPU indexed raster routing.
         uint64_t strataVulkanGpuCandidates=0, strataVulkanGpuPrepared=0;
         uint64_t strataVulkanGpuDeclined=0;
+        // Encode/attempt counters, not actual GPU raster or timing evidence.
+        uint64_t strataSpatialBatchBuilds=0,strataSpatialBatchPackets=0,strataSpatialBatchFallbacks=0;
+        uint64_t strataSpatialAutoTrials=0,strataSpatialAutoBudgetDenied=0,
+                 strataSpatialAutoWaiting=0,strataSpatialAutoPolled=0,strataSpatialAutoRefused=0,
+                 strataSpatialAutoDeviceDenied=0;
+        uint64_t strataMetalSceneBudgetAccepted=0,strataMetalSceneBudgetDenied=0;
         uint64_t strataGpuTemporalSubmissions=0;
         uint32_t strataGpuTemporalHistories=0;
         uint64_t strataGpuTemporalBytes=0, strataGpuTemporalColdStarts=0;
@@ -112,6 +132,32 @@ public:
     // Procedural/offline callers may supply immutable CPU models instead of files.
     // Borrowed image handles must outlive the scene. GPU geometry is owned by the scene.
     void loadPrepared(gfx::Device& dev,const Json& json,std::map<std::string,std::unique_ptr<Model>> models,size_t vertexBudget=2000000);
+    // Streaming publication: sources decoded off-thread (loadModel on a worker) plus a
+    // reader for the rest (cooked STRATA, sources not prepared). Owner thread only.
+    void loadPrepared(gfx::Device& dev,const Json& json,std::map<std::string,std::unique_ptr<Model>> models,size_t vertexBudget,const FileReader& reader);
+    // Before retiring a scene that a Renderer3D drew: drop that renderer's pointer-keyed
+    // caches of every Model this scene owns (sources, HLOD proxies, STRATA aliases).
+    void detachRenderer(Renderer3D& renderer) const;
+    // Worker-safe CPU step for loadPrepared: the upload preparation the load itself would do for a
+    // source that every instance draws through STRATA (no generated LOD chain), so it does not run on
+    // the owner thread. Leaves any other source untouched (HLOD, geometry policies, auto/LOD routes).
+    // Returns true when the source was prepared that way.
+    static bool prepareStrataSourceOffThread(const Json& json,const std::string& file,Model& model);
+    // Worker-safe archive reads. Missing or stale data stays on original geometry.
+    // Only offline hosts supply a non-empty cook destination. Use the same folder and write
+    // directory loadImpl would use. Pass the result to loadPrepared: the owner thread then only
+    // uploads. Returns null when the scene stages nothing off-thread (STRATA off, HLOD, auto select).
+    static std::shared_ptr<strata::SceneStaging> stageStrataSourcesOffThread(
+        const Json& json,const std::map<std::string,std::unique_ptr<Model>>& models,
+        const FileReader& reader,const std::string& cookWriteDirectory={});
+    void loadPrepared(gfx::Device& dev,const Json& json,std::map<std::string,std::unique_ptr<Model>> models,size_t vertexBudget,const FileReader& reader,
+                      std::shared_ptr<strata::SceneStaging> prestaged);
+    // Write a cooked STRATA file for every source built at load (stale or missing cook): the next load
+    // reads it. Empty (game default) disables both builds and writes. Set before load.
+    void setStrataCookWriteDirectory(std::string directory){strataCookWriteDir_=std::move(directory);}
+    const std::string& strataCookWriteDirectory() const {return strataCookWriteDir_;}
+    // Per-source cooked read/write outcome of the last load (loaded / missing / stale + reason, times).
+    const std::vector<strata::CookRecord>& strataCookRecords() const;
     // Full Device idle proof is required at final teardown. Live reload
     // instead moves old resident Models/HLOD proxies into the ordered queue.
     void shutdown(gfx::Device& dev);
@@ -144,9 +190,66 @@ public:
     // retirement queues, releasing stages only after GPU completion proof.
     bool collectRetired(gfx::Device& dev);
     void draw(Renderer3D& renderer);
+    // Translation-only placement for disjoint non-HLOD scene owners.
+    // The same transform reaches streaming, STRATA selection and raster.
+    bool translatedDrawSupported()const noexcept{
+        return !hlod_&&!geometryEnabled_&&!surfacesEnabled_&&!cacheEnabled_;
+    }
+    void drawTranslated(Renderer3D& renderer,float3 translation);
+    // Registers the normal draw EXACTLY once and optionally appends the
+    // complete ordinary rigid / portable STRATA caster roster for this view.
+    // False means roster refused (draw was still registered); never retry
+    // draw() for that reason. Caller certifies all other scene owners.
+    bool drawWithLumaRigidCasters(Renderer3D& renderer,
+        std::vector<GeometryClipmapLumaSceneCaster>& out,size_t limit);
+    // Opt-in disjoint scene owner: capture the actual retained/portable
+    // draws and the complete GPU caster frontier of accepted GPU draws.
+    // Always calls draw() once; false invalidates the roster, not the draw.
+    // The host keeps this scene and all sources alive through publication.
+    bool drawWithLumaMixedCasters(Renderer3D& renderer,LumaMixedCasterRoster& roster,
+                                  GeometryClipmapRenderOriginCm origin,
+                                  const float3* translation=nullptr);
     // Exact rigid sources with a moving parent (planet body/view frame).
     // No HLOD, STRATA, static world-cache or surface proxy substitution.
     void drawExactPlaced(Renderer3D& renderer,const mat4& parent);
+    // Exact one-primitive resident sources for generated immutable geometry.
+    // Read-only proof; no STRATA/HLOD/proxy or dropped-model substitution.
+    bool completeRigidAoSources(size_t expected)const;
+    // Exact resident original model owners only; portable STRATA may use
+    // its original resident source independent of the selected camera cut.
+    // No HLOD, surface proxy, GPU-only frontier or legacy geometry clusters.
+    // Caller supplies complete other domains
+    // and source lifetime/revision proof. No draws or allocations here.
+    bool appendSunVsmResidentBounds(SunVsmEnvelopeBuilder& envelope,size_t expectedInstances)const;
+    // Checked secondary benchmark lane: re-enumerate original resident
+    // sources and submit original colour geometry once. No per-camera
+    // STRATA alias rebuild, streaming mutation or borrowed compact indices.
+    // Reuse only owner-prepared, revision-current rigid CPU transforms.
+    bool submitCheckedSunVsmReplay(Renderer3D&,size_t expectedInstances)const;
+    // Explicit native experiment: attempt exact resident packets per
+    // instance, otherwise submit the original once. Never reuse primary
+    // alias storage. Finish after all post/replay consumers are complete.
+    using SunVsmResidentSelection=render::SunVsmResidentSelection;
+    struct SunVsmResidentReplayStats {
+        size_t coarsePackets=0,exactPackets=0,originalFallbacks=0,coarseRefusals=0;
+        size_t poolExhaustedInstances=0; // packet capacity, not logical record budget
+        uint64_t coarseOriginalTriangles=0,coarseSelectedTriangles=0;
+    };
+    // Per-call explicit diagnostic policy, no stored production setting.
+    // Prefer coarse only for a complete certified current resident cut
+    // with strictly fewer triangles; otherwise try exact, then original.
+    // The error threshold is in camera pixels, finite in (0, 64].
+    bool submitCheckedSunVsmResidentReplay(Renderer3D&,size_t expectedInstances,uint64_t view,
+        SunVsmResidentSelection selection=SunVsmResidentSelection::ExactOnly,float errorPixels=1.f);
+    SunVsmResidentReplayStats sunVsmResidentReplayStats()const noexcept{return sunVsmResidentReplayStats_;}
+    // Native diagnostic only; lower the existing bounded pool before it is
+    // created. Never replace a live pool or change an outstanding ticket.
+    bool setSunVsmResidentPacketLimit(size_t maxPackets)noexcept;
+    // Explicit host boundary after all render/post/replay readers. Keeps
+    // the primary atlas publication alive; no replay before beginScene.
+    bool finishCheckedSunVsmResidentReplay(Renderer3D&);
+    size_t pendingCheckedSunVsmResidentPackets()const noexcept;
+    size_t pendingCheckedSunVsmResidentRecords()const noexcept;
     void setRuntimeOptions(bool hlod,bool geometry,bool surfaces,bool cache) { hlod_=hlod;geometryEnabled_=geometry;surfacesEnabled_=surfaces;cacheEnabled_=cache; }
     // Opt-in staging only: prepare auxiliary CPU Strata assets at load time,
     // but keep the existing GeometryScene/Renderer3D draw path authoritative.
@@ -174,6 +277,8 @@ public:
     // is pooled when supported, dedicated on GLES3. Default OFF.
     // Scene must be reloaded after changing this option.
     void setStrataPortableRenderingEnabled(bool on) { strataPortableRenderingEnabled_=on; }
+    // Opt-in before load; no extra GPU allocation or CPU geometry retention.
+    void setSunVsmStrataLeafSelectionEnabled(bool on){sunVsmStrataLeafSelectionEnabled_=on;}
     // strata.select auto: "<model>: strata|lod (<reason>)" per source of the last load.
     const std::vector<std::string>& strataSelectDecisions() const { return strataSelectDecisions_; }
     bool strataPortableRenderingEnabled() const { return strataPortableRenderingEnabled_; }
@@ -212,6 +317,53 @@ public:
         strataVulkanGpuSelectionParityVerified_=selectionVerified;
         strataVulkanGpuRasterParityVerified_=rasterVerified;
     }
+    // Separate opt-in for the guarded shared-mask production path.
+    // These are host acceptance gates for the deployed backend/build.
+    // Never set them from successful diagnostic encoding.
+    void setStrataSpatialBatchProductionGates(bool enabled,bool selectionVerified,
+        bool rasterVerified,bool costVerified){
+        strataSpatialBatchEnabled_=enabled;
+        strataSpatialBatchSelectionVerified_=selectionVerified;
+        strataSpatialBatchRasterVerified_=rasterVerified;
+        strataSpatialBatchCostVerified_=costVerified;
+    }
+    // Optional manual override of the measured gate; default requires
+    // fresh complete-group calibration in addition to host acceptance.
+    void setStrataSpatialBatchMeasuredRouting(bool enabled){
+        strataSpatialBatchMeasuredRouting_=enabled;
+    }
+    // Experimental cost-class reuse across camera/rigid transform motion.
+    // Does not relax source, parity or current-frame mask ownership.
+    void setStrataSpatialBatchDynamicWorkloads(bool enabled){
+        strataSpatialBatchDynamicWorkloads_=enabled;
+    }
+    // Additional default-off production-frame calibration. Fixed logical
+    // admission limits; independent selection/raster/cost gates still apply.
+    void setStrataSpatialBatchAutoCalibration(bool enabled){
+        strataSpatialBatchAutoCalibration_=enabled;
+    }
+    // Explicit experimental scene-owned Metal request. Call once after ALL
+    // original ModelDraw submissions, before render, outside encoders. One
+    // staged source per frame. Returns queued originals, not GPU acceptance.
+    // The host must independently verify selection, raster and cost.
+    uint32_t queueStrataSceneMetalProbes(Renderer3D& renderer,gfx::Device& device,
+        const std::string& sourceKey,uint32_t capacity,bool selectionVerified,
+        bool rasterVerified,bool costVerified);
+    // Exact current workload description for a host-owned paired calibration.
+    // Host epoch must cover non-probed draws, lighting, build and policy.
+    // This does not schedule GPU work or certify the deployed workload.
+    bool describeStrataSceneMetalCost(const Renderer3D& renderer,gfx::Device& device,
+        const std::string& sourceKey,uint32_t capacity,uint64_t workloadEpoch,
+        strata::MetalFrameCostKey& out)const;
+    // Explicit measured admission; a stale, unrelated or unprofitable key
+    // leaves originals on the ordinary path. No default automatic routing.
+    uint32_t queueStrataSceneMetalProbesMeasured(Renderer3D& renderer,gfx::Device& device,
+        const std::string& sourceKey,uint32_t capacity,uint64_t workloadEpoch,
+        const strata::MetalFrameCostPolicy& evidence,bool selectionVerified,bool rasterVerified);
+    // Explicit isolated calibration frame; do not invoke inside a render
+    // pass or live draw traversal. Repeated calls alternate whole groups.
+    bool stepStrataSpatialBatchCalibration(gfx::Device& device,
+        const std::string& sourceKey,const strata::GpuPassConfig& pass,bool scheduleTrial=true);
     bool strataVulkanGpuIndirectEnabled() const {
         return strataVulkanGpuIndirectEnabled_;
     }
@@ -300,6 +452,11 @@ public:
     // Metal/Vulkan incremental streaming + an active index budget.
     // A missing/stale archive keeps the affected source on Legacy. GLES
     // uses its existing CPU/immutable index path instead.
+    // Filesystem folder the scene's content paths are relative to (the FileReader root). With it,
+    // "strata.streaming.diskPages" opens the cook's .strataidx archives in <dir>/<strata.cooked>.
+    void setStrataContentDirectory(std::string directory) { strataContentDirectory_=std::move(directory); }
+    // True when the last load took strata.streaming (cluster index paging) from the scene JSON.
+    bool strataJsonPaging() const { return strataJsonPaging_; }
     void setStrataDiskPageDirectory(std::string directory) {
         strataDiskPageDirectory_=std::move(directory);
     }
@@ -322,6 +479,24 @@ public:
                                const strata::GpuPassConfig& pass,
                                uint64_t frameSerial,
                                strata::GpuSelectionSubmission& out);
+    // Separate opt-in diagnostic route using scene-owned staged metadata and
+    // original instance ordinals. Invoke after beginScene/outside encoders.
+    // Timing identity must describe comparable workloads, including the view.
+    // Parity is an independent host acceptance gate, not inferred from bounds.
+    // No indirect draw commands are exposed and ordinary draw() is unchanged.
+    bool dispatchStrataSpatialDiagnostic(gfx::Device& device,
+        const std::string& sourceKey,const strata::GpuPassConfig& pass,
+        uint64_t sceneEpoch,uint64_t sourceEpoch,uint64_t workloadClass,uint64_t workloadEpoch,
+        bool parityCertified,bool allowTrials,strata::GpuSelectionSubmission& out);
+    // Isolated diagnostic A/B trial; no draw handles are returned. Poll
+    // using the same staged source and epochs after GPU completion.
+    bool beginStrataSpatialParityProbe(gfx::Device& device,const std::string& sourceKey,
+        const strata::GpuPassConfig& pass,uint64_t sceneEpoch,uint64_t sourceEpoch);
+    bool pollStrataSpatialParityProbe(gfx::Device& device,const std::string& sourceKey,
+        uint64_t sceneEpoch,uint64_t sourceEpoch,strata::SpatialParityReport& out);
+    bool requestStrataSpatialReadback(gfx::Device& device,
+        const strata::GpuSelectionSubmission& submission,
+        std::function<void(strata::GpuSelectionReadback)> callback);
     // Explicit diagnostic readback; callback runs on the device owner thread
     // in a later frame. Do not let test observers mutate scene lifetime here.
     bool requestStrataGpuReadback(gfx::Device& device,
@@ -384,6 +559,19 @@ public:
         return strataDebugStats_;
     }
     const Stats& stats() const { return stats_; }
+    // Opt-in per-instance report of the last main-camera draw (reset by draw()):
+    // what each instance submitted and, for STRATA, the detail of its selected
+    // cluster frontier. Also feeds Renderer3D's LOD-levels debug view
+    // (studio debug mode 10), which tints STRATA draws by meanCoarseness.
+    struct InstanceFrame {
+        std::string id;                 // instance "id" from the scene JSON
+        bool strata = false;            // drawn through the portable STRATA route
+        uint64_t triangles = 0;         // triangles of the submitted model (STRATA alias or source)
+        uint64_t sourceTriangles = 0;   // triangles of the full-detail source
+        strata::SelectionDepthSummary depth; // STRATA only
+    };
+    void setInstanceFrameReportEnabled(bool on) { instanceFrameReport_ = on; if (!on) instanceFrames_.clear(); }
+    const std::vector<InstanceFrame>& instanceFrames() const { return instanceFrames_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
     static void validate(const Json& json);
     size_t instanceCount() const { return instances_.size(); }
@@ -393,7 +581,9 @@ private:
     struct Instance { Model* model=nullptr; mat4 world; GeometryPolicy policy; Model* surfaceProxy=nullptr; float proxyPixels=96; StaticModelCache cache,proxyCache; float3 min,max; uint32_t layers=1;
         // Instance "strata": 1 force STRATA, -1 force the LOD path, 0 auto (the
         // per-model decision). strataRoute: this instance draws through STRATA.
-        int8_t strataForce=0; bool strataRoute=true; };
+        int8_t strataForce=0; bool strataRoute=true; std::string id;
+        uint64_t macroReceiverId=0;
+        uint64_t cacheGeometryRevision=0,cacheMaterialRevision=0; };
     struct Group {
         std::vector<size_t> instances;
         int left=-1,right=-1;
@@ -405,10 +595,11 @@ private:
     };
     int buildGroup(gfx::Device& dev, std::vector<size_t> ids);
     void drawGroup(Renderer3D& renderer,int group);
-    void drawInstance(Renderer3D& renderer,const Instance& instance);
+    void drawInternal(Renderer3D& renderer,const mat4* parent);
+    void drawInstance(Renderer3D& renderer,const Instance& instance,const mat4* parent=nullptr);
     bool tryStrataVulkanGpuDraw(Renderer3D& renderer,
                                 const Instance& instance,ModelDraw& draw);
-    void updateStrataStreamingBeforeDraw(Renderer3D& renderer);
+    void updateStrataStreamingBeforeDraw(Renderer3D& renderer,const mat4* parent);
     void drawStrataDebug(Renderer3D& renderer,const Instance& instance,
                          const ModelDraw& draw,bool gpuRoute);
     std::unique_ptr<Model> makeProxy(const std::vector<size_t>& ids,float& error);
@@ -422,11 +613,23 @@ private:
     uint64_t rejectedFailedStageLoads_=0;
     std::map<std::string,std::unique_ptr<Model>> models_;
     std::shared_ptr<strata::SceneStaging> strataStaging_; // null unless explicitly staged
+    std::string strataContentDirectory_;
+    bool strataJsonPaging_=false;
     std::shared_ptr<strata::GpuMetadataScene> strataGpuMetadata_;
     std::shared_ptr<strata::GpuClusterCulling> strataGpuCulling_;
+    std::shared_ptr<strata::StrataSpatialAdaptive> strataSpatialAdaptive_;
+    std::shared_ptr<strata::StrataSpatialBatchMask> strataSpatialBatch_;
+    std::shared_ptr<strata::StrataSpatialBatchCalibration> strataSpatialBatchCalibration_;
+    std::shared_ptr<strata::StrataSceneMetalProbes> strataSceneMetalProbes_;
+    uint64_t strataSpatialBatchAttemptFrame_=0;
     // Sources live until scene shutdown; aliases live until the following
     // draw epoch, after Renderer3D has consumed all ModelDraw pointers.
     std::map<const Model*, std::shared_ptr<strata::PortableSource>> strataPortableSources_;
+    std::shared_ptr<strata::ResidentViewPacketPool> sunVsmResidentPacketPool_;
+    std::vector<uint64_t> sunVsmResidentTickets_;
+    Renderer3D* sunVsmResidentRenderer_=nullptr; // identity, explicit finish required
+    SunVsmResidentReplayStats sunVsmResidentReplayStats_{}; // last explicit replay call only
+    size_t sunVsmResidentPacketLimit_=0; // zero uses the canonical default
     // Reservation tokens are released AFTER GPU sidecars are destroyed.
     std::map<const Model*,uint64_t> strataGlobalIndexLeases_;
     std::map<const Instance*, std::unique_ptr<Model>> strataPortableDrawModels_;
@@ -456,9 +659,16 @@ private:
     bool strataGpuCullingEnabled_=false;
     bool strataRenderPreviewEnabled_=false;
     bool strataPortableRenderingEnabled_=false;
+    bool retainLumaCasterGeometry_=false;
+    struct LumaMixedCapture;
+    LumaMixedCapture* lumaMixedCapture_=nullptr; // synchronous, never a scene owner
+    std::vector<GeometryClipmapLumaSceneCaster>* lumaCasterCapture_=nullptr;
+    size_t lumaCasterLimit_=0;
+    bool lumaCasterComplete_=false;
     // Planar water reflections: true = finest frontier (safe default);
     // false = reuse the main-camera frontier (mirror sees similar distances).
     bool strataReflectionFinest_=true;
+    bool sunVsmStrataLeafSelectionEnabled_=false;
     bool strataMergeClusters_=false; // scene "strata" block turns it on
     // Sun shadow pass error tolerance multiplier (the shadow map covers the
     // whole map; per-branch detail there forces the finest frontier).
@@ -470,6 +680,11 @@ private:
     float strataLodHysteresisFraction_=0.f;
     uint64_t strataGpuLodPolicyEpoch_=1;
     bool strataVulkanGpuIndirectEnabled_=false;
+    bool strataSpatialBatchEnabled_=false,strataSpatialBatchSelectionVerified_=false;
+    bool strataSpatialBatchRasterVerified_=false,strataSpatialBatchCostVerified_=false;
+    bool strataSpatialBatchMeasuredRouting_=true;
+    bool strataSpatialBatchDynamicWorkloads_=false;
+    bool strataSpatialBatchAutoCalibration_=false;
     bool strataVulkanGpuSelectionParityVerified_=false;
     bool strataVulkanGpuRasterParityVerified_=false;
     bool strataGpuTemporalParityVerified_=false;
@@ -490,6 +705,8 @@ private:
     uint64_t strataStreamingSourceCursor_=0;
     std::string strataDiskPageDirectory_;
     std::string strataCookedDir_; // geometry scene strata.cooked (content-relative)
+    std::string strataCookWriteDir_; // host: rewrite stale/missing cooks here
+    std::shared_ptr<strata::SceneStaging> strataPrestaged_; // loadPrepared: staged on a worker
     // strata.triangleBudget / AIVERSE_STRATA_TRI_BUDGET: automatic quality.
     uint64_t strataTriangleBudget_=0, strataBudgetLastTotal_=0;
     float strataBudgetScale_=1.f;
@@ -497,6 +714,10 @@ private:
     strata::DebugViewOptions strataDebugView_{};
     bool strataDebugRightHalf_=false, strataDebugSuppressed_=false, strataInsetPass_=false;
     strata::DebugDrawStats strataDebugStats_{};
+    bool instanceFrameReport_=false;
+    std::vector<InstanceFrame> instanceFrames_;
+    // Last frontier summary per instance (kept while a plan is reused).
+    std::map<const Instance*,strata::SelectionDepthSummary> strataDepthSummaries_;
     bool strataDebugGeometryCapture_=false;
     std::map<const Model*,std::shared_ptr<strata::DebugGeometry>>
         strataDebugGeometry_;

@@ -1,7 +1,7 @@
 #pragma once
 // TerraWeave Caverns Stage41: shared navigation DATA provider, NOT a pathfinder.
 // A*/HPA*/FlowField/Hybrid, nav::Mesh and custom solvers consume the same
-// revisioned source and deterministic topology. No RTS/FPS or renderer deps.
+// revisioned source and deterministic topology. No game-module or renderer deps.
 // Coordinates in signed centimetres; no floating-point gameplay decisions.
 #include "engine/world/TerraWeaveCavernsSdfSpatialIndex.h"
 #include "engine/world/TerraWeaveCavernsRaycast.h"
@@ -132,7 +132,7 @@ public:
         const auto basis=orientedGround(agent)?groundBasis(p):std::optional<GroundBasis>{};
         if(orientedGround(agent)&&!basis)return false;
         const auto check=[&](int64_t y)->bool {
-            for(const auto [dx,dz]:stencil) {
+            for(const auto& [dx,dz]:stencil) {
                 // Diagonal samples are conservative (at square corners).
                 const PointCm s=basis?offset(p,*basis,r*dx,y-p.y,r*dz):PointCm{p.x+r*dx,y,p.z+r*dz};
                 if(!inBounds(s)||index_->field(s)<=0)return false;

@@ -24,7 +24,9 @@ namespace {
 bool paletteStateEqual(const Material& a, const Material& b) {
     // This palette contract has no Model parameter and compares raw slot
     // indices. Procedural generations must use ordinary checked draws.
-    if (a.proceduralGraphPins || b.proceduralGraphPins ||
+    if (a.macro.mode!=macro::MaterialMode::Off || b.macro.mode!=macro::MaterialMode::Off ||
+        a.macroParticleMix.material>=0 || b.macroParticleMix.material>=0 ||
+        a.proceduralGraphPins || b.proceduralGraphPins ||
         a.shaderGraph || b.shaderGraph || a.alpha != AlphaMode::Opaque || b.alpha != AlphaMode::Opaque ||
         a.transparent || b.transparent) return false;
     auto state = [](const Material& m) {
@@ -37,7 +39,7 @@ bool paletteStateEqual(const Material& a, const Material& b) {
             m.fixedLight.x, m.fixedLight.y, m.fixedLight.z, m.fixedLight.w, m.thinTransmission, m.shadowDiffusion, m.fixedShade.x, m.fixedShade.y,
             m.sssStrength, m.sssColor.x, m.sssColor.y, m.sssColor.z, m.sssScale, m.sssThickness, m.humanProfile.x, m.humanProfile.y, m.eyeOptics.x, m.eyeOptics.y, m.eyeOptics.z, m.eyeOptics.w);
     };
-    return state(a) == state(b);
+    return state(a) == state(b) && a.subsurface == b.subsurface;
 }
 }
 
@@ -177,6 +179,9 @@ ModelMergeResult mergeStaticPrimitives(Model& m, const ModelMergeOptions& o) {
     if (m.vertices.empty() || m.indices.empty()) return skip("no CPU geometry (merge before uploadModel)");
     if (!m.skins.empty() || !m.clips.empty()) return skip("skinned or animated");
     if (m.bspVisibility) return skip("BSP visibility refers to original primitives");
+    // Preserve canonical surface charts until a MACRO-aware remapping exists.
+    for (const auto& material:m.materials)
+        if (material.macro.mode!=macro::MaterialMode::Off || material.macroParticleMix.material>=0) return skip("MACRO surface identity");
     if (!m.materialTechniques.bySource.empty()) return skip("material techniques");
     if (!m.variants.empty()) return skip("material variants");
     if (m.geometry) return skip("built geometry data (clusters, occluders)");

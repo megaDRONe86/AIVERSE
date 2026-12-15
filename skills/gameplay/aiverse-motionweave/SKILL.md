@@ -31,6 +31,15 @@ Read `docs/motionweave.md`, `docs/animation-graphs.md`,
 **After each code stage**, commit a separate dated handoff entry listing
 SHA, changed files, API contracts, actual tests/NOT RUN, risks and next task.
 
+## Captured walk cycles (BVH)
+
+A captured walk becomes a looping root-motion clip for any humanoid with
+`render::retargetBvhWalkCycle` (`engine/render/BvhWalkCycle.h`; VIVID packages: `vivid::humanMocapWalk`). It
+closes the loop with a seam cross-fade, holds planted ankles and pivots on the toe after heel-off. Check a clip
+with `render::measureWalkLoop` (`engine/render/WalkLoopQuality.h`), which reports the seam jump, planted-foot slip,
+heel/toe skating and floor penetration, before and after any change. Hosts that turn the path use
+`render::BvhWalkStanceLock` at run time. See `docs/motionweave.md`, section "Captured walk cycle".
+
 ## Multithreading and backend selection
 
 To enable persistent multithreading in a native host:
@@ -130,3 +139,23 @@ Studio still needs a separate typed IPC/real asset-selection integration
 after branches can be safely combined. Docs:
 `docs/motionweave-facial-native-preview.md`, Stage 183 handoff. The
 extended `animation_facial_control_rig` source fixture is **NOT RUN**.
+
+## Motion Director: guided animation (4.1.0 preview, flag `AIVERSE_MOTION_DIRECTOR`)
+
+Author a motion from constraints instead of keys: a `*.motion.json` sequence holds a root path (spline + timing +
+facing), effector targets (hands, feet, pelvis, any bone; world or root space; weight; contact hold), key poses,
+prompt text, reference clips and notifies. A **motion provider** turns it into a skeleton clip and reports how well
+each constraint was met. The built-in `director.stub` uses interpolation and the engine IK; a learned text-to-motion
+model will register as another provider (`MotionProvider`, `MotionProviderRegistry`).
+
+- Headers: `engine/animation/director/MotionSequence.h` (document, sampling, validation, JSON), `MotionPath.h`,
+  `MotionProvider.h`, `StubMotionProvider.h`, `ClipBake.h`. Curve formulas: `engine/core/CurveKernels.h`.
+- Operations (registered only in builds with `-DAIVERSE_MOTION_DIRECTOR=ON`): `motion_list`, `motion_create`,
+  `motion_get`, `motion_set`, `motion_undo`, `motion_redo`, `motion_validate`, `motion_providers`, `motion_sample`,
+  `motion_generate` (writes the clip into an authoring model via `modeling_edit`; `dryRun` previews constraints),
+  `motion_retarget` (humanoid or generic, into another model).
+- Workflow: `motion_create` → `motion_set` (expectedRevision) → `motion_generate dryRun` and read `constraints`
+  (fix targets that are `met: false`, never hide them) → `motion_generate` with `expectedModelRevision` →
+  `motion_retarget` to other rigs.
+- Rules: presentation only, float, no genre code; reuse existing IK/retarget/clip code; area rules in
+  `docs/agents/motionweave.md` (section "Motion Director").

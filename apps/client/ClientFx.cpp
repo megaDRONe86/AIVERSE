@@ -110,7 +110,7 @@ void ClientFx::configureEntityEffects(const Json& rulesJson, const Json& map) {
         gpuPlayback_->route(id,route);
     };
     entities_.configure(std::move(table),std::move(backend));
-    std::fprintf(stderr,"[spectrafx-entities] %zu selector rules\n",entities_.table().size());
+    std::printf("[spectrafx-entities] %zu selector rules\n",entities_.table().size());
 }
 
 int ClientFx::entityRule(uint64_t key, const std::vector<std::string>& selectors) {
@@ -130,11 +130,11 @@ void ClientFx::presentEntityEffects(Simulation& sim, const game::GameScene& scen
         if(!o.entity.valid() || !o.visible || o.blip || o.type>=types.size()) continue;
         const auto& type=types[o.type];
         std::string weapon;
-        if(o.isProjectile && o.shooterType<types.size() && o.shotWeapon>=0 &&
-           size_t(o.shotWeapon)<types[o.shooterType].weapons.size())
-            weapon=types[o.shooterType].weapons[size_t(o.shotWeapon)].id;
+        if(o.isProjectile && o.firerType<types.size() && o.shotWeapon>=0 &&
+           size_t(o.shotWeapon)<types[o.firerType].weapons.size())
+            weapon=types[o.firerType].weapons[size_t(o.shotWeapon)].id;
         const uint64_t key=(uint64_t(o.type)<<32)|(uint64_t(o.isProjectile)<<31)|
-            (uint64_t(o.shooterType)<<12)|(uint64_t(uint8_t(o.shotWeapon+1))<<4)|uint64_t(o.owner&15);
+            (uint64_t(o.firerType)<<12)|(uint64_t(uint8_t(o.shotWeapon+1))<<4)|uint64_t(o.owner&15);
         std::vector<std::string> selectors{"*",o.isProjectile?"projectile":type.structure?"structure":"unit",
                                            "type:"+type.id,"player:"+std::to_string(o.owner)};
         if(!weapon.empty()) selectors.push_back("weapon:"+weapon);
@@ -191,6 +191,8 @@ void ClientFx::shutdown() {
 void ClientFx::startMatch(Simulation& sim, uint8_t viewer, const game::GameView& view, const game::MapGrid& grid) {
     clearGraphSources();shutdownGraphPool();
     graphSources_.reset();graphSourceAssets_.clear();graphVolumeAssets_.clear();graphHybridDefinitions_.clear();
+    for(const auto& name:functionalFileAssets_)graphVolumes_.unregisterFunctionalAsset(name);
+    functionalFileAssets_.clear();
     graphVolumetricParticleGraphs_.clear();graphVolumetricParticleDepth_.clear();
     graphView_=&view;graphGrid_=&grid;
     // Read only the published GameView surface during the owner-thread FX
@@ -274,6 +276,8 @@ void ClientFx::startMatch(Simulation& sim, uint8_t viewer, const game::GameView&
 void ClientFx::stopMatch() {
     clearGraphSources();shutdownGraphPool();
     graphSources_.reset();graphSourceAssets_.clear();graphVolumeAssets_.clear();graphHybridDefinitions_.clear();
+    for(const auto& name:functionalFileAssets_)graphVolumes_.unregisterFunctionalAsset(name);
+    functionalFileAssets_.clear();
     graphVolumetricParticleGraphs_.clear();graphVolumetricParticleDepth_.clear();
     ps_.setSceneCollisionRegistry({});
     graphView_=nullptr;graphGrid_=nullptr;
@@ -298,6 +302,8 @@ void ClientFx::stopMatch() {
 void ClientFx::drawChainBeams(render::Renderer3D& renderer, const render::Camera& camera) const {
     for (const auto& link : bridge_.chainLinks()) {
         if (!link.beam) continue;
+        // Renderer3D line/triangle submit to the late colour overlay pass,
+        // never the conventional or virtual shadow caster pass.
         const auto delta = link.to - link.from;
         auto side = render::cross(delta, camera.eye() - link.from);
         if (render::length(side) < 1e-5f) { renderer.line(link.from, link.to, link.color); continue; }
@@ -394,14 +400,30 @@ std::string ClientFx::graphSourceAsset(const std::string& name,bool allowGpu) {
     auto [entry,inserted]=graphSourceAssets_.emplace(name,std::string{});
     (void)inserted;
     std::string text;
-    if(!platform::readContentFile("fx/graphs/"+name+".vfx.json",text)||text.size()>512u*1024u)return {};
     try {
+        const auto registerFunctional=[&](const spectra::functional::SceneFunctionalAsset& asset){
+            if(!graphVolumes_.registerFunctionalAsset(name,asset))throw std::runtime_error("Functional asset registry rejected "+name);
+            functionalFileAssets_.insert(name);
+        };
+        // Explicit native registration wins; then standalone functional asset;
+        // graph fallback is only for a missing standalone file.
+        if(platform::readContentFile("fx/functional/"+name+".functional.json",text)){
+            if(text.size()>512u*1024u)throw std::runtime_error("Functional asset exceeds 512 KiB");
+            spectra::functional::SceneFunctionalAsset asset;std::string error;
+            if(!spectra::functional::readFunctionalAsset(Json::parse(text),asset,error))throw std::runtime_error(error);
+            registerFunctional(asset);return {};
+        }
+        text.clear();
+        if(!platform::readContentFile("fx/graphs/"+name+".vfx.json",text)||text.size()>512u*1024u)return {};
         auto graph=Json::parse(text);
         if(graph.getInt("version")!=2)return {};
         spectra::volume::PresentationGraph compiled;
         std::vector<std::string> errors;
         if(!spectra::volume::compilePresentationGraph(graph,Json::object(),compiled,errors,platform::readContentFile))return {};
+        const auto registerBranch=[&](){if(compiled.functionalVolume)registerFunctional(compiled.functionalAsset);};
+        if(compiled.functionalVolume&&!compiled.volume&&!compiled.particles){registerBranch();return {};}
         if(compiled.particleMaterial.enabled){
+            registerBranch();
             if(compiled.volume){
                 graphHybridDefinitions_[name]={std::move(compiled.particleGraph),compiled.coupling,compiled.particleMaterial.depthAware};
                 graphVolumeAssets_[name]=std::move(compiled.volumeAsset);
@@ -412,10 +434,11 @@ std::string ClientFx::graphSourceAsset(const std::string& name,bool allowGpu) {
             return {};
         }
         if(compiled.volume){
-            if(!compiled.particles){graphVolumeAssets_[name]=std::move(compiled.volumeAsset);return {};}
+            if(!compiled.particles){registerBranch();graphVolumeAssets_[name]=std::move(compiled.volumeAsset);return {};}
             graph=compiled.particleGraph;
         }
         if(compiled.coupling.active()){
+            registerBranch();
             graphHybridDefinitions_[name]={graph,compiled.coupling};
             graphVolumeAssets_[name]=std::move(compiled.volumeAsset);
             return {};
@@ -424,6 +447,7 @@ std::string ClientFx::graphSourceAsset(const std::string& name,bool allowGpu) {
         const std::string runtimeName="graph:live:"+name;
         if(ps_.define(runtimeName,effect)<0||
            !graphSources_->bindGraphDataInterfaces(runtimeName,graph,errors))return {};
+        registerBranch();
         entry->second=runtimeName;
         if(compiled.volume)graphVolumeAssets_[name]=std::move(compiled.volumeAsset);
         // Explicit pooled birth policy only. Never reinterpret a legacy
@@ -441,6 +465,9 @@ std::string ClientFx::graphSourceAsset(const std::string& name,bool allowGpu) {
                     options.routePoolCollisionChildren=true;
                     options.gpuProgram=true;options.gpuIndirect=true;options.proceduralBillboards=true;
                     options.gpuOwnedAllocation=graph.getBool("sceneGpuAllocation",false);
+                    // Explicit authored opt-in; GPU eligibility still validates
+                    // the whole material graph, otherwise retain CPU effect.
+                    options.gpuMaterial=graph.getBool("sceneGpuMaterial",false);
                     options.capacity=16384;
                     const auto& capacity=graph["scenePoolCapacity"];
                     if(!capacity.isNull()) {
@@ -485,6 +512,7 @@ void ClientFx::presentGraphSources(Simulation& sim,const game::GameScene& scene,
     if(!graphSources_)graphSources_=std::make_unique<lib::mechanics::SpectraPresentationSystem>(ps_);
     std::vector<lib::mechanics::SpectraSourceSnapshot> rows;
     std::vector<spectra::volume::SceneVolumeSource> volumes;
+    std::vector<spectra::functional::SceneFunctionalSource> functionalVolumes;
     std::vector<spectra::SceneVolumetricParticleSource> volumetricParticles;
     size_t examined=0;
     // Do not enumerate hidden authoritative entities to emit effects.
@@ -499,7 +527,19 @@ void ClientFx::presentGraphSources(Simulation& sim,const game::GameScene& scene,
         if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(position.z))continue;
         ++examined;
         auto resolved=*source;
-        resolved.effect=graphSourceAsset(source->effect,allowGpu);
+        const bool registered=graphVolumes_.hasFunctionalAsset(source->effect);
+        // File-loaded mixed definitions also retain the existing graph cache
+        // entry, including a possible particle branch. Native-only assets
+        // do not need a graph lookup.
+        if(!registered||functionalFileAssets_.count(source->effect))
+            resolved.effect=graphSourceAsset(source->effect,allowGpu);
+        else resolved.effect.clear();
+        const auto* analytic=graphVolumes_.functionalAsset(source->effect);
+        const bool hasGas=graphVolumeAssets_.count(source->effect)!=0;
+        const bool hasParticles=!resolved.effect.empty()||graphVolumetricParticleGraphs_.count(source->effect)||graphHybridDefinitions_.count(source->effect);
+        if(analytic&&!hasGas&&allowVolumes&&dev_&&(hasParticles||source->parameters.empty()))
+            functionalVolumes.push_back({std::to_string(object.entity.packed()),source->effect,source->revision,position,float(source->scale.toDouble())});
+        if(analytic&&!hasGas&&!hasParticles)continue;
         if(allowVolumes&&dev_){
             const auto authored=graphVolumetricParticleGraphs_.find(source->effect);
             if(authored!=graphVolumetricParticleGraphs_.end()){
@@ -517,7 +557,7 @@ void ClientFx::presentGraphSources(Simulation& sim,const game::GameScene& scene,
             if(allowVolumes&&dev_){
                 spectra::volume::SceneVolumeSource row;
                 row.identity=std::to_string(object.entity.packed());row.effect=source->effect;
-                row.revision=source->revision;row.anchor=position;row.asset=&it->second;
+                row.revision=source->revision;row.anchor=position;row.asset=&it->second;row.analytic=analytic;
                 row.scale=float(source->scale.toDouble());
                 if(auto hybrid=graphHybridDefinitions_.find(source->effect);hybrid!=graphHybridDefinitions_.end()){
                     row.hybrid=&hybrid->second;row.direction=direction;
@@ -532,6 +572,7 @@ void ClientFx::presentGraphSources(Simulation& sim,const game::GameScene& scene,
     }
     if(allowVolumes&&dev_){
         graphVolumes_.synchronize(*dev_,volumes,platform::readContentFile);
+        graphVolumes_.synchronizeFunctional(functionalVolumes);
         graphVolumetricParticles_.synchronize(*dev_,volumetricParticles,platform::readContentFile);
     }
     if(rows.empty()&&volumes.empty()&&volumetricParticles.empty()) {
@@ -642,10 +683,14 @@ void ClientFx::prepareGraphGpuFrame(Simulation& sim,const game::GameScene& scene
     }
 }
 
-void ClientFx::contributeVolumes(render::Prisma& prisma){
+void ClientFx::retainVolumeViews(const std::vector<Entity>& views){
+    std::set<uint64_t> live;for(auto e:views)if(e.valid())live.insert(e.packed());graphVolumes_.retainViews(live);
+}
+void ClientFx::contributeVolumes(render::Prisma& prisma,uint64_t viewKey){
     if(!graphVolumes_.renderable()&&!graphVolumes_.hasDepthParticles()&&!graphVolumetricParticles_.hasDepth())return;
-    prisma.setSceneHdrContributor([this](gfx::Device& d,const render::PostFrame& f,gfx::TextureHandle c,gfx::TextureHandle z){
-        const auto volume=graphVolumes_.compose(d,f,c,z);
+    prisma.setSceneHdrContributor([this,viewKey](gfx::Device& d,const render::PostFrame& f,gfx::TextureHandle c,gfx::TextureHandle z){
+        const auto volume=graphVolumes_.compose(d,f,c,z,viewKey);
+        if(viewKey)return volume;
         const auto particles=graphVolumetricParticles_.composeDepth(d,f,volume.valid()?volume:c,z);
         return particles.valid()?particles:volume;
     });

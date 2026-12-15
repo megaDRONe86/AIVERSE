@@ -51,6 +51,14 @@ for skill_id in ('aiverse-lens', 'aiverse-lens-native'):
     assert m.search(entries, skill_id)[0][1]['id'] == skill_id
     assert m.plan(entries, [skill_id], 'both')['cmake'] == []
 
+# Independent preview is an editor workflow, not a gameplay library.
+preview = entries['aiverse-editor-extension']
+assert preview['runtime']=='none' and preview['target'] is None
+assert {'preview3d','viewport','offscreen','picking','session'} <= set(preview['keywords'])
+assert m.search(entries,'aiverse-editor-extension')[0][1]['id']==preview['id']
+assert any(e['id']==preview['id'] for _,e in m.search(entries,'preview3d'))
+assert m.plan(entries,[preview['id']],'both')['cmake']==[]
+
 # Setting recipes select their one existing library, never duplicate its target.
 for name in ["aiverse-building-alien-civilization","aiverse-building-ancient-civilizations","aiverse-building-asian-historical","aiverse-building-cyberpunk","aiverse-building-dark-fantasy","aiverse-building-medieval-fantasy","aiverse-building-modern","aiverse-building-post-apocalypse","aiverse-building-scifi-space","aiverse-building-solarpunk","aiverse-building-steampunk","aiverse-building-underwater"]:
     entry=entries[name]
@@ -60,3 +68,35 @@ for name in ["aiverse-building-alien-civilization","aiverse-building-ancient-civ
     assert sum(e['target']=='AIVERSE::lib_building_style' for e in selected['selection'])==1
 for name in ('aiverse-persistent-world','aiverse-region-lifecycle'):
     assert entries[name]['runtime']=='none' and entries[name]['target'] is None
+
+# A legitimate Workspace registration may place its name on the next line.
+# Do not hide a missing MCP tool through a skill-specific exemption.
+audit_spec=importlib.util.spec_from_file_location('skill_audit',ROOT/'tools/skills/audit.py')
+audit_m=importlib.util.module_from_spec(audit_spec);audit_spec.loader.exec_module(audit_m)
+assert audit_m.REG.findall('ws.registerOp({\n    "building_generate",\n')==['building_generate']
+assert audit_m.REG.findall('ws.registerOp( { \n "building_list_styles",')==['building_list_styles']
+assert audit_m.REG.findall('add("map_get", handler);')==['map_get']
+assert audit_m.REG.findall('addForest(\n "forest_probe", handler);')==['forest_probe']
+assert audit_m.REG.findall('registerNativeSimulationCheck(ws, {\n "sim_check",')==['sim_check']
+assert audit_m.REG.findall('ws.registerOp({\n name,')==[]
+assert {'building_generate','building_list_styles','studio_preview_session'} <= audit_m.mcp_tools(ROOT)
+print('Skill audit multiline registration regression passed')
+
+# Intent glossary (#443, #482): people's wording for a feature reaches its owner first, in Russian and English.
+m.validate_intents(m.load_intents(),entries)
+expected={
+    'тени под предметами':'aiverse-look','contact shadows':'aiverse-look',
+    'darken corners':'aiverse-prisma','затенение в углах':'aiverse-prisma',
+    'мокрый пол':'aiverse-prisma','wet floor reflections':'aiverse-prisma',
+    'golden hour':'aiverse-physical-sky','золотой час':'aiverse-physical-sky',
+    'HDR in browser':'aiverse-prisma','процедурная сетка':'aiverse-building-gen',
+    'кирпичная стена крупным планом':'aiverse-macro','brick wall close-up':'aiverse-macro',
+    'global illumination':'aiverse-lighting','use AIVERSE from another project':'aiverse-orchestrator',
+}
+for query,owner in expected.items():
+    top=[e['id'] for _,e in m.search(entries,query)[:3]]
+    assert owner in top,(query,top)
+assert [i['id'] for i in m.match_intents('first-person camera')]==['first-person-camera']
+assert m.match_intents('unrecognized-xyz-123')==[]
+assert m.match_intents('ao')[0]['id']=='ambient-occlusion' and not m.match_intents('aorta')
+print('Skill intent glossary passed')

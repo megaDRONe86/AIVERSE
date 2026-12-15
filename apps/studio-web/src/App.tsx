@@ -1,12 +1,12 @@
 import { useLuaMenu } from './panels/useLuaMenu';
 import { extensionWindowFor } from './panels/agentLogic';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { revealProjectAsset } from './assetNavigation';
 import { menuShortcut, shortcutKey } from './keyboard';
 import { ChevronDown, Search, Settings2 } from 'lucide-react';
 import { invoke, nativeConnected, nativeWindowAction, nativeWindowResize, onNativeEvent } from './bridge';
 import {
-  STUDIO_PANELS, STUDIO_PANEL_TITLES, STUDIO_PANEL_HOME, DOCK_PRESET_EVENT, closeTab, dockStacks, panelStack, reopenTab
+  STUDIO_PANELS, STUDIO_PANEL_TITLES, STUDIO_PANEL_HOME, isStudioPanel, availableStudioPanels, gatedPanels, setPanelAvailable, pluginPanels, DOCK_PRESET_EVENT, closeTab, dockStacks, panelStack, reopenTab
 } from './nestedDock';
 import {
   WORKSPACES, WORKSPACE_INFO, readActiveWorkspace, readWorkspaceDock, saveActiveWorkspace,
@@ -51,8 +51,7 @@ const broadcast = (event: string, payload: unknown) =>
   void invoke('studio.windowBroadcast', { event, payload }).catch(console.warn);
 /** Tell every other Studio window that this one now shows `panel`. */
 const announceTaken = (panel: StudioPanel) => broadcast('ui.panelTaken', { panel, by: WINDOW_KEY });
-const knownPanel = (value: unknown): value is StudioPanel =>
-  typeof value === 'string' && (STUDIO_PANELS as readonly string[]).includes(value);
+const knownPanel = (value: unknown): value is StudioPanel => isStudioPanel(value);
 const showPanelEvent = (panel: StudioPanel) =>
   window.dispatchEvent(new CustomEvent('studio:show-panel', { detail: panel }));
 
@@ -60,6 +59,20 @@ function hierarchyRows(nodes: StudioEntity[], parentId?: string, depth = 0):
   Array<{ node: StudioEntity; depth: number }> {
   return nodes.filter(node => node.parentId === parentId)
     .flatMap(node => [{ node, depth }, ...hierarchyRows(nodes, node.id, depth + 1)]);
+}
+
+import { STUDIO_LOCALES, saveLocale, tr, useLocale, type StudioLocale } from './locale';
+import { setPluginWindowLocale, usePluginWindows } from './panels/pluginWindows';
+import { startPluginRuntime } from './pluginHost';
+import type { StudioMenuItem } from './ui';
+import { applyMenuContributions } from './contributions';
+import { useContributionRevision } from './components/ExtensionSlot';
+
+/** Menu labels in the Studio language; labels without a translation stay in English. */
+function localizeMenus(menus: StudioMenu[], locale: StudioLocale): StudioMenu[] {
+  const item = (entry: StudioMenuItem): StudioMenuItem =>
+    ({ ...entry, label: tr(locale, entry.label), children: entry.children?.map(item) });
+  return menus.map(menu => ({ ...menu, label: tr(locale, menu.label), items: () => menu.items().map(item) }));
 }
 
 import { modes, accents, readAppearance, applyAppearance, saveAppearance, observeAppearance, type Appearance } from './theme/appearance';
@@ -70,6 +83,13 @@ export default function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [appearance, setAppearance] = useState(readAppearance);
+  const locale = useLocale();
+  // Menus and the palette rebuild when a plugin adds, changes or removes a contribution.
+  const contributions = useContributionRevision();
+  const pluginWindows = usePluginWindows();
+  useEffect(() => { document.documentElement.lang = locale; setPluginWindowLocale(locale); }, [locale]);
+  // Trusted plugins run in every Studio page (activate(studio)); see pluginHost.ts.
+  useEffect(() => { startPluginRuntime(); }, []);
   const changeAppearance = (patch: Partial<Appearance>) => {
     const next = {...readAppearance(), ...patch};
     saveAppearance(next);
@@ -121,9 +141,20 @@ export default function App() {
   }),[dock,floating,snapshot?.graphDocument?.epoch]);
   const [scriptLocation,setScriptLocation] = useState<{project:string; path:string; line:number} | null>(null);
   const [connected] = useState(nativeConnected);
+  // Panels whose operations depend on a build option appear once the host reports those operations.
+  const [panelGate,setPanelGate] = useState(0);
+  const projectPath = snapshot?.project.path ?? '';
+  useEffect(() => {
+    if (!connected) return;
+    let live = true;
+    void Promise.all(gatedPanels().map(panel => invoke('studio.ops', { panel })
+      .then(r => setPanelAvailable(panel, (r.ops ?? []).length > 0)).catch(() => setPanelAvailable(panel, false))))
+      .then(() => { if (live) setPanelGate(n => n + 1); });
+    return () => { live = false; };
+  }, [connected, projectPath]);
   useEffect(() => {
     if (!connected || FLOAT) return;
-    const windows=STUDIO_PANELS.map(id=>{
+    const windows=availableStudioPanels().map(id=>{
       const group=WORKSPACES.find(key=>{
         const {left,center,right,bottom}=WORKSPACE_INFO[key];
         return [...left,...center,...right,...bottom].includes(id);
@@ -131,7 +162,7 @@ export default function App() {
       return {id,title:STUDIO_PANEL_TITLES[id],group,open:!!(panelStack(dock,id)||floatOwner(floating,id))};
     });
     void invoke('studio.panelInventory',{windows}).catch(console.warn);
-  },[connected,dock,floating]);
+  },[connected,dock,floating,panelGate]);
   const panelIds = useMemo(() => treePanels(dock), [dock]);
   const watchPlay = !FLOAT || panelIds.some(id => ['hierarchy','inspector','scripts','console'].includes(id));
   const [game,setGame] = useStudioGameState(connected && !!snapshot?.project.path && watchPlay,
@@ -144,6 +175,29 @@ export default function App() {
   useEffect(() => { if (error === 'Project is loading') setError(''); }, [error]);
   useEffect(() => { resetLive(); }, [game?.active,game?.epoch]); // live refs belong to one session
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLElement>(null);
+  const settingsToggleRef = useRef<HTMLButtonElement>(null);
+  // Close the settings popover like other Studio popovers: Escape or a pointer down outside it.
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (settingsRef.current?.contains(target) || settingsToggleRef.current?.contains(target)) return;
+      setSettingsOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (settingsRef.current?.contains(document.activeElement)) settingsToggleRef.current?.focus();
+      setSettingsOpen(false);
+    };
+    window.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('pointerdown', outside);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [settingsOpen]);
   const [tourOpen, setTourOpen] = useState(() => !tourSeen());
   const [hubOpen, setHubOpen] = useState(false);
   const [uiScale, setUiScale] = useState<number>(() => {
@@ -324,8 +378,12 @@ export default function App() {
   }, []);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return;
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return;
       const key = shortcutKey(event);
+      // Scene owns duplicate through native InputFlow regardless of the
+      // registration order of window-level keyboard listeners.
+      if(key==='d'&&event.target instanceof HTMLElement&&event.target.closest('[data-scene-input="true"]')&&
+         !event.target.closest('input,textarea,select,[contenteditable="true"]'))return;
       // Global navigation works even while a request is in flight.
       if (key === 'k' && !event.altKey && !event.shiftKey) { event.preventDefault(); setPalette(current => current === null ? '' : null); return; }
       if (key === 'p') {
@@ -548,7 +606,7 @@ export default function App() {
     else if (floatOwner(floating, panel)) broadcast('ui.closePanel', { panel });
     else setDock(tree => panelStack(tree, panel) !== null ? closeTab(tree, panel) : tree);
   }), [workspace, switchWorkspace, floating]);
-  const menus: StudioMenu[] = [
+  const menus: StudioMenu[] = localizeMenus(applyMenuContributions([
     { id: 'file', label: 'File', items: () => [
       { id: 'hub', label: 'Project Hub…', disabled: !connected || busy, onSelect: () => setHubOpen(true) },
       { id: 'open', label: 'Open Project…', shortcut: menuShortcut('O'), disabled: !connected || busy, onSelect: () => void openProject() },
@@ -564,7 +622,7 @@ export default function App() {
       { id: 'redo', label: 'Redo', shortcut: menuShortcut('Z', true), disabled: busy || !snapshot?.history.canRedo, onSelect: () => void historyAction('studio.redo') },
       { id: 'dup', label: selection.length > 1 ? 'Duplicate ' + selection.length + ' Objects' : 'Duplicate', shortcut: menuShortcut('D'), separator: true, disabled: busy || !selection.length,
         onSelect: () => entityAction('studio.entityDuplicate') },
-      { id: 'del', label: selection.length > 1 ? 'Delete ' + selection.length + ' Objects' : 'Delete', shortcut: '⌫', disabled: busy || !selection.length,
+      { id: 'del', label: selection.length > 1 ? 'Delete ' + selection.length + ' Objects' : 'Delete', shortcut: '⌫', danger: true, disabled: busy || !selection.length,
         onSelect: () => entityAction('studio.entityDelete') },
       { id: 'frame', label: 'Frame Selected', shortcut: 'F', disabled: !selectedEntity || !connected,
         onSelect: () => void invoke('studio.viewportInput', { kind: 'focus' }).catch(console.warn) },
@@ -586,8 +644,16 @@ export default function App() {
       const openPanels = STUDIO_PANELS.filter(isOpen).sort(byTitle);
       return [
       { id: 'find-window', label: 'Find Window…', onSelect: () => setPalette('/ ') },
-      ...openPanels.map(panel => ({ id: 'panel-' + panel, label: STUDIO_PANEL_TITLES[panel],
-        onSelect: () => showPanel(panel) })),
+      { id: 'panel-plugin_manager', label: STUDIO_PANEL_TITLES.plugin_manager, onSelect: () => showPanel('plugin_manager') },
+      // Every window of every installed plugin, open or not: installing a plugin is how it reaches this menu.
+      ...(pluginPanels().length ? [{ id: 'plugins-caption', label: 'Plugins', caption: true, separator: true, onSelect: () => {} },
+        ...pluginPanels().map(panel => {
+          const info = pluginWindows?.find(w => w.panel === panel);
+          return { id: 'panel-' + panel, label: STUDIO_PANEL_TITLES[panel], checked: isOpen(panel),
+            disabled: !!info && !info.ready, onSelect: () => showPanel(panel) };
+        })] : []),
+      ...openPanels.filter(panel => panel !== 'plugin_manager').map((panel, i) => ({ id: 'panel-' + panel, label: STUDIO_PANEL_TITLES[panel],
+        separator: i === 0 && pluginPanels().length > 0, onSelect: () => showPanel(panel) })),
       { id: 'appearance', label: 'Appearance', onSelect: () => {}, children: [
         ...modes.map(mode => ({id: mode, label: mode === 'light' ? 'Light theme' : 'Dark theme',
           checked: appearance.mode === mode, onSelect: () => changeAppearance({mode})})),
@@ -602,8 +668,10 @@ export default function App() {
         onSelect: () => { for (const item of floating) void invoke('studio.windowClose', { window: item.key }).catch(console.warn); } }] : []),
       { id: 'palette', label: 'Command Palette…', shortcut: menuShortcut('K'), onSelect: () => setPalette('') },
       { id: 'tour', label: 'Welcome Tour…', onSelect: () => setTourOpen(true) },
+      { id: 'language', label: 'Language', separator: true, onSelect: () => {}, children:
+        STUDIO_LOCALES.map(({ id, label }) => ({ id: 'lang-' + id, label, checked: locale === id, onSelect: () => saveLocale(id) })) },
     ]; } },
-  ];
+  ]), locale);
 
   useEffect(() => {
     if (palette === null || !project) return;
@@ -616,13 +684,14 @@ export default function App() {
     for (const menu of menus) for (const item of menu.items()) {
       if (item.children || item.caption || item.id.startsWith('legacy-') || item.id.startsWith('panel-') || item.id.startsWith('ws-') || item.id === 'palette') continue;
       out.push({ id: 'menu:' + menu.id + ':' + item.id, kind: 'command', title: item.label, hint: menu.label,
-        shortcut: item.shortcut, disabled: item.disabled, run: item.onSelect });
+        shortcut: item.shortcut, disabled: item.disabled, destructive: item.danger, run: item.onSelect });
     }
     out.push({ id: 'cmd:refresh', kind: 'command', title: 'Refresh from engine', hint: 'Re-read the native document', run: () => void refresh() });
     out.push({ id: 'cmd:console', kind: 'command', title: 'Show Console', run: () => showPanel('console') });
     for (const id of WORKSPACES) out.push({ id: 'ws:' + id, kind: 'workspace', title: WORKSPACE_INFO[id].title + ' workspace',
       hint: WORKSPACE_INFO[id].purpose, shortcut: menuShortcut(WORKSPACE_INFO[id].key), run: () => switchWorkspace(id) });
-    for (const panel of STUDIO_PANELS) out.push({ id: 'panel:' + panel, kind: 'window', title: STUDIO_PANEL_TITLES[panel],
+    // Same order as the Window menu (by title): an empty palette query keeps entry order for ties.
+    for (const panel of [...availableStudioPanels(), ...pluginPanels()].sort((x, y) => STUDIO_PANEL_TITLES[x].localeCompare(STUDIO_PANEL_TITLES[y]))) out.push({ id: 'panel:' + panel, kind: 'window', title: STUDIO_PANEL_TITLES[panel],
       hint: floatOwner(floating, panel) ? 'Floating window · focus' : panelStack(dock, panel) ? 'Open · focus' : 'Open in ' + WORKSPACE_INFO[workspace].title, run: () => showPanel(panel) });
     if (connected) for (const stack of dockStacks(dock)) if (stack.active) {
       const panel = stack.active;
@@ -639,7 +708,7 @@ export default function App() {
     return out;
     // menus are rebuilt each render from the same state listed here
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [snapshot, paletteAssets, dock, floating, workspace, busy, connected, switchWorkspace]);
+  }, [snapshot, paletteAssets, dock, floating, workspace, busy, connected, switchWorkspace, locale, pluginWindows, contributions, panelGate]);
 
   const [projectMenuStatus,setProjectMenuStatus]=useState('');
   const projectMenu=useLuaMenu(setSnapshot,showPanel,setProjectMenuStatus,setError);
@@ -690,12 +759,12 @@ export default function App() {
       <div className="header-drag-space"/>
       <WorkspaceTabs value={workspace} onChange={switchWorkspace}/>
       <button type="button" className="command-search-button" onClick={() => setPalette('')} aria-label={'Search or run a command (' + menuShortcut('K') + ')'}>
-        <Search size={13}/><span>Search or run…</span><kbd>{menuShortcut('K')}</kbd>
+        <Search size={13}/><span>{tr(locale, 'Search or run…')}</span><kbd>{menuShortcut('K')}</kbd>
       </button>
       <SceneLoadingStrip state={loading}/>
       <div className="title-actions">
         <LayoutMenu workspace={workspace} dock={dock} onApply={setDock} onError={setError}/>
-        <button className="icon-button" aria-label="Editor settings" title="Editor settings"
+        <button ref={settingsToggleRef} className="icon-button" aria-label="Editor settings" title="Editor settings"
           aria-expanded={settingsOpen} onClick={() => setSettingsOpen(v => !v)}><Settings2 size={17}/></button>
       {windowsHost && <div className="window-controls">
         <button type="button" aria-label="Minimize" onClick={() => nativeWindowAction('studio.windowMinimize')}>–</button>
@@ -705,13 +774,18 @@ export default function App() {
       </div>
       </div>
     </header>
-    {settingsOpen && <section className="studio-editor-settings" aria-label="Editor settings">
-      <strong>Editor settings</strong>
-      <label>UI scale <output>{Math.round(uiScale * 100)}%</output>
+    {settingsOpen && <section ref={settingsRef} className="studio-editor-settings" aria-label="Editor settings">
+      <strong>{tr(locale, 'Editor settings')}</strong>
+      <label>{tr(locale, 'Language')}
+        <select value={locale} onChange={e => saveLocale(e.target.value as StudioLocale)}>
+          {STUDIO_LOCALES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      <label>{tr(locale, 'UI scale')} <output>{Math.round(uiScale * 100)}%</output>
         <input type="range" min="75" max="200" step="5" value={Math.round(uiScale * 100)}
           onChange={e => setUiScale(Number(e.target.value) / 100)}/>
       </label>
-      <button type="button" onClick={() => setUiScale(1)}>Reset scale to 100%</button>
+      <button type="button" onClick={() => setUiScale(1)}>{tr(locale, 'Reset scale to 100%')}</button>
     </section>}
     {!connected && <div className="demo-banner"><span>Preview mode:</span> interface and edits
       are demonstrated locally. Native C++ Workspace and GPU renderer are not connected yet.</div>}
@@ -727,7 +801,8 @@ export default function App() {
       <ProjectHub onOpened={(next, openAgent, warning) => { setHubOpen(false); setInspectorPin(null); setSnapshot(next); if (openAgent) showPanel('agent'); if (warning) setError(warning); }} openOther={() => { setHubOpen(false); void openProject(); }}/></StudioDialog>}
     <StudioStatusBar snapshot={snapshot} connected={connected} game={game} action={sceneAction || sceneLoadingText(loading)}
       onOpenConsole={() => { showPanel('console');
-        window.setTimeout(() => window.dispatchEvent(new CustomEvent('studio:console-filter', { detail: 'error' })), 0); }}/>
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent('studio:console-filter', { detail: 'error' })), 0); }}
+      onOpenBuild={() => showPanel('build')}/>
     {palette !== null && <CommandPalette entries={paletteEntries} initial={palette} onClose={() => setPalette(null)}/>}
   </div>;
 }

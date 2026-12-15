@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/mechanics/Namespace.h"
-// colonist-relations: social layer for settlement-production colonists (RimWorld / Sims style).
+// colonist-relations: social layer for settlement-production colonists.
 // - Family links (parent, child, sibling, partner) with symmetric storage and validation.
 // - Memories: data-defined events ("insulted me", "shared a meal", "used my bed") with value, duration and stack limit,
 //   about another colonist (social) or about oneself (mood). Opinion of A about B = kind bonus + sum of social memories.
@@ -9,7 +9,7 @@
 // - Item ownership (beds, chairs, tools): claims, and using an item owned by someone else creates a memory for the owner.
 // - moodOf returns the sum of self memories plus relation-driven bonuses for the mood system of Colony.h.
 // Integer math, ascending ids; record kind 210.
-#include "PolicyCommon.h"
+#include "engine/mechanics/PolicyCommon.h"
 namespace aiverse::lib::mechanics {
 enum RelationBits:uint32_t {RelParent=1,RelChild=2,RelSibling=4,RelPartner=8,RelFriend=16,RelRival=32};
 struct MemoryDef {int64_t id=0,value=0;uint32_t durationTicks=6000,stackLimit=3;bool social=true;};

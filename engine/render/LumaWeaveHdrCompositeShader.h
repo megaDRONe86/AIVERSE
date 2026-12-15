@@ -6,8 +6,9 @@
 // new direct diffuse layer. No specular approximation, no scene-color-as-albedo.
 // Never enable if the legacy LightSystem also contributes point/spot direct.
 #pragma once
+#include "engine/gfx/MetalShaderSource.h"
 
-#define AIVERSE_MSL_LUMAWEAVE_HDR_COMPOSITE \
+#define AIVERSE_MSL_LUMAWEAVE_HDR_COMPOSITE AIVERSE_MSL_SOURCE( \
     "\n" \
     "#include <metal_stdlib>\n" \
     "using namespace metal;\n" \
@@ -52,7 +53,11 @@
     "    // 2x2 low-resolution taps with depth rejection reduce light leaks at\n" \
     "    // silhouettes. Do not renormalize rejected neighbours to their brightest\n" \
     "    // remaining sample: missing coverage should not invent extra direct energy.\n" \
-    "    float2 uv=texUv*float2(direct.get_width(),direct.get_height())-.5f;\n" \
+    "    // The direct-light kernels write texel (x, y) for projected uv (y up, LumaWeavePbrMetalShader.h /\n" \
+    "    // LumaWeaveFullscreenMetalShader.h: pixel -> uv, depth read flipped): index them by the projected uv,\n" \
+    "    // not by the render-target uv. Indexed flipped, every pixel took the light of its mirror row (museum:\n" \
+    "    // an upside-down copy of the lit corridor / people wherever the mirrored depth matched).\n" \
+    "    float2 uv=projectedUv*float2(direct.get_width(),direct.get_height())-.5f;\n" \
     "    int2 base=int2(floor(uv));\n" \
     "    float2 f=fract(uv);\n" \
     "    float3 accumulated=float3(0);\n" \
@@ -80,4 +85,4 @@
     "                           irradiance*diffuse*(1.0f/3.14159265358979323846f)*\n" \
     "                           max(params.options.z,0.0f);\n" \
     "    return float4(max(reflected,float3(0)),0);\n" \
-    "}\n"
+    "}\n")

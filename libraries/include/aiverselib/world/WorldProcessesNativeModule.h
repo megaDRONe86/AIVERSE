@@ -7,7 +7,7 @@
 #include "CrowdGameCoreSurface.h"
 #include "EvolveSurfaceRegions.h"
 #include "GranularSurfaceField.h"
-#include "MorphPhysisGravity.h"
+#include "engine/world/MorphPhysisGravity.h"
 #include "AetherPhysisStratification.h"
 #include "WorldProcessesPlanetBankPipeline.h"
 #include "WorldProcessesPlanetForestPipeline.h"
@@ -27,7 +27,7 @@ namespace aiverse::lib::worldprocess {
 //
 // GameCore::setupMap has already created its `mapPlaced()` before native_.load()
 // invokes this setup. The Simulation registry is still open at this point.
-// This adapter stores no authoritative data outside World and has no genre
+// This adapter stores no authoritative data outside World and has no game-specific
 // checks. It does not install on world-space HostSystems without mapPlaced().
 // Re-resolve the canonical immutable Surface each tick, including after
 // rollback. No second legacy/CROWD trace producer on planetary maps.

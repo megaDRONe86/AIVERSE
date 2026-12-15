@@ -1,10 +1,16 @@
 #pragma once
+#include "engine/render/Subsurface.h"
 #include "engine/render/Animation.h"
 #include "engine/render/Renderer3D.h"
 #include "engine/data/Json.h"
 #include "engine/render/graph/ShaderGraph.h"
 #include <map>
 #include "ShadowGeometry.h"
+#include "FocusRibbons.h"
+#include "ModelInstances.h"
+#include "engine/render/SunShadowRigidPose.h"
+#include "engine/render/VirtualShadowHostSettings.h"
+#include <optional>
 #include "engine/render/MeshOcclusionCache.h"
 #include <chrono>
 #include <fstream>
@@ -18,13 +24,24 @@ struct SceneAsset {
     Pose pose;
     std::vector<mat4> world;
     mat4 transform;
+    FocusRibbons ribbons;
+    DetailGrid detailGrid;
+    std::vector<ModelInstance> instances;   // entry "instances": several draws of one model
     bool animated=false,lightingCaster=true;
+    // Authored world-space envelope, verified against the actual rigid
+    // node pose each frame; never used to clip ordinary model rendering.
+    std::optional<SunVsmWorldBounds> sunVsmMotionBounds;
+    std::string path, id;             // recipe "path" and optional "id"
+    std::vector<mat4> nodeOverride;   // static asset: per-node world matrices replacing bindWorld (e.g. a flipped switch rocker)
 };
 struct SceneAssets {
     std::vector<SceneAsset> assets;
     float preparedSeconds=std::numeric_limits<float>::quiet_NaN();
     StaticShadowGeometry shadowGeometry;
+    StaticShadowGeometry collisionGeometry;   // collectCollision (--walk): static "bake"/"collide" models
+    bool collectCollision=false;
     std::vector<PointLight> lights;
+    std::vector<int> shadowResolutions; // per light: baked cube shadow pixels per face, 0 = recipe default
     std::vector<size_t> lightOrder;
     Json audit=Json::array();
     static float3 vector3(const Json& j,float3 fallback={}) {
@@ -87,8 +104,12 @@ struct SceneAssets {
             std::fprintf(stderr,"material graph: %s <- %s (%zu textures, %d samples)\n",name.c_str(),path.c_str(),program->textures.size(),program->samples);
         }
     }
-    void load(gfx::Device& d,const Json& config,Json& warnings,Json& notes,bool bakeShadows=false) {
-        for(const auto& entry:config["models"].items()) {
+    // Loads config "models" [first, first + count) and, once the last model is in, the recipe point lights:
+    // a loading screen calls it one model per frame (Bench::initStep), everything else in one call.
+    void load(gfx::Device& d,const Json& config,Json& warnings,Json& notes,bool bakeShadows=false,size_t first=0,size_t count=size_t(-1)) {
+        const size_t modelCount=config["models"].size(),stop=count>=modelCount-std::min(first,modelCount)?modelCount:first+count;
+        for(size_t index=first;index<stop;++index) {
+            const Json& entry=config["models"][index];
             const std::string path=entry.getStr("path");
             std::vector<std::string> problems;
             // FBX archives keep textures in a separate directory. A declared search root is
@@ -98,8 +119,25 @@ struct SceneAssets {
                 const std::string root=entry.getStr("textureRoot");
                 return !root.empty()&&platform::readContentFile(root+"/"+std::filesystem::path(file).filename().string(),bytes);
             };
-            SceneAsset a;a.model=loadModel(path,read,&problems);
-            a.transform=mat4::translate(vector3(entry["translation"]));
+            SceneAsset a;a.path=path;a.id=entry.getStr("id");a.model=loadModel(path,read,&problems);
+            // Optional uniform ("scale": 0.6) or per-axis ("scale": [x, y, z]) scale after the translation.
+            const float3 scale=entry["scale"].isArray()?vector3(entry["scale"],{1,1,1}):
+                float3{float(entry["scale"].toDouble(1)),float(entry["scale"].toDouble(1)),float(entry["scale"].toDouble(1))};
+            a.transform=mat4::translate(vector3(entry["translation"]))*mat4::scale(scale);
+            a.instances=parseModelInstances(entry,scale);
+            a.detailGrid.read(entry);
+            if(entry.has("sunVsmMotionBounds")){
+                const auto& b=entry["sunVsmMotionBounds"];
+                auto point=[](const Json& v){
+                    if(!v.isArray()||v.size()!=3||!v[0].isNumber()||!v[1].isNumber()||!v[2].isNumber())
+                        throw std::runtime_error("sunVsmMotionBounds requires min/max xyz");
+                    return float3{float(v[0].toDouble()),float(v[1].toDouble()),float(v[2].toDouble())};
+                };
+                if(!b.isObject()||b.size()!=2)throw std::runtime_error("invalid sunVsmMotionBounds");
+                const SunVsmWorldBounds box{point(b["min"]),point(b["max"])};
+                if(!box.valid())throw std::runtime_error("sunVsmMotionBounds outside finite world");
+                a.sunVsmMotionBounds=box;
+            }
             std::string source;Json gltf;
             if(std::filesystem::path(path).extension()==".gltf"&&read(path,source))gltf=Json::parse(source);
             for(const auto& problem:problems) {
@@ -125,6 +163,10 @@ struct SceneAssets {
                 if(override.has("baseTexture"))m.baseTex=image("baseTexture",false);
                 if(override.has("normalTexture"))m.normalTex=image("normalTexture",false);
                 if(override.has("roughnessTexture")){m.mrTex=image("roughnessTexture",true);m.roughness=1;}
+                // Universal subsurface block (docs/subsurface.md): a preset name or a block object.
+                if(override.has("subsurface")&&!applySubsurfaceJson(m.subsurface,override["subsurface"],
+                       [&](const std::string& w){throw std::runtime_error("material "+name+": subsurface: "+w);}))
+                    throw std::runtime_error("material "+name+": invalid subsurface");
             }
             applyGraphs(*a.model,entry["materialGraphs"]);
             std::string animation=entry.getStr("animation");
@@ -155,7 +197,7 @@ struct SceneAssets {
                     auto color=vector3(entry["lightColor"],definition.color);
                     l.color={srgb(color.x),srgb(color.y),srgb(color.z)};l.intensity=definition.intensity*float(entry["lightIntensityScale"].toDouble(1));
                     l.radius=definition.range>0?definition.range:float(entry["lightRadius"].toDouble(0.75));l.key=uint32_t(lights.size()+1);
-                    lights.push_back(l);
+                    lights.push_back(l);shadowResolutions.push_back(0);
                 }
             }
             Json item=Json::object();item.set("path",Json::string(path));item.set("animated",Json::fromBool(a.animated));
@@ -177,11 +219,31 @@ struct SceneAssets {
                 item.set("meshOcclusion",meshOcclusion(*a.model,entry["meshOcclusion"]));
             }
             // "bake": false — drawn only (e.g. a dark card closing a gap in the asset); not a light-cache input.
-            if(bakeShadows&&!a.animated&&entry.getBool("bake",true))appendShadowGeometry(shadowGeometry,*a.model,a.transform);
+            if(bakeShadows&&!a.animated&&entry.getBool("bake",true)){
+                std::vector<bool> casts;for(const auto& m:a.model->materials)casts.push_back(m.castShadow);   // drawn as authored
+                if(streamedEntry(config,entry.getStr("id")))dropEmissiveCasters(*a.model);   // AIVERSE_STREAMING=off: same casters
+                if(a.instances.empty())appendShadowGeometry(shadowGeometry,*a.model,a.transform);
+                else for(const auto& i:a.instances)appendShadowGeometry(shadowGeometry,*a.model,i.world);
+                for(size_t m=0;m<casts.size();++m)a.model->materials[m].castShadow=casts[m];
+            }
             a.lightingCaster=entry.getBool("bake",true);
+            if(collectCollision&&!a.animated&&entry.getBool("collide",a.lightingCaster)){   // StreamedStaticGeometry.h rule
+                if(a.instances.empty())appendCollisionGeometry(collisionGeometry,*a.model,a.transform);
+                else for(const auto& i:a.instances)appendCollisionGeometry(collisionGeometry,*a.model,i.world);
+            }
+            if(entry.getBool("focusRibbons",false)){
+                if(a.animated || !a.instances.empty() || a.detailGrid.step)
+                    throw std::runtime_error("Focus ribbons require a single static draw");
+                float focus=.5f,width=.37f;
+                for(const auto& fx:config["postfx"]["effects"].items())if(fx.getStr("type")=="tiltShift"){
+                    focus=float(fx["focus"].toDouble(focus));width=float(fx["width"].toDouble(width));
+                }
+                a.ribbons.load(*a.model,a.transform,focus,width);
+            }
             if(!uploadModel(d,*a.model,a.animated && (config.has("dynamicGI")||config.has("luma"))))throw std::runtime_error("addon upload failed: "+d.lastError());
             audit.push(item);assets.push_back(std::move(a));
         }
+        if(stop<modelCount)return;   // the rest of the models (and the recipe lights) come with a later call
         // Recipe lights use linear RGB, like glTF punctual lights.
         for(const auto& entry:config["pointLights"].items()) {
             if(!entry["position"].isArray()||entry["position"].size()!=3||!entry["color"].isArray()||entry["color"].size()!=3)
@@ -194,7 +256,15 @@ struct SceneAssets {
                 throw std::runtime_error("recipe point light out of range");
             auto srgb=[](float value){return value<=.0031308f?12.92f*value:1.055f*std::pow(value,1.0f/2.4f)-.055f;};
             light.color={srgb(color.x),srgb(color.y),srgb(color.z)};light.key=uint32_t(lights.size()+1);
-            lights.push_back(light);
+            light.shadowMode=parseShadowVisibilityMode(entry.getStr("shadowMode","auto"));
+            // Optional per-light baked shadow resolution: wide lights whose shadows fall on far walls need more.
+            const double shadowResolution=entry["shadowResolution"].toDouble(0);
+            if(shadowResolution!=0&&(!std::isfinite(shadowResolution)||shadowResolution<16||shadowResolution>256||std::floor(shadowResolution)!=shadowResolution))
+                throw std::runtime_error("point light shadowResolution must be an integer in 16..256");
+            // Optional area source radius (metres, 0..0.99): softer baked shadows far from their contact (PCSS).
+            light.sourceRadius=float(entry["sourceRadius"].toDouble(0));
+            if(!std::isfinite(light.sourceRadius)||light.sourceRadius<0||light.sourceRadius>=1)throw std::runtime_error("point light sourceRadius must be 0..0.99");
+            lights.push_back(light);shadowResolutions.push_back(int(shadowResolution));
         }
         lightOrder.resize(lights.size());for(size_t i=0;i<lights.size();++i)lightOrder[i]=i;
     }
@@ -213,11 +283,50 @@ struct SceneAssets {
         }
         preparedSeconds=seconds;
     }
+    int focusedRibbons=0;
+    bool appendSunVsmResidentBounds(SunVsmEnvelopeBuilder& envelope,size_t expected)const{
+        if(assets.size()!=expected||expected>65536)return envelope.reject();
+        for(const auto& a:assets){
+            const auto* m=a.model.get();
+            if(!m||a.detailGrid.step||!a.ribbons.blades.empty()||!a.nodeOverride.empty()||
+               m->geometry||m->bspVisibility||m->hasPortableImageAlias()||!m->vb.valid()||!m->ib.valid()||
+               !m->skins.empty())return envelope.reject();
+            if(a.animated){
+                SunVsmWorldBounds actual;
+                if(!a.sunVsmMotionBounds||!a.instances.empty()||
+                   !sunVsmRigidPoseBounds(*m,a.transform,a.world,actual)||
+                   !sunVsmPoseInsideEnvelope(actual,*a.sunVsmMotionBounds)||
+                   !envelope.append(*a.sunVsmMotionBounds))return envelope.reject();
+                continue;
+            }
+            if(!m->clips.empty())return envelope.reject();
+            const SunVsmWorldBounds local{m->boundsMin,m->boundsMax};
+            if(a.instances.empty()){
+                if(!envelope.append(local,a.transform))return false;
+            }else for(const auto& i:a.instances)
+                if(!envelope.append(local,i.world))return false;
+        }
+        return true;
+    }
     void draw(Renderer3D& r,float seconds,bool lightEnabled) {
         prepareAnimation(seconds);
+        const bool vsm=r.wantsSunVsmCasterSources();
+        if(vsm){
+            SunVsmEnvelopeBuilder proof;
+            if(!appendSunVsmResidentBounds(proof,assets.size()))r.rejectSunVsmCasterSource();
+        }
+        FocusRibbons::Picks picks{};
+        for(const auto& a:assets)a.ribbons.rank(r.camera(),picks);
+        focusedRibbons=0;
         for(auto& a:assets) {
+            a.ribbons.apply(*a.model,picks);
+            focusedRibbons+=a.ribbons.count;
+            if(a.detailGrid.step){a.detailGrid.draw(r,*a.model);continue;}
+            if(!a.animated&&!a.instances.empty()){drawModelInstances(r,*a.model,a.transform,a.instances,nullptr,vsm);continue;}
             ModelDraw md;md.model=a.model.get();md.world=a.transform;
+            if(vsm&&!a.animated)md.sunVsmStaticCaster=true;
             if(a.animated){md.nodeWorld=&a.world;md.pose=&a.pose;}
+            else if(a.nodeOverride.size()==a.model->nodes.size())md.nodeWorld=&a.nodeOverride;
             r.drawModel(md);
         }
         if(lightEnabled)for(size_t i=0;i<std::min(lightOrder.size(),LightSystem::kMaxLights);++i)r.lights.add(lights[lightOrder[i]]);

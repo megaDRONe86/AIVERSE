@@ -8,7 +8,10 @@
 namespace aiverse::gfx::vk {
 
 bool VulkanDevice::supportsStorageTexture(PixelFormat f, TextureDimension dim) const {
-    if (!supportsCompute() || (f!=PixelFormat::RGBA8 && f!=PixelFormat::RGBA16F) ||
+    // SpectraFX stores full-precision position/age in a 2D image. Keep
+    // array, volume and combined attachment usages on their existing paths.
+    const bool positionImage=f==PixelFormat::RGBA32F && dim==TextureDimension::Texture2D;
+    if (!supportsCompute() || (!positionImage && f!=PixelFormat::RGBA8 && f!=PixelFormat::RGBA16F && f!=PixelFormat::R32F) ||
         (dim!=TextureDimension::Texture2D && dim!=TextureDimension::Texture2DArray &&
          dim!=TextureDimension::Texture3D)) return false;
     VkFormatProperties properties{};
@@ -76,8 +79,13 @@ bool MemoryAllocator::allocate(const VkMemoryRequirements& req, VkMemoryProperty
         if (host && vkMapMemory(device_, m, 0, size, 0, &p) != VK_SUCCESS) p = nullptr;
         return p;
     };
+    // Ray tracing: buffer memory must carry DEVICE_ADDRESS (never set without ray tracing).
+    auto flagsInfo = vkStruct<VkMemoryAllocateFlagsInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO);
+    flagsInfo.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    const void* allocNext = linear && bufferDeviceAddress_ ? &flagsInfo : nullptr;
     if (req.size > kBlockSize / 2) {   // dedicated
         auto ai = vkStruct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        ai.pNext = allocNext;
         ai.allocationSize = req.size;
         ai.memoryTypeIndex = uint32_t(type);
         if (vkAllocateMemory(device_, &ai, nullptr, &out.memory) != VK_SUCCESS) return false;
@@ -105,6 +113,7 @@ bool MemoryAllocator::allocate(const VkMemoryRequirements& req, VkMemoryProperty
         if (pass == 1) break;
         Block nb;
         auto ai = vkStruct<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+        ai.pNext = allocNext;
         ai.allocationSize = kBlockSize;
         ai.memoryTypeIndex = uint32_t(type);
         if (vkAllocateMemory(device_, &ai, nullptr, &nb.memory) != VK_SUCCESS) return false;
@@ -219,8 +228,10 @@ VkBufferUsageFlags VulkanDevice::bufferUsage(BufferType t) const {
     // writable by compute. Legacy CPU-authored indirect buffers still work.
     VkBufferUsageFlags u = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    if (t == BufferType::Index) u |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-    if (t == BufferType::Vertex) u |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    // Ordinary geometry is also a read-only compute source for software BVH
+    // and deformation. Keep the existing vertex/index input usage.
+    if (t == BufferType::Index) u |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (t == BufferType::Vertex) u |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     // GlobalGeometryPool uses ONE Storage page as vertex AND index input.
     // Do not regress that existing pooled-geometry addressing contract.
     // Storage also carries INDIRECT usage: compute-authored draw arguments
@@ -231,6 +242,11 @@ VkBufferUsageFlags VulkanDevice::bufferUsage(BufferType t) const {
                                       VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     if (t == BufferType::Indirect) u |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    // Ray tracing devices only: geometry buffers can feed BLAS builds by device address
+    // (GlobalGeometryPool pages are Storage buffers used as vertex AND index input).
+    if (rayTracing_ && (t == BufferType::Vertex || t == BufferType::Index || t == BufferType::Storage))
+        u |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
     return u;
 }
 
@@ -710,8 +726,13 @@ TextureHandle VulkanDevice::createTexture(const TextureDesc& d) {
         error_ = "Vulkan: R/RG render targets require matching pipeline color formats";
         return {};
     }
+    // Explicit, single-sample, one-level HDR scene image may be both
+    // colour attachment and compute storage. Keep other combined usages
+    // rejected until their own native format/usage contract is validated.
+    const bool hdrStorageTarget=d.storage&&d.renderTarget&&
+        d.format==PixelFormat::RGBA16F&&d.dimension==TextureDimension::Texture2D;
     if (d.storage && (!supportsStorageTexture(d.format,d.dimension) ||
-                      d.sampleCount!=1 || d.renderTarget || d.mipmaps ||
+                      d.sampleCount!=1 || (d.renderTarget&&!hdrStorageTarget) || d.mipmaps ||
                       d.compare || d.mipLevels>1 || d.levelCount>1)) {
         error_ = "Vulkan: unsupported storage image format, dimensions or usage";
         return {};
@@ -733,6 +754,7 @@ TextureHandle VulkanDevice::createTexture(const TextureDesc& d) {
     t.layers = d.dimension == TextureDimension::Texture2DArray ||
                d.dimension == TextureDimension::Cube || d.dimension == TextureDimension::CubeArray ?
                d.arrayLayers : 1;
+    t.compareSampler = d.compare;
     t.depth = d.format == PixelFormat::Depth;
     t.renderTarget = d.renderTarget;
     t.storage = d.storage;
@@ -788,7 +810,31 @@ TextureHandle VulkanDevice::createTexture(const TextureDesc& d) {
     if (t.depth) usage = VK_IMAGE_USAGE_SAMPLED_BIT |
                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     else if (d.renderTarget) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    // Diagnostic native depth copies are optional. Never force a different
+    // depth format or change MSAA for the readback API. Keep original
+    // usage when exact combined image usage is unsupported.
+    if(depthStore_&&t.depth&&t.vkFormat==VK_FORMAT_D32_SFLOAT&&t.samples==1&&
+       t.dimension==TextureDimension::Texture2D&&t.renderTarget&&t.levels==1&&t.layers==1){
+        const auto candidate=usage|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        VkImageFormatProperties props{};
+        if(vkGetPhysicalDeviceImageFormatProperties(gpu_,t.vkFormat,VK_IMAGE_TYPE_2D,
+               VK_IMAGE_TILING_OPTIMAL,candidate,0,&props)==VK_SUCCESS&&
+           uint32_t(t.width)<=props.maxExtent.width&&uint32_t(t.height)<=props.maxExtent.height&&
+           (props.sampleCounts&VK_SAMPLE_COUNT_1_BIT)){
+            usage=candidate;t.depthReadback=true;
+        }
+    }
     if (d.storage) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    if(hdrStorageTarget||(d.renderTarget&&d.format==PixelFormat::RGBA32F)){
+        VkImageFormatProperties props{};
+        if(vkGetPhysicalDeviceImageFormatProperties(gpu_,t.vkFormat,VK_IMAGE_TYPE_2D,
+               VK_IMAGE_TILING_OPTIMAL,usage,0,&props)!=VK_SUCCESS||
+           d.dimension!=TextureDimension::Texture2D||d.sampleCount!=1||
+           uint32_t(d.width)>props.maxExtent.width||uint32_t(d.height)>props.maxExtent.height||
+           uint32_t(t.levels)>props.maxMipLevels||!(props.sampleCounts&VK_SAMPLE_COUNT_1_BIT)){
+            error_="Vulkan: unsupported exact float colour/storage target usage";return {};
+        }
+    }
     if (t.samples > 1) {
         // Multisampled images are transient render targets, not sampled RHI
         // textures. A matching single-sample resolve target is sampled later.
@@ -897,6 +943,41 @@ bool VulkanDevice::copyStorageBufferToTexture2D(BufferHandle from,TextureHandle 
     if(copy.generateMipmaps)generateMips(*dst,cb);
     else barrierImage(cb,dst->image,false,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,1,0,1);
+    return true;
+}
+
+// Exact native D32 float depth, not sampled colour or reconstructed depth.
+// Share the existing fence-owned texture read queue, including device-loss
+// delivery and top-down row order. No wait or render-path readback.
+bool VulkanDevice::readDepthTextureAsync(TextureHandle h,DepthReadFn callback) {
+    const VTexture* texture=textures_.get(h.id);
+    if(!healthy_||!recording_||inPass_||!callback||!texture||!texture->image||
+       !depthStore_||!texture->depthReadback||!texture->depth||!texture->renderTarget||
+       texture->vkFormat!=VK_FORMAT_D32_SFLOAT||texture->samples!=1||
+       texture->dimension!=TextureDimension::Texture2D||texture->levels!=1||texture->layers!=1||
+       textureReads_.size()>=32||texture->width<1||texture->height<1)return false;
+    constexpr size_t limit=size_t(256)<<20;
+    const size_t width=size_t(texture->width),height=size_t(texture->height);
+    if(width>limit/sizeof(float)/height)return false;
+    const size_t bytes=width*height*sizeof(float);
+    // Reserve all potentially throwing CPU ownership before allocating the
+    // staging buffer or encoding commands that reference it.
+    TextureReadFn completion=[fn=std::move(callback)](TextureReadbackResult result) mutable {
+        fn(result.width,result.height,std::move(result.pixels));
+    };
+    textureReads_.reserve(textureReads_.size()+1);
+    VkBuffer staging=VK_NULL_HANDLE;Allocation allocation{};
+    if(!createBufferObject(bytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true,staging,allocation))return false;
+    if(!allocation.mapped){vkDestroyBuffer(device_,staging,nullptr);memory_.release(allocation);return false;}
+    const auto cb=slots_[size_t(slot_)].main;
+    barrierImage(cb,texture->image,true,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy region{};
+    region.imageSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,1};
+    region.imageExtent={uint32_t(width),uint32_t(height),1};
+    vkCmdCopyImageToBuffer(cb,texture->image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,staging,1,&region);
+    barrierImage(cb,texture->image,true,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    textureReads_.push_back({staging,allocation,bytes,texture->width,texture->height,
+                             PixelFormat::Depth,serial_,std::move(completion),true});
     return true;
 }
 
@@ -1183,14 +1264,16 @@ void VulkanDevice::destroySampler(SamplerHandle handle) {
 bool VulkanDevice::bufferInfo(BufferHandle h, BufferInfo& out) const {
     const auto* b = buffers_.get(h.id);
     if (!b) return false;
-    out = {b->size,uint32_t(b->versions.size())};
+    out = {b->size,uint32_t(b->versions.size()),
+        bool(bufferUsage(b->type)&VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)&&b->size<=gpuProps_.limits.maxStorageBufferRange};
     return true;
 }
 
 bool VulkanDevice::textureInfo(TextureHandle h, TextureInfo& out) const {
     const auto* t = textures_.get(h.id);
     if (!t) return false;
-    out = {t->width,t->height,t->format};
+    out = {t->width,t->height,t->format,t->samples,
+           depthStore_ && !narrowDeps_ && !t->compareSampler && t->depth && t->samples==1};
     return true;
 }
 

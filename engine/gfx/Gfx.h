@@ -19,6 +19,10 @@
 //   * render-to-texture: when sampling a target in a shader, Metal needs v flipped (DeviceInfo::renderTargetFlipY);
 //   * vertex buffer: one interleaved stream; GLSL attribute location = VertexAttr::location,
 //     MSL [[attribute(location)]] via [[stage_in]] at buffer(0).
+// A macro guard also protects against path aliases on external volumes
+// where a compiler may not identify the same file for #pragma once.
+#ifndef AIVERSE_ENGINE_GFX_GFX_H_INCLUDED
+#define AIVERSE_ENGINE_GFX_GFX_H_INCLUDED
 #pragma once
 #include "BufferTextureCopy.h"
 #include <algorithm>
@@ -33,6 +37,8 @@
 #include <vector>
 #include "engine/gfx/GpuTimingRouter.h"
 #include "engine/gfx/GpuAllocationBudget.h"
+#include "engine/gfx/GpuBackgroundWorkBudget.h"
+#include "engine/gfx/GpuPresentationWorkBudget.h"
 
 namespace aiverse::gfx {
 
@@ -42,12 +48,17 @@ template <class Tag> struct Handle {
     bool operator==(const Handle&) const = default;
 };
 using BufferHandle = Handle<struct BufferTag>;
+// Borrowed immutable table. Each uint4 header addresses absolute words for
+// vertex remaps and packed triangle triplets, followed by their two counts.
+struct MeshletRange { BufferHandle buffer{}; uint32_t first=0, count=0; };
 using TextureHandle = Handle<struct TextureTag>;
 using TextureViewHandle = Handle<struct TextureViewTag>;
 using SamplerHandle = Handle<struct SamplerTag>;
 using ShaderHandle = Handle<struct ShaderTag>;
 using ComputeHandle = Handle<struct ComputeTag>;
 using PipelineHandle = Handle<struct PipelineTag>;
+// Bindless sampled-texture table (Vulkan descriptor indexing / Metal tier-2 argument buffer).
+using TextureTableHandle = Handle<struct TextureTableTag>;
 
 enum class Backend { Metal, GLES3, GL33, Vulkan, Cpu, Direct3D9, Direct3D11 };
 // Pending != failed: a renderer must never infer GPU fence failure
@@ -215,6 +226,7 @@ struct GpuIcbPbrMaterial {
 struct BufferInfo {
     size_t logicalBytes = 0; // lower bound: excludes ring snapshots/driver padding
     uint32_t versions = 1;   // dynamic GPU versions may occupy more VRAM
+    bool computeStorageBindable = false; // exact whole-buffer compute storage binding supported
 };
 
 struct BufferDesc {
@@ -229,6 +241,10 @@ struct BufferDesc {
     // GPU-safe version. Clients must only read the freshly written prefix.
     // This does NOT relax snapshotUpdates or in-flight GPU lifetime rules.
     bool discardOnUpdate = false;
+    // Optional static-lifetime hint for immutable vertex-fetch-only data.
+    // No raw updates, readback, copies or storage use. Pipelines must use
+    // whole fields of the declared record. Backends may ignore this hint.
+    const struct VertexPlanes* vertexPlanes = nullptr;
 };
 
 // Read-only diagnostics for one dynamic indexed-indirect buffer, accumulated
@@ -302,6 +318,8 @@ inline void accumulateBufferUpdateCounters(BufferUpdateStats& total,
 struct TextureInfo {
     int width = 0, height = 0;
     PixelFormat format = PixelFormat::RGBA8;
+    int sampleCount = 1;
+    bool depthReplay = true; // Stored and readable between render passes.
 };
 
 struct TextureDesc {
@@ -583,19 +601,52 @@ struct ShaderDesc {
     // Native Direct3D source with vs_main and ps_main. Input TEXCOORDn maps to attribute location n.
     const char* hlsl9 = nullptr;  // vs_3_0 / ps_3_0
     const char* hlsl11 = nullptr; // vs_4_0 / ps_4_0
+    // GL: linked at creation, so tier selection sees link failures before publishing a variant; a bind of it
+    // (or of its HDR variant) never skips draws while a deferred build is pending.
+    bool requireLinkedProgram = false;
 };
 
 // Vulkan shader resource ABI. Other backends keep their native slot contracts.
 // TextureResources: storage images 0..3, sampled images 4..11, buffers 12..15,
 // uniform buffer 16. BufferPushConstants: buffers 0..7, <=128 push bytes.
-enum class VulkanComputeLayout : uint8_t { TextureResources, BufferPushConstants, StorageUniforms };
+// TextureResourcesRayQuery: TextureResources + acceleration structure at binding 17, compiled
+// for SPIR-V 1.4 (GL_EXT_ray_query); only on devices with DeviceInfo::rayTracing.
+enum class VulkanComputeLayout : uint8_t { TextureResources, BufferPushConstants, StorageUniforms,
+                                           TextureResourcesRayQuery };
 struct ComputeDesc {
     const char* msl=nullptr;
     const char* glsl=nullptr;
     const char* label=nullptr;
     VulkanComputeLayout vulkanLayout=VulkanComputeLayout::TextureResources;
+    uint32_t localSizeX=64,localSizeY=1; // Vulkan dispatch thread extent ABI
+    uint32_t sampledTextureSlots=8; // Vulkan mixed layout: slots 8..11 map to bindings 18..21.
     uint32_t storageUniformSlots=19; // slots [0,N), binding 8 reserved for uniform block
+    // Opt-in bindless texture table (TextureResources layout only). 0 = none (unchanged layout).
+    // Vulkan: set = 1, binding = 0, `uniform sampler2D aiverseTextureTable[N]` (partially bound,
+    // update-after-bind, nonuniformEXT indexing). Metal: `constant AiverseTextureTable& [[buffer(10)]]`
+    // holding `array<texture2d<float>, N>` (tier-2 argument buffer, resource IDs). Must be
+    // <= textureTableCaps().maxTextures and equal to the capacity of the bound table.
+    uint32_t textureTableCapacity=0;
+    // Opt-in native GLES 3.1 portable subset of the GLSL above. Only
+    // SSBOs, one UBO and sampler2D inputs; no implicit Vulkan translation.
+    bool glesPortable=false;
+    uint32_t glesBufferMask=0,glesSampledMask=0; // logical slots 0..7, compacted by backend
+    // Restricted optional write-only RGBA16F image2D at image binding 0.
+    // Requires an immutable storage texture, never a sampled alias.
+    bool glesRgba16fOutput=false;
+    // Opt-in compute writer of a reused vertex-input stream. Vulkan orders
+    // previous graphics vertex/index reads before this dispatch writes it.
+    bool writesVertexInput=false;
 };
+
+// Bindless texture tables. supported=false is a hard "unavailable": RT material shading
+// that needs per-hit texture access must stay disabled instead of degrading silently.
+struct TextureTableCaps {
+    bool supported = false;
+    uint32_t maxTextures = 0;   // per table
+    const char* reason = "backend has no bindless texture tables";
+};
+constexpr int kTextureTableMetalBufferSlot = 10;
 
 struct VertexAttr {
     uint32_t location = 0;
@@ -630,6 +681,14 @@ struct PipelineDesc {
         PixelFormat::RGBA8, PixelFormat::RGBA8, PixelFormat::RGBA8
     };
     bool vertexPerInstance=false; // optional single binding instance-rate stream
+    // Exact read-only depth replay, currently native Metal/Vulkan only.
+    // Callers must gate by supportsExactDepthReplay() and disable depth writes.
+    bool depthEqualOnly=false;
+    // Explicit depth-only overwrite (compare ALWAYS, writes enabled). Used
+    // for a scissored depth-atlas tile clear, never by ordinary shadow draws.
+    // Requires depthTest/depthWrite/depthOnly, excludes depthEqualOnly, and
+    // is only available on backends admitting persistent depth atlases.
+    bool depthAlwaysWrite=false;
 };
 
 // Default: render to the screen. With targets: render into textures (both must match in size).
@@ -640,6 +699,9 @@ struct PassDesc {
     bool clearColorEnabled = true;
     bool clearDepthEnabled = true;
     float clearDepth = 1.0f;
+    // The pass draws once into a texture it keeps (capture, bake, cached field): no draw in it is skipped
+    // because its program is still building (GL deferred builds wait instead). See PendingProgramBind.h.
+    bool requireLinkedPrograms = false;
 };
 
 
@@ -667,6 +729,7 @@ struct RenderTargetPassDesc {
     int colorCount = 0;
     RenderTargetAttachment depth; // texture invalid = no depth attachment
     float clearDepth = 1.0f;
+    bool requireLinkedPrograms = false; // as PassDesc::requireLinkedPrograms
 };
 
 // CPU-only structural validation; actual image formats, flags, extents, subresources
@@ -702,11 +765,126 @@ inline bool validateRenderTargetPassDesc(const RenderTargetPassDesc& desc) {
     return true;
 }
 
+// ---- Ray tracing (opt-in; see engine/gfx/RayTracing.h for the full contract and CPU helpers) ----
+// Acceleration structures + inline ray queries from compute. Absent on GL/GLES/D3D/CPU.
+using AccelerationStructureHandle = Handle<struct AccelerationStructureTag>;
+
+struct RayTracingLimits {
+    uint64_t maxInstances = 0;          // TLAS instances (0 = unknown)
+    uint64_t maxPrimitivesPerBlas = 0;  // triangles of one BLAS
+    uint64_t maxGeometriesPerBlas = 0;
+    uint32_t scratchAlignment = 0;      // build scratch offset alignment
+    bool compaction = false;            // BLAS compaction available
+    bool refit = false;                 // in-place TLAS/BLAS update available
+};
+
+constexpr uint32_t kAccelUserIdBits = 24;
+constexpr uint32_t kAccelMaxUserId = (1u << kAccelUserIdBits) - 1u;
+
+// Visibility mask bits of every TLAS instance (contract with rt/materials and the reflection
+// pass): a ray query passes the classes it wants to see as its cull mask.
+enum AccelInstanceMask : uint8_t {
+    kAccelMaskOpaque = 1u << 0,
+    kAccelMaskTransparent = 1u << 1,
+    kAccelMaskAlphaTested = 1u << 2,
+    kAccelMaskAll = 0xFFu,
+};
+
+enum AccelBuildFlags : uint32_t {
+    kAccelPreferFastTrace = 1u << 0,
+    kAccelPreferFastBuild = 1u << 1,
+    kAccelAllowUpdate = 1u << 2,      // may be refit in place later (TLAS; deforming BLAS)
+    kAccelAllowCompaction = 1u << 3,  // BLAS: compacted copy after the build completed
+};
+
+enum AccelInstanceFlags : uint8_t {
+    kAccelInstanceCullDisable = 1u << 0,    // double-sided material: no facing cull
+    kAccelInstanceFlipFacing = 1u << 1,     // mirrored (negative determinant) transform
+    kAccelInstanceForceOpaque = 1u << 2,
+    kAccelInstanceForceNoOpaque = 1u << 3,  // alpha-tested: candidate hits reach the shader
+};
+
+// One triangle geometry of a BLAS, read from buffers already on the GPU. Positions: Float3 at
+// vertexOffset + i * vertexStride, i < vertexCount. Index values are relative to vertex 0 of that
+// range. Vertex/Index/Storage buffers; for a Dynamic buffer the build reads the version this
+// frame's draws read (GlobalGeometryPool pages are Dynamic Storage). The BLAS copies the
+// geometry: later buffer updates need a new BLAS (or a refit, not in stage 1).
+// opaque=false marks alpha-tested geometry: the BLAS keeps no opaque flag for it.
+struct AccelTriangleGeometry {
+    BufferHandle vertexBuffer;
+    uint64_t vertexOffset = 0;
+    uint32_t vertexStride = 12;
+    uint32_t vertexCount = 0;
+    VertexFormat positionFormat = VertexFormat::Float3;   // only Float3
+    BufferHandle indexBuffer;
+    uint64_t indexOffset = 0;                             // bytes; multiple of the index size
+    IndexType indexType = IndexType::UInt32;
+    uint32_t indexCount = 0;                              // multiple of 3
+    bool opaque = true;
+};
+struct BottomLevelAccelDesc {
+    const AccelTriangleGeometry* geometries = nullptr;
+    uint32_t geometryCount = 0;
+    uint32_t flags = kAccelPreferFastTrace | kAccelAllowCompaction;
+    const char* label = nullptr;
+    // Optional one-shot build envelope (AS + scratch; no update/compaction).
+    // Zero retains the existing unrestricted RHI contract.
+    uint64_t initialBuildByteLimit = 0;
+};
+struct TopLevelAccelDesc {
+    uint32_t maxInstances = 0;   // capacity; builds with more instances are refused
+    uint32_t flags = kAccelPreferFastTrace | kAccelAllowUpdate;
+    const char* label = nullptr;
+    // Optional exact-capacity, single-build envelope: AS, scratch, instance
+    // descriptors. Rebuilding/refitting a capped TLAS is not supported.
+    uint64_t initialBuildByteLimit = 0;
+};
+// One TLAS instance. transform: row-major 3x4 object->world (rows 0..2 of the 4x4).
+// userId: 24 bits = Vulkan instanceCustomIndex / Metal userID (index into RtInstanceTable).
+struct AccelInstance {
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    uint32_t userId = 0;
+    uint8_t mask = kAccelMaskOpaque;
+    uint8_t flags = 0;
+    AccelerationStructureHandle blas;
+};
+enum class AccelState : uint8_t { Empty, Encoded, Built, Compacted, Failed };
+struct AccelStructureInfo {
+    bool topLevel = false;
+    AccelState state = AccelState::Empty;
+    size_t bytes = 0;          // current acceleration structure storage (after compaction: compacted)
+    size_t scratchBytes = 0;   // build scratch requirement (shared scratch is not owned per AS)
+    size_t uncompactedBytes = 0;
+    uint64_t primitives = 0;   // BLAS triangles / TLAS instances of the last build
+    uint64_t buildFence = 0;   // gpuSubmissionFence() of the last build/compaction
+    uint64_t initialBuildBytes = 0; // conservative requested bytes of capped initial build
+};
+// Cumulative backend counters; byte gauges are point in time.
+struct RayTracingStats {
+    uint32_t liveBottomLevel = 0, liveTopLevel = 0;
+    uint64_t bottomLevelBuilds = 0, compactions = 0, topLevelBuilds = 0, topLevelRefits = 0;
+    uint64_t bottomLevelRefits = 0;
+    uint64_t refusedBuilds = 0;
+    size_t accelBytes = 0, scratchBytes = 0, instanceBytes = 0;
+};
+
+// Compute timing provenance, independent of ray-tracing acceleration.
+// Unknown/virtual adapters must not be used for physical GPU calibration.
+enum class GpuExecutionKind : uint8_t { Unknown, Physical, Software, Virtual };
+
 struct DeviceInfo {
     Backend backend = Backend::GLES3;
     bool clipDepthZeroToOne = false;
     bool renderTargetFlipY = false;  // texture v of a render target grows downward (Metal)
     std::string name;
+    // Ray tracing: acceleration structures + inline ray queries in compute are usable.
+    // rayTracingHardware: traversal runs on dedicated hardware (Metal Apple9+/M3+, Vulkan GPU
+    // device); false with rayTracing=true means a software/emulated implementation (lavapipe,
+    // Metal on M1/M2/AMD). Both false on GL/GLES/D3D/CPU.
+    bool rayTracing = false;
+    bool rayTracingHardware = false;
+    RayTracingLimits rayTracingLimits{};
+    GpuExecutionKind executionKind = GpuExecutionKind::Unknown;
 };
 
 struct Rect { int x = 0, y = 0, w = 0, h = 0; };
@@ -776,6 +954,9 @@ public:
     // portable Vulkan default to 16. Backends with larger binding tables
     // override this (Metal textures 0..31, samplers only 0..15).
     virtual int maxFragmentTextureSlots() const { return 16; }
+    // Raw hardware fragment sampler limit, when known. Distinct from the
+    // engine's addressable binding table; zero means not reported.
+    virtual int hardwareFragmentSamplerLimit() const { return 0; }
 
     // Resources
     virtual BufferHandle createBuffer(const BufferDesc& d) = 0;
@@ -858,7 +1039,18 @@ public:
     // Opt-in: createShader returns at once and the backend compiles the program when a pipeline using it is
     // first bound or warmed (GL backend; others ignore it). Compile errors then surface at that point: the draw
     // is skipped, lastError() and stderr name the shader, warmPipelineColorStatus reports Failed.
+    // With KHR_parallel_shader_compile a bind does not wait: draws are skipped while the program builds, except
+    // for requireLinkedProgram shaders and inside requireLinkedPrograms passes (PendingProgramBind.h).
     virtual void setDeferredShaderBuild(bool on) { (void)on; }
+    // True when setDeferredShaderBuild(true) is in effect on this backend: createShader returns at once and a
+    // build failure only shows later through warmPipelineColorStatus (Failed). Owners that pick between program
+    // variants by "does it link" check that status instead of forcing a blocking requireLinkedProgram build.
+    virtual bool deferredShaderBuild() const { return false; }
+    // Interactive loading only: a synchronous WebGL link cannot be preempted.
+    // Backends with parallel builds and native backends ignore this scope.
+    virtual bool needsSlicedLoadingShaderWarmup() const { return false; }
+    virtual void beginLoadingShaderWarmup(unsigned maxBlockingLinks) { (void)maxBlockingLinks; }
+    virtual void endLoadingShaderWarmup() {}
     virtual ShaderHandle createShader(const ShaderDesc& d) = 0;   // returns invalid handle on failure (see lastError())
     // Start on the device thread, then poll on that same thread. Jobs must not outlive
     // the device. Dropping a job cancels publication; backend callbacks own their data.
@@ -884,6 +1076,21 @@ public:
                                             : PipelineColorWarmStatus::Pending;
     }
     virtual void destroyPipeline(PipelineHandle h) = 0;
+    // Interactive hosts: a backend colour-target variant first needed by setPipeline is prepared asynchronously
+    // (warmPipelineColorStatus) and that draw is skipped until it is ready, instead of a synchronous compile in
+    // the frame. Default off (complete offline frames). Backends without variants ignore it.
+    virtual void setAsyncPipelineVariants(bool) {}
+    // CPU time the device thread spent creating shader programs and pipeline (render-pass /
+    // colour-format) variants, cumulative since device creation. Hosts diff it per frame to
+    // attribute hitches (a variant built at its first draw). Backends that do not measure
+    // report zeros. Worker-side compilation of asynchronous jobs is not included.
+    struct PipelineBuildStats {
+        uint64_t shaders = 0, pipelines = 0;      // created on the device thread
+        uint64_t asyncShaders = 0, warmedVariants = 0;
+        double shaderMs = 0, pipelineMs = 0;
+        uint64_t cacheBytesLoaded = 0;            // persistent driver pipeline cache read at start
+    };
+    virtual PipelineBuildStats pipelineBuildStats() const { return {}; }
     virtual const std::string& lastError() const = 0;
     // Formats the GPU samples natively (block-compressed ones vary by GPU and API).
     virtual bool supports(PixelFormat f) const { return f == PixelFormat::RGBA8 || f == PixelFormat::R8 || f == PixelFormat::Depth || f == PixelFormat::RGBA32F; }
@@ -895,6 +1102,14 @@ public:
     // an RGBA8 target, or a matching RGBA16F HDR target where supported. Only between passes. False when the backend can't (the screen is not
     // readable: see setScreenReadable, sizes differ); the caller then takes another path.
     virtual bool copyColor(TextureHandle from, TextureHandle to) { (void)from; (void)to; return false; }
+    // Optional exact same-size, same-format, single-sample color + depth
+    // transfer between distinct offscreen attachments, outside passes.
+    // False means destination contents are unspecified: callers must
+    // fully restore both attachments by their ordinary fallback.
+    virtual bool copyColorDepth(TextureHandle srcColor,TextureHandle srcDepth,
+                                TextureHandle dstColor,TextureHandle dstDepth) {
+        (void)srcColor;(void)srcDepth;(void)dstColor;(void)dstDepth;return false;
+    }
     // Optional diagnostics only: synchronously read a completed RGBA8 render
     // target into top-down RGBA bytes. Must be called BETWEEN frames (never
     // during gameplay rendering); unsupported backends return false.
@@ -920,6 +1135,20 @@ public:
     virtual bool beginGpuScope(uint64_t tag) { (void)tag; return false; }
     virtual void endGpuScope() {}
     virtual std::vector<GpuTiming> takeGpuScopeTimings() { return {}; }
+    // Shared-device clients must route scope results instead of draining
+    // raw backend results. The legacy editor still receives its raw tags.
+    GpuScopeTimingRouter& gpuScopeTimingRouter(){return gpuScopeTimingRouter_;}
+    // Shared device-local admission for opt-in background GPU compute.
+    GpuBackgroundWorkBudget& gpuBackgroundWorkBudget(){return backgroundWorkBudget_;}
+    const GpuBackgroundWorkBudget& gpuBackgroundWorkBudget()const{return backgroundWorkBudget_;}
+    GpuPresentationWorkBudget& gpuPresentationWorkBudget(){return presentationWorkBudget_;}
+    const GpuPresentationWorkBudget& gpuPresentationWorkBudget()const{return presentationWorkBudget_;}
+    std::vector<GpuTiming> takeLegacyGpuScopeTimings(){
+        gpuScopeTimingRouter_.poll(*this);
+        std::vector<GpuTiming> out;
+        for(const auto& s:gpuScopeTimingRouter_.takeLegacy())out.push_back({s.tag,s.milliseconds,s.valid});
+        return out;
+    }
     // Diagnostic, opt-in: GPU hardware counter timestamp deltas across
     // renderModels shadow/opaque spans. Deltas are raw GPU counter ticks,
     // NOT milliseconds without a validated device clock calibration.
@@ -934,15 +1163,42 @@ public:
         (void)phase; (void)start; return false;
     }
     virtual std::vector<ModelGpuCounter> takeModelGpuCounters() { return {}; }
+    // Diagnostic, opt-in GPU pass timeline: every render / compute encoder of a frame is timed with
+    // hardware stage-boundary timestamps (Metal) and attributed to the label that was current when the
+    // encoder began. setGpuPassLabel takes a string with static storage (a literal); it is a pointer
+    // store and costs nothing while the timeline is off. Encoders overlap on the GPU, so the sum of
+    // pass times can exceed frameMs (first encoder start .. last encoder end). Results arrive a few
+    // frames late, only after the command buffer completed; never a CPU stall. Unsupported: false/empty.
+    struct GpuPassTime { const char* label = ""; double ms = 0, startMs = 0; };
+    struct GpuPassFrame { uint64_t frame = 0; double frameMs = 0; uint32_t encoders = 0, dropped = 0;
+                          std::vector<GpuPassTime> passes; };
+    virtual bool enableGpuPassTimeline(bool enabled) { (void)enabled; return false; }
+    virtual void setGpuPassLabel(const char* label) { (void)label; }
+    virtual std::vector<GpuPassFrame> takeGpuPassTimeline() { return {}; }
     // Optional compute. Buffer slots 0..7/9; uniform bytes at slot 8 (<=4 KB).
     // Storage buffers persist across frames; updateBuffer uploads in queue order.
     // Commands are between beginFrame/endFrame and outside render passes.
     virtual bool supportsCompute() const { return false; }
     virtual bool supportsStorageUniformCompute(uint32_t) const {return false;}
+    virtual bool supportsGlesComputeResources(uint32_t storageBlocks,uint32_t sampledTextures) const {
+        (void)storageBlocks;(void)sampledTextures;return false;
+    }
+    // Explicit Vulkan buffer-only ABI admission (128-byte push block).
+    virtual bool supportsBufferPushConstantCompute(uint32_t) const {return false;}
     virtual ComputeHandle createCompute(const ComputeDesc&) { return {}; }
     virtual void destroyCompute(ComputeHandle) {}
     virtual bool beginCompute(ComputeHandle) { return false; }
     virtual void setComputeBuffer(int,BufferHandle) {}
+    // Explicit immutable geometry source in a trusted READONLY SSBO
+    // declaration. Does not grant writable compute access to Vertex/Index
+    // buffers or require ray-tracing / buffer device addresses.
+    virtual bool supportsComputeGeometryRead() const {return false;}
+    virtual bool computeGeometryReadable(BufferHandle) const {return false;}
+    // Typed immutable streams used by the same draw and checked compute path.
+    // A vertex override must have both vertex-input and storage usage.
+    virtual bool computeVertexStreamReadable(BufferHandle) const {return false;}
+    virtual bool computeIndexStreamReadable(BufferHandle) const {return false;}
+    virtual bool bindComputeGeometryRead(int,BufferHandle) {return false;}
     virtual void setComputeTexture(int,TextureHandle) {}
     // Explicit writable binding: false unless a compute encoder is active
     // and the texture was created with TextureDesc::storage=true.
@@ -966,6 +1222,20 @@ public:
     virtual bool supportsGpuComputeIndirect() const {return false;}
     virtual bool dispatchGpuIndirect(BufferHandle,size_t=0){return false;}
     virtual void endCompute() {}
+    // ---- Bindless texture tables (opt-in; RT materials). Entries are sampled RGBA textures;
+    // an invalid handle clears the entry (Vulkan: partially bound, never read by the shader;
+    // Metal: zero resource ID). Write only entries that no submitted GPU work still reads
+    // (RtTextureTable defers slot reuse to gpuCompletedFence). Tables live until destroyed;
+    // destruction is deferred by the backend like other resources.
+    virtual TextureTableCaps textureTableCaps() const { return {}; }
+    virtual TextureTableHandle createTextureTable(uint32_t capacity, const char* label = nullptr) {
+        (void)capacity; (void)label; return {};
+    }
+    virtual bool writeTextureTable(TextureTableHandle, uint32_t first, const TextureHandle* textures,
+                                   uint32_t count) { (void)first; (void)textures; (void)count; return false; }
+    virtual void destroyTextureTable(TextureTableHandle) {}
+    // Active compute encoder whose ComputeDesc::textureTableCapacity matches the table.
+    virtual bool bindComputeTextureTable(TextureTableHandle) { return false; }
     // True only when the latest dispatch was successfully encoded; not GPU completion.
     virtual bool computeDispatchSucceeded() const { return false; }
     // Debug/readback only, between frames. Never used in normal simulation/rendering.
@@ -975,7 +1245,7 @@ public:
     using BufferReadFn=std::function<void(std::vector<uint8_t>)>;
     virtual bool readBufferAsync(BufferHandle,size_t,BufferReadFn) { return false; }
     // Diagnostic only: asynchronous readback of an offscreen Depth32Float
-    // texture AFTER the depth pass has ended. Packed row-major native float32
+    // texture AFTER the stored depth pass has ended. Packed top-down row-major native float32
     // samples, exactly width*height*sizeof(float) bytes. No GPU wait; the
     // callback runs on the owning thread at a later beginFrame. Empty bytes
     // indicate GPU failure. Unsupported backends return false.
@@ -1112,6 +1382,11 @@ public:
     // Success opens a regular render pass; finish with endPass(). Failure must
     // leave the active pass unchanged and never begin a reduced/silent fallback.
     virtual bool supportsRenderTargetPasses() const { return false; }
+    // Guarantees stored single-sample depth between passes, checked draw
+    // encoding and depthAlwaysWrite support for a persistent 2D depth atlas.
+    // Does not guarantee any particular atlas size or shader permutation.
+    virtual bool supportsPersistentDepthAtlas() const { return false; }
+    bool supportsExactDepthReplay() const {return info().backend==Backend::Metal||info().backend==Backend::Vulkan;}
     virtual bool beginRenderTargets(const RenderTargetPassDesc&) { return false; }
     virtual void endPass() = 0;
     // Diagnostic GPU frame-capture grouping. Other backends are harmless
@@ -1121,6 +1396,10 @@ public:
     virtual void setViewport(const Rect& r) = 0;
     virtual void setScissor(const Rect& r) = 0;   // w==0 disables
     virtual void setPipeline(PipelineHandle p) = 0;
+    // Strict opt-in replay: false when the actual active-pass variant
+    // could not be bound. Never infer successful raster work from a valid
+    // cached handle alone. Legacy clients keep the void API unchanged.
+    virtual bool setPipelineChecked(PipelineHandle) {return false;}
     virtual void setVertexBuffer(BufferHandle b, size_t offset = 0) = 0;
     virtual void setIndexBuffer(BufferHandle b, size_t offset = 0) = 0;
     virtual void setTexture(int slot, TextureHandle t) = 0;
@@ -1129,6 +1408,11 @@ public:
     virtual void setBindingCacheEnabled(bool enabled) { (void)enabled; }
     virtual void setUniforms(int slot, const void* data, size_t size) = 0;
     virtual void draw(uint32_t vertexCount, uint32_t firstVertex = 0) = 0;
+    // Optional rigid mesh path. False always means nothing was encoded.
+    virtual bool supportsMeshletTables() const { return false; }
+    virtual uint64_t meshletTableDrawCount() const { return 0; }
+    virtual bool drawMeshTriangles(uint32_t, uint32_t, int32_t, const void*, size_t, MeshletRange = {}) { return false; }
+    virtual uint64_t meshDrawCount() const { return 0; }
     virtual void drawIndexed(uint32_t indexCount, uint32_t firstIndex = 0, int32_t baseVertex = 0, uint32_t instanceCount = 1) = 0;
     // Canonical indexed base vertex for pooled rigid models: the vertex
     // offset is added to the fetched index (and shader-visible vertex ID).
@@ -1138,6 +1422,10 @@ public:
                                       int32_t baseVertex, uint32_t instanceCount) {
         drawIndexed(indexCount, firstIndex, baseVertex, instanceCount);
     }
+    // Checked raster encoding for callers that cannot tolerate a silently
+    // omitted opaque draw. Canonical selects the existing baseVertex ABI.
+    // True means encoded only, not GPU completion.
+    virtual bool drawIndexedChecked(uint32_t,uint32_t,int32_t,uint32_t,bool) {return false;}
     // One API render submission for several indexed GPU commands. Command buffer
     // must use BufferType::Indirect; count/stride are validated by backend.
     // Unsupported (ES3/WebGL2/legacy GL) returns false and callers use drawIndexed.
@@ -1214,6 +1502,48 @@ public:
         (void)commands; (void)offset; (void)drawCount; (void)stride; return false;
     }
 
+    // ---- Ray tracing (opt-in; contract in engine/gfx/RayTracing.h) ----
+    // All calls: device owner thread, inside a frame, outside render passes and compute
+    // encoders. Unsupported devices return invalid handles / false and do no work.
+    bool supportsRayTracing() const { return info().rayTracing; }
+    // Allocates and ENCODES the BLAS build in the current frame.
+    virtual AccelerationStructureHandle createBottomLevelAccel(const BottomLevelAccelDesc&) { return {}; }
+    // Allocates an empty TLAS with room for desc.maxInstances; build with buildTopLevelAccel.
+    virtual AccelerationStructureHandle createTopLevelAccel(const TopLevelAccelDesc&) { return {}; }
+    // Encodes a TLAS (re)build from instances. refit=true updates in place: only valid after a
+    // completed-or-encoded full build of the same instance count and BLAS list, with
+    // kAccelAllowUpdate; otherwise refused. Every instance BLAS must be live and built/encoded.
+    virtual bool buildTopLevelAccel(AccelerationStructureHandle, const AccelInstance*, uint32_t count,
+                                    bool refit) {
+        (void)count; (void)refit; return false;
+    }
+    // Refit (update) a BLAS built with kAccelAllowUpdate from the same description shape (same
+    // geometry count, index counts, index/vertex formats) after vertex positions changed, e.g. a
+    // skinned or morphed stream. Encoded in the frame like a build; the handle and storage stay
+    // (a TLAS referencing it must be refit/rebuilt afterwards). Updatable BLAS are not compacted.
+    virtual bool refitBottomLevelAccel(AccelerationStructureHandle, const BottomLevelAccelDesc&) { return false; }
+    // Encodes a compacted copy of a BLAS built with kAccelAllowCompaction once its build has
+    // completed on the GPU. False while pending, when already compacted or unsupported.
+    // The handle stays the same; TLAS built later reference the compacted copy.
+    virtual bool compactBottomLevelAccel(AccelerationStructureHandle) { return false; }
+    // Deferred: native storage is released after GPU frames that may reference it completed.
+    virtual void destroyAccel(AccelerationStructureHandle) {}
+    virtual bool accelInfo(AccelerationStructureHandle, AccelStructureInfo& out) const { (void)out; return false; }
+    virtual RayTracingStats rayTracingStats() const { return {}; }
+    // Binds a TLAS for the active compute dispatch (slot 0 = the scene TLAS). Vulkan: compute
+    // created with VulkanComputeLayout::TextureResourcesRayQuery, GLSL `layout(set=0,binding=17)
+    // uniform accelerationStructureEXT`; only slot 0. Metal: [[buffer(10 + slot)]]
+    // instance_acceleration_structure (slots 0..3); every instanced BLAS is made resident.
+    virtual bool bindComputeAccel(int slot, AccelerationStructureHandle) { (void)slot; return false; }
+    // GPU address of the buffer contents this frame reads (Dynamic buffers: the current version),
+    // for hit shading that fetches vertices/indices through device addresses (RT reflections).
+    // Vulkan: vkGetBufferDeviceAddress (only on ray tracing devices, whose geometry/storage buffers
+    // carry SHADER_DEVICE_ADDRESS); Metal: MTLBuffer.gpuAddress (macOS 13 / iOS 16). 0 = unavailable.
+    virtual uint64_t bufferDeviceAddress(BufferHandle) { return 0; }
+    // Makes buffers that the active compute dispatch reads ONLY through device addresses resident
+    // (Metal useResource). Vulkan needs nothing (true). False = unsupported / no active compute.
+    virtual bool useComputeBuffers(const BufferHandle* buffers, uint32_t count) { (void)buffers; (void)count; return false; }
+
 protected:
     GpuAllocationBudget& transientGpuBudget(){
         transferBudget_.collect(gpuCompletedFence());return transferBudget_;
@@ -1221,6 +1551,9 @@ protected:
     int fbW_ = 0, fbH_ = 0;
 private:
     GpuTimingRouter gpuTimingRouter_{};
+    GpuScopeTimingRouter gpuScopeTimingRouter_{};
+    GpuBackgroundWorkBudget backgroundWorkBudget_{};
+    GpuPresentationWorkBudget presentationWorkBudget_{};
     std::shared_ptr<GpuAllocationBudget> allocationBudget_;
     GpuAllocationBudget transferBudget_{};
 };
@@ -1232,3 +1565,5 @@ std::unique_ptr<Device> createGLDevice(Backend glFlavor);
 std::unique_ptr<Device> createCpuDevice(); // headless, top-down RGBA8
 
 } // namespace aiverse::gfx
+
+#endif // AIVERSE_ENGINE_GFX_GFX_H_INCLUDED

@@ -1,4 +1,4 @@
-// Genre-neutral, owner-thread appearance publication with pinned immutable
+// Game-independent, owner-thread appearance publication with pinned immutable
 // snapshots. Rendering and AnimationGraph clocks remain in a single View.
 #pragma once
 #include "AppearanceAuthoringService.h"
@@ -36,7 +36,7 @@ public:
         Json materialLibrary=Json::object();
         std::vector<Json> materialOverrides; // by imported model material index
         // Optional shared rule keys: materials("*"/named), assign(node glob), variant.
-        // Exact same CPU policy is used by the RTS legacy adapter and native FPS.
+        // Exact same CPU policy is used by the unit legacy adapter and the native actor host.
         Json appearance;
         std::vector<int> nodeMaterial;
         Json animationGraph; // null: no graph, string: external asset, object: inline
@@ -472,7 +472,7 @@ public:
 
     // Adopt an ALREADY compiled/validated host appearance without reloading
     // textures or recompiling its AnimationGraph. Useful when a native host
-    // staged multiple RTS/scene choices and must publish them as one outer
+    // staged multiple unit/scene choices and must publish them as one outer
     // frame-boundary transaction. Does not own Model/GPU resources or clocks.
     bool publishPrepared(const std::string& key,const Asset& prepared,
                          std::string* error=nullptr) {
@@ -582,6 +582,22 @@ public:
     // joins all CPU readers before calling, just as for registry publication.
     // A compatibility material mirror is optional; it is staged before the
     // image commit and swapped together with the actual live snapshot.
+    // CPU-generated images use precisely the same snapshot transaction,
+    // residency budget, material pinning and rollback pool as GPU adoption.
+    static bool publishCpuTextureGraphSnapshot(Snapshot& live,const LiveAppearanceMaterialTarget& target,
+            render::Model& model,gfx::Device& device,
+            const render::RenderDeviceLifetime::Lease& lease,
+            render::ModelImageRollbackPool& rollback,
+            const render::texture_graph::Program& program,
+            const std::vector<render::Image>& images,std::string_view generation,
+            std::vector<render::Material>* materialMirror=nullptr,std::string* error=nullptr) {
+        return publishTextureGraphSnapshotImpl(live,target,target.nextVersion(),model,device,lease,
+            rollback,program,[&](auto& transaction,const render::Material& base){
+                auto plan=render::texture_graph::prepareMaterialImages(program,images,generation);
+                return render::texture_graph::stageMaterialImages(transaction,model,base,std::move(plan));
+            },materialMirror,error);
+    }
+
     static bool publishGpuTextureGraphSnapshot(Snapshot& live,const LiveAppearanceMaterialTarget& target,
             render::Model& model,gfx::Device& device,
             const render::RenderDeviceLifetime::Lease& lease,

@@ -2,6 +2,7 @@
 #include "VkDevice.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -17,12 +18,23 @@ VkShaderModule VulkanDevice::createModule(const std::vector<uint32_t>& code) {
     return m;
 }
 
+namespace {
+double msSince(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+}
+
 ShaderHandle VulkanDevice::createShader(const ShaderDesc& d) {
     if (!d.glslVertex || !d.glslFragment) { error_ = "shader has no GLSL source"; return {}; }
+    const auto t0 = std::chrono::steady_clock::now();
+    struct Count { PipelineBuildStats& s; std::chrono::steady_clock::time_point t0;
+                   ~Count() { ++s.shaders; s.shaderMs += msSince(t0); } } count{buildStats_, t0};
     SpirvProgram prog;
-    if (!compileProgram(d.glslVertex, d.glslFragment, d.linearTarget, prog)) { error_ = prog.error; return {}; }
+    // The host prelude is part of the stored source, so the HDR / UByte4 variants built later keep it.
+    const std::string vsrc = glslPrelude_ + d.glslVertex, fsrc = glslPrelude_ + d.glslFragment;
+    if (!compileProgram(vsrc, fsrc, d.linearTarget, prog)) { error_ = prog.error; return {}; }
     VShader s;
-    s.vs = d.glslVertex; s.fs = d.glslFragment; s.linear = d.linearTarget; s.shadowSlots = prog.shadowSlots;
+    s.vs = vsrc; s.fs = fsrc; s.linear = d.linearTarget; s.shadowSlots = prog.shadowSlots;
     s.vert = createModule(prog.vertex);
     s.frag = createModule(prog.fragment);
     if (!s.vert || !s.frag) {
@@ -32,6 +44,52 @@ ShaderHandle VulkanDevice::createShader(const ShaderDesc& d) {
         return {};
     }
     return {shaders_.add(std::move(s))};
+}
+
+Device::ShaderJob VulkanDevice::createShaderAsync(const ShaderDesc& d) {
+    if (!d.glslVertex || !d.glslFragment) return Device::createShaderAsync(d);
+    // The descriptor's strings belong to the caller: copy them before the worker starts.
+    struct Job {
+        std::string vs, fs;
+        bool linear = false, published = false, ok = false;
+        std::future<SpirvProgram> program;
+        ShaderHandle handle;
+    };
+    auto job = std::make_shared<Job>();
+    job->vs = glslPrelude_ + d.glslVertex; job->fs = glslPrelude_ + d.glslFragment; job->linear = d.linearTarget;
+    try {
+        job->program = std::async(std::launch::async, [vs = job->vs, fs = job->fs, linear = job->linear] {
+            SpirvProgram prog;
+            if (!compileProgram(vs, fs, linear, prog) && prog.error.empty()) prog.error = "GLSL compilation failed";
+            return prog;
+        });
+    } catch (const std::exception&) {
+        return Device::createShaderAsync(d);   // no thread available: compile here
+    }
+    ++buildStats_.asyncShaders;
+    // Polled on the device thread only (Device::ShaderJob contract); the modules are created here.
+    return [this, job](ShaderHandle& out) {
+        if (!job->published) {
+            if (job->program.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+            SpirvProgram prog = job->program.get();
+            job->published = true;
+            if (!prog.error.empty()) { error_ = prog.error; out = {}; return true; }
+            VShader s;
+            s.vs = job->vs; s.fs = job->fs; s.linear = job->linear; s.shadowSlots = prog.shadowSlots;
+            s.vert = createModule(prog.vertex);
+            s.frag = createModule(prog.fragment);
+            if (!s.vert || !s.frag) {
+                if (s.vert) vkDestroyShaderModule(device_, s.vert, nullptr);
+                if (s.frag) vkDestroyShaderModule(device_, s.frag, nullptr);
+                error_ = "vkCreateShaderModule failed";
+                out = {};
+                return true;
+            }
+            job->handle = {shaders_.add(std::move(s))};
+        }
+        out = job->handle;
+        return true;
+    };
 }
 
 void VulkanDevice::destroyShader(ShaderHandle h) {
@@ -44,6 +102,9 @@ void VulkanDevice::destroyShader(ShaderHandle h) {
 }
 
 PipelineHandle VulkanDevice::createPipeline(const PipelineDesc& d) {
+    if (d.depthAlwaysWrite && (!depthStore_ || !d.depthOnly || !d.depthTest || !d.depthWrite || d.depthEqualOnly)) {
+        error_ = "Vulkan pipeline: invalid or unavailable depth-only overwrite state"; return {};
+    }
     if (d.colorAttachmentCount < 1 ||
         d.colorAttachmentCount > kMaxRenderTargetColors) {
         error_ = "Vulkan: color output count must be 1..4";
@@ -339,7 +400,9 @@ bool VulkanDevice::beginRenderTargets(const RenderTargetPassDesc& desc) {
             t->dimension == TextureDimension::Texture3D) return false;
         if (!wantDepth && t->format != PixelFormat::RGBA8 &&
             t->format != PixelFormat::RGBA8_sRGB &&
-            t->format != PixelFormat::RGBA16F) return false;
+            t->format != PixelFormat::RGBA16F &&
+            t->format != PixelFormat::RGBA32F) return false;
+        if(!wantDepth&&t->format==PixelFormat::RGBA32F&&t->samples!=1)return false;
         w = std::max(1, t->width >> a.mipLevel);
         h = std::max(1, t->height >> a.mipLevel);
         return true;
@@ -525,7 +588,8 @@ void VulkanDevice::endPass() {
         vkCmdEndRenderPass(slots_[size_t(slot_)].main);
         if (gpuTiming_) {
             char label[64];
-            std::snprintf(label, sizeof label, "pass%dx%d%s%s%s", passW_, passH_, passColors_ > 1 ? "-mrt" : "",
+            // Ordinal within the frame (p0, p1, ...): two passes of one size are reported separately.
+            std::snprintf(label, sizeof label, "p%d:%dx%d%s%s%s", timingPassIndex_++, passW_, passH_, passColors_ > 1 ? "-mrt" : "",
                           passDepth_ != VK_FORMAT_UNDEFINED ? "-d" : "", hdrPass_ ? "-hdr" : "");
             timestamp(label, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
         }
@@ -636,6 +700,11 @@ VkPipeline VulkanDevice::pipelineFor(
     const PipelineDesc& d = p.desc;
     VShader* s = shaders_.get(d.shader.id);
     if (!s) return VK_NULL_HANDLE;
+    // A variant built here inside a frame is a hitch (glslang for the HDR / UByte4 program, the driver
+    // compile on a pipeline cache miss): counted for frame-stall attribution; warmPipelineColorStatus
+    // builds them at load instead.
+    struct Count { PipelineBuildStats& s; std::chrono::steady_clock::time_point t0;
+                   ~Count() { ++s.pipelines; s.pipelineMs += msSince(t0); } } count{buildStats_, std::chrono::steady_clock::now()};
     VkShaderModule vert = s->vert, frag = s->frag;
     if (hdr) {   // RGBA16F pass, LDR pipeline: the same GLSL with AIVERSE_HDR=1 (as the GL backend)
         if (!s->hdrVert && !s->hdrFailed) {
@@ -701,7 +770,8 @@ VkPipeline VulkanDevice::pipelineFor(
     auto ds = vkStruct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
     ds.depthTestEnable = d.depthTest && depth != VK_FORMAT_UNDEFINED;
     ds.depthWriteEnable = d.depthWrite && depth != VK_FORMAT_UNDEFINED;
-    ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    ds.depthCompareOp = d.depthAlwaysWrite ? VK_COMPARE_OP_ALWAYS :
+        (d.depthEqualOnly ? VK_COMPARE_OP_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
     VkPipelineColorBlendAttachmentState ba[kMaxRenderTargetColors]{};
     for (int i = 0; i < colorCount; ++i) {
         blendState(d.blend, ba[i]);
@@ -742,6 +812,48 @@ VkPipeline VulkanDevice::pipelineFor(
     return pipe;
 }
 
+Device::PipelineColorWarmStatus VulkanDevice::warmPipelineColorStatus(PipelineHandle h, PixelFormat format) {
+    VPipeline* p = pipelines_.get(h.id);
+    if (!p) { error_ = "warm: invalid pipeline"; return PipelineColorWarmStatus::Failed; }
+    if (format != PixelFormat::RGBA16F) return PipelineColorWarmStatus::Ready;
+    if (!shaders_.get(p->desc.shader.id)) return PipelineColorWarmStatus::Ready;   // async shader not published yet: nothing to build
+    const PipelineDesc d = p->desc;
+    const VkFormat rgba16f = vkFormat(PixelFormat::RGBA16F);
+    bool failed = false;
+    int matched = 0;
+    // Copy: pipelineFor may create render passes (not pass configs), the list stays stable, but keep it local.
+    const auto configs = passConfigs_;
+    for (const auto& cfg : configs) {
+        if (cfg.samples != d.sampleCount) continue;
+        if (d.depthOnly) { if (cfg.colors != 0) continue; }
+        else if (d.colorAttachmentCount > 1) {
+            if (cfg.colors != d.colorAttachmentCount) continue;
+            bool same = true;
+            for (int i = 0; i < cfg.colors; ++i)
+                same = same && vkFormat(i == 0 ? d.colorFormat : d.additionalColorFormats[i - 1]) == cfg.formats[size_t(i)];
+            if (!same) continue;
+        } else {
+            // Single colour target: only the HDR scene passes (RGBA16F, or LDR pipelines in an HDR pass).
+            if (cfg.colors != 1 || (!cfg.hdr && cfg.formats[0] != rgba16f)) continue;
+            if (!cfg.hdr && vkFormat(d.colorFormat) != cfg.formats[0]) continue;
+        }
+        const bool hdr = cfg.hdr && !d.depthOnly && d.colorFormat != PixelFormat::RGBA16F;
+        ++matched;
+        p = pipelines_.get(h.id);
+        if (!p) return PipelineColorWarmStatus::Failed;
+        const size_t before = p->variants.size();
+        const VkPipeline v = pipelineFor(*p, cfg.formats, cfg.depth, hdr, cfg.colors, cfg.samples, cfg.resolveMask);
+        if (!v) failed = true;
+        else if (p->variants.size() != before) ++buildStats_.warmedVariants;
+    }
+    (void)matched;   // no pass drawn yet that this pipeline fits: nothing to warm (built at its first draw)
+    // A variant that cannot be built here fails the same way at its draw (and is reported there);
+    // warm-up never turns a speculative configuration into a hard failure of the caller.
+    if (failed) std::fprintf(stderr, "[gfx] Vulkan warm-up: a variant of pipeline %s was not built (%s)\n",
+                             d.label ? d.label : "", error_.c_str());
+    return PipelineColorWarmStatus::Ready;
+}
+
 void VulkanDevice::setPipeline(PipelineHandle h) {
     if (!inPass_ || passSkipped_) return;
     VPipeline* p = pipelines_.get(h.id);
@@ -773,13 +885,29 @@ void VulkanDevice::setPipeline(PipelineHandle h) {
     // Legacy beginPass remains permissive: existing color/depth-only and sRGB
     // callers select pipeline variants by the real attachment configuration.
     const int actualColors = passColors_;
+    {   // pass configurations for warmPipelineColorStatus (few distinct ones per renderer)
+        const PassConfig cfg{passFormats_, passDepth_, hdrPass_, actualColors, passSamples_, passResolveMask_};
+        if (passConfigs_.size() < 48 && std::find(passConfigs_.begin(), passConfigs_.end(), cfg) == passConfigs_.end())
+            passConfigs_.push_back(cfg);
+    }
     VkPipeline vp = pipelineFor(*p, passFormats_, passDepth_, hdr, actualColors,
                                 passSamples_, passResolveMask_);
     if (!vp) return;
     pipelineId_ = h.id;
     boundPipeline_ = vp;
     vkCmdBindPipeline(slots_[size_t(slot_)].main, VK_PIPELINE_BIND_POINT_GRAPHICS, vp);
-    descriptorsDirty_ = true;   // rebinding the set after a pipeline change keeps validation quiet on layout-compatible drivers
+    // Every graphics pipeline shares pipelineLayout_, so the current set stays valid across a pipeline
+    // change (prepareDraw rebinds it with fresh dynamic offsets). Only the dummies written for unbound
+    // slots depend on the shader (depth dummy for its shadow samplers): rewrite when that mask differs.
+    // A05s Vulkan: a new set + 8 UBO + 32 image descriptors on every pipeline change before.
+    const VShader* sh = shaders_.get(p->desc.shader.id);
+    if (!currentSet_ || (sh ? sh->shadowSlots : 0u) != currentSetShadowSlots_) descriptorsDirty_ = true;
+}
+
+bool VulkanDevice::setPipelineChecked(PipelineHandle h) {
+    if(!inPass_||passSkipped_||!pipelines_.get(h.id))return false;
+    setPipeline(h);
+    return healthy_&&pipelineId_==h.id&&boundPipeline_!=VK_NULL_HANDLE;
 }
 
 void VulkanDevice::setVertexBuffer(BufferHandle b, size_t offset) { vbId_ = b.id; vbOffset_ = offset; }
@@ -865,6 +993,7 @@ bool VulkanDevice::prepareDraw() {
         for (int i = 0; i < kUniformSlots; ++i) bufs[i] = {s.uniforms, 0, kUniformRange};
         uint32_t shadow = 0;
         if (const VPipeline* p = pipelines_.get(pipelineId_)) if (const VShader* sh = shaders_.get(p->desc.shader.id)) shadow = sh->shadowSlots;
+        currentSetShadowSlots_ = shadow;
         for (int i = 0; i < textureSlots_; ++i) {
             const VTexture* t = textures_.get(textures_bound_[size_t(i)]);
             const VTexture& use = t ? *t : (shadow >> i) & 1u ? dummyDepth_ : dummy_;
@@ -944,6 +1073,30 @@ void VulkanDevice::drawIndexedCanonical(uint32_t indexCount, uint32_t firstIndex
     const bool u32 = p->desc.indexType == IndexType::UInt32;
     vkCmdBindIndexBuffer(cb, ib, ibOffset_, u32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
     vkCmdDrawIndexed(cb, indexCount, instances, firstIndex, baseVertex, 0);
+}
+
+bool VulkanDevice::drawIndexedChecked(uint32_t count,uint32_t firstIndex,int32_t baseVertex,
+                                      uint32_t instances,bool canonical) {
+    if(!healthy_||!count||!instances||!prepareDraw())return false;
+    const auto* p=pipelines_.get(pipelineId_);
+    const auto* index=buffers_.get(ibId_);
+    if(!p||!index||p->desc.indexType==IndexType::None)return false;
+    const size_t stride=p->desc.indexType==IndexType::UInt32?4u:2u;
+    if(ibOffset_>index->size||(uint64_t(firstIndex)+count)*stride>index->size-ibOffset_)return false;
+    const VkBuffer ib=resolveBuffer(ibId_,serial_);
+    if(!ib)return false;
+    VkCommandBuffer cb=slots_[size_t(slot_)].main;
+    if(p->desc.attrCount>0){
+        const auto* vertex=buffers_.get(vbId_);
+        const VkBuffer vb=resolveBuffer(vbId_,serial_);
+        const int64_t offset=int64_t(vbOffset_)+(canonical?0:int64_t(baseVertex)*p->desc.stride);
+        if(!vertex||!vb||offset<0||uint64_t(offset)>=vertex->size)return false;
+        const VkDeviceSize physical=VkDeviceSize(offset);
+        vkCmdBindVertexBuffers(cb,0,1,&vb,&physical);
+    }
+    vkCmdBindIndexBuffer(cb,ib,ibOffset_,p->desc.indexType==IndexType::UInt32?VK_INDEX_TYPE_UINT32:VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(cb,count,instances,firstIndex,canonical?baseVertex:0,0);
+    return healthy_;
 }
 
 bool VulkanDevice::drawIndexedIndirect(BufferHandle commands, size_t offset,

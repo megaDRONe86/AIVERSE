@@ -1,8 +1,9 @@
 #include "engine/view/MaterialLibraryFiles.h"
-#include "GameView.h"
+#include "GameViewParts.h"
 #include "GameSelectionPresentation.h"
 #include "engine/view/View.h"
 #include "engine/view/GeometryBounds.h"
+#include "engine/render/SunShadowProjection.h"
 #include "engine/view/Frustum.h"
 #include "engine/view/SceneLayers.h"
 #include "engine/view/SceneLayerProviders.h"
@@ -13,7 +14,7 @@
 #include "../../data/JsonCompose.h"
 #include "../../game/GameCore.h"
 #include "../../game/Arsenal.h"
-#include "../../game/TopDown.h"
+#include "../../game/DirectControl.h"
 #include "imgui.h"
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -34,6 +35,55 @@
 #include <exception>
 
 namespace aiverse::game {
+// Accessors of the parts held through Indirect<T> (GameView.h forward-declares their types).
+void GameView::setGpuDeviceLease(render::RenderDeviceLifetime::Lease lease) {
+    gpuDeviceLease_=std::move(lease);
+    terrain_->setGpuDeviceLease(gpuDeviceLease_);
+    groundFx_->setGpuDeviceLease(gpuDeviceLease_);
+    paintLayers_->setGpuDeviceLease(gpuDeviceLease_);
+}
+size_t GameView::pendingPaintGpuRetirements() const noexcept { return paintLayers_->pendingGpuRetirements(); }
+bool GameView::collectRetiredPaintGpuResources() { return paintLayers_->collectRetiredGpuResources(); }
+uint64_t GameView::paintGpuRetirementOrphans() const noexcept { return paintLayers_->gpuRetirementOrphans(); }
+render::CanvasGpuRetirement::Stats GameView::paintGpuRetirementStats() const noexcept { return paintLayers_->gpuRetirementStats(); }
+uint64_t GameView::paintGpuRetirementEnqueueFailures() const noexcept { return paintLayers_->gpuRetirementEnqueueFailures(); }
+render::RenderTexture::SubmissionStats GameView::paintGpuCanvasSubmitStats() const noexcept { return paintLayers_->canvasSubmitStats(); }
+void GameView::setTerrainMaterial(const Json& rows, int w, int h) {
+    framePublication_.invalidate();
+    terrain_->setMaterialLayer(parseMaterialRows(rows, w, h));
+}
+void GameView::setMapSurfaceEnabled(bool enabled){terrain_->setMapSurfaceEnabled(enabled);}
+void GameView::setTerrainDetail(const terrain::DetailSurface* d, const std::vector<uint8_t>* splat) {
+    framePublication_.invalidate();
+    terrain_->setDetail(d, splat);
+}
+bool GameView::surfacePresentationMapReady(const MapGrid& grid) const noexcept {
+    return terrain_->mapMatches(grid.w,grid.h) &&
+           groundFx_->mapMatches(grid.w,grid.h) &&
+           fog_->sheetMatches(grid.w,grid.h);
+}
+void GameView::setTerrainTopologyPreparationBudgetBytes(size_t bytes) { terrain_->setTopologyPreparationBudgetBytes(bytes); }
+size_t GameView::terrainTopologyPreparationBytes() const noexcept { return terrain_->topologyPreparationBytes(); }
+void GameView::drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox, float oy, void* drawList) { overlays_->drawCanvas(batches, ox, oy, drawList); }
+void GameView::setTiles(const Json& tiles) { if (twoD_) twoD_->setTiles(tiles); }
+bool GameView::hasTiles() const { return twoD_ && twoD_->hasTiles(); }
+bool GameView::isSprite(uint16_t type) const { return twoD_ && twoD_->hasSprite(type); }
+const FogLook& GameView::fogLook() const { return fog_->look(); }
+bool GameView::planetMode() const { return planets_->active(); }
+bool GameView::preparePlanetHybridAoCoverage(const GameScene& scene,uint32_t primitiveBudget,uint32_t triangleBudget){
+    if(!planets_->active()||planetCam_.body()!=0||
+       std::max(planetCam_.planetBlend(),planetCam_.systemBlend())>=0.5f||
+       planetCaveDraw_||!planetFlora_->instances().empty()||
+       !scene.planetForest.plants.empty())return false;
+    return planets_->prepareHybridAoCoverage(primitiveBudget,triangleBudget);
+}
+void GameView::setFogLook(const FogLook& l) {
+    framePublication_.invalidate();
+    fog_->setLook(l);
+    fogMeshDirty_=true;
+}
+void GameView::setOverlayContext(const OverlayContext& c) { overlays_->setContext(c); }
+
 void GameView::clearSharedAnimationProfile() {
     if(genericView_)genericView_->clearAnimationProfile();
 }
@@ -134,6 +184,11 @@ uint64_t sceneLeaseFingerprint(const GameScene& s) noexcept {
     for(const auto& road:s.roads) {
         h.pos(road.first);h.pos(road.second);
     }
+    h.scalar(s.planetSwells.size());
+    for (const auto& wave : s.planetSwells) {
+        h.scalar(wave.x); h.scalar(wave.y); h.scalar(wave.z);
+        h.scalar(wave.phase); h.scalar(wave.amplitude);
+    }
     h.scalar(s.planetForest.managedBodies.size());
     for(auto b:s.planetForest.managedBodies)h.scalar(b);
     h.scalar(s.planetForest.plants.size());
@@ -145,7 +200,7 @@ uint64_t sceneLeaseFingerprint(const GameScene& s) noexcept {
     h.scalar(s.objects.size());
     for(const auto& o:s.objects) {
         h.scalar(o.entity.packed());
-        h.scalar(o.type);h.scalar(o.garrison);
+        h.scalar(o.type);h.scalar(o.garrison);h.scalar(o.navalSwell);
         h.pos(o.pos);
     }
     h.scalar(s.lanes!=nullptr);
@@ -253,14 +308,14 @@ struct GameView::PreparedSurfaceLease final {
             tiles==bool(view.twoD_ && view.twoD_->hasTiles()) &&
             roadRevision==view.roads_->stateRevision() &&
             shoreRevision==view.shores_->stateRevision() &&
-            groundRevision==view.groundFx_.stateRevision() &&
-            fogRevision==view.fog_.stateRevision() &&
-            terrainRevision==view.terrain_.stateRevision() &&
+            groundRevision==view.groundFx_->stateRevision() &&
+            fogRevision==view.fog_->stateRevision() &&
+            terrainRevision==view.terrain_->stateRevision() &&
             gridSignature==mapLeaseFingerprint(g) &&
             sceneSignature==sceneLeaseFingerprint(s) &&
             cameraSignature==cameraLeaseFingerprint(r) &&
             visibilitySignature==visibilityLeaseFingerprint(field) &&
-            !view.planets_.active();
+            !view.planets_->active();
     }
 };
 
@@ -289,15 +344,15 @@ render::GpuOwnedMemoryStats GameView::ownedPresentationGpuMemoryStats(
         // Include resident allocations even while the corresponding
         // terrain/planet presentation is hidden or inactive this frame.
         // GPU memory ownership ends at shutdown, not when drawn=false.
-        merge(terrain_.ownedGpuMemoryStats());
-        merge(planets_.ownedGpuMemoryStats());
-        merge(groundFx_.ownedGpuMemoryStats());
-        merge(planetGroundFx_.ownedGpuMemoryStats(device));
-        merge(fog_.ownedGpuMemoryStats());
-        merge(fieldView_.ownedGpuMemoryStats());
-        merge(overlays_.ownedGpuMemoryStats());
-        merge(groundCanvas_.ownedGpuMemoryStats());
-        merge(paintLayers_.ownedGpuMemoryStats());
+        merge(terrain_->ownedGpuMemoryStats());
+        merge(planets_->ownedGpuMemoryStats());
+        merge(groundFx_->ownedGpuMemoryStats());
+        merge(planetGroundFx_->ownedGpuMemoryStats(device));
+        merge(fog_->ownedGpuMemoryStats());
+        merge(fieldView_->ownedGpuMemoryStats());
+        merge(overlays_->ownedGpuMemoryStats());
+        merge(groundCanvas_->ownedGpuMemoryStats());
+        merge(paintLayers_->ownedGpuMemoryStats());
         if (twoD_) merge(twoD_->ownedGpuMemoryStats(device));
         if (roads_) merge(roads_->ownedGpuMemoryStats());
         if (shores_) merge(shores_->ownedGpuMemoryStats());
@@ -317,11 +372,11 @@ size_t GameView::pendingModelRetirements() const {
            shores_->pendingGpuRetirements()+
            (pendingRoadRecovery_ ? pendingRoadRecovery_->pendingGpuRetirements() : 0)+
            (pendingShoreRecovery_ ? pendingShoreRecovery_->pendingGpuRetirements() : 0)+
-           geometryScene_.pendingGpuRetirements()+
-           overlays_.pendingGpuRetirements()+
-           terrain_.pendingMeshGpuRetirements()+
-           groundFx_.pendingMeshGpuRetirements()+
-           fog_.pendingGpuRetirements();
+           geometryScene_->pendingGpuRetirements()+
+           overlays_->pendingGpuRetirements()+
+           terrain_->pendingMeshGpuRetirements()+
+           groundFx_->pendingMeshGpuRetirements()+
+           fog_->pendingGpuRetirements();
 }
 bool GameView::collectRetiredModels() {
     if(!dev_ || nativeGraphCallbackActive_ || strictAppearanceReload_)return false;
@@ -336,11 +391,11 @@ bool GameView::collectRetiredModels() {
     // Poll their token queues too so they cannot accumulate GPU retirements.
     if(pendingRoadRecovery_)pendingRoadRecovery_->collectRetired(*dev_);
     if(pendingShoreRecovery_)pendingShoreRecovery_->collectRetired(*dev_);
-    const bool geometry=geometryScene_.collectRetired(*dev_);
-    const bool overlays=overlays_.collectRetiredGpuResources(*dev_);
-    const bool terrain=terrain_.collectRetiredMeshBuffers(*dev_);
-    const bool ground=groundFx_.collectRetiredMeshBuffers(*dev_);
-    const bool visibility=fog_.collectRetired(*dev_);
+    const bool geometry=geometryScene_->collectRetired(*dev_);
+    const bool overlays=overlays_->collectRetiredGpuResources(*dev_);
+    const bool terrain=terrain_->collectRetiredMeshBuffers(*dev_);
+    const bool ground=groundFx_->collectRetiredMeshBuffers(*dev_);
+    const bool visibility=fog_->collectRetired(*dev_);
     const bool sprites=!twoD_ || twoD_->collectRetiredFrames(*dev_);
     return models && images && roads && shores && geometry && overlays &&
            terrain && ground && visibility && sprites;
@@ -357,6 +412,9 @@ float4 GameView::playerColor(int p) { return overlayPlayerColor(p); }   // palet
 bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
     if(modelMutationBlocked())
         throw std::logic_error("GameView init: active Model readers or appearance transaction");
+    sunVsmExpectedGeometry_.reset();sunVsmViewReceipt_.reset();
+    ++sunVsmGeometryRevision_;
+    std::optional<size_t> stagedSunVsmExpected;
     pendingSurfaceLease_.reset();
     framePublication_.invalidate();
     // Terrain, fog, roads, shores and overlays also own RHI handles when a
@@ -365,7 +423,7 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
     if (dev_ && dev_ != &dev)
         throw std::logic_error("GameView reload: presentation resources belong to another GPU device");
     if(gpuDeviceLease_.device() && !gpuDeviceLease_.validFor(dev))
-        throw std::logic_error("RTS view stale GPU device generation");
+        throw std::logic_error("unit view stale GPU device generation");
     if (pendingSpriteRecovery_) {
         if (!pendingSpriteRecovery_->shutdownAfterGpuIdle(dev))
             throw std::runtime_error("GameView reload: staged sprite GPU recovery pending");
@@ -483,14 +541,14 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
 #endif
     rules_ = &rules;
     dev_ = &dev;
-    if (!fog_.ready()) fog_.init(dev);
-    fieldView_.shutdown();
-    fieldView_.init(dev);
+    if (!fog_->ready()) fog_->init(dev);
+    fieldView_->shutdown();
+    fieldView_->init(dev);
     fieldDefsSeen_ = nullptr;
     read_ = incomingRead;
     {   // Reuse the exact parsed snapshot used for sprite staging.
         const Json& rj=incomingRules;
-        fog_.setLook(incomingFogLook);
+        fog_->setLook(incomingFogLook);
         spriteDefaults_ = incomingSpriteDefaults;   // same snapshot as staged sprites
         // game.json "lod": {"scale": s, "shadowScale": t} — projected-size
         // multipliers for model LOD selection (<1 = coarser levels sooner).
@@ -511,10 +569,12 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
         }
         fogMeshDirty_ = true;
         // overlays: built-ins + rules "overlays" + game.json "overlays" (by id)
-        overlays_.initPrepared(rules,std::move(incomingOverlaySet),contentBase_);
-        overlays_.initGpu(dev);
-        // Prepare BOTH GPU kits before replacing the live map views. The
-        // old road and shore instances remain drawable if either kit fails.
+        overlays_->initPrepared(rules,std::move(incomingOverlaySet),contentBase_);
+        overlays_->initGpu(dev);
+        // Initialise BOTH views before replacing the live map views. The
+        // old road and shore instances remain drawable if either init fails.
+        // Their kit textures are made later, on the first build of a road,
+        // ghost or shore (RoadView / GameShoreView ensureKit).
         auto nextRoad=std::make_unique<roads::RoadView>();
         auto nextShore=std::make_unique<GameShoreView>();
         nextRoad->inheritRuntimeStateForReload(*roads_);
@@ -553,6 +613,14 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
     // Final teardown continues to call the blocking shutdown barrier.
     if(!incomingGeometryWarning.empty())warnings_.push_back(incomingGeometryWarning);
     if(incomingGeometryPresent) {
+        // Only the explicit checked fixed-terrain LENS benchmark needs
+        // pre-upload exact leaf proof. No default production activation.
+        const auto enabled=[](const char* key){
+            const char* value=std::getenv(key);return value&&std::string(value)=="1";
+        };
+        geometryScene_->setSunVsmStrataLeafSelectionEnabled(
+            enabled("AIVERSE_VSM_FIXED_TERRAIN")&&enabled("AIVERSE_VSM_CHECKED_LENS")&&
+            enabled("AIVERSE_VSM_CHECKED_LENS_STRATA"));
         // AIVERSE_STRATA_DEBUG: STRATA debug view for acceptance screenshots.
         // "bounds" (cluster boxes), "wire" (cluster triangle edges), "fill"
         // (flat cluster colours); add ",lod" to colour by hierarchy depth.
@@ -569,31 +637,40 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
             o.maxTriangles = 2u * 1024u * 1024u; // whole frontier of all instances, not the first sphere only
             o.maxLines = 4u * 1024u * 1024u;
             if (mode.find("lod") != std::string::npos) o.color = render::strata::DebugColorMode::LodDepth;
-            geometryScene_.setStrataDebugGeometryCaptureEnabled(o.clusterWireframe || o.clusterFill);
-            geometryScene_.setStrataDebugView(o);
+            geometryScene_->setStrataDebugGeometryCaptureEnabled(o.clusterWireframe || o.clusterFill);
+            geometryScene_->setStrataDebugView(o);
             // Presentation: picture-in-picture inset in the right corner by
             // default; "half" = debug on the right half of the screen; "full" =
             // debug over the whole frame.
             const bool full = mode.find("full") != std::string::npos, half = mode.find("half") != std::string::npos;
-            geometryScene_.setStrataDebugRightHalf(half);
+            geometryScene_->setStrataDebugRightHalf(half);
             strataDebugInset_ = !full && !half;
-            geometryScene_.setStrataDebugSuppressed(strataDebugInset_);
+            geometryScene_->setStrataDebugSuppressed(strataDebugInset_);
         }
-        try { geometryScene_.loadTransactional(dev,incomingGeometry,read_); }
+        try {
+            geometryScene_->loadTransactional(dev,incomingGeometry,read_);
+            if(incomingGeometry["instances"].isArray())
+                stagedSunVsmExpected=incomingGeometry["instances"].size();
+            resetStrataDiagnostics();
+        }
         catch(const std::exception& e) {
             // A rejected replacement never empties the current geometry scene.
             warnings_.push_back(e.what());
         }
     } else if(incomingGeometryWarning.empty()) {
         // No descriptor was configured: explicitly remove old geometry.
-        geometryScene_.clear(dev);
+        geometryScene_->clear(dev);
+        if(incomingGame.isObject()&&(!incomingGame.has("geometryScene")||
+           (incomingGame["geometryScene"].isString()&&incomingGame.getStr("geometryScene").empty())))
+            stagedSunVsmExpected=0;
+        resetStrataDiagnostics();
     }
 
     // Publish the same materials snapshot parsed before sprite staging.
     materialLib_=std::move(incomingMaterials);
     warnings_.insert(warnings_.end(),
                      incomingMaterialWarnings.begin(),incomingMaterialWarnings.end());
-    for (auto& w : overlays_.set().warnings) warnings_.push_back(w);
+    for (auto& w : overlays_->set().warnings) warnings_.push_back(w);
     if(genericView_)genericView_->clear();
     anims_.clear(); streamingChoices_.clear(); reloadPlayback_.clear(); animationCache_.clear();
     tracers_.clear();
@@ -612,10 +689,11 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
         requestedModels_[t]=rules.types[t].view["streaming"].getStr("coarseModel");
     if (!deferredLoading_) for (size_t i = 0; i < rules.types.size(); ++i) loadType(uint16_t(i));
     // The replacement 2D view was initialized before mutating this view.
-    lights_.init(rules);
-    groundFx_.init(dev, rules, read_, contentBase_);
-    terrain_.init(dev, rules, read_, contentBase_);
-    planets_.init(dev, terrain_.look(), read_, contentBase_);
+    lights_->init(rules);
+    groundFx_->init(dev, rules, read_, contentBase_);
+    terrain_->init(dev, rules, read_, contentBase_);
+    planets_->init(dev, terrain_->look(), read_, contentBase_);
+    sunVsmExpectedGeometry_=stagedSunVsmExpected;
     return true;
 }
 
@@ -631,25 +709,26 @@ size_t GameView::genericRetargetScratchCapacityBytes() const noexcept {
 // GameWaterNereid.h). The parsed scene is replaced only when the converted
 // manifest changes; uploads happen here, before Renderer3D encodes the frame.
 void GameView::drawNereidLegacyWater(Renderer3D& r,bool terrainReady) {
-    auto manifest=terrainReady&&terrain_.look().render&&terrain_.mapSurfaceEnabled()
-        ?terrain_.nereidWaterManifest():nullptr;
+    auto manifest=terrainReady&&terrain_->look().render&&terrain_->mapSurfaceEnabled()
+        ?terrain_->nereidWaterManifest():nullptr;
     const std::string signature=manifest?manifest->dump():std::string();
     if(!dev_ || (signature.empty()&&nereidLegacySignature_.empty()))return;
     try {
         if(signature!=nereidLegacySignature_) {
             auto parsed=manifest?world::parseNereidWaterManifest(*manifest):world::NereidManifest{};
-            nereidLegacy_.setMaxUploadsPerFrame(parsed.maxUploadsPerFrame);
-            nereidLegacy_.setMaxEstimatedUploadBytes(parsed.maxEstimatedUploadBytes);
-            nereidLegacy_.setSurfaces(std::move(parsed.surfaces));
+            nereidLegacy_->setMaxUploadsPerFrame(parsed.maxUploadsPerFrame);
+            nereidLegacy_->setMaxEstimatedUploadBytes(parsed.maxEstimatedUploadBytes);
+            nereidLegacy_->setSurfaces(std::move(parsed.surfaces));
             nereidLegacySignature_=signature;
         }
         if(signature.empty())return;
         const auto eye=r.camera().eye();
         const auto fixed=[](float v){return Fixed::fromRaw(int64_t(std::llround(double(std::clamp(v,-1e6f,1e6f))*Fixed::kOne)));};
         const Vec3 observer{fixed(eye.x),fixed(eye.y),fixed(eye.z)};
-        nereidLegacy_.update(*dev_,&observer);
-        nereidLegacy_.draw(r,{},1);
+        nereidLegacy_->update(*dev_,&observer);
+        nereidLegacy_->draw(r,{},1);
     } catch(const std::exception& e) {
+        if(r.wantsSunVsmCasterSources())r.rejectSunVsmCasterSource();
         std::fprintf(stderr,"[water] NEREID map water: %s\n",e.what());
     }
 }
@@ -672,7 +751,7 @@ void GameView::shutdown(gfx::Device& dev) {
     if(!dev.waitForResourceIdle())
         throw std::runtime_error("GameView shutdown: GPU idle barrier failed");
     framePublication_.invalidate();
-    nereidLegacy_.shutdown(dev);
+    nereidLegacy_->shutdown(dev);
     nereidLegacySignature_.clear();
     if(pendingSpriteRecovery_) {
         // The barrier above proves safe retirement of the failed staged view.
@@ -687,7 +766,9 @@ void GameView::shutdown(gfx::Device& dev) {
         pendingShoreRecovery_->shutdown(dev);
         pendingShoreRecovery_.reset();
     }
-    geometryScene_.shutdown(dev);
+    sunVsmExpectedGeometry_.reset();sunVsmViewReceipt_.reset();++sunVsmGeometryRevision_;
+    geometryScene_->shutdown(dev);
+    resetStrataDiagnostics();
     // IMPORTANT: detach borrowed Model, graph, skin pose and material
     // references before the cache can release their CPU/GPU storage.
     // The lease stays live until the host successfully completes teardown.
@@ -700,28 +781,32 @@ void GameView::shutdown(gfx::Device& dev) {
     // full-device idle may drain unresolved/failed markers at shutdown.
     // Do not destroy the Device or Model cache while retirement is pending.
     if(!imageRollback_.drain(dev))
-        throw std::runtime_error("RTS staged image rollback: GPU idle barrier failed");
+        throw std::runtime_error("unit staged image rollback: GPU idle barrier failed");
     // All model GPU buffers and textures are now released by the same
     // per-host resource owner, after any asynchronous preparation joined.
     resources_.shutdown(dev);
     setAutomaticGraphImageCollection({}); // do not carry external native callbacks into a new host epoch
     drawTypeStamps_.clear(); drawTypes_.clear(); drawTypeEpoch_ = 0;
     for (Mesh* m : {&projectile_}) { dev.destroyBuffer(m->vb); dev.destroyBuffer(m->ib); *m = Mesh{}; }
-    terrain_.shutdown(dev);
-    fog_.shutdown();
-    fieldView_.shutdown();
+    terrain_->shutdown(dev);
+    fog_->shutdown();
+    fieldView_->shutdown();
     hasTerrain_ = false;
     if (twoD_) twoD_->shutdown(dev);
     twoD_.reset();
-    groundFx_.shutdown(dev);
+    groundFx_->shutdown(dev);
     roads_->shutdown(dev);
     shores_->shutdown(dev);
-    paintLayers_.shutdown();
-    groundCanvas_.shutdown();
-    planetGroundFx_.shutdown(dev);
-    planetFlora_.shutdown(dev);
-    planets_.shutdown(dev);
-    overlays_.shutdown(dev);
+    paintLayers_->shutdown();
+    groundCanvas_->shutdown();
+    planetGroundFx_->shutdown(dev);
+    planetFlora_->shutdown(dev);
+    planets_->shutdown(dev);
+    overlays_->shutdown(dev);
+    // Release the binding only after every owner has shut down. A failed
+    // teardown must remain bound to its original device for a safe retry.
+    setGpuDeviceLease({});
+    dev_ = nullptr;
 }
 
 bool GameView::spriteHit(const Camera& cam, const SceneObject& o, const MapGrid& grid, float sx, float sy, float w, float h) const {
@@ -729,7 +814,7 @@ bool GameView::spriteHit(const Camera& cam, const SceneObject& o, const MapGrid&
 }
 
 float GameView::selectionRadius(uint16_t type) const {
-    // Source compatibility only; clients/editor should call the RTS
+    // Source compatibility only; clients/editor should call the unit
     // presentation adapter without constructing a legacy renderer.
     return view_adapter::selectionRadius(*rules_,type);
 }
@@ -772,14 +857,14 @@ void GameView::drawGround(Renderer3D& r, const std::vector<ViewGroundBatch>& bat
     if (!dev_) return;
     groundMerged_.clear();
     for (auto& b : shadowDraws_) if (!b.verts.empty()) groundMerged_.push_back(b);
-    if (groundMerged_.empty()) { groundCanvas_.draw(r, *dev_, batches, contentBase_); return; }
+    if (groundMerged_.empty()) { groundCanvas_->draw(r, *dev_, batches, contentBase_); return; }
     groundMerged_.insert(groundMerged_.end(), batches.begin(), batches.end());
-    groundCanvas_.draw(r, *dev_, groundMerged_, contentBase_);
+    groundCanvas_->draw(r, *dev_, groundMerged_, contentBase_);
 }
 
 // LENS secondary camera: primary GameView::draw has prepared the terrain,
 // GPU fog texture, visual clocks and all animation packets already. Do not
-// call fog_.update, terrain_.draw or any scene event/FX producers again.
+// call fog_->update, terrain_->draw or any scene event/FX producers again.
 void GameView::drawPreparedSprites(Renderer3D& renderer,uint64_t expectedEpoch) {
     const auto published=framePublication_.published();
     if(published.ready() && (!expectedEpoch || published.id==expectedEpoch) && twoD_)
@@ -789,18 +874,28 @@ void GameView::drawPreparedSprites(Renderer3D& renderer,uint64_t expectedEpoch) 
 void GameView::drawPreparedTerrainFog(Renderer3D& r,const MapGrid& grid,
                                      const std::vector<uint8_t>* vision,
                                      double seconds,uint64_t expectedEpoch) {
-    if(!dev_ || !framePublication_.readyFor(grid.w,grid.h,seconds))return;
-    if(expectedEpoch && framePublication_.published().id!=expectedEpoch)return;
+    if(!dev_ || !framePublication_.readyFor(grid.w,grid.h,seconds)||
+       (expectedEpoch&&framePublication_.published().id!=expectedEpoch)){
+        if(r.wantsSunVsmCasterSources())r.rejectSunVsmCasterSource();
+        return;
+    }
+    // Ordinary secondary camera chooses its own colour LOD. Only a
+    // checked, explicit fixed-base replay may independently enumerate
+    // terrain, and only with the exact published visual epoch.
     const bool tiles=twoD_ && twoD_->hasTiles();
-    if(hasTerrain_ && !tiles && terrain_.built())
-        terrain_.drawPrepared(r,grid,vision);
+    if(r.wantsSunVsmCasterSources()&&
+       (!r.sunVsmCheckedBorrowing()||!r.sunVsmFixedTerrainBase()||
+        !expectedEpoch||tiles||!hasTerrain_||!terrain_->built()||
+        (vision&&!vision->empty())))r.rejectSunVsmCasterSource();
+    if(hasTerrain_ && !tiles && terrain_->built())
+        terrain_->drawPrepared(r,grid,vision);
     // Terrain water is in the shared simple mesh packet snapshot. In 2D
     // tile mode we intentionally omit the legacy water draw here as well.
     if(vision && !vision->empty() &&
-       !(hasTerrain_ && !tiles && terrain_.shaderFog())) {
+       !(hasTerrain_ && !tiles && terrain_->shaderFog())) {
         const bool low=r.shadowQuality()==ShadowQuality::Off ||
                        r.shadowQuality()==ShadowQuality::Low;
-        fog_.draw(r,seconds,low);
+        fog_->draw(r,seconds,low);
     }
 }
 
@@ -812,8 +907,8 @@ void GameView::drawPreparedTerrainFog(Renderer3D& r,const MapGrid& grid,
 bool GameView::prepareTerrainAtomicFrame(
         gfx::Device& dev,const MapGrid& grid,Renderer3D& renderer,
         const GameScene& scene,double time,const std::vector<uint8_t>* vision) {
-    if(dev_!=&dev || planets_.active() || !terrain_.canPrepareMap() ||
-       !fog_.ready() || grid.w<=0 || grid.h<=0 ||
+    if(dev_!=&dev || planets_->active() || !terrain_->canPrepareMap() ||
+       !fog_->ready() || grid.w<=0 || grid.h<=0 ||
        (twoD_ && twoD_->hasTiles()) ||
        (scene.entityFx && !scene.entityFx->hierarchy.parents.empty()))
         return false;
@@ -833,9 +928,9 @@ bool GameView::prepareTerrainAtomicFrame(
     next->terrainGeneration=terrainGeneration_;
     next->roadRevision=roads_->stateRevision();
     next->shoreRevision=shores_->stateRevision();
-    next->groundRevision=groundFx_.stateRevision();
-    next->fogRevision=fog_.stateRevision();
-    next->terrainRevision=terrain_.stateRevision();
+    next->groundRevision=groundFx_->stateRevision();
+    next->fogRevision=fog_->stateRevision();
+    next->terrainRevision=terrain_->stateRevision();
     ++surfacePrewarmStats_.sourceSnapshots;
     next->gridSignature=mapLeaseFingerprint(grid);
     next->sceneSignature=sceneLeaseFingerprint(scene);
@@ -843,9 +938,9 @@ bool GameView::prepareTerrainAtomicFrame(
     next->visibilitySignature=visibilityLeaseFingerprint(vision);
     next->tiles=false;
     next->preserveFogHistory=
-        terrain_.mapMatches(grid.w,grid.h) &&
-        fog_.sheetMatches(grid.w,grid.h);
-    const bool flatDig=groundFx_.drawsDig() &&
+        terrain_->mapMatches(grid.w,grid.h) &&
+        fog_->sheetMatches(grid.w,grid.h);
+    const bool flatDig=groundFx_->drawsDig() &&
         grid.dig.size()==grid.flags.size();
     // Full topology prewarm always needs a fresh GroundFX grid. The
     // published GroundFX dimensions may already match an incoming map
@@ -854,7 +949,7 @@ bool GameView::prepareTerrainAtomicFrame(
         size_t(grid.w)*size_t(grid.h),uint8_t(0));
     const std::function<float(float,float)> nextHeight=
         [this,next,&grid](float x,float z) {
-            return terrain_.preparedSurfaceAt(
+            return terrain_->preparedSurfaceAt(
                 next->topologyCandidate,grid,x,z);
         };
     next->transaction=std::make_unique<render::OwnerPrepareCommit>();
@@ -867,13 +962,13 @@ bool GameView::prepareTerrainAtomicFrame(
     };
     add(
         [this,next,&dev,&grid,flatDig] {
-            next->topologyCandidate=terrain_.prepareMap(dev,grid,flatDig);
+            next->topologyCandidate=terrain_->prepareMap(dev,grid,flatDig);
             if(!next->topologyCandidate)
                 throw std::runtime_error(
                     "GameView: empty topology prewarm candidate");
         },
         [this,next] {
-            (void)terrain_.commitMap(std::move(next->topologyCandidate));
+            (void)terrain_->commitMap(std::move(next->topologyCandidate));
         },
         [next] {next->topologyCandidate.reset();});
     add(
@@ -888,7 +983,7 @@ bool GameView::prepareTerrainAtomicFrame(
     add(
         [this,next,&dev,&nextHeight,&grid] {
             next->shoreCandidate=shores_->prepareRebuild(
-                dev,nextHeight,terrain_.look().waterOffset,
+                dev,nextHeight,terrain_->look().waterOffset,
                 grid.w,grid.h,true);
         },
         [this,next] {
@@ -903,7 +998,7 @@ bool GameView::prepareTerrainAtomicFrame(
             stagedHeightGrid_=&grid;
             stagedHeightFn_=&nextHeight;
             try {
-                next->groundCandidate=groundFx_.prepareMapSceneFrame(
+                next->groundCandidate=groundFx_->prepareMapSceneFrame(
                     renderer,scene,time,vision,grid,*this,true);
             }catch(...) {
                 stagedHeightGrid_=nullptr;
@@ -917,19 +1012,19 @@ bool GameView::prepareTerrainAtomicFrame(
                     "GameView: empty map GroundFX prewarm candidate");
         },
         [this,next] {
-            groundFx_.commitFrame(std::move(next->groundCandidate));
+            groundFx_->commitFrame(std::move(next->groundCandidate));
         },
         [next] {next->groundCandidate.reset();});
     add(
         [this,next,&dev,&grid,&nextHeight,&unexplored,vision,time] {
-            next->fogSheet=fog_.prepareSheet(
+            next->fogSheet=fog_->prepareSheet(
                 dev,grid.w,grid.h,nextHeight);
             if(!next->fogSheet)
                 throw std::runtime_error(
                     "GameView: topology Fog sheet prewarm failed");
             if((vision && !vision->empty()) || !next->preserveFogHistory) {
                 const auto& field=(vision && !vision->empty())?*vision:unexplored;
-                next->fogUpdate=fog_.prepareUpdate(
+                next->fogUpdate=fog_->prepareUpdate(
                     field,grid.w,grid.h,time,next->fogSheet.get());
                 if(!next->fogUpdate)
                     throw std::runtime_error(
@@ -938,10 +1033,10 @@ bool GameView::prepareTerrainAtomicFrame(
         },
         [this,next] {
             if(!next->fogUpdate) {
-                (void)fog_.commitPreparedSheet(
+                (void)fog_->commitPreparedSheet(
                     std::move(next->fogSheet));
             }else{
-                next->fogChanged=fog_.commitPreparedFrame(
+                next->fogChanged=fog_->commitPreparedFrame(
                     std::move(next->fogSheet),
                     std::move(next->fogUpdate));
             }
@@ -956,8 +1051,8 @@ bool GameView::prepareTerrainAtomicFrame(
             if(next->fogUpdate && next->fogUpdate->changed())
                 processed=&next->fogUpdate->field();
             else if(next->preserveFogHistory)
-                processed=&fog_.field();
-            terrain_.prepareMapVisible(next->topologyCandidate,
+                processed=&fog_->field();
+            terrain_->prepareMapVisible(next->topologyCandidate,
                 renderer,grid,vision,processed);
         },
         [] {}, // owned and published by the Terrain map participant
@@ -998,8 +1093,8 @@ std::optional<bool> GameView::publishPendingTerrainFrame(
     ++surfacePrewarmStats_.consumed;
     // Finish the old synchronous buildTerrainAtomicScene publication effects
     // ONLY after the five-owner transaction has actually committed.
-    paintLayers_.shutdown();
-    fieldView_.invalidate();
+    paintLayers_->shutdown();
+    fieldView_->invalidate();
     hasTerrain_=true;
     fogMeshDirty_=false;
     if(twoD_)twoD_->buildTiles(*dev_,grid,
@@ -1013,7 +1108,7 @@ std::optional<bool> GameView::publishPendingTerrainFrame(
 std::unique_ptr<GameView::PreparedSurfaceLease> GameView::stageSurfaceFrame(
         Renderer3D& r,const GameScene& s,double time,
         const std::vector<uint8_t>* vision,const MapGrid& grid,SurfaceLeaseUse use) {
-    if(!dev_ || (hasTerrain_ && !terrain_.mapMatches(grid.w,grid.h)))
+    if(!dev_ || (hasTerrain_ && !terrain_->mapMatches(grid.w,grid.h)))
         throw std::logic_error("GameView: build Terrain before surface preflight");
     auto lease=std::make_unique<PreparedSurfaceLease>();
     auto* next=lease.get();
@@ -1028,9 +1123,9 @@ std::unique_ptr<GameView::PreparedSurfaceLease> GameView::stageSurfaceFrame(
     next->frameStamp=frame_;
     next->roadRevision=roads_->stateRevision();
     next->shoreRevision=shores_->stateRevision();
-    next->groundRevision=groundFx_.stateRevision();
-    next->fogRevision=fog_.stateRevision();
-    next->terrainRevision=terrain_.stateRevision();
+    next->groundRevision=groundFx_->stateRevision();
+    next->fogRevision=fog_->stateRevision();
+    next->terrainRevision=terrain_->stateRevision();
     // Only a lease escaping this call needs cross-call content identity.
     // Immediate prepare/publish keeps the SAME owner transaction and all
     // preparations; no fingerprint from this path is ever used by matches().
@@ -1056,10 +1151,10 @@ std::unique_ptr<GameView::PreparedSurfaceLease> GameView::stageSurfaceFrame(
     add(
         [this,&r,&s,time,vision,&grid,next] {
             if(!next->tiles)
-                next->groundCandidate=groundFx_.prepareFrame(
+                next->groundCandidate=groundFx_->prepareFrame(
                     r,s,time,vision,grid,*this);
         },
-        [this,next] {groundFx_.commitFrame(std::move(next->groundCandidate));},
+        [this,next] {groundFx_->commitFrame(std::move(next->groundCandidate));},
         [next] {next->groundCandidate.reset();});
     add(
         [this,&groundHeight,next] {
@@ -1070,28 +1165,28 @@ std::unique_ptr<GameView::PreparedSurfaceLease> GameView::stageSurfaceFrame(
     add(
         [this,&groundHeight,&grid,next] {
             next->shoreCandidate=shores_->prepareRebuild(
-                *dev_,groundHeight,terrain_.look().waterOffset,grid.w,grid.h);
+                *dev_,groundHeight,terrain_->look().waterOffset,grid.w,grid.h);
         },
         [this,next] {shores_->commitRebuild(std::move(next->shoreCandidate));},
         [next] {next->shoreCandidate.reset();});
     add(
         [this,&groundHeight,vision,&grid,time,next] {
-            if(!vision || vision->empty() || !fog_.ready())return;
-            if(fogMeshDirty_ || fog_.needsSheetRebuild(grid.w,grid.h)) {
-                next->fogSheet=fog_.prepareSheet(
+            if(!vision || vision->empty() || !fog_->ready())return;
+            if(fogMeshDirty_ || fog_->needsSheetRebuild(grid.w,grid.h)) {
+                next->fogSheet=fog_->prepareSheet(
                     *dev_,grid.w,grid.h,groundHeight);
                 if(!next->fogSheet)
                     throw std::runtime_error("GameView: fog sheet staging failed");
                 next->fogSheetStaged=true;
             }
-            next->fogUpdate=fog_.prepareUpdate(
+            next->fogUpdate=fog_->prepareUpdate(
                 *vision,grid.w,grid.h,time,next->fogSheet.get());
             if(!next->fogUpdate)
                 throw std::runtime_error("GameView: fog field staging failed");
         },
         [this,next] {
             if(next->fogSheet || next->fogUpdate)
-                next->fogChanged=fog_.commitPreparedFrame(
+                next->fogChanged=fog_->commitPreparedFrame(
                     std::move(next->fogSheet),std::move(next->fogUpdate));
             if(next->fogSheetStaged)fogMeshDirty_=false;
         },
@@ -1103,18 +1198,18 @@ std::unique_ptr<GameView::PreparedSurfaceLease> GameView::stageSurfaceFrame(
         [this,&r,&grid,vision,next] {
             if(!hasTerrain_ || next->tiles)return;
             const std::vector<uint8_t>* processed=nullptr;
-            if(terrain_.shaderFog()) {
+            if(terrain_->shaderFog()) {
                 if(next->fogUpdate && next->fogUpdate->changed() &&
                    next->fogUpdate->field().size()==
                        size_t(grid.w)*size_t(grid.h))
                     processed=&next->fogUpdate->field();
-                else if(fog_.field().size()==size_t(grid.w)*size_t(grid.h))
-                    processed=&fog_.field();
+                else if(fog_->field().size()==size_t(grid.w)*size_t(grid.h))
+                    processed=&fog_->field();
             }
-            next->terrainCandidate=terrain_.prepareFrameVisible(
+            next->terrainCandidate=terrain_->prepareFrameVisible(
                 r,grid,vision,processed);
         },
-        [this,next] {terrain_.commitFrame(std::move(next->terrainCandidate));},
+        [this,next] {terrain_->commitFrame(std::move(next->terrainCandidate));},
         [next] {next->terrainCandidate.reset();});
     // prepareAll automatically rolls attempted participants back when any
     // later upload fails. The transaction lives across prewarm and draw.
@@ -1151,8 +1246,8 @@ bool GameView::prepareMapFrame(Renderer3D& renderer,const GameScene& scene,
     if(pendingSurfaceLease_ && pendingSurfaceLease_->topology)
         return pendingSurfaceLease_->matches(
             *this,renderer,scene,time,vision,grid);
-    if(!dev_ || planets_.active() ||
-       !terrain_.mapMatches(grid.w,grid.h))return false;
+    if(!dev_ || planets_->active() ||
+       !terrain_->mapMatches(grid.w,grid.h))return false;
     if(framePublication_.active())
         throw std::logic_error("GameView: prewarm during active publication");
     // The hierarchy transform graph needs the primary animation frame.
@@ -1179,7 +1274,7 @@ public:
         :v(view),r(renderer),generic(view.genericView_?view.genericView_->cloneForPreparation():nullptr),
          reload(view.reloadPlayback_),choices(view.streamingChoices_),tracers(view.tracers_),
          events(view.events_),effects(view.effects_),bars(view.bars_),
-         shadows(view.shadowDraws_),ground(view.groundMerged_),lights(view.lights_),
+         shadows(view.shadowDraws_),ground(view.groundMerged_),lights(*view.lights_),
          obstacles(view.animationObstacles_),surfaces(view.animationSurfaceFrames_),
          rendererHeight(renderer.heightField()),
          rendererLights(renderer.lights.capturePrepared()),lighting(renderer.lighting),
@@ -1189,7 +1284,7 @@ public:
         for(const auto& [id,state]:view.anims_)
             animations.emplace(id,state.cloneForPreparation());
         // Every fallible copy above finishes before any published owner moves.
-        overlays=v.overlays_.beginFramePreparation();
+        overlays=v.overlays_->beginFramePreparation();
         if(v.twoD_)sprites=v.twoD_->beginFramePreparation();
         swapOwners();
     }
@@ -1205,7 +1300,7 @@ public:
         v.viewProj_=viewProj;v.camPos_=camPos;v.fx_=fx;
     }
     void commit() noexcept {
-        v.overlays_.commitFramePreparation(overlays);
+        v.overlays_->commitFramePreparation(overlays);
         if(v.twoD_)v.twoD_->commitFramePreparation(sprites);
         committed=true;
     }
@@ -1216,7 +1311,7 @@ private:
         v.tracers_.swap(tracers);v.events_.swap(events);v.effects_.swap(effects);
         v.bars_.swap(bars);v.shadowDraws_.swap(shadows);v.groundMerged_.swap(ground);
         v.animationObstacles_.swap(obstacles);v.animationSurfaceFrames_.swap(surfaces);
-        using std::swap;swap(v.lights_,lights);
+        using std::swap;swap(*v.lights_,lights);
     }
     GameView& v;Renderer3D& r;bool committed=false;
     decltype(GameView::anims_) animations;
@@ -1240,13 +1335,199 @@ private:
     render::mat4 viewProj;render::float3 camPos;EntityFxStore* fx;
 };
 
+bool GameView::appendSunVsmGeometryBounds(render::SunVsmEnvelopeBuilder& envelope)const{
+    if(!sunVsmExpectedGeometry_||!sunVsmGeometryRevision_||!dev_||
+       (gpuDeviceLease_.device()&&!gpuDeviceLease_.validFor(*dev_))||
+       strataDebugInset_||geometryScene_->strataDebugView().enabled)
+        return envelope.reject();
+    return geometryScene_->appendSunVsmResidentBounds(envelope,*sunVsmExpectedGeometry_);
+}
+
+bool GameView::sunVsmActorIds(const GameScene& scene,std::vector<uint64_t>& ids)const{
+    ids.clear();
+    if(scene.viewer!=0||!rules_||scene.objects.size()>4096||
+       (roads_->active()&&!roads_->replaces().empty())||
+       (scene.entityFx&&!scene.entityFx->hierarchy.parents.empty()))return false;
+    ids.reserve(scene.objects.size());
+    for(const auto& o:scene.objects){
+        if(!o.entity.valid()||(o.persistentKey&&o.persistentKey!=o.entity.packed())||
+           !o.visible||o.blip||o.isProjectile||o.body!=-1||o.parented||
+           o.fade!=1.f||!sunVsmFinitePoint(o.pos)||!sunVsmFinitePoint(o.facing)||
+           o.modelType()>=looks_.size()||o.modelType()>=rules_->types.size()||
+           !typeLoaded(o.modelType())||(twoD_&&twoD_->hasSprite(o.modelType())))return false;
+        const auto& look=looks_[o.modelType()];
+        if(look.models.empty()||!look.lods.empty()||look.transparent||look.flyer||
+           look.tracer||!look.shadow.image.empty())return false;
+        ids.push_back(o.entity.packed());
+    }
+    std::sort(ids.begin(),ids.end());
+    if(std::adjacent_find(ids.begin(),ids.end())!=ids.end())return false;
+    // Corpses, stale presentation entities and projectile clocks have
+    // independent lifetime; never infer that they are absent from ECS.
+    for(const auto& [id,state]:anims_)
+        if(state.dead||!std::binary_search(ids.begin(),ids.end(),id))return false;
+    return true;
+}
+
+bool GameView::sunVsmStaticViewEligible(const GameScene& scene,const std::vector<uint8_t>* vision,
+        bool allowDeferredLens,bool production)const{
+    // Geometry-only suppresses the custom terrain/ground/road/shore
+    // passes but does NOT suppress the actor/corpse/sprite loops below.
+    // Require those owners to be empty, including persistent view state.
+    std::vector<uint64_t> ids;
+    bool actorsEmpty=scene.objects.empty()&&anims_.empty();
+    if(geometryActorBenchmark()||production)try{actorsEmpty=sunVsmActorIds(scene,ids);}catch(...){return false;}
+    if(production&&(geometryOnly_||allowDeferredLens))return false;
+    // Never use a complete-world certificate with a player-filtered scene,
+    // even when the filtered list happens to contain no actors.
+    if(!sunVsmFullAudience(scene.viewer,vision&&!vision->empty(),UINT32_MAX))return false;
+    return (geometryOnly_||production)&&!planets_->active()&&(!cameraPreparedCapture_||allowDeferredLens)&&
+        !nativeGraphCallbackActive_&&!strictAppearanceReload_&&
+        actorsEmpty&&scene.events.empty()&&scene.fields.empty()&&
+        scene.roads.empty()&&scene.entityFrames.empty()&&scene.moveMarkers.empty()&&
+        (!vision||vision->empty())&&tracers_.empty()&&
+        (!twoD_||twoD_->sunVsmEmptySource());
+}
+
+bool GameView::sunVsmCheckedReplayEligible(const GameScene& scene,const MapGrid& grid,
+        double seconds,uint64_t epoch,uint64_t geometryRevision)const{
+    if(!epoch||!geometryRevision||geometryRevision!=sunVsmGeometryRevision_||
+       !framePublication_.readyFor(grid.w,grid.h,seconds)||framePublication_.published().id!=epoch||
+       !geometryOnly_||!geometryTerrainBenchmark_||geometrySurfaceBenchmark_||geometryGroundBenchmark()||
+       !hasTerrain_||!sunVsmExpectedGeometry_||
+       geometryScene_->instanceCount()!=*sunVsmExpectedGeometry_||
+       !terrain_->built()||terrain_->detailActive())return false;
+    render::SunVsmEnvelopeBuilder proof;
+    return sunVsmStaticViewEligible(scene,nullptr,true,false)&&appendSunVsmGeometryBounds(proof);
+}
+
+bool GameView::submitSunVsmCheckedGeometryReplay(Renderer3D& r,const GameScene& scene,
+        const MapGrid& grid,double seconds,uint64_t epoch,uint64_t geometryRevision)const{
+    if(!sunVsmCheckedReplayEligible(scene,grid,seconds,epoch,geometryRevision)){
+        r.rejectSunVsmCasterSource();return false;
+    }
+    return geometryScene_->submitCheckedSunVsmReplay(r,*sunVsmExpectedGeometry_);
+}
+
+bool GameView::submitSunVsmCheckedResidentReplay(Renderer3D& r,const GameScene& scene,
+        const MapGrid& grid,double seconds,uint64_t epoch,uint64_t geometryRevision,uint64_t view,
+        render::SunVsmResidentSelection selection,float errorPixels){
+    if(!sunVsmCheckedReplayEligible(scene,grid,seconds,epoch,geometryRevision)){
+        r.rejectSunVsmCasterSource();return false;
+    }
+    return geometryScene_->submitCheckedSunVsmResidentReplay(r,*sunVsmExpectedGeometry_,view,selection,errorPixels);
+}
+bool GameView::finishSunVsmCheckedResidentReplay(Renderer3D& r){
+    return geometryScene_->finishCheckedSunVsmResidentReplay(r);
+}
+
+bool GameView::appendSunVsmStaticViewBounds(render::SunVsmEnvelopeBuilder& envelope,
+        const GameScene& scene,const std::vector<uint8_t>* vision,const Renderer3D& r)const{
+    sunVsmViewReceipt_.reset();
+    if(geometryTerrainBenchmark_||!dev_||!r.modelPacketDeviceMatches(*dev_)||
+       !sunVsmFullAudience(scene.viewer,vision&&!vision->empty(),r.visibilityMask())||!sunVsmStaticViewEligible(scene,vision)||
+       !appendSunVsmGeometryBounds(envelope))return envelope.reject();
+    SunVsmViewReceipt receipt{};
+    receipt.revision=sunVsmGeometryRevision_;receipt.scene=&scene;receipt.renderer=&r;
+    sunVsmViewReceipt_=receipt;
+    return true;
+}
+
+bool GameView::appendSunVsmTerrainBenchmarkBounds(render::SunVsmEnvelopeBuilder& envelope,
+        const GameScene& scene,Renderer3D& r,const MapGrid& grid,double time,bool deferredLens,bool production){
+    sunVsmViewReceipt_.reset();
+    if((!production&&!geometryTerrainBenchmark_)||!dev_||!hasTerrain_||
+       !sunVsmFullAudience(scene.viewer,false,r.visibilityMask())||
+       !r.modelPacketDeviceMatches(*dev_)||!sunVsmStaticViewEligible(scene,nullptr,deferredLens,production)||
+       !appendSunVsmGeometryBounds(envelope))return envelope.reject();
+    try{
+        // Reuse the same primary owner prewarm, including already prepared
+        // topology. Never stage a competing map or publish solely for VSM.
+        if(!pendingSurfaceLease_||!pendingSurfaceLease_->matches(*this,r,scene,time,nullptr,grid)){
+            if(!prepareMapFrame(r,scene,time,nullptr,grid))return envelope.reject();
+        }
+        const auto* lease=pendingSurfaceLease_.get();
+        if(!lease||!lease->matches(*this,r,scene,time,nullptr,grid)||lease->tiles)return envelope.reject();
+        const bool ok=lease->topology?
+            terrain_->appendSunVsmMapCandidateBounds(envelope,r,grid,lease->topologyCandidate):
+            terrain_->appendSunVsmFrameCandidateBounds(envelope,r,grid,lease->terrainCandidate);
+        if(!ok)return envelope.reject();
+        const bool surfaces=production||geometrySurfaceBenchmark_;
+        const bool road=surfaces&&roads_->active();
+        const bool shore=surfaces&&shores_->active();
+        const bool ground=production||geometryGroundBenchmark();
+        if((ground&&!groundFx_->appendSunVsmBounds(envelope,r,grid,lease->groundCandidate))||
+           (road&&!roads_->appendSunVsmBounds(envelope,r,lease->roadCandidate))||
+           (shore&&!shores_->appendSunVsmBounds(envelope,r,lease->shoreCandidate)))return envelope.reject();
+        std::optional<SunVsmActorRoster> actors;
+        if(geometryActorBenchmark()||production){
+            std::vector<uint64_t> ids;
+            SunVsmWorldBounds domain;
+            if(!sunVsmActorIds(scene,ids)||!envelope.finish(domain))return envelope.reject();
+            // Reserve a stable guard region around the certified surface
+            // domain, NOT a guessed per-actor pose. Each actual draw must
+            // prove its exact bounds fit or the entire view falls back.
+            const float3 margin{64.f,64.f,64.f};
+            const float3 limit{kSunVsmFiniteWorldLimit,kSunVsmFiniteWorldLimit,kSunVsmFiniteWorldLimit};
+            domain.lo=max3(domain.lo-margin,limit*-1.f);
+            domain.hi=min3(domain.hi+margin,limit);
+            actors.emplace();
+            if(!actors->begin(std::move(ids),domain)||!envelope.append(domain))return envelope.reject();
+        }
+        sunVsmViewReceipt_=SunVsmViewReceipt{sunVsmGeometryRevision_,&scene,&r,true,
+            &grid,terrainGeneration_,mapLeaseFingerprint(grid),lease->topology,deferredLens,
+            surfaces,road,shore,ground,std::move(actors),production};
+        return true;
+    }catch(...){return envelope.reject();}
+}
+
 void GameView::draw(Renderer3D& r, const GameScene& input, double time, const std::vector<uint8_t>* vision, const MapGrid& grid) {
+    // Consume an exact one-shot owner receipt. Ordinary terrain, visibility
+    // culled actors and custom providers remain explicitly uncertified.
+    auto receipt=std::exchange(sunVsmViewReceipt_,{});
+    sunVsmActorFrame_=r.wantsSunVsmCasterSources()&&receipt&&receipt->actors?&*receipt->actors:nullptr;
+    struct ResetActorReceipt {
+        SunVsmActorRoster*& ptr;
+        ~ResetActorReceipt(){ptr=nullptr;}
+    } resetActorReceipt{sunVsmActorFrame_};
+    const bool deferredLens=bool(cameraPreparedCapture_);
+    struct SunVsmDeferredFailureGuard {
+        Renderer3D& renderer;
+        bool active=false,finished=false;
+        ~SunVsmDeferredFailureGuard(){
+            if(active&&!finished)renderer.discardSceneSubmission();
+        }
+    } sunVsmDeferredGuard{r,deferredLens&&r.wantsSunVsmCasterSources(),false};
+    const bool allowDeferredLens=receipt&&receipt->terrainBenchmark&&receipt->deferredLens&&deferredLens;
+    const bool production=receipt&&receipt->production;
+    const bool vsmSurfaces=production||geometrySurfaceBenchmark_;
+    const auto receiptMatchesTerrain=[&](bool afterCommit){
+        return receipt&&receipt->terrainBenchmark==(production||geometryTerrainBenchmark_)&&
+            (!receipt->terrainBenchmark||(bool(receipt->actors)==(production||geometryActorBenchmark())&&
+             receipt->ground==(production||geometryGroundBenchmark())&&
+             receipt->surfaces==vsmSurfaces&&
+             receipt->road==(vsmSurfaces&&roads_->active())&&
+             receipt->shore==(vsmSurfaces&&shores_->active())&&
+             receipt->deferredLens==deferredLens&&receipt->grid==&grid&&
+             receipt->terrainGeneration==terrainGeneration_&&
+             receipt->gridSignature==mapLeaseFingerprint(grid)&&hasTerrain_&&
+             (afterCommit?(terrain_->sunVsmResidentTerrainWithLegacyWater()&&
+                 !(pendingSurfaceLease_&&pendingSurfaceLease_->topology)):
+                 (pendingSurfaceLease_&&pendingSurfaceLease_->topology==receipt->topologyCandidate&&
+                  pendingSurfaceLease_->matches(*this,r,input,time,vision,grid)))));
+    };
+    if(r.wantsSunVsmCasterSources()){
+        render::SunVsmEnvelopeBuilder proof;
+        if(!receipt||receipt->revision!=sunVsmGeometryRevision_||receipt->scene!=&input||
+           receipt->renderer!=&r||!sunVsmFullAudience(input.viewer,vision&&!vision->empty(),r.visibilityMask())||!receiptMatchesTerrain(false)||!sunVsmStaticViewEligible(input,vision,allowDeferredLens,production)||
+           !appendSunVsmGeometryBounds(proof))r.rejectSunVsmCasterSource();
+    }
     if(nativeGraphCallbackActive_ || strictAppearanceReload_)
         throw std::logic_error("GameView draw during appearance transaction");
-    if(planets_.active()&&!syncSimPlanetTerrain(grid))
+    if(planets_->active()&&!syncSimPlanetTerrain(grid))
         throw std::logic_error("GameView: stale planetary terrain topology");
-    if(planets_.active()&&!input.planetForest.plants.empty()&&dev_&&
-       !planetFlora_.ensurePrototypes(*dev_))
+    if(planets_->active()&&!input.planetForest.plants.empty()&&dev_&&
+       !planetFlora_->ensurePrototypes(*dev_))
         throw std::runtime_error("GameView: planetary forest prototype upload failed");
     r.setModelLodScale(modelLodScale_);
     r.setShadowLodScale(shadowLodScale_);
@@ -1269,7 +1550,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     // The temporary ground source is visible only during synchronous private
     // frame preparation; published queries recover their old source on abort.
     const std::function<float(float,float)> candidateHeight=[&](float x,float z) {
-        return terrain_.preparedSurfaceAt(surfaceLease->topologyCandidate,grid,x,z);
+        return terrain_->preparedSurfaceAt(surfaceLease->topologyCandidate,grid,x,z);
     };
     const std::function<float(float,float,float)> candidateRoad=[&](float x,float z,float h) {
         return roads_->candidateSurfaceAt(surfaceLease->roadCandidate,x,z,h);
@@ -1292,7 +1573,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         Epoch::Ground|Epoch::Roads|Epoch::Shores|Epoch::Fog|
         Epoch::Sprites|Epoch::Animation|Epoch::Lighting|Epoch::Overlays;
     auto publication=framePublication_.begin(
-        planets_.active()?uint32_t(Epoch::Geometry):kSceneMask,
+        planets_->active()?uint32_t(Epoch::Geometry):kSceneMask,
         frame_+1,grid.w,grid.h,time);
     // Script spawns, reinforcements and restored entities need not exist at
     // map load time. Build the active type set once for both lazy residency
@@ -1314,13 +1595,13 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         drawTypes_.push_back(o.modelType());
         if (!streamingTypes_) loadType(o.modelType());
     }
-    // A projectile can outlive its shooter. Keep its authored type available
+    // A projectile can outlive its firer. Keep its authored type available
     // even when no unit of that type is in the current scene.
     for (const auto& o : input.objects) {
-        if (!o.isProjectile || !o.visible || o.shooterType>=looks_.size()) continue;
-        if (!streamingTypes_ && !typeLoaded(o.shooterType) &&
-            rules_->types[o.shooterType].view.has("projectiles"))
-            loadType(o.shooterType);
+        if (!o.isProjectile || !o.visible || o.firerType>=looks_.size()) continue;
+        if (!streamingTypes_ && !typeLoaded(o.firerType) &&
+            rules_->types[o.firerType].view.has("projectiles"))
+            loadType(o.firerType);
     }
     // All synchronous Model loads above must finish BEFORE this scope.
     // The cache owns unique_ptr<Model>; the reader guard blocks
@@ -1348,7 +1629,8 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             effects[o.entity.packed()]=effect;
             auto external=input.entityFrames.find(o.entity.packed());
             bases[o.entity.packed()]=external!=input.entityFrames.end()?external->second:
-                mat4::translate({o.pos.x,heightAt(grid,o.pos.x,o.pos.z),o.pos.z})
+                ::aiverse::view::vehicleBodyFrame(o.vehicleBody,{o.pos.x,heightAt(grid,o.pos.x,o.pos.z),o.pos.z},o.facing,o.vehicleUnitsPerMetre)   // V1 body (identity when inactive)
+                *mat4::translate({o.pos.x,heightAt(grid,o.pos.x,o.pos.z),o.pos.z})
                 *mat4::rotateY(std::atan2(-o.facing.z,o.facing.x))*effect;
         }
         auto frames=input.entityFx->hierarchy.resolve(bases,effects);
@@ -1361,7 +1643,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     }
     const GameScene& s=hierarchy?resolved:input;
     fx_ = s.entityFx.get();   // view.entity_fx
-    if (planets_.active()) {
+    if (planets_->active()) {
         // Planet geometry is a host-owned provider of the same generic
         // View layer pipeline, not a special mode inside engine View.
         ::aiverse::view::ViewLayerProviders providers;
@@ -1408,6 +1690,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         float yaw=state!=anims_.end()?state->second.yaw:std::atan2(-o.facing.z,o.facing.x);float k=look.scale,grow=look.construction==Construction::Grow?std::clamp(o.build,.15f,1.f):1;
         mat4 base;if(look.structure&&look.shape&&!stage)base=mat4::translate(position)*mat4::scale({look.sx*k,k*std::max(look.sx,look.sz)*.75f*grow,look.sz*k});else base=mat4::translate(position)*mat4::rotateY(yaw)*mat4::scale({k,k*(look.structure?grow:1),k});
         if(hasFx){auto tilt=mat4::rotateZ(-values.v[EntityFxValues::kPitch]*.017453292f)*mat4::rotateX(-values.v[EntityFxValues::kRoll]*.017453292f);base=mat4::translate(position)*mat4::rotateY(yaw)*tilt*mat4::rotateY(-yaw)*mat4::translate(-position)*base*mat4::scale({values.scale(0),values.scale(1),values.scale(2)});}
+        if(o.vehicleBody.active&&!o.parented)base=::aiverse::view::vehicleBodyFrame(o.vehicleBody,position,o.facing,o.vehicleUnitsPerMetre)*base;   // V1 body, as drawObject
         if(o.posed&&!o.parented)base=authoredPoseFrame(o,yaw,position)*base;
         if(o.parented)base=o.parentFrame*mat4::scale({k,k*(look.structure?grow:1),k});
         if(state!=anims_.end())base=base*state->second.objXf;base=base*ch->fix;const auto& model=*ch->model;
@@ -1443,9 +1726,13 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     // presentation passes. Every callback executes immediately in its
     // original order on the frame thread; View owns no Rules/Map/Fog types.
     ::aiverse::view::ViewLayerQueue layers;
+    // In this narrow benchmark terrain contributes only queued opaque
+    // draws. Defer that queueing until the actual owner cohort commits;
+    // unlike the normal game path no private candidate draw is needed.
+    bool deferredBenchmarkTerrain=false;
     using LayerPhase=::aiverse::view::LayerPhase;
     layers.append("scene geometry",LayerPhase::Geometry,[&] {
-        geometryScene_.draw(r);
+        geometryScene_->draw(r);
         publication.mark(Epoch::Geometry);
     });
     if(!geometryOnly_) {
@@ -1456,19 +1743,19 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     bars_.assign(s.objects.size(), {});
     layers.append("surface",LayerPhase::Geometry,[&] {
         if(surfaceLease && surfaceLease->topology)
-            terrain_.drawMapCandidate(surfaceLease->topologyCandidate,r,grid,vision);
+            terrain_->drawMapCandidate(surfaceLease->topologyCandidate,r,grid,vision);
         else if(hasTerrain_ && !tiles) {
-            if(surfaceLease)terrain_.drawCandidate(surfaceLease->terrainCandidate,r,grid,vision);
-            else terrain_.draw(r,grid,vision,groundFx_.drawsDig());
+            if(surfaceLease)terrain_->drawCandidate(surfaceLease->terrainCandidate,r,grid,vision);
+            else terrain_->draw(r,grid,vision,groundFx_->drawsDig());
         }
-        if(hasTerrain_ && tiles)terrain_.drawWater(r);
+        if(hasTerrain_ && tiles)terrain_->drawWater(r);
         drawNereidLegacyWater(r,hasTerrain_);
         publication.mark(Epoch::Terrain);
     });
     layers.append("surface effects",LayerPhase::Effects,[&] {
         if(!tiles) {
-            if(surfaceLease)groundFx_.drawCandidate(surfaceLease->groundCandidate,r,s,time,vision,grid,*this);
-            else groundFx_.drawPrepared(r,s,time,vision,grid,*this);
+            if(surfaceLease)groundFx_->drawCandidate(surfaceLease->groundCandidate,r,s,time,vision,grid,*this);
+            else groundFx_->drawPrepared(r,s,time,vision,grid,*this);
         }
         publication.mark(Epoch::Ground);
     });
@@ -1491,22 +1778,34 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             else if(shores_->active())
                 shores_->draw(r,[this,&grid](float x,float z){
                     return heightAt(grid,x,z);
-                },terrain_.look().waterOffset,grid.w,grid.h);
+                },terrain_->look().waterOffset,grid.w,grid.h);
             publication.mark(Epoch::Shores);
         });
     });
     surfaceProviders.collect(layers,{time,0.f,frame_});
     layers.append("surface paint",LayerPhase::Effects,[&] {
-        paintLayers_.draw(r,*dev_,s.paintLayers,grid,*this,vision,time,s.viewer);
+        paintLayers_->draw(r,*dev_,s.paintLayers,grid,*this,vision,time,s.viewer);
     });
     layers.append("surface links",LayerPhase::Overlay,[&] {
-        if(tiles || !groundFx_.drawsLinks())
+        if(tiles || !groundFx_->drawsLinks())
             for(const auto& [a,b]:s.roads)
                 ::aiverse::View::submitQuadXZ(r,{
                     a,b,.5f,rgba(196,164,112,235),.04f});
     });
     } else {
-        // Geometry-only: the surface owners publish an empty frame.
+        // Explicit geometry+terrain benchmark: use the same committed
+        // primary Terrain draw after the ordinary owner transaction.
+        // Never reinterpret a deferred LENS candidate as committed.
+        if(geometryTerrainBenchmark_&&hasTerrain_&&!tiles&&!surfaceLease){
+            layers.append("benchmark terrain",LayerPhase::Geometry,[&]{
+                terrain_->draw(r,grid,vision,groundFx_->drawsDig());
+                drawNereidLegacyWater(r,hasTerrain_);
+            });
+        }else if(geometryTerrainBenchmark_&&surfaceLease&&!tiles&&
+                  (hasTerrain_||surfaceLease->topology)){
+            deferredBenchmarkTerrain=true;
+        }else if(geometryTerrainBenchmark_&&r.wantsSunVsmCasterSources())
+            r.rejectSunVsmCasterSource();
         publication.mark(Epoch::Terrain);
         publication.mark(Epoch::Ground);
         publication.mark(Epoch::Roads);
@@ -1526,7 +1825,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     effects_.clear();
     handleEvents(s);
     // Legacy display adapter -> generic engine View, for simple pure pose
-    // graphs ONLY. All genre-specific intents, contact queries, IK,
+    // graphs ONLY. All game-specific intents, contact queries, IK,
     // procedural effects, attachments and rendering styling stay here.
     // The core View receives only identity, model, graph and named values.
     for(auto& [key,st]:anims_) { (void)key;st.genericViewPose=false; }
@@ -1580,7 +1879,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
                 uint32_t(st.choice);
             packet.draw.model=ch.model;
             // Preserve the authored asset-publication epoch across graph
-            // edits; a new Model upload receives a fresh epoch in RtsLook.
+            // edits; a new Model upload receives a fresh epoch in GameLook.
             packet.animationModelGeneration=ch.modelGeneration;
             packet.graph=ch.graph;
             packet.parameters=ch.graph->defaults();
@@ -1629,7 +1928,10 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         const char* v = std::getenv("AIVERSE_RTS_VIEW_CULL");
         return !(v && std::strcmp(v, "0") == 0);
     }();
-    const bool viewCull = viewCullSetting && !cameraPreparedCapture_ && !planets_.active();
+    // AO capture needs the complete current presentation list, not the
+    // camera's visible subset. The host bounds the admitted object count.
+    const bool viewCull = viewCullSetting && !cameraPreparedCapture_ && !planets_->active() &&
+                          !r.wantsAutomaticOpaqueAoGeometry()&&!sunVsmActorFrame_;
     const auto cullFrustum = ::aiverse::view::SideFrustum::fromViewProjection(viewProj_);
     float3 sunAway{0, 0, 0};
     {
@@ -1660,13 +1962,17 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             continue;
         }
         if (twoD_ && twoD_->hasSprite(o.modelType())) { // 2D games: sprites instead of models
+            if(o.visible)r.rejectAutomaticOpaqueAoSource();
             float g = heightAt(grid, o.pos.x, o.pos.z);
             EntityFxValues sfx;
             twoD_->addObject(o, g, fxFor(o, sfx) ? &sfx : nullptr);
             bars_[i] = twoD_->barPoint(o, g);
             continue;   // selection rings: overlays
         }
-        if (o.modelType() >= looks_.size() || !typeLoaded(o.modelType())) continue;
+        if (o.modelType() >= looks_.size() || !typeLoaded(o.modelType())) {
+            if(o.visible)r.rejectAutomaticOpaqueAoSource();
+            continue;
+        }
         // editor placements have no entity: key them by position in the list
         const uint64_t key = o.entity.valid() ? o.entity.packed() : (1ull << 63) | uint64_t(i);
         EntityAnim& st = stateFor(key, o);
@@ -1775,6 +2081,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             if (traceView) objectShadowMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - afterDraw).count();
         }
     }
+    if(sunVsmActorFrame_&&!sunVsmActorFrame_->complete())r.rejectSunVsmCasterSource();
     const auto afterObjects = std::chrono::steady_clock::now();
     drawTracers(r, dt, &grid);
     // corpses (entity already removed) play their death and fade; stale states are dropped
@@ -1806,6 +2113,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     }
     if (twoD_) {
         twoD_->endFrame(grid);
+        if(r.wantsSunVsmCasterSources()&&!twoD_->sunVsmEmptySource())r.rejectSunVsmCasterSource();
         twoD_->submit(r, grid, rules_ ? float(rules_->levelHeight.toDouble()) : 1.5f);
     }
     publication.mark(Epoch::Sprites|Epoch::Animation);
@@ -1819,14 +2127,14 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             if (!s.fields.empty() && s.fieldDefs) {
                 if (fieldDefsSeen_ != s.fieldDefs ||
                     fieldDefsCount_ != s.fieldDefs->size()) {
-                    fieldView_.setFields(*s.fieldDefs);
+                    fieldView_->setFields(*s.fieldDefs);
                     fieldDefsSeen_=s.fieldDefs;
                     fieldDefsCount_=s.fieldDefs->size();
                 }
                 const bool lowFields =
                     r.materialQuality()==MaterialQuality::Low ||
                     r.shadowQuality()==ShadowQuality::Off;
-                fieldView_.draw(r,s.fields,vision,grid,*this,time,
+                fieldView_->draw(r,s.fields,vision,grid,*this,time,
                                 lowFields,s.viewer);
             }
         });
@@ -1836,24 +2144,24 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             if(vision && !vision->empty()) {
                 const bool low=r.shadowQuality()==ShadowQuality::Off ||
                     r.shadowQuality()==ShadowQuality::Low;
-                if(hasTerrain_ && !tiles && terrain_.shaderFog()) {
-                    if(!surfaceLease)terrain_.setFog(&fog_.field(),fog_.look(),fogFieldChanged);
+                if(hasTerrain_ && !tiles && terrain_->shaderFog()) {
+                    if(!surfaceLease)terrain_->setFog(&fog_->field(),fog_->look(),fogFieldChanged);
                 }else if(surfaceLease)
-                    fog_.drawCandidate(surfaceLease->fogSheet.get(),surfaceLease->fogUpdate.get(),r,time,low);
-                else fog_.draw(r,time,low);
+                    fog_->drawCandidate(surfaceLease->fogSheet.get(),surfaceLease->fogUpdate.get(),r,time,low);
+                else fog_->draw(r,time,low);
             }
             publication.mark(Epoch::Fog);
         });
     });
     viewProviders.add("scene illumination",[&](auto& q,const auto&){
         q.append("scene illumination",LayerPhase::Effects,[&]{
-            lights_.draw(r,s,time,vision,grid,*this);
+            lights_->draw(r,s,time,vision,grid,*this);
             publication.mark(Epoch::Lighting);
         });
     });
     viewProviders.add("world indicators",[&](auto& q,const auto&){
         q.append("world indicators",LayerPhase::Overlay,[&]{
-            if(s.gameplayOverlays)overlays_.drawWorld(r,s,time,vision,grid,*this);
+            if(s.gameplayOverlays)overlays_->drawWorld(r,s,time,vision,grid,*this);
             publication.mark(Epoch::Overlays);
         });
     });
@@ -1867,26 +2175,60 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             throw std::logic_error("LENS: surface cohort was not prepared");
         ++surfacePrewarmStats_.consumed;
         if(surfaceLease->topology) {
-            hasTerrain_=true;fogMeshDirty_=false;fieldView_.invalidate();
+            hasTerrain_=true;fogMeshDirty_=false;fieldView_->invalidate();
         }
-        if(hasTerrain_ && !tiles && terrain_.shaderFog())
-            terrain_.setFog(&fog_.field(),fog_.look(),surfaceLease->fogChanged);
+        if(hasTerrain_ && !tiles && terrain_->shaderFog())
+            terrain_->setFog(&fog_->field(),fog_->look(),surfaceLease->fogChanged);
+        if(deferredBenchmarkTerrain){
+            // The source is now live. Clear candidate height/road borrows
+            // before queuing the exact committed primary geometry.
+            stagedHeightFn_=nullptr;stagedHeightGrid_=nullptr;stagedRoadFn_=nullptr;
+            if(r.wantsSunVsmCasterSources()&&
+               (!allowDeferredLens||!receiptMatchesTerrain(true)||
+                !sunVsmStaticViewEligible(input,vision,allowDeferredLens,production)))
+                r.rejectSunVsmCasterSource();
+            terrain_->draw(r,grid,vision,groundFx_->drawsDig());
+            drawNereidLegacyWater(r,hasTerrain_);
+        }
+    }
+    // Explicit benchmark only: all surface owners have committed. Draw
+    // original ModelDraw sources exactly once; their one-shot receipts
+    // independently reject any stale geometry or unsupported overlay.
+    if(geometryGroundBenchmark()&&!tiles)
+        groundFx_->drawPrepared(r,s,time,vision,grid,*this);
+    if(geometryOnly_&&geometryTerrainBenchmark_&&geometrySurfaceBenchmark_){
+        if(roads_->active())roads_->drawPrepared(r);
+        if(shores_->active())shores_->drawPrepared(r);
+    }
+    // Late provider callbacks may have produced state after the original
+    // owner preflight. Do not retain admission if any empty-source
+    // assumption or publication revision changed during this view.
+    if(r.wantsSunVsmCasterSources()&&(!receipt||
+       receipt->revision!=sunVsmGeometryRevision_||!sunVsmFullAudience(input.viewer,vision&&!vision->empty(),r.visibilityMask())||!receiptMatchesTerrain(true)||
+       !sunVsmStaticViewEligible(input,vision,allowDeferredLens,production)))r.rejectSunVsmCasterSource();
+    if(sunVsmActorFrame_){
+        try{
+            std::vector<uint64_t> ids;
+            const bool hasShadow=std::any_of(shadowDraws_.begin(),shadowDraws_.end(),
+                [](const auto& b){return !b.verts.empty();});
+            if(!sunVsmActorIds(input,ids)||ids!=sunVsmActorFrame_->expected||
+               !sunVsmActorFrame_->complete()||!effects_.empty()||hasShadow)r.rejectSunVsmCasterSource();
+        }catch(...){r.rejectSunVsmCasterSource();}
     }
     if(!publication.finish())
         throw std::logic_error("GameView: incomplete visual frame publication");
     if(animationLease)animationLease->commit();
+    sunVsmDeferredGuard.finished=true;
     // AIVERSE_STRATA_LOG=1: one "[strata]" line per 300 frames for STRATA on/off
     // acceptance runs (GLES/Vulkan on devices, desktop): static geometry scene
     // routing plus this frame's renderer counters. Diagnostic only.
-    if (geometryScene_.instanceCount()>0) {
+    if (geometryScene_->instanceCount()>0) {
         static const bool strataLog=[]{const char* e=std::getenv("AIVERSE_STRATA_LOG");return e&&*e&&*e!='0';}();
-        static unsigned strataFrames=0;static uint64_t lastDraws=0,lastClusters=0,lastFallbacks=0,lastTris=0;
-        static double tris=0,calls=0,shadowTris=0;
+        auto& stats=strataFrames_;
+        const auto now=std::chrono::steady_clock::now();
         {   // per-frame numbers for the corner panel (drawStrataHud)
-            static auto prev=std::chrono::steady_clock::now();
-            const auto now=std::chrono::steady_clock::now();
-            const double ms=std::chrono::duration<double,std::milli>(now-prev).count();prev=now;
-            const auto& g=geometryScene_.stats();
+            const double ms=stats.observe(now);
+            const auto& g=geometryScene_->stats();
             strataHud_.tris=double(g.strataPortableTriangles-strataHudLastTris_);
             strataHudLastTris_=g.strataPortableTriangles;
             strataHud_.legacyTris=double(r.profile().cameraModelTriangles);
@@ -1895,36 +2237,34 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         }
         if(strataLog){
             r.setProfiling(true); // triangle counters below need the renderer profile (from the next frame on)
-            tris+=renderedTris_;calls+=renderedDraws_;
-            shadowTris+=renderedShadowTris_;
-            if(++strataFrames==300){
-                // wall-clock average over the 300 frames (includes vsync waits)
-                static auto lastWall=std::chrono::steady_clock::now();
-                const auto nowWall=std::chrono::steady_clock::now();
-                const double frameMs=std::chrono::duration<double,std::milli>(nowWall-lastWall).count()/300.0;
-                lastWall=nowWall;
-                const auto& g=geometryScene_.stats();
+            stats.tris+=renderedTris_;
+            stats.calls+=renderedDraws_;
+            stats.shadowTris+=renderedShadowTris_;
+            if(const auto interval=stats.logFrame(now)){
+                const double frameMs=*interval;
+                constexpr double samples=render::strata::FrameStats::window;
+                const auto& g=geometryScene_->stats();
                 char line[768];
                 std::snprintf(line,sizeof line,
                     "[strata] enabled=%d instances=%zu staged=%u portableSources=%u autoStrata=%u autoLod=%u failures=%u "
                     "draws/frame=%.2f clusters/frame=%.1f fallbacks/frame=%.2f cameraModelTris/frame=%.0f shadowModelTris/frame=%.0f drawCalls/frame=%.1f "
                     "cooked=%u cookStale=%u cookWritten=%u stageMs=%.0f cookReadMs=%.0f buildMs=%.0f strataTris/frame=%.0f frameMs=%.2f fps=%.1f errorScale=%.2f rssMB=%.0f strataCpuMB=%.0f selectionGpuMB=%.1f",
-                    int(geometryScene_.strataPortableRenderingEnabled()),geometryScene_.instanceCount(),
+                    int(geometryScene_->strataPortableRenderingEnabled()),geometryScene_->instanceCount(),
                     unsigned(g.strataSources),unsigned(g.strataPortableSources),unsigned(g.strataAutoStrataSources),
                     unsigned(g.strataAutoLodSources),unsigned(g.strataFailures),
-                    double(g.strataPortableDraws-lastDraws)/300.0,double(g.strataPortableClusters-lastClusters)/300.0,
-                    double(g.strataPortableFallbacks-lastFallbacks)/300.0,tris/300.0,shadowTris/300.0,calls/300.0,
+                    double(g.strataPortableDraws-stats.lastDraws)/samples,double(g.strataPortableClusters-stats.lastClusters)/samples,
+                    double(g.strataPortableFallbacks-stats.lastFallbacks)/samples,stats.tris/samples,stats.shadowTris/samples,stats.calls/samples,
                     unsigned(g.strataCookedSources),unsigned(g.strataCookStaleSources),unsigned(g.strataCookWrittenSources),
                     double(g.strataStageMs),double(g.strataCookedLoadMs),double(g.strataBuildMs),
-                    double(g.strataPortableTriangles-lastTris)/300.0,frameMs,frameMs>0?1000.0/frameMs:0.0,double(g.strataErrorScale),processResidentMB(),
+                    double(g.strataPortableTriangles-stats.lastTris)/samples,frameMs,frameMs>0?1000.0/frameMs:0.0,double(g.strataErrorScale),processResidentMB(),
                     double(g.strataIndexBytes-std::min(g.strataIndexBytes,g.strataArchivedCpuIndexBytesFreed)+g.strataCompressedCpuIndexBytes+g.strataNodes*52ull+g.strataMeshlets*20ull)/1048576.0,double(g.strataSelectionGpuBytes)/1048576.0);
 #if defined(__ANDROID__)
                 __android_log_print(ANDROID_LOG_INFO,"AIVERSE","%s",line);
 #else
                 std::fprintf(stderr,"%s\n",line);
 #endif
-                lastDraws=g.strataPortableDraws;lastClusters=g.strataPortableClusters;lastTris=g.strataPortableTriangles;lastFallbacks=g.strataPortableFallbacks;
-                strataFrames=0;tris=calls=shadowTris=0;
+                stats.lastDraws=g.strataPortableDraws;stats.lastClusters=g.strataPortableClusters;stats.lastTris=g.strataPortableTriangles;stats.lastFallbacks=g.strataPortableFallbacks;
+                stats.tris=stats.calls=stats.shadowTris=0;
             }
         }
     }
@@ -1995,18 +2335,18 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
 }
 
 void GameView::drawGeometryInset(Renderer3D& r) {
-    geometryScene_.setStrataDebugSuppressed(false);
-    geometryScene_.setStrataInsetPass(true);
-    geometryScene_.draw(r);
-    geometryScene_.setStrataInsetPass(false);
-    geometryScene_.setStrataDebugSuppressed(true);
+    geometryScene_->setStrataDebugSuppressed(false);
+    geometryScene_->setStrataInsetPass(true);
+    geometryScene_->draw(r);
+    geometryScene_->setStrataInsetPass(false);
+    geometryScene_->setStrataDebugSuppressed(true);
 }
 
 
 void GameView::drawStrataHud(float w, float h) {
     static const char* debugEnv=std::getenv("AIVERSE_STRATA_DEBUG");
-    const auto& g=geometryScene_.stats();
-    const bool on=geometryScene_.strataPortableRenderingEnabled()&&g.strataPortableSources>0;
+    const auto& g=geometryScene_->stats();
+    const bool on=geometryScene_->strataPortableRenderingEnabled()&&g.strataPortableSources>0;
     std::string mode="off";
     if(debugEnv&&*debugEnv&&*debugEnv!='0'){
         const std::string d=debugEnv;mode.clear();
@@ -2027,7 +2367,7 @@ void GameView::drawStrataHud(float w, float h) {
         "frame: %.1f ms (%.0f fps)",
         on?"ON":"OFF (LOD path)",
         on?(g.strataCookedSources?"  [cooked on disk]":"  [built at load]"):"",
-        mode.c_str(),geometryScene_.instanceCount(),unsigned(g.strataPortableSources),
+        mode.c_str(),geometryScene_->instanceCount(),unsigned(g.strataPortableSources),
         renderedTris_/1e6,strataHud_.tris/1e6,double(g.strataErrorScale),g.strataErrorScale>1.001f?"  (triangle budget)":"",renderedDraws_,processResidentMB(),double(g.strataIndexBytes-std::min(g.strataIndexBytes,g.strataArchivedCpuIndexBytesFreed)+g.strataCompressedCpuIndexBytes+g.strataNodes*52ull+g.strataMeshlets*20ull)/1048576.0,
         double(g.strataPortableGpuIndexBytes)/1048576.0,double(g.strataSelectionGpuBytes)/1048576.0,strataHud_.ms,strataHud_.ms>0?1000.0/strataHud_.ms:0.0);
     ImDrawList* dl=ImGui::GetForegroundDrawList();
@@ -2038,11 +2378,11 @@ void GameView::drawStrataHud(float w, float h) {
         dl->AddRectFilled({p0.x-3,p0.y-3},{p1.x+3,p1.y+3+s2*1.4f},IM_COL32(0,0,0,200),4.f);
         dl->AddImage(ImTextureRef(ImTextureID(insetTexture_)),p0,p1,ImVec2(0,insetFlipY_?0.f:1.f),ImVec2(1,insetFlipY_?1.f:0.f));
         dl->AddRect({p0.x-1,p0.y-1},{p1.x+1,p1.y+1},IM_COL32(255,255,255,220),0,0,2.f);
-        const char* label=geometryScene_.strataDebugView().color==render::strata::DebugColorMode::LodDepth
+        const char* label=geometryScene_->strataDebugView().color==render::strata::DebugColorMode::LodDepth
             ? "STRATA clusters - colour: LOD level (red coarse, blue fine)" : "STRATA clusters - colour: cluster";
         dl->AddText(ImGui::GetFont(),s2,{p0.x+s2*.3f,p1.y+s2*.2f},IM_COL32(255,255,255,235),label);
     }
-    if(geometryScene_.strataDebugView().enabled && geometryScene_.strataDebugRightHalf()){
+    if(geometryScene_->strataDebugView().enabled && geometryScene_->strataDebugRightHalf()){
         const float x=std::floor(w*.5f);
         dl->AddLine({x,0},{x,h},IM_COL32(255,255,255,200),2.f);
         const float s2=std::clamp(h/52.f,11.f,ImGui::GetFontSize()*1.5f);
@@ -2059,13 +2399,13 @@ void GameView::drawStrataHud(float w, float h) {
 
 void GameView::drawOverlays(const Camera& cam, const GameScene& s, float w, float h, float ox, float oy, void* drawList) {
     // bars, garrison counts, labels, damage numbers: GameOverlays (built-in overlays reproduce the old look)
-    if(s.gameplayOverlays)overlays_.drawScreen(cam, s, w, h, ox, oy, drawList, *this);
+    if(s.gameplayOverlays)overlays_->drawScreen(cam, s, w, h, ox, oy, drawList, *this);
 }
 
 bool GameView::overlayTop(const Camera& cam, const SceneObject& o, size_t oi, float w, float h, float2& sp) const {
     if (!rules_ || o.modelType() >= rules_->types.size() || o.modelType() >= looks_.size()) return false;
     const UnitType& t = rules_->types[o.modelType()];
-    if (planets_.active()) // anchors computed by drawPlanets (view world; hidden behind the planet / far away)
+    if (planets_->active()) // anchors computed by drawPlanets (view world; hidden behind the planet / far away)
         return oi < bars_.size() && oi < barOk_.size() && barOk_[oi] && cam.worldToScreen(bars_[oi], w, h, sp);
     if (twoD_ && twoD_->hasSprite(o.modelType()) && oi < bars_.size()) {
         if (!cam.worldToScreen(bars_[oi], w, h, sp)) return false;
@@ -2100,6 +2440,7 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
     const Rules& R = m->rules();
     GameState& gs = m->state(sim);
     out.objects.clear();
+    out.planetSwells.clear();
     out.planetForest={};
     out.entityFrames.clear();
     out.roads.clear();
@@ -2110,6 +2451,9 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
     if (++out.facingFrame % 256 == 0)   // forget the facing of units gone from the scene
         for (auto it = out.facingTracks.begin(); it != out.facingTracks.end();)
             it = out.facingFrame - it->second.seen > 256 ? out.facingTracks.erase(it) : std::next(it);
+    if (out.facingFrame % 256 == 0)
+        for (auto it = out.vehicleBodyTracks.begin(); it != out.vehicleBodyTracks.end();)
+            it = out.facingFrame - it->second.seen > 256 ? out.vehicleBodyTracks.erase(it) : std::next(it);
     out.viewer = viewer;
     out.lanes = R.lanes.enabled ? &gs.lanes : nullptr;
     out.laneSignature = gs.laneSignature;
@@ -2133,7 +2477,7 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
     for (size_t type = 0; type < R.types.size(); ++type)
         territoryTeamTypes[type] = uint8_t(R.types[type].view.getBool("teamFromTerritory", false));
     auto* arsenal = m->arsenal();
-    auto* topDown = m->topDown();
+    auto* directControl = m->directControl();
     // radar / sonar contacts of the viewer outside its sight: drawn as blips (Sensors.h)
     std::vector<Entity> blips;
     if (Sensors* sn = m->sensors(); sn && viewer != 0) { blips = sn->blips(sim, viewer); std::sort(blips.begin(), blips.end(), [](Entity a, Entity b) { return a.index < b.index; }); }
@@ -2144,7 +2488,7 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
         if (arsenal) if (auto* hand = arsenal->hand(sim, o.player))
             if (hand->hero == e && hand->current >= 0 && size_t(hand->current) < arsenal->rules().weapons.size()) {
                 so.heldWeapon = arsenal->rules().weapons[hand->current].weapon;
-                if (topDown) if (auto* pilots = topDown->store(sim))
+                if (directControl) if (auto* pilots = directControl->store(sim))
                     if (o.player < pilots->pilots.size())
                         so.weaponAim = pilots->pilots[o.player].input.aim || pilots->pilots[o.player].input.fire;
             }
@@ -2159,7 +2503,7 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
             ft.tick = sim.tick(); ft.seen = out.facingFrame;
             // Stationary structures and unchanged facings already have the
             // correct direction. Avoid interpolation, sqrt and division for
-            // the common static RTS path, without changing turning behaviour.
+            // the common static unit path, without changing turning behaviour.
             if (ft.prev.x != ft.cur.x || ft.prev.y != ft.cur.y || ft.prev.z != ft.cur.z) {
                 const float3 f{ft.prev.x + (ft.cur.x - ft.prev.x) * alpha, ft.prev.y + (ft.cur.y - ft.prev.y) * alpha, ft.prev.z + (ft.cur.z - ft.prev.z) * alpha};
                 const float fl = std::sqrt(f.x * f.x + f.z * f.z);
@@ -2189,7 +2533,22 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
         if (auto* c = w.tryGet<Cargo>(e)) { so.carry = float(c->amount.toDouble()); so.carryRes = c->res; }
         if (auto* od = w.tryGet<Orders>(e); od && !od->queue.empty()) so.order = uint8_t(od->queue.front().type) + 1;
         if (auto* mb = w.tryGet<Mobile>(e)) so.moving = mb->moving;
-        if (drivingCars) if (const vehicles::VehicleDrive* car = drivingCars->car(sim, e)) so.steer = float(car->controller.steer.toDouble()) * 6.2831853f;
+        if (drivingCars) if (const vehicles::VehicleDrive* car = drivingCars->car(sim, e)) {
+            so.steer = float(car->controller.steer.toDouble()) * 6.2831853f;
+            // Suspended body (V1): pose of this tick from the authoritative controller state, blended with the
+            // previous tick's like the position (presentation only; VehicleBodyPresentation.h).
+            if (const vehicles::VehicleType* vt = drivingCars->rules().type(car->type); vt && vt->def.wheeled.suspension.enabled()) {
+                const ::aiverse::view::VehicleBodyPose now = ::aiverse::view::vehicleBodyPose(vt->def, car->controller);
+                auto [it, fresh] = out.vehicleBodyTracks.try_emplace(e.packed());
+                GameScene::VehicleBodyTrack& bt = it->second;
+                if (fresh) bt.prev = bt.cur = now;
+                else if (bt.tick != sim.tick()) { bt.prev = bt.cur; bt.cur = now; }
+                bt.tick = sim.tick(); bt.seen = out.facingFrame;
+                so.vehicleBody = ::aiverse::view::lerp(bt.prev, bt.cur, alpha);
+                const float mpc = float(drivingCars->rules().metersPerCell.toDouble());
+                so.vehicleUnitsPerMetre = mpc > 0 ? 1.0f / mpc : 1.0f;
+            }
+        }
         if (auto* pr = w.tryGet<Production>(e)) projectProductionAppearance(so, R, *pr);
         if (auto* cb = w.tryGet<Combat>(e); cb && cb->target.valid() && w.alive(cb->target)) {
             if (auto* tt = w.tryGet<Transform>(cb->target)) { so.hasTarget = true; so.target = lerp(toF(tt->prevPos), toF(tt->pos), alpha); }
@@ -2255,8 +2614,8 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
         SceneObject so;
         so.entity = e; so.isProjectile = true; so.source = pr.source;
         so.projectileOrigin = pr.program.enabled ? pr.program.origin : projectile::FlightOrigin::Emission;
-        if(pr.sourceType<R.types.size())so.shooterType=pr.sourceType;
-        else if(auto* su=w.tryGet<Unit>(pr.source))so.shooterType=su->type;
+        if(pr.sourceType<R.types.size())so.firerType=pr.sourceType;
+        else if(auto* su=w.tryGet<Unit>(pr.source))so.firerType=su->type;
         so.shotWeapon=int8_t(view_adapter::projectileAppearanceSlot(R,pr));
         const bool linear = !pr.program.enabled && (pr.effList < 0 ||
             (size_t(pr.effList) < R.payloads.size() && size_t(pr.effIndex) < R.payloads[size_t(pr.effList)].size() &&

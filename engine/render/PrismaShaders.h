@@ -8,6 +8,7 @@
 //     (Metal stores targets top-down: px.z = 1 flips v); TDIR(d) flips a direction the same way.
 // The vertex stage is a full-screen triangle (one Float2 attribute).
 #pragma once
+#include "WebShaderSource.h"
 
 namespace aiverse::render::prisma {
 
@@ -50,6 +51,21 @@ inline const char* kUp = R"(
 inline const char* kBlur = R"(
     vec2 uv = TUV(s);
     vec2 d = px.xy * p0.xy;
+    if (p0.z > 0.0) {
+        float scale = -0.5 / (p0.z * p0.z);
+        vec3 sum = TEX0(uv).rgb;
+        float total = 1.0;
+        for (int i = 1; i <= 25; i += 2) {
+            float x = float(i);
+            if (x > 3.0 * p0.z) break;
+            float a = exp(scale * x * x);
+            float b = exp(scale * (x + 1.0) * (x + 1.0));
+            vec2 delta = d * (x + b / (a + b));
+            sum += (TEX0(uv + delta).rgb + TEX0(uv - delta).rgb) * (a + b);
+            total += 2.0 * (a + b);
+        }
+        RETURN(vec4(sum / total, 1.0));
+    }
     vec3 c = TEX0(uv).rgb * 0.2270270 +
              (TEX0(uv + d * 1.3846154).rgb + TEX0(uv - d * 1.3846154).rgb) * 0.3162162 +
              (TEX0(uv + d * 3.2307692).rgb + TEX0(uv - d * 3.2307692).rgb) * 0.0702703;
@@ -71,13 +87,17 @@ inline const char* kShaftsPre = R"(
     RETURN(vec4(c * (m * fall), 1.0));
 )";
 
-// Radial blur towards the sun. p0 = samples, length (0..1), decay, weight; sun.xy = sun (texture uv).
+// Radial blur towards the sun. p0 = samples, length (0..1), decay, weight; sun.xy = sun (texture uv);
+// px.xy = target texel. Each pixel starts its march at its own fraction of a step (interleaved gradient noise),
+// so a long path with uniform steps gives fine noise instead of discrete copies of the mask (#477).
 inline const char* kShafts = R"(
     vec2 uv = TUV(s);
     vec2 delta = (uv - sun.xy) * (p0.y / p0.x);
+    vec2 pix = floor(s / px.xy);
+    float jitter = fract(52.9829189 * fract(dot(pix, vec2(0.06711056, 0.00583715))));
     vec3 acc = vec3(0.0);
     float illum = 1.0;
-    vec2 q = uv;
+    vec2 q = uv + delta * jitter;
     for (int i = 0; i < 64; i++) {
         if (float(i) >= p0.x) break;
         q -= delta;
@@ -96,7 +116,8 @@ inline const char* kShafts = R"(
 // focusInfo = (view-space focus distance, metric sharp interval,
 //              silhouette tolerance in world units, metric mode[0/1]).
 // Legacy branch is retained exactly for old authored game/map JSON.
-inline const char* kDepthOfFieldHelpers = R"(
+AIVERSE_WEB_SHADER_SOURCE(kDepthOfFieldHelpers,
+    R"(
 PF_FN float prismaDofViewDepth(float d, vec4 info) {
     if (info.z > 0.5) return mix(info.x,info.y,d);
     float denominator = max(info.y-d*(info.y-info.x),0.0001);
@@ -111,8 +132,9 @@ PF_FN float prismaDofCoc(float dist, vec4 focus, float intensity) {
 PF_FN float prismaDofReach(float cocPx, float offsetPx) {
     return clamp(cocPx-offsetPx+1.0,0.0,1.0);
 }
-)";
-inline const char* kDepthOfField = R"(
+)");
+AIVERSE_WEB_SHADER_SOURCE(kDepthOfField,
+    R"(
     vec2 uv = TUV(s);
     if (focusInfo.w < 0.5) {
         vec3 original = TEX0(uv).rgb;
@@ -177,7 +199,7 @@ inline const char* kDepthOfField = R"(
     }
     // Preserve source alpha: the metric pass modifies HDR RGB only.
     RETURN(vec4(sum/max(weight,0.0001),center.a));
-)";
+)");
 
 
 // Stage 23: HDR log-luminance pyramid. All pyramid targets use RGBA16F.
@@ -195,7 +217,8 @@ inline const char* kDepthOfField = R"(
 // sun.zw = bright-outlier start log2 L and smooth transition width in stops.
 // Later reduction preserves numerator/denominator rather than averaging
 // already-normalized values, so center weighting remains correct.
-inline const char* kExposureLog = R"(
+AIVERSE_WEB_SHADER_SOURCE(kExposureLog,
+    R"(
     vec2 uv = TUV(s);
     vec2 t = px.xy * 0.5;
     vec2 q0 = clamp(uv + vec2(-t.x,-t.y), vec2(0.0), vec2(1.0));
@@ -268,7 +291,7 @@ inline const char* kExposureLog = R"(
     }
     RETURN(vec4(dot(logL,weights)*0.25,
                 (weights.x+weights.y+weights.z+weights.w)*0.25,0.0,1.0));
-)";
+)");
 
 inline const char* kExposureReduce = R"(
     vec2 uv = TUV(s);
@@ -283,11 +306,14 @@ inline const char* kExposureReduce = R"(
 
 // TEX0: 1x1 mean log2(luminance); TEX1: previous 1x1 exposure factor.
 // p0=(deltaSeconds, speedUp, speedDown, historyValid).
-// sun=(keyValue, minEV, maxEV, compensationEV).
+// sun=(keyValue, minEV, maxEV, compensationEV); px.xy=(darkAdaptation, darkEV): above darkEV only
+// (1 - darkAdaptation) of each further stop is applied (night and dark rooms stay dark).
 inline const char* kExposureAdapt = R"(
     vec2 weighted = TEX0(vec2(0.5)).rg;
     float logL = weighted.x / max(weighted.y,0.0000001);
-    float ev = clamp(log2(max(sun.x,0.0001))-logL+sun.w,sun.y,sun.z);
+    float ev = log2(max(sun.x,0.0001))-logL+sun.w;
+    if (ev > px.y) ev = px.y + (ev - px.y) * (1.0 - clamp(px.x,0.0,1.0));
+    ev = clamp(ev,sun.y,sun.z);
     float target = exp2(ev);
     float previous = max(TEX1(vec2(0.5)).r,0.0001);
     float rate = target > previous ? p0.y : p0.z;
@@ -351,7 +377,8 @@ PF_FN float prismaDepthMetric(float d, vec4 info) {
 // a correctly sized/typed current-frame reactive mask was supplied.
 // Uses current frame samples only (not temporal color accumulation), so no
 // ghost-producing history reads and no persistent color state.
-inline const char* kMotionBlur = R"(
+AIVERSE_WEB_SHADER_SOURCE(kMotionBlur,
+    R"(
     vec2 uv = TUV(s);
     vec4 centerColor = TEX0(uv);
     float centerDepth = prismaDepthMetric(TEX2(uv).r,depthInfo);
@@ -420,7 +447,7 @@ inline const char* kMotionBlur = R"(
     // The canonical temporal resolve will separately write hardware depth
     // to its own history alpha, so this does not change that contract.
     RETURN(vec4(mix(sharp,blurred,strength),centerColor.a));
-)";
+)");
 
 // Stages 42–43. HDR temporal color resolve with opt-in subpixel jitter.
 // TEX0 = current linear HDR, TEX1 = previous per-camera HDR RGB + previous
@@ -431,7 +458,10 @@ inline const char* kMotionBlur = R"(
 // p0.w = reactive rejection. sun.x = depth threshold, sun.y = motion attenuation,
 // sun.z = valid reactive mask, sun.w = confidence rejection (0..1).
 // jitter.xy = current projection jitter UV, jitter.zw = prior projection
-// jitter UV; inputPx.xy=1/internal render width/height, inputPx.z=sharpness. Jitter is intentionally removed from previous history lookup:
+// jitter UV; inputPx.xy=1/internal render width/height, inputPx.z=sharpness.
+// inputPx.w: exclusive moving MACRO depth mapping; do not rescue previous
+// background or mismatched depth using the current-camera neighborhood.
+// Jitter is intentionally removed from previous history lookup:
 // input pixels are sampled in jittered projection space, while history is
 // stored on the stable output pixel grid. History is NEVER sampled as RT.
 inline const char* kTemporalResolveHelpers = R"(
@@ -443,9 +473,11 @@ PF_FN vec3 prismaHistoryExpand(vec3 c) {
     return c/max(1.0-dot(c,vec3(0.2126,0.7152,0.0722)),0.0001);
 }
 )";
-inline const char* kTemporalResolve = R"(
+AIVERSE_WEB_SHADER_SOURCE(kTemporalResolve,
+    R"(
     vec2 sampleS=clamp(s+jitter.xy,px.xy*0.5,vec2(1.0)-px.xy*0.5);
     vec2 uv=TUV(sampleS);
+    bool jitteredFrame=abs(jitter.x)+abs(jitter.y)+abs(jitter.z)+abs(jitter.w)>0.0;
     vec3 current=prismaHistoryCompress(TEX0(uv).rgb);
     float depth=TEX3(uv).r;
     vec3 lo=current,hi=current;
@@ -499,6 +531,11 @@ inline const char* kTemporalResolve = R"(
                     vec4 previous=TEX1(TUV(q));
                     float err=abs(previous.a-expected);
                     float keep=1.0-smoothstep(sun.x*0.5,sun.x,err);
+                    // Jittered frames: a sub-pixel edge (LED strip, leaf, horizon) changes the
+                    // receiver between phases. A history depth inside the current 3x3 depth range
+                    // is the same surface set; the colour clamp below still rejects ghosts.
+                    if(jitteredFrame && inputPx.w<0.5 && previous.a>=nearDepth-sun.x*0.5 && previous.a<=farDepth+sun.x*0.5)keep=1.0;
+                    if(inputPx.w>0.5 && (previous.a>=0.99999 || expected<0.0 || expected>=0.99999))keep=0.0;
                     float wx=x==0?1.0-fraction.x:fraction.x;
                     float wy=y==0?1.0-fraction.y:fraction.y;
                     float w=keep*wx*wy;
@@ -510,13 +547,22 @@ inline const char* kTemporalResolve = R"(
                     float currentLuma=dot(current,vec3(0.2126,0.7152,0.0722));
                     float oldLuma=dot(old,vec3(0.2126,0.7152,0.0722));
                     float relativeDelta=abs(oldLuma-currentLuma)/max(localSigma,0.015);
-                    float colorConfidence=1.0-sun.w*smoothstep(0.75,3.0,relativeDelta);
-                    float depthEdge=farDepth-nearDepth;
-                    float edgeConfidence=1.0-sun.w*0.8*
-                        smoothstep(sun.x*0.5,sun.x*4.0,depthEdge);
+                    // Jittered frames legitimately differ from the history by up to the local
+                    // contrast; the min/max clamp already rejects ghosts, so only large outliers
+                    // lower the confidence (otherwise sub-pixel texture detail kept the noisy
+                    // current frame and shimmered).
+                    float colorConfidence=1.0-sun.w*(jitteredFrame?smoothstep(2.0,5.0,relativeDelta):
+                                                                  smoothstep(0.75,3.0,relativeDelta));
                     // Filter out jitter-only movement when damping history.
                     vec2 physicalVelocity=velocity-(jitter.xy-jitter.zw);
                     float motionPixels=length(physicalVelocity/max(px.xy,vec2(0.000001)));
+                    // Depth edges distrust history only under real motion when jittered: a still
+                    // camera needs the history exactly at edges to average the jitter phases
+                    // (otherwise edges, thin bright lines and the horizon follow the jitter).
+                    float depthEdge=farDepth-nearDepth;
+                    float edgeConfidence=1.0-sun.w*0.8*
+                        smoothstep(sun.x*0.5,sun.x*4.0,depthEdge)*
+                        (jitteredFrame?clamp(motionPixels-0.25,0.0,1.0):1.0);
                     float reactive=sun.z>0.5?clamp(TEX4(uv).r,0.0,1.0):0.0;
                     float historyWeight=p0.z/(1.0+sun.y*motionPixels);
                     historyWeight*=1.0-reactive*p0.w;
@@ -527,7 +573,7 @@ inline const char* kTemporalResolve = R"(
         }
     }
     RETURN(vec4(prismaHistoryExpand(resolved),depth));
-)";
+)");
 
 // FXAA (console-style, 5 taps + early out, 9 at most). px.xy = texel; p0.x = subpixel softening.
 inline const char* kFxaaHelpers = R"(
@@ -563,7 +609,8 @@ inline const char* kFxaa = R"(
 //   tilt    focus, width, falloff, -          fade    colour rgb, amount
 //   lut     size N, flipY, -, -               lbox    colour rgb, bars height
 // Textures: 0 scene, 1 bloom, 2 tilt-shift blur, 3 sun shafts, 4 LUT.
-inline const char* kCompositeHelpers = R"(
+AIVERSE_WEB_SHADER_SOURCE(kCompositeHelpers,
+    R"(
 PF_FN float pfHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 PF_FN float pfLensHash(vec2 p) {
     vec3 q=fract(vec3(p.x,p.y,p.x)*0.1031);
@@ -645,8 +692,9 @@ PF_FN float pfWaterWave(vec2 p, float t, vec4 w) {
     return w.y * (0.6 * sin(p.x * k + c) + 0.4 * sin(p.y * k * 0.71 - c * 1.3) +
                   0.25 * sin((p.x + p.y) * k * 1.9 + c * 0.7));
 }
-)";
-inline const char* kComposite = R"(
+)");
+AIVERSE_WEB_SHADER_SOURCE(kComposite,
+    R"(
     // When output-history reconstruction fails after a jittered scene frame,
     // restore stable screen-space sampling in the fallback composite.
     // graphFrame.zw remains zero on normal frames; the caller owns this
@@ -1015,6 +1063,6 @@ inline const char* kComposite = R"(
     col *= pfEdgeMask;   // lensDistortion: black outside the distorted image
     col += vec3((pfHash(s * 1931.0 + px.w) - 0.5) / 255.0);   // dither: no banding in gradients / vignette
     RETURN(vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0));
-)";
+)");
 
 } // namespace aiverse::render::postfx

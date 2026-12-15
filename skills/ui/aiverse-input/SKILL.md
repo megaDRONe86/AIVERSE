@@ -71,6 +71,10 @@ ready or merge it until native tests, editor/FPS/RTS integration and
 multi-device smoke are actually confirmed. Review Stage 56 in the handoff
 for job IDs and corrected commits.
 
+## Mandatory consumer rule (all agents)
+
+All new or changed interactive camera, viewport, gameplay, SDK, plugin and tool controls MUST consume canonical InputFlow Actions, not raw platform/DOM keys, buttons, pointer motion, wheel or gestures. Adapters only normalize and forward device samples; binding, chords, modifiers, triggers and ownership belong to InputFlow. Use separate owner-scoped contexts/instances for independent previews, gameplay and UI/modal capture; cancel on blur, capture loss and disposal. Preserve remapping and do not forward raw input to authoritative ECS. Pure camera math, programmatic setters and ordinary widget/text editing remain valid; they must not implement an alternative physical binding system. Extend the shared host API before implementing a consumer if it is missing. Review existing bypasses when touching them; test focus, ownership isolation, remapping and device parity. No genre-specific input implementation.
+
 ## Canonical InputFlow API
 
 For native CMake projects link `AIVERSE::InputFlow` (or `AIVERSE::lib_inputflow`), both aliases of the original header-only `aiverse_lib_input` target. `AIVERSE::lib_input` is retained for older projects.
@@ -83,8 +87,9 @@ For new C++ games include `"engine/platform/input/InputFlowCore.h"` and use `aiv
 - Canonical `engine/platform/input/InputFlowCore.h`: `aiverse::lib::gameplay::inputflow::InputFlow`, typed Actions and Values, Mapping Contexts, Modifiers, Triggers, lifecycle events and rebind policies. `EnhancedInput.h` and `enhanced::InputSystem` are compatibility aliases.
 - `engine/platform/EnhancedInputAdapter.h`: bridge from `platform::Event` and `GamepadState` into generic Controls. Focus loss cancels pressed state. Host must not poll gamepads twice per frame.
 - `engine/platform/EnhancedInputConfig.h`: validated `Json` project mapping asset `readAsset/installAsset/writeAsset` and per-user `readProfile/applyProfile/writeProfile`. Includes engine `Json` (not standalone lib-only code).
-- FPS reference: `apps/fps/client.cpp` maps Action state/events to existing `fps::Input` network commands, without changing authoritative protocol.
+- FPS reference: `apps/actor/client.cpp` maps Action state/events to existing `fps::Input` network commands, without changing authoritative protocol.
 - For settings read `docs/gameplay-settings.md`; do not invent keys in `libraries/spec/gameplay.json`.
+- 2D Studio Web panels and package panels (plans, schematics, site maps): `createPanelInput` from `studio-ui` forwards DOM samples to `studio.panelInput`; `apps/studio-native/StudioPanelInput.h` resolves select/drag/pan/zoom/hover/rotate/delete/cancel. See `docs/enhanced-input.md` § 2D Studio Web panels. Do not attach raw pointer handlers that decide actions.
 
 ## Implementation workflow
 
@@ -119,15 +124,15 @@ Use `Modifier::scale/negate/deadZone/swapXY/normalize`, `Trigger::down/pressed/r
 ## Mandatory validation
 
 ```sh
-cmake -S tests/libraries -B /tmp/aiverse-input-tests -DCMAKE_BUILD_TYPE=Debug
-cmake --build /tmp/aiverse-input-tests --target aiverse_enhanced_input_tests aiverse_enhanced_input_adapter_tests aiverse_enhanced_input_config_tests aiverse_enhanced_rts_input_tests
-ctest --test-dir /tmp/aiverse-input-tests --output-on-failure -R 'library_enhanced_(input|rts_input)'
+cmake -S tests/libraries -B $BUILD_ROOT/input-tests -DCMAKE_BUILD_TYPE=Debug
+cmake --build $BUILD_ROOT/input-tests --target aiverse_enhanced_input_tests aiverse_enhanced_input_adapter_tests aiverse_enhanced_input_config_tests aiverse_enhanced_units_input_tests
+ctest --test-dir $BUILD_ROOT/input-tests --output-on-failure -R 'library_enhanced_(input|rts_input)'
 python3 tools/libraries/catalog.py check
 python3 tests/libraries/run.py
 python3 tests/libraries/native_consumer.py
 ```
 
-For FPS/client integration also build `aiverse_fps_client`, run sample tests and full engine verification per `AGENTS.md`. Run GCC and Clang/MSVC/Apple CI where possible; do not claim a platform has been verified without success. Review `docs/enhanced-input-agent-handoff.md` for current stage and outstanding work.
+For FPS/client integration also build `aiverse_client` (AiverseGame), run sample tests and full engine verification per `AGENTS.md`. Run GCC and Clang/MSVC/Apple CI where possible; do not claim a platform has been verified without success. Review `docs/enhanced-input-agent-handoff.md` for current stage and outstanding work.
 
 
 In addition to the commands above, verify the workflow `.github/workflows/enhanced-input.yml` (Linux/macOS/Windows). Its green status is necessary but not sufficient: editor/FPS/client full builds and a manual hosted-focus/rebinding smoke test are mandatory before merging.
@@ -136,6 +141,14 @@ In addition to the commands above, verify the workflow `.github/workflows/enhanc
 For local multiplayer use `engine/platform/EnhancedInputUsers.h` (`EnhancedInputUsers`) rather than independently calling `EnhancedInputAdapter::pollGamepads()` for each local user. Assign physical devices to unique user IDs, use gamepad deviceIndex 0 inside each user's scheme and call `pollGamepads` once per frame. Route Action outputs to each player's existing validated Commands, never raw controls into simulation.
 
 
-For per-player rebinding use `engine/platform/EnhancedInputUserProfiles.h` (`enhanced_config::UserProfiles`). It supports per-project/per-local-user load/rebind/reset and preserves the original player-zero profile path. Do not write ad hoc profile files or persist only one side of a Swap. Restore project defaults by saving an empty profile and replacing the user's runtime mapping with the unchanged project scheme.
+For per-player rebinding use `engine/platform/EnhancedInputUserProfiles.h` (`enhanced_config::UserProfiles`). It supports per-project/per-local-user load/rebind/reset and preserves the original player-zero profile path. Do not write ad hoc profile files or persist only one side of a Swap. Restore project defaults by saving an empty profile and replacing the user's runtime mapping with the unchanged project scheme (the profile's haptic preference is kept). The player's vibration setting lives in the same profile: `setHaptics` / `hapticSettings`; output devices and rules are the `aiverse-haptics` skill.
 
 **Canonical class names in implementation:** `inputflow::InputFlow`, `platform::InputFlowAdapter` and `platform::InputFlowUsers`. The historical `enhanced::InputSystem`, `platform::EnhancedInputAdapter` and `platform::EnhancedInputUsers` remain aliases only. Use the new names in generated code; keep legacy source-compatible names available for existing projects.
+
+**Stage 66 voice:** spoken commands are `Device::Voice` controls (code = voice command id, deviceIndex = local user).
+Register phrases in `VoiceGrammar` (`engine/platform/input/VoiceInput.h`, exported by `InputFlowCore.h`) with slots
+`{n:number}`, `{w:word}`, `{t:text}`; feed recognizer results through `VoiceInput::heard(text, confidence, final)`;
+call `unavailable()` / `canceled()` on microphone failure or abort. Read slots with `VoiceInput::last(id)` when the
+Action triggers. Never build a separate voice dispatcher, never record audio in InputFlow, and confirm risky actions
+before sending Commands. JSON: `{"device":"voice","code":8}`. Test: `library_inputflow_voice`.
+

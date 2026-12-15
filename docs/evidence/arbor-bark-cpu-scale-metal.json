@@ -1,0 +1,14 @@
+{
+  "sha": "91a945ed0f6ac78f95530b004db76b4a991047be",
+  "argv": [
+    "$BUILD_VOLUME/AIVERSE-builds/macro-python/bin/python",
+    "tools/renderbench/measure_bark_cpu.py",
+    "$BUILD_VOLUME/AIVERSE-builds/bark-close-v2",
+    "$BUILD_VOLUME/AIVERSE-builds/bark-cpu-scale/baseline-renderbench",
+    "$BUILD_VOLUME/AIVERSE-builds/bark-mobile-mac/aiverse_renderbench",
+    "$BUILD_VOLUME/AIVERSE-builds/bark-cpu-scale/final"
+  ],
+  "exit_code": 0,
+  "log": "docs/evidence/arbor-bark-cpu-scale-metal.log.txt",
+  "sha256": "1628039ca5eef77b71a868446d0ada915cb104f953ded295ef25812a245175ed"
+}

@@ -1,11 +1,11 @@
-// `fps.bots`: map players with "bot": true run the bots-combatant controller (libraries/.../bots/Fps.h) inside the
+// `fps.bots`: map players with "bot": true run the bots-combatant controller (libraries/.../bots/Combatant.h) inside the
 // authoritative tick instead of the reference fallback bot. Navigation: a navmesh per generated building
 // (doors, stairs, floors) plus straight steering in the open; outside a building a goal inside it is
-// replaced by its door. Goals besides fighting: the battle-royale zone (inside the controller), wanted
+// replaced by its door. Goals besides fighting: the last-standing zone (inside the controller), wanted
 // loot nearby (weapons not owned, better gear, medkits / ammo), healing when hurt and out of combat.
 // Bot state is the BotMemory component (ActorState bytes, saved and hashed); meshes are derived from collision at setup.
 #include "ActorModule.h"
-#include "engine/bots/Fps.h"
+#include "engine/bots/Combatant.h"
 #include "engine/bots/Persistence.h"
 #include <algorithm>
 namespace aiverse::actor {
@@ -35,7 +35,7 @@ void ActorHost::setupBots(Simulation& sim,const Json&) {
     navigationCollisionRevision_=UINT64_MAX;
     navigationRebuilds_=0;
     if(config_.bots.isNull())return;
-    auto host=std::make_shared<BotHost>();host->config=lib::bots::fpsConfig(config_.bots);
+    auto host=std::make_shared<BotHost>();host->config=lib::bots::combatantConfig(config_.bots);
     botHost_=host;
     // Streamed collision is not yet available at setup. Defer derived mesh
     // construction until readyToStep has published all required chunks.
@@ -65,11 +65,11 @@ bool ActorHost::thinkBot(Simulation& sim,CharacterRef a) {
        !bot.target&&!a.vehicle&&!a.downed&&!a.frozen&&!a.fireHeld&&!a.blockHeld&&!a.lockTarget&&
        a.health==100&&a.blindUntil<=now&&a.reloadUntil<=now&&a.switchUntil<=now&&a.staggerUntil<=now&&
        a.activeAction==Action::None&&a.input.action==Action::None&&!a.input.argument&&!a.input.buttons&&
-       !s.royale.enabled&&!s.match.planted&&w.countExisting<Projectile>()==0){
+       !s.lastStanding.enabled&&!s.match.planted&&w.countExisting<Projectile>()==0){
         const World& view=w;
         const world::SpatialWorld cells(32);
         const auto here=cells.cell(a.pos);
-        std::vector<world::Cell> observers;
+        world::SimulationLodObservers observers;
         Fixed range=fxMax(host.config.sightRange,config_.systems.interactRange);
         range=fxMax(range,config_.melee.lockRange);
         for(const auto& weapon:config_.weapons)range=fxMax(range,weapon.range);
@@ -80,8 +80,9 @@ bool ActorHost::thinkBot(Simulation& sim,CharacterRef a) {
         forEachCharacter(read,[&](ConstCharacterRef other){
             if(other.slot==a.slot||other.health<=0)return;
             const auto cell=cells.cell(other.pos);
-            if(!bots_[other.slot-1]||other.lastSequence)observers.push_back(cell);
-            if(world::cellDistance(cell,here)<=guard)critical=true;
+            const auto distance=world::cellDistance(cell,here);
+            if(!bots_[other.slot-1]||other.lastSequence)observers.observe(distance);
+            if(distance<=guard)critical=true;
         });
         // Interior/stair traversal and nearby loot are not decimated.
         for(const auto& region:buildingRegions_)if(insideXZ(region.bounds,a.pos)){critical=true;break;}
@@ -96,7 +97,7 @@ bool ActorHost::thinkBot(Simulation& sim,CharacterRef a) {
             const auto* identity=view.tryGetConst<world::RegionStableIdentity>(a.entity);
             id=identity?identity->id:0;
         }
-        const auto decision=world::simulationLodDecision(lod,here,observers,id,now,critical);
+        const auto decision=observers.decision(lod,id,now,critical);
         tier=decision.tier;
         if(!decision.due&&now-bot.lastTick<decision.period){
             if(diagnostics){
@@ -130,7 +131,7 @@ bool ActorHost::thinkBot(Simulation& sim,CharacterRef a) {
         if(useful){best=d;want=l;}
     }
     if(want)objective=want->pos;
-    else if(s.royale.enabled){auto t=lib::mechanics::safeZoneTarget(config_.royale->zone,s.royale.zone);
+    else if(s.lastStanding.enabled){auto t=lib::mechanics::safeZoneTarget(config_.lastStanding->zone,s.lastStanding.zone);
         auto turn=Fixed::fromRatio(int64_t(a.slot)*37%100,100);auto r=t.radius*Fixed::fromRatio(int64_t(a.slot)%5+1,8);
         objective=Vec3{t.center.x+fxSinTurns(turn)*r,a.pos.y,t.center.y+fxCosTurns(turn)*r};}
     // Navigation: the building mesh the bot stands in; a goal inside another building goes through its door.
@@ -179,7 +180,7 @@ bool ActorHost::thinkBot(Simulation& sim,CharacterRef a) {
             Input step;step.yaw=yaw;step.forward=1000;step.viewTick=now;a.input=step;a.lastInputTick=now;return true;
         }
     }
-    auto command=lib::bots::fpsCommand(sim,*this,a.slot,host.config,{},bot,objective,mesh);
+    auto command=lib::bots::combatantCommand(sim,*this,a.slot,host.config,{},bot,objective,mesh);
     if(!command)return true;   // keep the previous input this tick
     Input input;if(!decodeInput(*command,input))return true;
     // Pick up when the wanted item is in reach; heal when hurt and nobody is in sight.

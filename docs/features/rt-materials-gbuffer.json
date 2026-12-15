@@ -1,0 +1,205 @@
+{
+  "schema": 1,
+  "id": "rt-materials-gbuffer",
+  "owner": "render",
+  "changed_paths": [
+    "CMakeLists.txt",
+    "docs/agents/feature-policy.json",
+    "docs/devlog/systems.json",
+    "docs/evidence/rt-materials-20261129/prisma-ssr-vulkan-off-depth-gbuffer.png",
+    "docs/features/rt-materials-gbuffer.json",
+    "docs/handoffs/rt-materials-2026-11-29.md",
+    "docs/prisma.md",
+    "engine/gfx/Gfx.h",
+    "engine/gfx/metal/GfxMetal.mm",
+    "engine/gfx/vulkan/GfxVulkan.cpp",
+    "engine/gfx/vulkan/VkCompute.cpp",
+    "engine/gfx/vulkan/VkDevice.h",
+    "engine/gfx/vulkan/VkTextureTable.cpp",
+    "engine/render/LumaWeavePostProcess.h",
+    "engine/render/ModelEnvironmentShaders.h",
+    "engine/render/ModelShaders.h",
+    "engine/render/Prisma.cpp",
+    "engine/render/Prisma.h",
+    "engine/render/PrismaData.cpp",
+    "engine/render/PrismaScreenLighting.h",
+    "engine/render/Renderer3D.cpp",
+    "engine/render/Renderer3D.h",
+    "engine/render/Renderer3DModels.cpp",
+    "engine/render/RtHitShading.h",
+    "engine/render/RtMaterials.cpp",
+    "engine/render/RtMaterials.h",
+    "engine/render/Shaders.h",
+    "engine/render/SurfaceGBuffer.h",
+    "tests/render/PrismaEffectsScene.h",
+    "tests/render/rt_gbuffer_shader_compile.cpp",
+    "tests/render/rt_gbuffer_vulkan.cpp",
+    "tests/render/rt_material_tables.cpp",
+    "tests/render/vulkan_texture_table.cpp"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": true,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "Stages 2-3 implemented; Vulkan runtime verified on lavapipe, Metal unverified.",
+      "evidence": [
+        "docs/handoffs/rt-materials-2026-11-29.md",
+        "engine/render/RtMaterials.cpp",
+        "engine/render/Renderer3D.cpp"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Shared engine/gfx + engine/render code, no genre checks; opt-in, request-free path unchanged.",
+      "evidence": [
+        "docs/handoffs/rt-materials-2026-11-29.md"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "RtSceneTables, Renderer3D surface G-buffer API, gfx texture tables.\n2026-12-04 shared header compatibility only. Existing API unchanged. Earlier platform results above are historical. Rechecked rt_material_tables, rt_scene_contract, rt_deform_visibility_caster, additive_blend_frame and client_hybrid_ao_frame on Mac.",
+      "evidence": [
+        "engine/render/RtMaterials.h",
+        "engine/render/Renderer3D.h",
+        "engine/gfx/Gfx.h",
+        "docs/agent-handoffs/strata-mobile-owners-2026-12-04.md"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "The PRISMA authoring skill describes the reflection effect, quality and native debug views.",
+      "evidence": [
+        "skills/visuals/aiverse-prisma/SKILL.md"
+      ]
+    },
+    "mcp": {
+      "status": "pass",
+      "note": "The real stdio server enumerated the reflection effects and set/read back SSR distance and full RT mode for two project types.",
+      "evidence": [
+        "docs/evidence/museum-final-20261202/postfx-mcp.log.txt"
+      ]
+    },
+    "studio": {
+      "status": "pass",
+      "note": "The built native Studio opened its Post FX panel, added the effect, disabled and re-enabled it via the panel controls.",
+      "evidence": [
+        "docs/evidence/museum-native-panels-and-blend-20261202.json",
+        "apps/studio-web/src/panels/PostFxPanel.tsx"
+      ]
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "No inspector object; PRISMA effect params only.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "pass",
+      "note": "PRISMA JSON params (surfaceGBuffer, roughCutoff, metallicBoost) parsed by existing catalog; prisma_new_effects PASS.",
+      "evidence": [
+        "docs/handoffs/rt-materials-2026-11-29.md"
+      ]
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "Shader Graph materials are baked to constants at hits (documented); no new graph domain.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "pass",
+      "note": "Metal reports include hardware instance counts, acceleration memory and TLAS refits. The full reflection fixture traced at 320 by 180 with a 6.494 ms frame governor sample.",
+      "evidence": [
+        "docs/evidence/museum-final-20261202/measurements.json"
+      ]
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "The Metal full/hybrid fixture traced and composited the material G-buffer. The linked historical GPU acceptance covers Vulkan. GL fallback was not timed on this Mac.",
+      "evidence": [
+        "docs/handoffs/rt-materials-2026-11-29.md",
+        "docs/evidence/museum-final-20261202/measurements.json"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "No new third-party dependencies (vendored glslang, Vulkan headers).",
+      "evidence": [
+        "docs/handoffs/rt-materials-2026-11-29.md"
+      ]
+    },
+    "headless": {
+      "status": "pass",
+      "note": "Vulkan offscreen tests run headless.",
+      "evidence": [
+        "tests/render/rt_gbuffer_vulkan.cpp"
+      ]
+    },
+    "examples": {
+      "status": "pass",
+      "note": "The reflection fixture and full/hybrid GPU captures exercise the reflection surface path.",
+      "evidence": [
+        "tools/renderbench/rt_reflections_scene.py",
+        "docs/evidence/museum-final-20261202/measurements.json"
+      ]
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Shared RT scene contract and Metal runtime full/hybrid reflection traces completed.\n2026-12-04 Mac CPU recheck. Material and instance tables passed and the scene suite passed 144 checks. Earlier GPU reports retained as historical evidence.\n2026-12-04 shared header compatibility only. Existing API unchanged. Earlier platform results above are historical. Rechecked rt_material_tables, rt_scene_contract, rt_deform_visibility_caster, additive_blend_frame and client_hybrid_ao_frame on Mac.\nSTRATA compatibility review. The arm64 CPU material table test passed against the current Model and device headers. The Vulkan G-buffer was not recaptured in this check.",
+      "evidence": [
+        "docs/evidence/museum-runtime-verified-20261202.json",
+        "docs/evidence/museum-final-20261202/measurements.json",
+        "docs/evidence/museum-combined-owners-20261202.json",
+        "docs/agent-handoffs/strata-mobile-owners-2026-12-04.md",
+        "docs/evidence/planet-mobile-checks-20261204.json",
+        "docs/agent-handoffs/planet-mobile-integration-2026-12-04.md",
+        "docs/evidence/strata-instanced-material-tables.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Handoff with contract, runs and Mac steps.",
+      "evidence": [
+        "docs/handoffs/rt-materials-2026-11-29.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "docs/prisma.md section + header contracts.",
+      "evidence": [
+        "docs/prisma.md"
+      ]
+    },
+    "publishing": {
+      "status": "pass",
+      "note": "Hardware-native lighting and reflection captures are recorded with the desktop limitations. The WebGL2 renderer cannot run these compute/RT paths.",
+      "evidence": [
+        "docs/devlog/entries/2026-12-02-museum-lighting.json",
+        "docs/evidence/museum-final-20261202/measurements.json",
+        "docs/evidence/museum-final-20261202/metal-rt-full.jpg"
+      ]
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-prisma"
+    ],
+    "mcp_tools": [
+      "postfx_catalog",
+      "postfx_set",
+      "postfx_get"
+    ],
+    "studio_panels": [
+      "postfx"
+    ],
+    "studio_methods": [
+      "studio.op"
+    ]
+  },
+  "test_reports": [
+    "docs/evidence/strata-instanced-material-tables.json"
+  ]
+}

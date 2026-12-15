@@ -1,19 +1,26 @@
+#include "TimeSeriesPreview.h"
 #include "ModelingOps.h"
+#include "ShellCommand.h"
 #include "Workspace.h"
 #include "PhysisNatureCommandSchema.h"
 #include "StudioPlayTools.h"
 #include <aiverselib/runtime/WorkBudget.h>
 #include "ShaderGraphOps.h"
 #include "GraphOps.h"
+#include "AiGraphOps.h"
 #include "FeatureGateOps.h"
 #include "AnimationOps.h"
+#if AIVERSE_MOTION_DIRECTOR
+#include "MotionDirectorOps.h"
+#endif
 #include "GeometryOps.h"
 #include "engine/actor/ActorModule.h"
 #include "ScenarioOps.h"
 #include "SchemaOps.h"
-namespace aiverse::editor { void registerFpsOps(Workspace& ws); void registerWorldPersistenceOps(Workspace& ws); }
+namespace aiverse::editor { void registerActorOps(Workspace& ws); void registerWorldPersistenceOps(Workspace& ws); }
 #ifdef AIVERSE_BATTLE_OPS
 namespace aiverse::editor { void registerBattleNetOps(Workspace& ws); }   // agent-net-mobile
+namespace aiverse::editor { void registerLockstepOps(Workspace& ws); }    // lockstep-module
 #endif
 namespace aiverse::editor { void registerCampaignOps(Workspace& ws); }   // CampaignOps.cpp
 namespace aiverse::editor { void registerStrategicOps(Workspace& ws); }   // StrategicOps.cpp
@@ -24,12 +31,15 @@ namespace aiverse::editor { void registerUiOps(Workspace& ws); }         // UiOp
 #include "GenOps.h"
 #include "DataOps.h"
 #include "BalanceOps.h"
+#include "NumberOps.h"
+#include "HapticsOps.h"
 #include "LightOps.h"
 namespace aiverse::editor { void registerPhysisOps(Workspace&); }
 #include "ScriptOps.h"
 #include "PostFxOps.h"
 #include "LightBakeOps.h"   // agent-lightbake
 #include "HumanCreatorOps.h"   // VIVID human_* ops
+#include "BuildingBridgeOps.h" // ARCHON building_* and bridge_* ops
 #include "PlanetOps.h"
 #include "OverlayOps.h"
 #include "FieldOps.h"
@@ -43,6 +53,7 @@ namespace aiverse::editor { void registerPhysisOps(Workspace&); }
 #include "PortOps.h"
 #include "MaterialOps.h"
 #include "BrandingOps.h"
+#include "DeviceLinkOps.h"
 #include "ToolchainOps.h"
 #include "NativeBuildOps.h"
 #include "Projects.h"
@@ -425,10 +436,15 @@ bool Project::historyStep(bool redo,const std::string& expectedVersion,std::stri
 // ================================================================= workspace
 
 void registerLensOps(Workspace& ws);
-Workspace::Workspace() { registerLensOps(*this); registerGeometryOps(*this); registerModelingOps(*this); registerAnimationOps(*this); registerShaderGraphOps(*this); registerFpsOps(*this); registerWorldPersistenceOps(*this); registerCoreOps(); registerPortOps(*this); registerPackageOps(*this); registerTileOps(*this); registerTerrainOps(*this); registerGenOps(*this); registerDataOps(*this); registerBalanceOps(*this); registerLightOps(*this); registerPhysisOps(*this); registerFxOps(*this); registerOverlayOps(*this); registerBrandingOps(*this); registerPlanetOps(*this); registerScenarioOps(*this); registerCampaignOps(*this); registerSchemaOps(*this); registerMaterialOps(*this); registerPostFxOps(*this); registerScriptOps(*this); registerToolchainOps(*this); registerNativeBuildOps(*this); registerStrategicOps(*this); registerUiOps(*this); registerFieldOps(*this); registerRaidOps(*this); registerRouteOps(*this); registerRoadOps(*this); registerWaterOps(*this); registerWizardOps(*this); registerLightBakeOps(*this); registerHumanCreatorOps(*this); registerGraphOps(*this);
+Workspace::Workspace() { registerLensOps(*this); registerGeometryOps(*this); registerModelingOps(*this); registerAnimationOps(*this);
+#if AIVERSE_MOTION_DIRECTOR
+    registerMotionDirectorOps(*this);   // 4.1.0 preview, off by default
+#endif
+    registerShaderGraphOps(*this); registerActorOps(*this); registerWorldPersistenceOps(*this); registerCoreOps(); registerPortOps(*this); registerPackageOps(*this); registerTileOps(*this); registerTerrainOps(*this); registerGenOps(*this); registerDataOps(*this); registerBalanceOps(*this); registerNumberOps(*this); registerHapticsOps(*this); registerLightOps(*this); registerPhysisOps(*this); registerFxOps(*this); registerOverlayOps(*this); registerBrandingOps(*this); registerDeviceLinkOps(*this); registerPlanetOps(*this); registerScenarioOps(*this); registerCampaignOps(*this); registerSchemaOps(*this); registerMaterialOps(*this); registerPostFxOps(*this); registerScriptOps(*this); registerToolchainOps(*this); registerNativeBuildOps(*this); registerStrategicOps(*this); registerUiOps(*this); registerFieldOps(*this); registerRaidOps(*this); registerRouteOps(*this); registerRoadOps(*this); registerWaterOps(*this); registerWizardOps(*this); registerLightBakeOps(*this); registerHumanCreatorOps(*this); registerBuildingBridgeOps(*this); registerGraphOps(*this); registerAiGraphOps(*this);
 #ifdef AIVERSE_BATTLE_OPS
     registerBattleNetOps(*this);
 #endif
+    registerLockstepOps(*this);
     // Discoverable, genre-independent SpectraFX native Studio tools.
     // Headless MCP hosts retain the schemas but receive an explicit
     // no-native-viewport error from spectraPreview().
@@ -517,6 +533,18 @@ void Workspace::startTool(const std::string& args, const std::string& label, boo
                  "$ aiversebuild " + args, label);
 }
 
+static const char* const kCannotCancel = "this run cannot be cancelled here (a command started from a console window)";
+
+bool Workspace::cancelBuild() {
+    std::lock_guard<std::mutex> lk(buildMutex_);
+    // past EOF the command's own result stands; before it starts, one Cancel is applied when it opens
+    if (!building_ || buildReadDone_ || (buildCancelled_ && !buildPipe_)) return false;
+    // a second Cancel while it still runs escalates (SIGKILL on macOS/Linux)
+    if (buildPipe_ && !shellCancel(buildPipe_, buildCancelled_)) throw std::runtime_error(kCannotCancel);
+    buildCancelled_ = true;   // the run ends with === CANCELLED === once its processes are gone
+    return true;
+}
+
 void Workspace::appendBuildLog(const std::string& line) {
     if (building_) return;
     std::lock_guard<std::mutex> lk(buildMutex_);
@@ -545,6 +573,7 @@ Json Workspace::buildLogChunk(int64_t requestedFrom, int64_t expectedRun) {
     out.set("runs", Json::number(int64_t(runs)));
     out.set("running", Json::fromBool(running));
     out.set("exitCode", Json::number(int64_t(buildRc_)));
+    out.set("cancelled", Json::fromBool(buildCancelled_));
     out.set("label", Json::string(runLabel_));
     out.set("logFile", Json::string(logFile_));
     return out;
@@ -564,19 +593,30 @@ void Workspace::startCommand(const std::string& command, const std::string& show
         building_ = true;
         buildLog_ = shown + "\n";
         buildRc_ = 0;
+        buildCancelled_ = false;
+        buildReadDone_ = false;
         runLabel_ = label;
         logFile_ = logFile.string();
     }
     buildThread_ = std::thread([this, cmd, logFile, keep] {
         std::ofstream lf(logFile);
         { std::lock_guard<std::mutex> lk(buildMutex_); lf << buildLog_; }
-#if defined(_WIN32)
-        FILE* p = _popen(cmd.c_str(), "r");
-#else
-        FILE* p = popen(cmd.c_str(), "r");
-#endif
-        if (!p) { std::lock_guard<std::mutex> lk(buildMutex_); buildLog_ += "cannot start: " + cmd + "\n"; buildRc_ = -1; }
+        FILE* p = shellOpen(cmd);
+        if (!p) {
+            std::lock_guard<std::mutex> lk(buildMutex_);
+            buildLog_ += "cannot start: " + cmd + "\n"; buildRc_ = -1;
+            buildCancelled_ = false; buildReadDone_ = true;
+        }
         else {
+            {
+                std::lock_guard<std::mutex> lk(buildMutex_);
+                buildPipe_ = p;
+                if (buildCancelled_ && !shellCancel(p)) {   // cancelled before it started, and it went to _popen
+                    buildCancelled_ = false;
+                    buildLog_ += std::string(kCannotCancel) + "\n";
+                    lf << kCannotCancel << "\n";
+                }
+            }
             char buf[1024];
             std::string line;
             while (std::fgets(buf, sizeof buf, p)) {
@@ -590,16 +630,20 @@ void Workspace::startCommand(const std::string& command, const std::string& show
                 lf.flush();
             }
             if (!line.empty()) { std::lock_guard<std::mutex> lk(buildMutex_); buildLog_ += lastSegment(line); lf << lastSegment(line); }
-#if defined(_WIN32)
-            int rc = _pclose(p);
-#else
-            int rc = pclose(p);
+            { std::lock_guard<std::mutex> lk(buildMutex_); buildPipe_ = nullptr; buildReadDone_ = true; }   // cancelBuild no longer reaches p
+            int rc = shellClose(p);
+#if !defined(_WIN32)
             if (rc != -1 && WIFEXITED(rc)) rc = WEXITSTATUS(rc);
 #endif
             std::lock_guard<std::mutex> lk(buildMutex_);
+            // a cancel that came after the command had already succeeded changes nothing
+            if (rc == 0) buildCancelled_ = false;
+            // cancelled: never 0, so callers that check the exit code do not take it for a finished build
+            if (buildCancelled_) rc = 143;
             buildRc_ = rc;
-            buildLog_ += rc == 0 ? "\n=== OK ===\n" : "\n=== FAILED ===\n";
-            lf << (rc == 0 ? "\n=== OK ===\n" : "\n=== FAILED ===\n");
+            const char* status = buildCancelled_ ? "\n=== CANCELLED ===\n" : rc == 0 ? "\n=== OK ===\n" : "\n=== FAILED ===\n";
+            buildLog_ += status;
+            lf << status;
         }
         lf.close();
         std::error_code ec;
@@ -615,7 +659,7 @@ Json Workspace::toolchainCheck(const std::string& target) const {
     std::string cmd = shellQuote(buildTool) + " --check-toolchain " + target + " --json 2>&1";
 #if defined(_WIN32)
     cmd = "\"" + cmd + "\"";
-    FILE* p = _popen(cmd.c_str(), "r");
+    FILE* p = shellOpen(cmd);
 #else
     FILE* p = popen(cmd.c_str(), "r");
 #endif
@@ -624,7 +668,7 @@ Json Workspace::toolchainCheck(const std::string& target) const {
     char buf[1024];
     while (std::fgets(buf, sizeof buf, p)) out += buf;
 #if defined(_WIN32)
-    _pclose(p);
+    shellClose(p);
 #else
     pclose(p);
 #endif
@@ -739,9 +783,19 @@ bool Workspace::openGame(const std::string& idOrDir, std::string* err) {
     if (dir.empty()) { if (err) *err = why.empty() ? "no game.json in " + idOrDir : why; return false; }
     std::error_code ec;
     dir = fs::weakly_canonical(dir, ec).string();
+    // A standalone asset-history owner can recover the same native journal
+    // before Project::load checks for an outstanding coordinated transaction.
+    std::unique_ptr<ProjectAssetWriteLock> assetLease;
+    if(recoverAssetsBeforeProjectLoad){
+        try {
+            assetLease=std::make_unique<ProjectAssetWriteLock>(dir);
+            recoverAssetsBeforeProjectLoad(dir);
+        }catch(const std::exception& e){if(err)*err=e.what();return false;}
+    }
     if (!project.load(dir, err)) return false;
     ++projectLifetime_; // includes reopening the same project
     buildingGraphDiagnosticsProvider={}; // never expose the previous project's runtime
+    buildingModuleProvider={};
     {   // recent projects (shared with aiversemcp); the engine's own templates aren't user projects
         const std::string tpl = fs::weakly_canonical(fs::path(gamesDir()), ec).string();
         const bool isTemplate = dir.rfind(tpl, 0) == 0;
@@ -767,6 +821,9 @@ void Workspace::registerCoreOps() {
     auto add = [this](const char* name, const char* desc, const char* sch, OpFn fn) {
         registerOp({name, desc, schema(sch), std::move(fn)});
     };
+    add("time_series_preview", "Validate AITS1 text and replay synchronized physical channels without modifying the project.",
+        R"({"type":"object","properties":{"recording":{"type":"string","maxLength":65536}},"required":["recording"],"additionalProperties":false})",
+        timeSeriesPreview);
     // MCP registry introspection: agents can distinguish registered operations from live/GUI-only support.
     // This is a source-of-truth snapshot of the Workspace, NOT proof that GPU features are operational.
     add("mcp_registry", "Inspect registered MCP operations and GUI-only restrictions; filter by prefix. Registration does not prove runtime support.",
@@ -1120,8 +1177,8 @@ void Workspace::registerCoreOps() {
     addLinked("studio_owner_history","Read linked Map, Project and Assets owner history, version tokens, dirty flags and save availability.",
         R"({"type":"object","properties":{"expectedProject":{"type":"string"}},"required":["expectedProject"],"additionalProperties":false})",
         [](const Json&)->Json{throw std::runtime_error("Requires an authenticated HTML5 Studio agent link");});
-    addLinked("studio_owner_history_step","Navigate one current native owner boundary. Requires exact owner version and confirmation; stop hosted agent first.",
-        R"({"type":"object","properties":{"expectedProject":{"type":"string"},"scope":{"type":"string","enum":["map","project","assets"]},"direction":{"type":"string","enum":["undo","redo"]},"expectedVersion":{"type":"string"},"confirmed":{"type":"boolean"}},"required":["expectedProject","scope","direction","expectedVersion","confirmed"],"additionalProperties":false})",
+    addLinked("studio_owner_history_step","Navigate one owner step or the advertised modelFolder pair in assets. Requires exact owner version and confirmation. Stop hosted agent first.",
+        R"({"type":"object","properties":{"expectedProject":{"type":"string"},"scope":{"type":"string","enum":["map","project","assets"]},"direction":{"type":"string","enum":["undo","redo"]},"expectedVersion":{"type":"string"},"confirmed":{"type":"boolean"},"modelFolder":{"type":"boolean"}},"required":["expectedProject","scope","direction","expectedVersion","confirmed"],"additionalProperties":false})",
         [](const Json&)->Json{throw std::runtime_error("Requires an authenticated HTML5 Studio agent link");});
     addLinked("studio_save_documents","Save the currently named map and dirty Project documents with native atomic checkpoints. No Save As or arbitrary file path.",
         R"({"type":"object","properties":{"expectedProject":{"type":"string"},"expectedMap":{"type":"string"},"expectedOwnerVersion":{"type":"string"},"confirmed":{"type":"boolean"}},"required":["expectedProject","expectedMap","expectedOwnerVersion","confirmed"],"additionalProperties":false})",
@@ -2078,9 +2135,23 @@ void Workspace::registerCoreOps() {
     // ---------------------------------------------------------------- build
     add("build_start", "Package the open game for a platform in the background: macos, ios, android, web, windows, linux, all. Poll build_status. "
         "A missing toolchain ends the build with exit code 3 and a log line AIVERSE_MISSING_TOOLCHAIN <target>: <ids> (toolchain_check / toolchain_install).",
-        R"({"properties": {"target": {"type": "string"}, "config": {"type": "string", "enum": ["Debug", "Release"]}, "installMissing": {"type": "boolean", "description": "install missing toolchains first, see toolchain_check"}}, "required": ["target"]})",
+        R"({"properties": {"target": {"type": "string"}, "config": {"type": "string", "enum": ["Debug", "Release"]}, "installMissing": {"type": "boolean", "description": "install missing toolchains first, see toolchain_check"}, "markup": {"type": "boolean", "description": "Debug build with MARKUP Send to Agent: uses the running Agent Bridge profile (tools/agent_bridge/run_bridge.py); refused for Release"}, "protect": {"type": "boolean", "description": "Release-only protected build (encrypted content, stripped symbols) even if game.json protection.encryptAssets is off; mode, key source and key server come from game.json protection, see set_manifest path protection and docs/protected-build.md; refused for Debug"}, "shaderWarmup": {"type": "string", "enum": ["all", "visible", "after-first-frame"], "description": "web only: which model shaders link before the first map frame in browsers without KHR_parallel_shader_compile (Android Chrome); overrides game.json packaging.targets.web.shaderWarmup, default all"}}, "required": ["target"]})",
         [this](const Json& p) {
-            startBuild(ps(p, "target"), ps(p, "config", "Release"), p.getBool("installMissing") ? "--install-missing" : "");
+            const bool markup = p.getBool("markup");
+            if (markup && ps(p, "config", "Debug") != "Debug") throw std::runtime_error("markup: MARKUP is Debug-only, never in Release");
+            const bool protect = p.getBool("protect");
+            if (protect && (markup || ps(p, "config", "Release") != "Release"))
+                throw std::runtime_error("protect: protected builds are Release-only (never with MARKUP / Debug)");
+            std::string extra = p.getBool("installMissing") ? "--install-missing" : "";
+            if (markup) extra += std::string(extra.empty() ? "" : " ") + "--markup";
+            if (protect) extra += std::string(extra.empty() ? "" : " ") + "--protect";
+            if (p.has("shaderWarmup")) {
+                const std::string w = ps(p, "shaderWarmup");
+                if (w != "all" && w != "visible" && w != "after-first-frame")
+                    throw std::runtime_error("shaderWarmup: expected all, visible or after-first-frame");
+                extra += std::string(extra.empty() ? "" : " ") + "--shader-warmup " + w;
+            }
+            startBuild(ps(p, "target"), markup ? "Debug" : ps(p, "config", "Release"), extra);
             Json r = ok();
             r.set("summary", str("Сборка " + ps(p, "target") + " запущена"));
             return r;
@@ -2091,8 +2162,16 @@ void Workspace::registerCoreOps() {
         if (log.size() > tail) log = "..." + log.substr(log.size() - tail);
         Json r = Json::object();
         r.set("running", Json::fromBool(building_));
-        r.set("exitCode", Json::number(int64_t(buildRc_)));
+        r.set("exitCode", Json::number(int64_t(buildResult())));
+        r.set("cancelled", Json::fromBool(buildCancelled()));
         r.set("log", str(log));
+        return r;
+    });
+    add("build_cancel", "Cancel the running build (build_start, toolchain_install, native_build): stops its whole process tree. "
+        "build_status then reports cancelled: true and the log ends with === CANCELLED ===.", R"({"properties": {}})", [this](const Json&) {
+        Json r = ok();
+        r.set("cancelled", Json::fromBool(cancelBuild()));
+        r.set("summary", str(building_ ? "Сборка отменяется" : "Сборка не запущена"));
         return r;
     });
 
@@ -2101,6 +2180,8 @@ void Workspace::registerCoreOps() {
         Op op{name, desc, schema(sch), [](const Json&) -> Json { throw std::runtime_error("Open HTML5 Studio and connect its agent link to use this tool"); }, true};
         registerOp(std::move(op));
     };
+    addLinked("studio_preview_session","Authenticated independent native preview: open/update/reload/submit/poll/pick/close/closeAll. Supply expectedProject; open/update require camera; poll returns native PNG image when ready. No main Scene or map edits.",
+        R"({"type":"object","properties":{"action":{"type":"string","enum":["open","update","reload","submit","poll","pick","close","closeAll"]},"expectedProject":{"type":"string"},"session":{"type":"string"},"map":{"type":"string","description":"Project-relative saved map; omit for current authored map"},"camera":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},"distance":{"type":"number"},"yaw":{"type":"number"},"pitch":{"type":"number"},"ortho":{"type":"boolean"}},"required":["x","y","z","distance","yaw","pitch","ortho"],"additionalProperties":false},"width":{"type":"integer","minimum":2,"maximum":512},"height":{"type":"integer","minimum":2,"maximum":512},"ticket":{"type":"string"},"generation":{"type":"string"},"u":{"type":"number","minimum":0,"maximum":1},"v":{"type":"number","minimum":0,"maximum":1},"displayedTicket":{"type":"string"},"knownImage":{"type":"string"}},"required":["action","expectedProject"],"additionalProperties":false})",requireStudioLink);
     gui("view_screenshot", "HTML Studio captures its full main window by default (window: all). Game and PHYSIS capture their own visible native viewports. Scene screenshot defaults to clean render-texture capture; clean:false keeps viewport UI. Optional width/height render256..4096 up to8MP, pitch -89..89; camera inspection never changes the map.",
         R"({"properties": {"window": {"type": "string", "enum": ["all", "scene", "game", "physis"]}, "device": {"type": "string", "description": "device preset id (see device_list) or 'none'"}, "clean":{"type":"boolean"}, "width":{"type":"integer"}, "height":{"type":"integer"}, "x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}, "distance": {"type": "number"}, "pitch": {"type": "number"}, "yaw": {"type": "number"}}})");
     gui("view_gizmos","Read or update Scene overlays for the local PHYSIS diagnostic heatmap, wind, fire spread, river flow, terrain slope, tree wind and erosion zones. Optional select is the map entity ID. Radius and spacing are metres. Use a non-clean Scene screenshot to capture overlays.",

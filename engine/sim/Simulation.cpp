@@ -53,7 +53,7 @@ Simulation::Simulation(SimConfig cfg, std::unique_ptr<GameModule> module)
       dt_(Fixed::fromRatio(1, tickRate_)) {}
 
 void Simulation::setup(const Json& rules, const Json& map) {
-    ++stateRestoreSerial_;
+    ++stateRestoreSerial_;diagnosticPauseRequested_=false;
     players_.clear();
     const Json& ps = map["players"];
     for (size_t i = 0; i < ps.size(); ++i) {
@@ -93,6 +93,183 @@ bool Simulation::readyToStep(){
     if(!module_->readyToStep(*this))return false;
     for(auto& gate:stepGates_)if(!gate(*this))return false;
     return true;
+}
+
+bool Simulation::registerLiveEditField(LiveEditField field){
+    if(setupComplete_||!liveEditName(field.component)||!liveEditName(field.field)||!field.write||
+       liveEditField(field.component,field.field))return false;
+    liveEditFields_.push_back(std::move(field));return true;
+}
+bool Simulation::registerLiveEditSpawn(LiveEditSpawn spawn){
+    if(setupComplete_||!spawn||liveEditSpawn_)return false;
+    liveEditSpawn_=std::move(spawn);return true;
+}
+bool Simulation::registerLiveEditRemove(LiveEditRemove remove){
+    if(setupComplete_||!remove||liveEditRemove_)return false;
+    liveEditRemove_=std::move(remove);return true;
+}
+const LiveEditField* Simulation::liveEditField(const std::string& component,const std::string& field)const{
+    for(const auto& f:liveEditFields_)if(f.component==component&&f.field==field)return &f;
+    return nullptr;
+}
+LiveEditResult Simulation::checkLiveEdit(const LiveEdit& e)const{
+    switch(e.op){
+    case LiveEditOp::SetField:{
+        const auto* f=liveEditField(e.component,e.field);
+        if(!f)return LiveEditResult::UnknownField;
+        if(e.value.size()!=liveEditArity(f->kind))return LiveEditResult::Malformed;
+        return world_.alive(e.entity)?LiveEditResult::Ok:LiveEditResult::StaleEntity;
+    }
+    case LiveEditOp::Spawn:
+        if(!liveEditSpawn_)return LiveEditResult::UnknownField;
+        if(e.value.size()!=1||e.value[0]<0||e.value[0]>int64_t(players_.size()))return LiveEditResult::Malformed;
+        return LiveEditResult::Ok;
+    case LiveEditOp::Remove:
+        if(!liveEditRemove_)return LiveEditResult::UnknownField;
+        return world_.alive(e.entity)?LiveEditResult::Ok:LiveEditResult::StaleEntity;
+    case LiveEditOp::AddComponent:
+    case LiveEditOp::RemoveComponent:
+    case LiveEditOp::SetComponent:{
+        if(!world_.alive(e.entity))return LiveEditResult::StaleEntity;
+        PersistentEcsRegistry::ComponentValue current;
+        const auto state=persistentEcs_.componentValue(world_,e.component,e.entity,current);
+        if(state==EntityComponent::Failed)return LiveEditResult::UnknownField;
+        if((e.op==LiveEditOp::AddComponent)!=(state==EntityComponent::Absent))return LiveEditResult::Refused;
+        return LiveEditResult::Ok;
+    }
+    }
+    return LiveEditResult::Malformed;
+}
+bool Simulation::runLiveEdit(const Command& cmd,Entity* spawned){
+    LiveEdit e;
+    if(!decodeLiveEdit(cmd,e)||checkLiveEdit(e)!=LiveEditResult::Ok)return false;
+    switch(e.op){
+    case LiveEditOp::SetField:
+        return liveEditField(e.component,e.field)->write(*this,e.entity,std::span<const int64_t>(e.value));
+    case LiveEditOp::Spawn:{
+        const Entity made=liveEditSpawn_(*this,e.component,uint8_t(e.value[0]),e.point);
+        if(spawned)*spawned=made;
+        return made.valid();
+    }
+    case LiveEditOp::Remove:
+        return liveEditRemove_(*this,e.entity);
+    case LiveEditOp::AddComponent:
+    case LiveEditOp::RemoveComponent:
+    case LiveEditOp::SetComponent:{
+        using Edit=PersistentEcsRegistry::ComponentEdit;
+        const Edit op=e.op==LiveEditOp::AddComponent?Edit::Add:e.op==LiveEditOp::SetComponent?Edit::Set:Edit::Remove;
+        return persistentEcs_.editComponent(world_,op,e.component,e.entity,e.bytes,&liveEditWhy_);
+    }
+    }
+    return false;
+}
+bool Simulation::registerLiveData(LiveDataOwner owner){
+    if(setupComplete_||!liveEditName(owner.target)||!owner.save||!owner.fold||!owner.install||
+       owner.maxBytes==0||owner.maxBytes>kLiveDataMaxBytes||liveDataOwner(owner.target))return false;
+    liveDataOwners_.push_back(std::move(owner));return true;
+}
+const LiveDataOwner* Simulation::liveDataOwner(std::string_view target)const{
+    for(const auto& o:liveDataOwners_)if(o.target==target)return &o;
+    return nullptr;
+}
+std::string Simulation::liveDataState(std::string_view target)const{
+    if(const auto it=liveData_.find(std::string(target));it!=liveData_.end())return *it->second.current;
+    const auto* o=liveDataOwner(target);
+    return o?o->save(*this):std::string();
+}
+bool Simulation::liveDataChanged(std::string_view target)const{
+    const auto it=liveData_.find(std::string(target));
+    return it!=liveData_.end()&&it->second.current!=it->second.base;
+}
+bool Simulation::checkLiveData(std::string_view target,std::string_view payload,std::string* why)const{
+    const auto* o=liveDataOwner(target);
+    if(!o){if(why)*why="unknown target";return false;}
+    if(payload.empty()||payload.size()>o->maxBytes){if(why)*why="payload size";return false;}
+    std::string next;
+    try{return o->fold(*this,liveDataState(target),payload,next,why);}
+    catch(const std::exception& e){if(why)*why=e.what();return false;}
+}
+bool Simulation::installLiveDataState(const std::string& target,std::shared_ptr<const std::string> state){
+    const auto* o=liveDataOwner(target);
+    auto it=liveData_.find(target);
+    if(!o||it==liveData_.end()||!state)return false;
+    if(it->second.current==state)return true;
+    if(!o->install(*this,*state,false))return false;
+    it->second.current=std::move(state);
+    it->second.hash=liveDataHash(*it->second.current);
+    return true;
+}
+bool Simulation::foldInstallLiveData(const std::string& target,std::string_view payload,bool live,std::string* why){
+    const auto* o=liveDataOwner(target);
+    if(!o||payload.empty()||payload.size()>o->maxBytes){if(why)*why=o?"payload size":"unknown target";return false;}
+    try{
+        auto it=liveData_.find(target);
+        const bool created=it==liveData_.end();
+        if(created){
+            auto base=std::make_shared<const std::string>(o->save(*this));
+            it=liveData_.emplace(target,LiveDataSlot{base,base,liveDataHash(*base)}).first;
+        }
+        std::string next;
+        if(!o->fold(*this,*it->second.current,payload,next,why)||!o->install(*this,next,live)){
+            if(created)liveData_.erase(it);
+            return false;
+        }
+        // Content equal to the base is the base: the checksum then matches a run that never reloaded.
+        it->second.current=next==*it->second.base?it->second.base:std::make_shared<const std::string>(std::move(next));
+        it->second.hash=liveDataHash(*it->second.current);
+        return true;
+    }catch(const std::exception& e){if(why)*why=e.what();return false;}
+}
+LiveEditResult Simulation::applyLiveData(std::string_view target,std::string_view payload,std::string* why){
+    if(!setupComplete_)return LiveEditResult::NotReady;
+    if(sink_)return LiveEditResult::Hosted;
+    if(!cfg_.recordCommands)return LiveEditResult::NotReady;   // the command log carries the payload
+    if(const auto it=pending_.find(tick_);it!=pending_.end())
+        for(const auto& c:it->second)if(!c.player)return LiveEditResult::Busy;
+    if(!liveDataOwner(target))return LiveEditResult::UnknownField;
+    auto cmds=encodeLiveData(target,payload);
+    if(cmds.empty())return LiveEditResult::Malformed;
+    const auto eventCount=events_.size();
+    const bool ok=foldInstallLiveData(std::string(target),payload,true,why);
+    events_.resize(eventCount);
+    if(!ok)return LiveEditResult::Refused;
+    world_.flush();
+    uint32_t seq=seqByPlayer_[0];
+    for(auto& c:cmds){c.tick=tick_;c.seq=++seq;executed_.push_back(std::move(c));}
+    seqByPlayer_[0]=seq;
+    return LiveEditResult::Ok;
+}
+void Simulation::runLiveDataChunk(const Command& cmd){
+    if(cmd.player||sink_){liveDataAssembly_.reset();return;}
+    auto done=liveDataAssembly_.feed(cmd);
+    if(!done)return;
+    const auto n=events_.size();
+    if(!foldInstallLiveData(done->target,done->payload,true,nullptr))++liveDataReplayRefusals_;
+    events_.resize(n);
+    world_.flush();
+}
+LiveEditResult Simulation::applyLiveEdit(const LiveEdit& edit,Entity* spawned){
+    if(spawned)*spawned=kNullEntity;
+    liveEditWhy_.clear();
+    if(!setupComplete_)return LiveEditResult::NotReady;
+    if(sink_)return LiveEditResult::Hosted;
+    if(const auto it=pending_.find(tick_);it!=pending_.end())
+        for(const auto& c:it->second)if(!c.player)return LiveEditResult::Busy;   // replay order must equal live order
+    Command c=encodeLiveEdit(edit);
+    LiveEdit decoded;
+    if(c.type!=kLiveEditCommand||!decodeLiveEdit(c,decoded))return LiveEditResult::Malformed;
+    if(const auto r=checkLiveEdit(decoded);r!=LiveEditResult::Ok)return r;
+    const auto seqIt=seqByPlayer_.find(0);
+    c.tick=tick_;
+    c.seq=(seqIt==seqByPlayer_.end()?0u:seqIt->second)+1u;
+    const auto eventCount=events_.size();
+    const bool ok=runLiveEdit(c,spawned);
+    events_.resize(eventCount);
+    if(!ok)return LiveEditResult::Refused;   // owners refuse before writing
+    seqByPlayer_[0]=c.seq;
+    world_.flush();
+    if(cfg_.recordCommands)executed_.push_back(std::move(c));
+    return LiveEditResult::Ok;
 }
 
 PlayerInfo* Simulation::player(uint8_t slot) {
@@ -144,12 +321,21 @@ bool Simulation::stepWithInput(const std::function<void()>& prepareInput) {
         std::sort(cmds.begin(), cmds.end(), [](const Command& a, const Command& b) {
             return a.player != b.player ? a.player < b.player : a.seq < b.seq;
         });
+        liveDataAssembly_.reset();
         for (auto& c : cmds) {
             const auto shared=sharedCommands_.find(c.type);
-            if(shared!=sharedCommands_.end())shared->second(*this,c);
+            if(isLiveDataCommand(c))runLiveDataChunk(c);   // Stage 33: chunks of one reload, applied at the last
+            else if(c.type==kLiveEditCommand){
+                // Replay of a LivePatch object edit: same writer, same tick; never forwarded to the module,
+                // never from a player, never in a networked session; its events are dropped as in the live path.
+                if(!c.player&&!sink_){const auto n=events_.size();(void)runLiveEdit(c,nullptr);events_.resize(n);world_.flush();}
+            }
+            else if(shared!=sharedCommands_.end())shared->second(*this,c);
             else module_->applyCommand(*this, c);
+            if(!isLiveDataCommand(c))liveDataAssembly_.reset();   // a reload's chunks are consecutive
             if (cfg_.recordCommands) executed_.push_back(std::move(c));
         }
+        liveDataAssembly_.reset();
         world_.flush();
     }
 
@@ -176,11 +362,17 @@ bool Simulation::stepWithInput(const std::function<void()>& prepareInput) {
     return true;
 }
 
-int Simulation::advance(double realSeconds, int maxTicks) {
+int Simulation::advance(double realSeconds, int maxTicks,bool stopOnDiagnosticPause) {
     const double tickLen = 1.0 / tickRate_;
     accumulator_ += realSeconds * module_->speedScale(*this);   // match modes speed (1 for every other game)
     int n = 0;
-    while (accumulator_ >= tickLen && n < maxTicks) { const auto before=tick_;step();if(tick_==before){accumulator_=tickLen;break;}accumulator_ -= tickLen; ++n; }
+    if(stopOnDiagnosticPause&&diagnosticPauseRequested_){accumulator_=0;return 0;}
+    while (accumulator_ >= tickLen && n < maxTicks) {
+        const auto before=tick_;step();
+        if(tick_==before){accumulator_=tickLen;break;}
+        accumulator_ -= tickLen;++n;
+        if(stopOnDiagnosticPause&&diagnosticPauseRequested_){accumulator_=0;break;}
+    }
     if (n == maxTicks && accumulator_ > tickLen) accumulator_ = tickLen; // spiral-of-death guard
     return n;
 }
@@ -194,10 +386,12 @@ void Simulation::saveState(SimSnapshot& out) {
     out.executedCount = executed_.size();
     out.players = players_;
     out.seqByPlayer = seqByPlayer_;
+    out.liveData.clear();
+    for (const auto& [target, slot] : liveData_) out.liveData.emplace(target, slot.current);
 }
 
 void Simulation::loadState(const SimSnapshot& in) {
-    ++stateRestoreSerial_;
+    ++stateRestoreSerial_;diagnosticPauseRequested_=false;
     world_ = in.world;
     rng_ = in.rng;
     tick_ = in.tick;
@@ -207,6 +401,13 @@ void Simulation::loadState(const SimSnapshot& in) {
     seqByPlayer_ = in.seqByPlayer;
     events_.clear();
     accumulator_ = 0.0;
+    liveDataAssembly_.reset();
+    // Live data owners return to the snapshot's state (the base for targets reloaded after it). The World already
+    // matches, so the owners only reinstall their non-World data.
+    for (auto& [target, slot] : liveData_) {
+        const auto it = in.liveData.find(target);
+        (void)installLiveDataState(target, it != in.liveData.end() ? it->second : slot.base);
+    }
     for(auto& hook:stateRestoredHooks_)hook(*this);
 }
 
@@ -214,10 +415,11 @@ void Simulation::loadState(const SimSnapshot& in) {
 namespace {
 constexpr uint32_t kSaveMagic = 0x56535452;   // "RTSV"
 // Version 5 adds projectile programs/weapon identity; version 4 remains readable.
-// Version 7 (agent-bw-skills): skill objects (Area goal / arrived / deaths, Pulled pool); 4..6 remain readable.
-// Version 8 (agent-bw-skills): effect budgets, transfers (Transfer pool), status groups, loadout slots.
-// Version 9: the RTS module's frozen match outcome (a load after the match end restored no result: bots stopped).
-constexpr uint32_t kSaveVersion = 13; // v11: seat controllers; v12: edited terrain; v13: projectile origin and optional terrain.
+// Version 7: skill objects (Area goal / arrived / deaths, Pulled pool); 4..6 remain readable.
+// Version 8: effect budgets, transfers (Transfer pool), status groups, loadout slots.
+// Version 9: the unit module's frozen match outcome (a load after the match end restored no result: bots stopped).
+constexpr uint32_t kSaveVersion = 15; // v11: seat controllers; v12: edited terrain; v13: projectile origin and optional terrain; v14: async unit path requests;
+                                      // v15: numeric mode byte after the tick rate, written by float-mode builds only (deterministic builds keep <= 14).
 void hashControllers(Hasher& h, const std::vector<PlayerInfo>& players) {
     for (const auto& p : players) if (p.controller != defaultController(p.slot)) {
         h.u32(0x53454154); h.u32(p.slot); h.u32(uint32_t(p.controller));
@@ -243,10 +445,13 @@ std::string Simulation::serialize() {
     });
     uint32_t magic = kSaveMagic, version = nondefaultSeats ? 11u : (persistentEcs_.empty() ? 9 : 10), rate = tickRate_;
     version = std::max(version,module_->minimumSaveVersion(*this));
+    if (!kDeterministicSimulation) version = std::max(version, 15u);  // float saves record their numeric mode
     if(version>kSaveVersion)return {};
     a.formatVersion=version;
     uint64_t seed = cfg_.seed, st = rng_.state(), inc = rng_.increment();
-    a(magic, version, seed, rate, tick_, st, inc, players_, pending_, executed_, seqByPlayer_);
+    a(magic, version, seed, rate);
+    if (version >= 15) { uint8_t mode = uint8_t(kNumericMode); a(mode); }
+    a(tick_, st, inc, players_, pending_, executed_, seqByPlayer_);
     World::EntityState es = world_.entityState();
     a(es.gens, es.alive, es.free, es.pendingDestroy);
     if (!module_->serializeState(*this, a)) return {};
@@ -266,6 +471,15 @@ bool Simulation::deserialize(const std::string& bytes, std::string* err) {
     if(version<4 || version>kSaveVersion)
         return fail("save state version "+std::to_string(version)+", reads 4.."+std::to_string(kSaveVersion));
     if(rate!=tickRate_)return fail("tick rate differs");
+    if (version >= 15) {
+        uint8_t mode = 0xFF; a(mode);
+        if (!a.ok() || mode > uint8_t(NumericMode::Float)) return fail("not a save state");
+        a.numericMode = NumericMode(mode);
+    } else a.numericMode = NumericMode::Deterministic;
+    // A deterministic build cannot read Real fields stored as IEEE doubles (Fixed fields look the same in both
+    // modes); a float build converts a deterministic save exactly.
+    if (kDeterministicSimulation && a.numericMode == NumericMode::Float)
+        return fail("save state was made by a float-mode build; this build is deterministic (fixed point)");
     if (version == 11) {
         Archive legacy = a;
         if (deserializeArchive(a, version, err)) return true;
@@ -311,7 +525,10 @@ bool Simulation::deserializeArchive(Archive& a, uint32_t version, std::string* e
     const auto oldSeq=seqByPlayer_;
     const auto oldEvents=events_;
     const double oldAccumulator=accumulator_;
+    std::map<std::string,std::shared_ptr<const std::string>> oldLiveData;
+    for(const auto& [target,slot]:liveData_)oldLiveData.emplace(target,slot.current);
     auto restore=[&](const std::string& why){
+        for(auto& [target,state]:oldLiveData)(void)installLiveDataState(target,state);
         world_=oldWorld;
         rng_=oldRng;
         tick_=oldTick;
@@ -321,7 +538,7 @@ bool Simulation::deserializeArchive(Archive& a, uint32_t version, std::string* e
         seqByPlayer_=oldSeq;
         events_=oldEvents;
         accumulator_=oldAccumulator;
-        ++stateRestoreSerial_;
+        ++stateRestoreSerial_;diagnosticPauseRequested_=false;
         for(auto& hook:stateRestoredHooks_)hook(*this);
         return fail(why);
     };
@@ -338,6 +555,8 @@ bool Simulation::deserializeArchive(Archive& a, uint32_t version, std::string* e
         accumulator_=0.0;
         if(!module_->serializeState(*this,a) || !a.ok())
             return restore("corrupt module state");
+        if(!reinstallLiveDataFromLog())
+            return restore("live data reload in the save state does not apply to this game");
         PersistentEcsRegistry::LoadedHash sourceHash;
         if (a.legacyPlanetV11 && module_->minimumSaveVersion(*this) != 12)
             return restore("missing legacy planetary terrain payload");
@@ -350,10 +569,12 @@ bool Simulation::deserializeArchive(Archive& a, uint32_t version, std::string* e
         module_->hashArchivedState(*this, original, a.moduleHashVersion);
         if (sourceHash.migrated) sourceHash.hash(original);
         else persistentEcs_.hash(world_, original);
-        if (original.value() != savedChecksum)
+        // A save converted from the other numeric mode hashes differently by construction (Q47.16 vs IEEE bits),
+        // so its stored checksum only proves integrity of a same-mode load.
+        if (a.numericMode == kNumericMode && original.value() != savedChecksum)
             return restore(sourceHash.migrated ? "original checksum mismatch during native ECS migration"
                                                : "state checksum mismatch after loading (different rules or map?)");
-        ++stateRestoreSerial_;
+        ++stateRestoreSerial_;diagnosticPauseRequested_=false;
         for(auto& hook:stateRestoredHooks_)hook(*this);
     } catch(const std::exception& e) {
         return restore(std::string("failed to deserialize state: ")+e.what());
@@ -361,17 +582,86 @@ bool Simulation::deserializeArchive(Archive& a, uint32_t version, std::string* e
     return true;
 }
 
-Hasher Simulation::checksumHeader() const {
+Hasher Simulation::checksumHeader(bool liveDataMarks) const {
     Hasher h;
-    h.u32(tick_);
-    h.u64(rng_.state());
-    for (auto& p : players_) { h.u32(p.slot); h.u32(p.team); h.u32(p.alive ? 1 : 0); }
-    hashControllers(h, players_);
+    hashHeader(h, liveDataMarks);
     return h;
+}
+
+void Simulation::hashHeader(Hasher& h, bool liveDataMarks) const {
+    h.section("sim.tick");
+    h.u32(tick_);
+    h.section("sim.rng");
+    h.u64(rng_.state());
+    h.section("sim.players");
+    for (auto& p : players_) { h.u32(p.slot); h.u32(p.team); h.u32(p.alive ? 1 : 0); }
+    h.section("sim.controllers");
+    hashControllers(h, players_);
+    // Reloaded live data (Stage 33) that differs from the setup state; nothing for games that never reloaded.
+    h.section("sim.liveData");
+    if (liveDataMarks) for (const auto& [target, slot] : liveData_)
+        if (slot.current != slot.base) { h.u32(0x4c444154); h.str(target); h.u64(slot.hash); }
+}
+
+// Save-state load: the World and module state already match the end of the log; the owners' non-World data is
+// rebuilt by folding every recorded reload from the base state, then installed without migration.
+bool Simulation::reinstallLiveDataFromLog() {
+    liveDataAssembly_.reset();
+    std::map<std::string, std::string> states;
+    LiveDataAssembler assembly;
+    for (const auto& c : executed_) {
+        if (!isLiveDataCommand(c)) { assembly.reset(); continue; }
+        auto done = assembly.feed(c);
+        if (!done) continue;
+        const auto* o = liveDataOwner(done->target);
+        if (!o) return false;
+        auto it = states.find(done->target);
+        if (it == states.end()) {
+            const auto slot = liveData_.find(done->target);
+            it = states.emplace(done->target, slot != liveData_.end() ? *slot->second.base : o->save(*this)).first;
+        }
+        std::string next;
+        if (!o->fold(*this, it->second, done->payload, next, nullptr)) return false;
+        it->second = std::move(next);
+    }
+    for (auto& [target, slot] : liveData_)
+        if (!states.count(target) && !installLiveDataState(target, slot.base)) return false;
+    for (auto& [target, state] : states) {
+        auto it = liveData_.find(target);
+        if (it == liveData_.end()) {
+            auto base = std::make_shared<const std::string>(liveDataOwner(target)->save(*this));
+            it = liveData_.emplace(target, LiveDataSlot{base, base, liveDataHash(*base)}).first;
+        }
+        if (*it->second.current == state) continue;
+        if (!installLiveDataState(target, state == *it->second.base ? it->second.base
+                                                                    : std::make_shared<const std::string>(state)))
+            return false;
+    }
+    return true;
 }
 
 uint64_t Simulation::checksum() {
     Hasher h = checksumHeader();
+    module_->hashState(*this, h);
+    persistentEcs_.hash(world_,h);
+    return h.value();
+}
+
+HashSections Simulation::checksumSections(int detail) {
+    HashSections out;
+    out.detail = detail;
+    Hasher h(out);
+    hashHeader(h, true);
+    h.section("module");
+    module_->hashState(*this, h);
+    h.section("ecs.persistent");
+    persistentEcs_.hash(world_, h);
+    h.finishSections();
+    return out;
+}
+
+uint64_t Simulation::stateChecksum() {
+    Hasher h = checksumHeader(false);
     module_->hashState(*this, h);
     persistentEcs_.hash(world_,h);
     return h.value();

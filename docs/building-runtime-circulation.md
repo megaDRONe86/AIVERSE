@@ -135,3 +135,28 @@ The network/game owners must register the new snapshot field and command
 dispatcher, supply physical door sensors and route actor motor events.
 Tests and native GPU evidence are explicitly deferred by the user.
 Agent handoff: docs/agent-handoffs/building-lift-safety-network-2026-11-23.md.
+
+## Combining stairs and lifts
+
+Plan room transitions with `planBuildingRoomRoute` and pass the result to
+`BuildingRouteExecutor::begin`. Each connection must join the two rooms in
+either direction. A passage requires a walking acknowledgement and a stair
+requires a climbing acknowledgement from the movement owner. An exterior
+ladder cannot substitute for a passage. While aboard, finish the ride and
+confirm exit or cancel at an open landing before submitting a replacement
+route. The example in `tests/libraries/building_structure_graph_tests.cpp`
+forces a transfer on the middle floor and checks both directions.
+
+## Lift visuals
+
+Use `makeBuildingLiftVisualAssets` once for each generated layout and
+`buildingLiftVisualFrame` for the moving transforms. The cabin frame and
+deck share one model and one material. The entry stays open. Only the
+current landing animates and both doors stay closed in transit. A service
+lift with under 2.15 m of available cabin height keeps its bare platform.
+Use `runtimeLiftPlatformModel` directly for a standalone deck. The frame is
+visual trim and does not enlarge the platform collider.
+
+### Authored BIM lift motion (opt-in)
+
+The existing BuildingLiftController also accepts explicit validated platform-bottom heights and platform pose via initializeAuthored on a fresh controller. BuildingLiftAuthoredLayout validates the synthetic imported layout and derives read-only presentation poses from that controller. Its node/door geometry is not the generated building collider/door layout. Keep the existing host authority and checkpoints; do not attach imported resources to the generated door owner without matching geometry and native acceptance. See docs/bim-ifc.md.

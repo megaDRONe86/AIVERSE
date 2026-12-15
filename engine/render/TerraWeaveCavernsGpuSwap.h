@@ -70,6 +70,8 @@ public:
         try {
             candidate->loadPrepared(dev,prepared.manifest,
                                     std::move(prepared.models),vertexBudget);
+            if(prepared.manifest.getBool("retainLumaCasterGeometry"))
+                candidate->setRuntimeOptions(false,false,false,false);
         } catch(...) {
             // A partially uploaded source may retain GPU retirement tokens.
             // Keep it alive for explicit idle/shutdown in collectAfterGpuIdle.
@@ -125,6 +127,21 @@ public:
     // chunk through the old CutTerrainResident or CaveGeometrySceneResident.
     void draw(render::Renderer3D& renderer) {
         if(active_)active_->draw(renderer);
+    }
+    bool completeRigidAoSources(uint64_t revision,size_t expected)const{
+        if(!revision||revision!=activeRevision_||hasStaged())return false;
+        if(!expected)return !active_;
+        return active_&&active_->completeRigidAoSources(expected);
+    }
+    bool translatedDrawSupported()const noexcept{
+        return !active_||active_->translatedDrawSupported();
+    }
+    void drawTranslated(render::Renderer3D& renderer,render::float3 translation){
+        if(active_)active_->drawTranslated(renderer,translation);
+    }
+    bool drawWithLumaMixedCasters(render::Renderer3D& renderer,render::LumaMixedCasterRoster& roster,
+            render::GeometryClipmapRenderOriginCm origin,render::float3 translation){
+        return !active_||active_->drawWithLumaMixedCasters(renderer,roster,origin,&translation);
     }
     void drawExactPlaced(render::Renderer3D& renderer,const render::mat4& parent){
         if(active_)active_->drawExactPlaced(renderer,parent);

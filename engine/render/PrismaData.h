@@ -46,7 +46,9 @@ enum class PrismaType {
     // distortion/Panini, anamorphic streaks, halation, heat haze/shockwaves,
     // FSR 1 spatial upscaling and the external (DLSS) upscaler route.
     AmbientOcclusion, ScreenSpaceReflections, LensFlare, Smaa, LensDistortion,
-    AnamorphicStreaks, Halation, HeatHaze, Fsr, Dlss, Count
+    AnamorphicStreaks, Halation, HeatHaze, Fsr, Dlss,
+    // 2026-11-29: hardware ray-traced reflections (RtReflections.h; Vulkan ray query / Metal RT).
+    RayTracedReflections, Count
 };
 
 enum class PrismaParamKind { Number, Color, Bool, Text };
@@ -150,12 +152,34 @@ struct BlurPlan { int div = 2; int passes = 2; };               // tilt-shift bl
 BlurPlan tiltBlurPlan(PrismaQuality tier);
 struct ShaftsPlan { int div = 4; int samples = 16; };
 ShaftsPlan shaftsPlan(PrismaQuality tier);
+// Sun shafts strength for a sun direction projected to clip space (viewProj * (sunDir, 0)): 1 while the sun is on or
+// near the screen (NDC within 1.3, or behind the camera close to the view axis, as top-down cameras see it), falling
+// to 0 as the sun moves far outside the frustum to the side (NDC 5.2). |w| keeps it continuous through 90 degrees (#477).
+float shaftsOffscreenFade(float clipX, float clipY, float clipW);
 // Screen-space ambient occlusion: AO buffer at size / div, directions x steps per pixel.
 struct AoPlan { int div = 2; int directions = 2; int steps = 4; };
 AoPlan aoPlan(PrismaQuality tier);
 // Screen-space reflections: trace buffer at size / div, maximum march steps (authored steps are capped).
 struct SsrPlan { int div = 1; int maxSteps = 32; int refine = 4; };
 SsrPlan ssrPlan(PrismaQuality tier);
+// Ray-traced reflections: reflection image at resolutionScale of the scene (quantized to 1/8 steps,
+// clamped 0.25..1, never below 16 px), "mode" text hybrid (default) / full. bounces = authored bounces
+// capped by the quality tier (High 4, Medium 2, Low 1; QualityGovernor lowers the tier under load);
+// bounceMaxRoughness = authored value or maxRoughness when 0.
+struct RtReflectionPlan {
+    int width = 1, height = 1; bool hybrid = true; int samplesPerPixel = 1;
+    int bounces = 1, requestedBounces = 1; float bounceMaxRoughness = 0.5f;
+    bool glass = false; int glassLayers = 4;     // transparent layers on the reflected rays (rt/shading-complete)
+};
+RtReflectionPlan rtReflectionPlan(const PrismaEffect& e, int sceneWidth, int sceneHeight,
+                                  PrismaQuality tier = PrismaQuality::High);
+// rayTracedReflections quality presets (`"quality": "low|medium|high|ultra"`, stored as the number 1..4, 0 = custom):
+// a preset sets mode, resolutionScale, maxRoughness, samplesPerPixel, bounces, denoiseIterations, shadowRays, glass,
+// glassLayers, hitAo, hitAoRays; keys written next to it in the same JSON object win. Native code calls
+// applyRtReflectionQuality on an effect (all preset keys). Names: "" (custom), "low", "medium", "high", "ultra".
+bool parseRtReflectionQuality(const std::string& name, int& level);
+const char* rtReflectionQualityName(int level);
+void applyRtReflectionQuality(PrismaEffect& e, int level);
 // Lens flare ghosts / anamorphic streaks / halation work at size / div.
 struct FlarePlan { int div = 4; int blurPasses = 1; };
 FlarePlan flarePlan(PrismaQuality tier);

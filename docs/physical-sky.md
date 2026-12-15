@@ -81,11 +81,67 @@ surface lighting remains host-owned. No weather simulation is implemented here.
 `./run-tests.sh --filter '^physical_sky$'` reaches the CPU configuration, quality,
 resource lifetime, framebuffer-feedback and shader-failure regression test.
 The ordinary HDR GPU fixture accepts `AIVERSE_PHYSICAL_SKY_TEST` values `clouds`,
-`clear`, `no-rays`, `sunset`, `inside`, `above`, `medium`, `ortho`, `night`, with fixed animation time and
+`clear`, `no-rays`, `sunset`, `inside`, `above`, `medium`, `ortho`, `night`, `night-clear`, `night-wide`,
+`night-moon`, `night-crescent`, `night-clouds`, `twilight`, with fixed animation time and
 `AIVERSE_HDR_CAPTURE` as the output path. Build `aiverse_hdr_scene` with
 `AIVERSE_BUILD_HDR_TESTS=ON`; run the same fixture on Metal and `aiverse_hdr_gl`
 for GL. Exact executed results and remaining platforms are in
 [the handoff](agent-handoffs/physical-sky-clouds-2026-11-20.md).
+
+## Night sky: stars, Milky Way and moon
+
+When the sun sets, the same pass draws a procedural night sky. Nothing is a texture:
+stars, the Milky Way, the moon and the glow of the night air are computed per sky pixel.
+They are on by default once `physicalSky.enabled` is true; see the
+[night preset](../examples/render/physical-sky-night.json).
+
+- **Stars**: three hashed layers with a steep magnitude curve (many faint, few
+  bright), colour by temperature (blue-white to red), atmospheric extinction and
+  reddening towards the horizon, twinkling that grows near the horizon. Each star is a
+  gaussian of at least ~0.75 px, energy-normalised, so it does not flicker under TAA
+  and keeps its brightness when resolution or field of view change.
+- **Milky Way**: a band along the real galactic plane, a bulge towards the galactic
+  centre, fbm star clouds and dark dust lanes; it also densifies faint stars.
+- **Moon**: a lit sphere with maria, terminator, phase and faint earthshine; a halo
+  scaled by the `mie` coefficient. Moonlight brightens the night air and lights
+  clouds (silver linings, self-shadowed like sunlight). Moonlit tones are slightly
+  blue (scotopic look).
+- **Twilight**: a blue dome and warm belt towards the set sun (multiple scattering
+  the single-scattering atmosphere lacks). Stars fade in from sunset to about -12°.
+- **Fading**: stars vanish in a bright sky by contrast; airglow and moonlight
+  terms are weighted by a night factor computed from sun elevation and sun
+  luminance. A host that dims the sun at night instead of setting it (legacy
+  day/night palettes) therefore also gets stars. Daytime renders are unchanged
+  except for the moon, which stays faintly visible in a day sky as in reality.
+
+Celestial motion has no clock of its own: it follows the main sun. The celestial
+pole comes from `latitude` and `north`; the sky frame turns with the sun's hour
+angle, so any day/night driver (time of day, scripts, PHYSIS-independent hosts)
+moves stars and moon consistently. The moon sits on the great circle through the
+sun at the elongation given by `moonPhase` (waxing moon east of the sun, full moon
+opposite it with the opposite declination), tilted by `moonTilt`.
+
+| Field | Meaning / default |
+|---|---|
+| stars / moon | Star field with Milky Way (true); moon disk and moonlight (true) |
+| starBrightness / starDensity | Star radiance (1, 0..20); star count (1, 0..4) |
+| twinkle / milkyWay / nightGlow | Scintillation (1, 0..4); Milky Way radiance (1, 0..8); airglow (1, 0..10) |
+| latitude / north | Observer latitude in degrees (45); azimuth of north from +Z towards +X (0). East is -X when north is +Z |
+| starRotation | Extra rotation of the sky around the pole, degrees (0): season / sidereal offset |
+| moonPhase | 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter (0.4) |
+| moonSize / moonBrightness / moonTilt | Angular size relative to the real moon (2.5, artistic default); radiance (1); tilt off the sun's great circle, degrees (5) |
+
+`render::evaluatePhysicalSkyCelestial(settings, sunDir)` returns the pole, the
+rotating sky frame, the moon direction, its lit fraction and angular radius on the
+CPU. Hosts can use it to aim a moonlight key light (`Renderer3D::lighting`) so that
+shadows match the visible moon; the sky pass itself never changes scene lighting.
+
+Limits: only on Medium/High with HDR (like the rest of the pass); Low/WebGL2 and
+the planet-map starfield (`GamePlanetShaders.h`) still use their own backgrounds.
+Orthographic cameras get only airglow (no stars or moon, the view has one sky
+direction). No star catalogue, eclipses, lunar libration or planets. Exposure is
+host-owned: with auto exposure enabled night skies are brightened accordingly.
+Captures of every fixture case are in `docs/evidence/night-sky/`.
 
 ## PHYSIS weather binding
 
@@ -146,3 +202,16 @@ Local sphere/OBB fog with runtime reveal is a separate opt-in pass; see
 The legacy `PostFx` alias forwards to `Prisma` and retains these APIs. On main,
 atmosphere/fog feed exposure metering, motion/temporal resolve and bloom.
 New targets use PRISMA roles 200/201 (DoF retains role 50).
+
+
+### Cloud transmission for atmospheric shafts
+
+On native-sized views of at least 786,432 pixels, the physical sky can reuse below-cloud sunlight transmission for its volumetric shafts. Parallel sun rays entering the cloud deck at the same point cross the same density field. A 512 by 512 linear HDR texture stores those integrals at world-space spacing of one sixty-fourth of the authored cloud scale. Wind advection moves the lookup coordinates. Changes to the sun, cloud profile, integration budget or covered area refresh the field. Receivers outside the grid, within or above the deck, and clipped sun rays use the direct integral. The primary cloud march, its light samples, terrain shadow lookups and atmospheric output remain at their authored quality.
+
+At 1024×768 and above, a perspective view of the cloud deck from below evaluates its radiance and transmission on a half-width, half-height grid each frame. The grid uses the original view and light marches, weather, elapsed time and quality budget. The native pass still reads scene depth per pixel. Opaque foreground, the solar disk, the immediate horizon and rays with potential local shadow-map intersections retain a direct native calculation for the daytime field. The latter test bounds the interval from the first to the last shaft sample in shadow clip space. At lower sun or night only the cloud slab is reconstructed. The stars and lunar disk always use the native angular pixel footprint. Downward views, cameras inside or above the deck, small targets and resource allocation failure use the original full-resolution integration. The angular grid carries no history between frames.
+
+### Night controls in Studio and MCP
+
+Open **Post FX → Night sky** and select **Game** or **This map**. Physical sky enables the atmospheric pass. Stars and Moon can be switched independently. Adjust latitude and north in degrees, star density, brightness and rotation, twinkle, the Milky Way, airglow, and the Moon's phase, size, brightness and tilt. Phase runs from new at 0 through full at 0.5 and back to new at 1. The existing scene sun drives the celestial frame. Reset removes the individual override and displays the value inherited from the game or renderer defaults.
+
+Read settings and ranges with `postfx_physical_sky_get {"scope":"map"}`. For example, `postfx_physical_sky_set {"scope":"map","settings":{"enabled":true,"moonPhase":0.5}}` changes two fields. `postfx_physical_sky_set {"scope":"map","inherit":["moonPhase"]}` restores the game phase. Map edits use normal map save and undo; game edits save the project manifest. Invalid fields and out-of-range values are rejected together.

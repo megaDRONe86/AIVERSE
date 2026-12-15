@@ -1,5 +1,6 @@
 // The game wizard's agent step (WizardAgent.h).
 #include "WizardAgent.h"
+#include "ShellCommand.h"
 
 #include <algorithm>
 #include <chrono>
@@ -44,7 +45,7 @@ namespace {
 // then where installers put claude / codex, then ask the user's shell (login + interactive: .zprofile and .zshrc).
 std::string findCli(const std::string& name) {
 #if defined(_WIN32)
-    return std::system(("where " + name + " >NUL 2>NUL").c_str()) == 0 ? name : std::string();
+    return shellRun("where " + name + " >NUL 2>NUL") == 0 ? name : std::string();
 #else
     std::error_code ec;
     auto exe = [&](const fs::path& p) { return fs::is_regular_file(p, ec) && ::access(p.c_str(), X_OK) == 0; };
@@ -100,7 +101,7 @@ std::string findCli(const std::string& name) {
 }
 
 [[maybe_unused]] std::string clip(const std::string& s, size_t n) {
-    std::string o = s.substr(0, n);
+    std::string o = wiz::utf8Prefix(s, n); // whole UTF-8 characters: agent text is often Cyrillic
     for (char& c : o) if (c == '\n' || c == '\r') c = ' ';
     return s.size() > n ? o + "…" : o;
 }
@@ -128,8 +129,10 @@ std::string wizardAgentTask(const WizardSpec& s, const std::string& dir, const s
          "1. Прочитай справочники: rules_schema (формат правил), script_api (Lua), ui_api (экраны), gen_presets. Посмотри rules_list, "
          "game_file_read rules.json, WIZARD.md.\n"
          "2. Составь список всего, что есть в описании, и сверь с проектом.\n"
-         "3. Типы, ресурсы, фракции, техи, победа, экономика — rules_merge / rules_set / rules_delete. Механики, которых нет в "
-         "блоках данных — Lua: script_write {register: true} + script_check (в симуляции только целые и fx(), без float).\n"
+         "3. Типы, ресурсы, фракции, техи, победа, экономика — rules_merge / rules_set / rules_delete. Прежде чем писать свой Lua "
+         "для механики, вызови rules_schema без пути и проверь, есть ли готовый блок данных; если есть — настрой его вместо Lua. "
+         "Механики, которых нет в блоках данных — Lua: script_write {register: true} + script_check (в симуляции только целые и "
+         "fx(), без float).\n"
          "4. Карты — map_new / map_generate / entity_place / player_set / map_save {addToGame: true}; уровни мастера — "
          "maps/wiz_level_*.json (генерируются по `generate`; поменяй пресет, если нужно), обучение — maps/wiz_tutorial.json.\n"
          "5. Проверяй всё: rules_lint, map_validate, match_run на каждой карте (матч должен заканчиваться), balance_* для баланса.\n"

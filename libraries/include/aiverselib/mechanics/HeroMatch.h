@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/mechanics/Namespace.h"
-// hero-match: rules of team hero matches (MOBA / hero shooters): draft, shop, recall, courier, kill credit, respawn.
+// hero-match: rules of team hero matches: draft, shop, recall, courier, kill credit, respawn.
 // - Draft: a data sequence of (team, Pick|Ban) turns with a time limit per turn; a timeout picks or bans the lowest
 //   available hero; no duplicates; the result is the picks of each team.
 // - Shop: items with cost and recipe components; buying consumes owned components first, needs the hero inside a shop
@@ -10,7 +10,7 @@
 // - Kill credit: last hit gold/xp, denies of own units below a health share, assists for damage dealt within a window,
 //   kill streak bounty, respawn timer from level.
 // Integer math, ascending ids, strictly increasing ticks; record kinds 218 (DraftState) and 219 (HeroMatchState).
-#include "PolicyCommon.h"
+#include "engine/mechanics/PolicyCommon.h"
 namespace aiverse::lib::mechanics {
 // ---- Draft.
 struct DraftTurn {int32_t team=0;bool ban=false;};

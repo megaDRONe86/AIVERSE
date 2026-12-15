@@ -27,6 +27,7 @@ struct BakeMaterial {
     std::shared_ptr<const render::Image> texture;   // sRGB RGBA8 base colour (CPU pixels), optional
     float alphaCutoff = -1;                 // >= 0: alpha-tested against the texture alpha (foliage)
     bool doubleSided = false;
+    bool vertexColors = true;
 };
 
 struct BakeMesh {
@@ -34,6 +35,7 @@ struct BakeMesh {
     std::vector<float2> uv, uv2;            // uv2: lightmap UVs in [0, 1] (empty: the mesh only casts)
     std::vector<uint32_t> idx;
     std::vector<uint16_t> triMaterial;      // per triangle, index into BakeScene::materials
+    std::vector<uint32_t> colors;          // optional linear RGBA8, one per vertex
 };
 
 struct BakeInstance {
@@ -88,6 +90,8 @@ struct BakeSettings {
     int threads = 0;                        // 0 = hardware threads
     uint32_t seed = 1;
     float rgbmRange = 8;
+    bool followDaylight = false; // opt-in for outdoor bakes without constant artificial light
+    bool directional = false; // store the dominant incoming light vector in mask.gba
 };
 
 // Fraction 0..1 of the stage; return false to cancel. Called from the baking thread.
@@ -101,6 +105,15 @@ struct BakeStats { int instances = 0, regions = 0, pages = 0, texels = 0, probes
 // Bakes lightmaps + probes. Output is bit-identical for the same input regardless of thread count.
 bool bakeLighting(const BakeScene& scene, const BakeSettings& settings, LightmapData& out, std::string& error,
                   const ProgressFn& progress = {}, BakeStats* stats = nullptr);
+
+// Same bake with the per-texel integration of every page replaced (GPU baker: engine/bake/GpuBaker.h).
+// Scene build, regions, rasterization, denoise, dilation, encoding and probes are unchanged. The integrator gets
+// R sized and cleared exactly as the CPU path leaves it before integrating, and the clamped settings.
+namespace detail { struct SceneRT; struct BakeTexel; struct BakePageResult; }
+using BakeIntegrator = std::function<bool(const detail::SceneRT& rt, const BakeSettings& st, size_t page, int W, int H,
+                                          const std::vector<detail::BakeTexel>& texels, detail::BakePageResult& R, std::string& error)>;
+bool bakeLightingWith(const BakeScene& scene, const BakeSettings& settings, LightmapData& out, std::string& error,
+                      const ProgressFn& progress, BakeStats* stats, const BakeIntegrator& integrate);
 
 // Settings <-> JSON (editor, MCP, the bake header). Unknown keys are ignored; values are clamped.
 std::string settingsToJson(const BakeSettings& s);

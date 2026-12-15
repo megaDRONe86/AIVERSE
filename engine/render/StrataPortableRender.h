@@ -9,15 +9,18 @@
 #include "GlobalGeometryPool.h"
 #include "StrataIndexResidency.h"
 #include "StrataDebugView.h"
+#include "SunShadowStrataLeaves.h"
 
 #include <memory>
 #include <map>
 #include <tuple>
+#include <span>
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
+namespace aiverse::render { class GeometryScene; }
 namespace aiverse::render::strata {
 
 // The owning Renderer3D draws the same prepared alias Model in main,
@@ -28,6 +31,86 @@ struct PortablePassView {
     int width = 0, height = 0;
     bool clipDepthZeroToOne = true;
     float errorThresholdPixels = 1.0f;
+};
+// Immutable auxiliary selection receipt. It owns CPU alias metadata, not
+// the source or its GPU resources. The source owner must retain both through
+// all consumers and the covering fence. A receipt authorizes only this view,
+// transform and submission, never another camera or a VSM caster cohort.
+class ResidentViewPacket final {
+    friend class PortableSource;
+    friend class ResidentViewPacketPool;
+    Model alias_;
+    const Model* sourceIdentity_=nullptr; // identity only; never dereferenced by pool
+    mat4 world_{};
+    std::vector<PortablePassView> passes_;
+    gfx::BufferHandle sourceVertex_{},sourceIndex_{};
+    uint32_t sourceFirst_=0,sourceBase_=0;
+    uint64_t view_=0,fence_=0;
+    bool forceFinest_=false,exactOriginal_=false,coarseCertified_=false;
+    uint64_t originalTriangles_=0,selectedTriangles_=0;
+    ResidentViewPacket()=default;
+public:
+    ResidentViewPacket(const ResidentViewPacket&)=delete;
+    ResidentViewPacket& operator=(const ResidentViewPacket&)=delete;
+    const Model& model()const noexcept{return alias_;}
+    uint64_t view()const noexcept{return view_;}
+    uint64_t fence()const noexcept{return fence_;}
+    bool current(const gfx::Device& device)const noexcept;
+    // A conservative first receiver route: exact original oriented leaf
+    // triangles only. A coarse selection is never admitted by this receipt.
+    bool matchesExactReceiver(const gfx::Device&,const Model& original,uint64_t view,
+        const mat4& world,const mat4& viewProjection,int width,int height,
+        bool clipDepthZeroToOne)const noexcept;
+    // Separate bounded simplification receipt, not exact surface parity.
+    // Requires a full original caster and independent conventional shadow
+    // path; never use the selected parent triangles as caster identity.
+    bool matchesCoarseReceiver(const gfx::Device&,const Model& original,uint64_t view,
+        const mat4& world,const mat4& viewProjection,int width,int height,
+        bool clipDepthZeroToOne)const noexcept;
+    // Encode-time check for the already admitted immutable alias. Initial
+    // submission must still validate original identity and world transform.
+    bool matchesCoarseReceiverRaster(const gfx::Device&,const Model& alias,uint64_t view,
+        const mat4& viewProjection,int width,int height,bool clipDepthZeroToOne)const noexcept;
+    uint64_t originalTriangles()const noexcept{return originalTriangles_;}
+    uint64_t selectedTriangles()const noexcept{return selectedTriangles_;}
+    bool matches(const gfx::Device& device,uint64_t view,const mat4& world,
+                 std::span<const PortablePassView> passes,bool forceFinest)const noexcept;
+};
+// Bounded owner-thread CPU alias retention. Renderer/cache consumers must
+// detach before marking a ticket retired. A real completed GPU fence is
+// also required before destruction. Source/sidecar remain externally owned;
+// drain this pool before their shutdown/reload. Never reuse ticket IDs.
+class ResidentViewPacketPool final {
+    struct Entry {
+        std::unique_ptr<const ResidentViewPacket> packet;
+        size_t records=0;
+        bool cpuDetached=false;
+    };
+    gfx::Device& device_;
+    size_t maxPackets_,maxRecords_,records_=0;
+    uint64_t next_=1;
+    std::map<uint64_t,Entry> entries_;
+public:
+    static constexpr size_t kMaxPackets=128,kMaxRecords=65536;
+    explicit ResidentViewPacketPool(gfx::Device& device,size_t maxPackets=kMaxPackets,
+                                    size_t maxRecords=kMaxRecords);
+    ResidentViewPacketPool(const ResidentViewPacketPool&)=delete;
+    ResidentViewPacketPool& operator=(const ResidentViewPacketPool&)=delete;
+    // Transfer only on success. A zero ticket leaves the caller's packet
+    // intact for ordinary original-geometry fallback.
+    uint64_t adopt(std::unique_ptr<const ResidentViewPacket>& packet);
+    const ResidentViewPacket* current(uint64_t ticket)const noexcept;
+    // Owner-only CPU detachment identity; not usable for rendering.
+    const Model* retainedModel(uint64_t ticket)const noexcept;
+    // Caller certifies ALL CPU readers and pointer-keyed caches detached.
+    // Once detached, no new consumer may acquire this ticket.
+    bool markCpuDetached(uint64_t ticket)noexcept;
+    size_t collect()noexcept;
+    bool retainsSource(const Model& source)const noexcept;
+    size_t size()const noexcept{return entries_.size();}
+    size_t records()const noexcept{return records_;}
+    size_t packetCapacity()const noexcept{return maxPackets_;}
+    bool empty()const noexcept{return entries_.empty();}
 };
 // Opt-in temporal history of the SELECTED LOD frontier. Its owner is ONE
 // GeometryScene instance, not the shared source ModelAsset: two instances
@@ -65,6 +148,7 @@ struct PortableRenderStats {
     bool streamingIndices = false;
     uint64_t residentIndexBytes = 0;
     uint64_t hysteresisTransitions=0;
+    uint32_t macroClusterCertificates=0,macroClusterFaces=0; // staged exact CPU provenance
     bool forcedFinest = false;
 };
 
@@ -95,11 +179,42 @@ private:
     std::vector<uint32_t> wide_;
     size_t size_ = 0;
 };
+class PortableSource;
+// Optional, bounded, synchronous copy of the exact selected index bytes.
+// Not a second hierarchy or geometry owner. Only a successful preparation
+// can populate it. Invalidated by subsequent prepare/residency operations.
+class PortableCpuIndexCapture {
+public:
+    static constexpr size_t kMaxIndices=65536u*3u;
+    explicit PortableCpuIndexCapture(size_t maxIndices=kMaxIndices):limit_(maxIndices){}
+    bool valid()const noexcept{return owner_!=nullptr;}
+    size_t indexCount()const noexcept{return count_;}
+private:
+    friend class PortableSource;
+    struct Range {
+        uint32_t first=0,count=0;
+        int material=-1;
+        std::vector<uint32_t> indices;
+    };
+    void reset(){owner_=nullptr;alias_=nullptr;count_=0;ranges_.clear();}
+    size_t limit_=kMaxIndices,count_=0;
+    const PortableSource* owner_=nullptr;
+    const Model* alias_=nullptr;
+    uint64_t epoch_=0;
+    gfx::BufferHandle vb_{},ib_{};
+    uint32_t baseVertex_=0,firstIndex_=0;
+    mat4 world_{};
+    std::vector<std::vector<Range>> ranges_;
+};
 struct PortableCompactBuffer {
     gfx::BufferHandle buffer;
     size_t capacityBytes=0;
     uint64_t signature=0;
     std::vector<uint32_t> scratch;
+    // Only the explicit exact CPU capture route keeps these bounded bytes.
+    // Never use a hash-only compacted-buffer reuse as a caster certificate.
+    std::vector<uint32_t> verifiedCpuIndices;
+    gfx::BufferHandle verifiedBuffer{};
     uint64_t uploads=0, reuses=0;
     // Immutable per selection: a new buffer only when the selection changes;
     // replaced buffers are destroyed after kRetireAfter further prepares,
@@ -116,6 +231,7 @@ struct PortableCompactBuffer {
         if(buffer.valid())dev.destroyBuffer(buffer);
         for(auto& r:retired)dev.destroyBuffer(r.first);
         retired.clear(); buffer={}; capacityBytes=0; signature=0;
+        std::vector<uint32_t>().swap(verifiedCpuIndices);verifiedBuffer={};
     }
 };
 class PortableSource final {
@@ -123,7 +239,8 @@ public:
     PortableSource() = default;
     PortableSource(const PortableSource&) = delete;
     PortableSource& operator=(const PortableSource&) = delete;
-    ~PortableSource() = default; // device must be passed to shutdown explicitly
+    ~PortableSource() { if(imageAliasProof_)imageAliasProof_->revoke(); }
+    // Native device must still be passed to shutdown explicitly.
 
     // indexBudgetBytes==0 preserves the fully resident Stage 14 index path.
     // Positive budgets opt in to real, root-first compact GPU index residency.
@@ -156,8 +273,50 @@ public:
                       Model& output, std::string* error = nullptr,
                       PortableLodHistory* temporalHistory = nullptr,
                       float hysteresisFraction = 0.f,
-                      PortableCompactBuffer* compact = nullptr);
+                      PortableCompactBuffer* compact = nullptr,
+                      PortableCpuIndexCapture* capture = nullptr);
+    // Independent auxiliary view selection over an immutable, complete,
+    // fully resident sidecar. No compact buffers, streaming, temporal state,
+    // primary CPU capture invalidation, debug publication or MACRO receipts.
+    // Output must be a separate host-owned alias, retained with its source
+    // and sidecar until all consumers have finished. On refusal unchanged.
+    // This is geometry selection, NOT a VSM colour-receiver certificate.
+    bool prepareResidentViewAlias(const mat4& instanceWorld,
+                      const std::vector<PortablePassView>& passes,
+                      bool forceFinestForUnspecifiedPass,
+                      Model& output, std::string* error = nullptr);
+    // Seal a distinct immutable alias and exact view receipt for one native
+    // GPU submission. No ownership of source GPU resources is transferred.
+    std::unique_ptr<const ResidentViewPacket> prepareResidentViewPacket(
+        uint64_t view,const mat4& world,const std::vector<PortablePassView>& passes,
+        bool forceFinestForUnspecifiedPass,std::string* error=nullptr);
+    // Optional exact leaf proof: call before the immutable original upload,
+    // after upload preparation. Cannot replace a staged source's proof.
+    void prepareSunVsmLeafProof(const Model& source,const ModelAsset& asset);
     bool validFor(const Model& source) const;
+    SunVsmStrataBinding sunVsmLeafBinding(const Model& source,uint32_t mesh,uint32_t primitive)const;
+    // Advisory demand merged by GeometryScene before its existing upload budget.
+    void collectSunVsmResidencyDemands(const mat4& world,const SunVsmProjection& projection,
+        const SunVsmFrame& frame,std::span<const SunVsmRequest> requests,
+        size_t& remainingTests,size_t& remainingLeaves,size_t& remainingRecords,
+        std::vector<IndexDemand>& out)const;
+    // Same live staging generation, not merely the same source address.
+    bool ownsAlias(const Model& alias) const noexcept {
+        return imageAliasProof_&&alias.portableImageAliasProof.lock()==imageAliasProof_&&
+            imageAliasProof_->source()==source_;
+    }
+    std::span<const ModelVertex> capturedCpuVertices(const Model& alias,
+            const mat4& world,const PortableCpuIndexCapture& capture)const;
+    std::span<const uint32_t> capturedCpuIndices(const Model& alias,const mat4& world,
+            const PortableCpuIndexCapture& capture,size_t mesh,size_t primitive)const;
+    // Read-only exact prepared alias ranges, not another frontier selection.
+    // Fully resident, non-compacted, complete source only. The caller must
+    // hold the source/asset/alias at the same immutable submission barrier.
+    // Spans borrow the original CPU vertex/index storage; never retain them
+    // past the synchronous consumer call or after any source mutation.
+    std::span<const ModelVertex> preparedCpuVertices(const Model& alias)const;
+    std::span<const uint32_t> preparedCpuIndices(const Model& alias,
+                                                 size_t mesh,size_t primitive)const;
     // Must be called with the same live device used by stage(). A wrong
     // device is refused without destroying foreign RHI buffer handles.
     void shutdown(gfx::Device& device);
@@ -185,7 +344,7 @@ public:
     // Bytes of the compressed CPU index copy kept for compacted submission.
     size_t cpuIndexBytes() const { return cpuIndices_.bytes(); }
     // GPU bytes of the full index stream (0 when compacted-only).
-    size_t gpuIndexBytes() const { return sidecarSkipped_ ? 0 : size_t(indexCount_)*4u; }
+    size_t gpuIndexBytes() const { return meshTableBytes_ + (sidecarSkipped_ ? 0 : size_t(indexCount_)*4u); }
     bool mergeAdjacentClusters() const { return mergeAdjacent_; }
     const std::vector<SelectedCluster>& debugSelection() const {
         return debugSelection_;
@@ -198,10 +357,29 @@ public:
     const std::vector<uint8_t>& legacyMaterialMask() const { return legacyMaterialMask_; }
     bool partial() const { return !legacyMaterialMask_.empty(); }
 private:
+    friend class aiverse::render::GeometryScene;
+    bool prepareModelImpl(const mat4&,const std::vector<PortablePassView>&,
+                          bool,Model&,std::string*,PortableLodHistory*,float,
+                          PortableCompactBuffer*,PortableCpuIndexCapture*,bool isolated);
+    std::shared_ptr<const uint8_t> sunVsmResidencyEpoch_;
+    bool sunVsmDiskStream_=false;
+    size_t sunVsmDiskReferenceBytes_=0;
+    // Opt-in scene owner reserves existing immutable CPU payload; no copy.
+    size_t retainSunVsmDiskReference(size_t remainingSceneBytes)noexcept;
+    mutable std::map<std::pair<uint32_t,uint32_t>,
+        std::shared_ptr<const std::vector<SunVsmStrataPageRange>>> sunVsmResidentRanges_;
+    const Model* sunVsmProofSource_=nullptr;
+    const ModelAsset* sunVsmProofAsset_=nullptr;
+    uint64_t sunVsmProofRevision_=0;
+    std::map<std::pair<uint32_t,uint32_t>,std::shared_ptr<const std::vector<SunVsmStrataLeaf>>> sunVsmLeafProofs_;
+    bool sunVsmCoarseProofComplete_=false;
     gfx::Device* device_ = nullptr; // borrowed: index handles belong to this RHI device
     const Model* source_ = nullptr; // borrowed, never dereference after unload
+    std::shared_ptr<const PortableImageAliasProof> imageAliasProof_;
     const ModelAsset* asset_ = nullptr; // borrowed immutable CPU asset
     gfx::BufferHandle indexBuffer_{};
+    std::vector<gfx::BufferHandle> meshTables_;
+    size_t meshTableBytes_=0;
     // Dedicated GLES3/Vulkan sidecars borrow the source VB/IB, but do not
     // own a GeometryPool lease. Snapshot the original binding to reject
     // source unload/reupload even when callers forget a revision bump.
@@ -224,6 +402,10 @@ private:
     bool debugCapture_ = false;
     bool mergeAdjacent_ = false;
     std::vector<SelectedCluster> debugSelection_;
+    uint64_t captureEpoch_=0;
+    void invalidateCpuCapture()noexcept{if(++captureEpoch_==0)++captureEpoch_;}
+    std::map<std::pair<uint32_t,uint32_t>,std::shared_ptr<const macro::SurfaceRayTrianglePatch>> macroClusterPatches_;
+    std::shared_ptr<const uint8_t> macroClusterEpoch_; // revoke all published aliases before a residency update
 };
 
 } // namespace aiverse::render::strata

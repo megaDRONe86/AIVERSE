@@ -1,8 +1,13 @@
 #include "engine/ui/RaceHud.h"
 #include "engine/platform/WindowSettings.h"
+#include "engine/platform/Haptics.h"
 #include "engine/render/PrismaVolumeData.h"
 #include "engine/render/PrismaDlss.h"
 #include "engine/game/InitialVars.h"
+#if !defined(NDEBUG)
+#include "engine/livepatch/NativeParity.h"
+#include "engine/pack/Sha256.h"
+#endif
 #include "engine/data/JsonCompose.h"
 // Generic RTS game client. Everything game-specific comes from the project's data (game.json,
 // rules.json, maps): the same executable plays a Warcraft-like, a Red-Alert-like or a
@@ -18,6 +23,7 @@
 #include <fstream>
 #include "engine/core/Hash.h"
 #include <cstdlib>
+#include <cstring>
 #if defined(__ANDROID__)
 #include <android/log.h>
 #endif
@@ -25,6 +31,9 @@
 #include <array>
 #include <cmath>
 #include <chrono>
+#if defined(AIVERSE_WITH_VULKAN) && !defined(__APPLE__)
+#include "engine/gfx/vulkan/Vulkan.h"
+#endif
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -38,7 +47,14 @@
 #include "engine/render/GlobalGeometryPool.h"
 #include "ClientSplash.h"
 #include "NoticeEvents.h"
-#include "GameClient.h"
+#include "GameClientMembers.h"
+#if AIVERSE_NATIVE_HOT_RELOAD
+#include "engine/game/NativeHotReload.h"
+#endif
+#include "engine/render/HybridAoSceneHost.h"
+#include "engine/render/RenderLightingSettings.h"
+#include "engine/render/SunShadowProjection.h"
+#include "engine/render/SunShadowCasterPages.h"
 #include "StartPlayers.h"
 #include "engine/view/game/EncounterDecals.h"   // boss encounters: ground marks
 #include "engine/platform/ContentReader.h"
@@ -61,6 +77,46 @@ namespace aiverse::client {
 
 GameClient::GameClient() = default;
 GameClient::~GameClient() = default;
+
+// Accessors of members held through Indirect<T> (GameClient.h forward-declares their types).
+bool GameClient::canShutdown() const noexcept { return !view_->modelMutationBlocked(); }
+GameViewAssetResidencyStats GameClient::assetResidencyStats() const { return view_->assetResidencyStats(); }
+const render::GeometryScene& GameClient::staticGeometry() const { return view_->geometryScene(); }
+const render::Prisma& GameClient::prismaDiagnostics() const { return *prisma_; }
+void GameClient::setHostPostQuality(render::PrismaQuality quality) {
+    hostPostQuality_=quality;
+    prisma_->setQuality(quality);
+}
+gfx::TextureHandle GameClient::lensColorTarget(uint64_t key) const {
+    return lensCamerasActive_?lensCameras_->colorTarget(key):gfx::TextureHandle{};
+}
+gfx::TextureHandle GameClient::lensDepthTarget(uint64_t key) const {
+    return lensCamerasActive_?lensCameras_->depthTarget(key):gfx::TextureHandle{};
+}
+bool GameClient::lensTargetInfo(uint64_t key,int& w,int& h,bool& hdr) const {
+    return lensCamerasActive_&&lensCameras_->targetInfo(key,w,h,hdr);
+}
+std::string GameClient::lensHybridAoStatus(uint64_t cameraEntity)const{
+    return lensCamerasActive_?lensCameras_->host().postFx().hybridAoStatus(Entity::fromPacked(cameraEntity)):"off";
+}
+bool GameClient::bindLensColorTarget(int slot,uint64_t key) const {
+    return lensCamerasActive_&&dev_&&lensCameras_->bindColorTarget(*dev_,slot,key);
+}
+#if !defined(NDEBUG)
+markup::OpaqueMetadataReadback::Ptr GameClient::takeMarkupOpaqueCapture() { return std::exchange(markupOpaqueCapture_,{}); }
+markup::PerfFrame GameClient::markupPerfSnapshot() const {
+    markup::PerfFrame p;std::vector<markup::PerfEntry> cpu;
+    for(const auto& s:r3d_->renderSections())cpu.push_back({markup::perfLabel(s.name),s.ms});
+    p.cpu=markup::perfAggregate(cpu);p.drawCalls=r3d_->drawCalls();
+    return p;
+}
+#endif
+bool GameClient::planet() const { return view_->planetMode(); }
+int GameClient::fxQuality() const { return fx_->quality(); }
+void GameClient::setFxQuality(int quality) { fx_->setQuality(quality); }
+void GameClient::fxStartMatch() { fx_->startMatch(*sim_, spectator_ ? 0 : human_, *view_, mod().state(*sim_).grid); }
+void GameClient::fxStopMatch() { fx_->stopMatch(); }
+void GameClient::fxConfigureEntityEffects(const Json& map) { fx_->configureEntityEffects(rulesJson_, map); }
 
 bool GameClient::updateCavernsVisual(const Json& authored) {
     if(!dev_||!sim_||!authored.isObject())return false;
@@ -106,7 +162,11 @@ void GameClient::initStep(gfx::Device& dev, int step) {
         }
         std::string text;
         try {
-            if (!platform::readContentFile("game.json", text)) throw std::runtime_error("game.json not found in content");
+            if (!platform::readContentFile("game.json", text)) {
+                // Protected build whose key server could not activate it: say so instead of "missing".
+                const platform::ProtectionStatus protection = platform::protectionStatus();
+                throw std::runtime_error(!protection.error.empty() ? protection.error : "game.json not found in content");
+            }
             manifest_ = Json::parse(text);
             edgeScroll_ = render::CameraEdgeScroll::fromManifest(manifest_);
             cursors_.load(manifest_["cursors"]);
@@ -136,49 +196,70 @@ void GameClient::initStep(gfx::Device& dev, int step) {
         break;
     }
     case 1:     // renderer
-        view_.setDeferredLoading(std::getenv("AIVERSE_EAGER_LOADING") == nullptr);
-        view_.setStreamingTypes(initialAssetRadius_ > 0);
+        view_->setDeferredLoading(std::getenv("AIVERSE_EAGER_LOADING") == nullptr);
+        view_->setStreamingTypes(initialAssetRadius_ > 0);
 #ifndef __EMSCRIPTEN__
         { // Model URIs may contain ../ for shared textures. Normalize before the checked reader.
             auto reader = platform::makeContentReader(platform::contentRoot(), 512u * 1024u * 1024u);
-            view_.setAsyncReader([reader](const std::string& path, std::string& out) {
+            view_->setAsyncReader([reader](const std::string& path, std::string& out) {
                 return reader(std::filesystem::path(path).lexically_normal().generic_string(), out);
             });
         }
 #endif
         overlay_.init(dev, "fonts/ui.ttf", 17.0f);
-        r3d_.setGpuDeviceLease(gpuDeviceLease_);
+        r3d_->setGpuDeviceLease(gpuDeviceLease_);
+        { // GLSL defines of this host, set before any lit pipeline exists
+        std::string glslPrelude;
+        // GLES / WebGL: the client never sets a static light grid, so its GLSL stays out of every lit program
+        // (LightShaders.h AIVERSE_NO_LIGHT_GRID). Galaxy S7 (Mali-T880): first map frame 66 s with it, 15 s
+        // without; Galaxy J5 2017 lost the WebGL context during those builds. AIVERSE_LIGHT_GRID=1 keeps it.
+        // Vulkan on a mobile GPU takes the same mobile GLSL path (Renderer3D::mobileGlslBackend): the Vulkan
+        // backend applies this prelude too. Galaxy A05s Vulkan ran at a quarter of the GLES rate without it.
+        const bool mobileGlsl = render::Renderer3D::mobileGlslBackend(dev);
+        if (mobileGlsl && std::getenv("AIVERSE_LIGHT_GRID") == nullptr) {
+            glslPrelude += "#define AIVERSE_NO_LIGHT_GRID 1\n";
+            r3d_->lights.setStaticLightGridShaders(false);
+        }
         // Touch devices on GLES: hardware PCF for the sun shadow (Shaders.h AIVERSE_HW_SHADOW), set before any
         // lit pipeline exists. Adreno 610: the manual bilinear filter cost ~6 ms a frame at 540p.
-        if (platform::isTouchDevice() && dev.info().backend == gfx::Backend::GLES3) {
+        if (platform::isTouchDevice() && mobileGlsl) {
             const char* e = std::getenv("AIVERSE_HW_SHADOW");
-            if (!(e && *e == '0')) { dev.setGlslPrelude("#define AIVERSE_HW_SHADOW 1\n"); r3d_.setHardwareShadowCompare(true); }
+#if defined(__EMSCRIPTEN__)
+            // WebGL: only with AIVERSE_HW_SHADOW=1. Chrome on ANGLE D3D11 draws no sun shadow with it, and
+            // Chrome on Mali-G77 gets slower (8.2 against 11.2 fps in skirmish).
+            const bool hw = e && *e == '1';
+#else
+            const bool hw = !(e && *e == '0');
+#endif
+            if (hw) { glslPrelude += "#define AIVERSE_HW_SHADOW 1\n"; r3d_->setHardwareShadowCompare(true); }
+        }
+        if (!glslPrelude.empty()) dev.setGlslPrelude(glslPrelude);
         }
         // GLES / WebGL: build each GL program when it is first drawn or warmed. Eager builds linked every
         // pipeline twice at a battle start (base + HDR variant) and waited on each link. AIVERSE_EAGER_SHADERS=1
         // restores eager builds (compile errors at creation).
         if (dev.info().backend == gfx::Backend::GLES3 && std::getenv("AIVERSE_EAGER_SHADERS") == nullptr)
             dev.setDeferredShaderBuild(true);
-        if (!r3d_.init(dev)) error_ = "renderer: " + dev.lastError();
-        view_.setAppearancePipelineValidator(
+        if (!r3d_->init(dev)) error_ = "renderer: " + dev.lastError();
+        view_->setAppearancePipelineValidator(
             [this](const render::Model& model,
                    const std::vector<render::Material>& materials) {
-                return r3d_.warmModelPipelinesChecked(model,&materials);
+                return r3d_->warmModelPipelinesChecked(model,&materials);
             });
-        r3d_.setShadowQuality(Renderer3D::defaultQualityFor(dev, platform::isTouchDevice()));
-        r3d_.setMobileShadowFilter(platform::isTouchDevice());
-        r3d_.setMaterialQuality(Renderer3D::defaultMaterialQualityFor(dev, platform::isTouchDevice()));
-        r3d_.setBakedQuality(Renderer3D::defaultBakedQualityFor(dev, platform::isTouchDevice()));
-        r3d_.lights.setQuality(aiverse::render::LightSystem::defaultQualityFor(dev, platform::isTouchDevice()));
-        prisma_.setGpuDeviceLease(gpuDeviceLease_);
-        prisma_.init(dev);
+        r3d_->setShadowQuality(Renderer3D::defaultQualityFor(dev, platform::isTouchDevice()));
+        r3d_->setMobileShadowFilter(platform::isTouchDevice());
+        r3d_->setMaterialQuality(Renderer3D::defaultMaterialQualityFor(dev, platform::isTouchDevice()));
+        r3d_->setBakedQuality(Renderer3D::defaultBakedQualityFor(dev, platform::isTouchDevice()));
+        r3d_->lights.setQuality(aiverse::render::LightSystem::defaultQualityFor(dev, platform::isTouchDevice()));
+        prisma_->setGpuDeviceLease(gpuDeviceLease_);
+        prisma_->init(dev);
         // PRISMA "dlss" effect: NVIDIA NGX provider when this build has the DLSS SDK
         // (AIVERSE_DLSS_SDK_DIR) and runs on Vulkan; otherwise the effect reports why.
         if (render::prismaDlssCompiled() && dev.info().backend == gfx::Backend::Vulkan)
-            prisma_.setExternalUpscaler(render::makePrismaDlss());
+            prisma_->setExternalUpscaler(render::makePrismaDlss());
         prismaBase_ = render::Prisma::defaultQualityFor(dev, platform::isTouchDevice());
-        prisma_.setQuality(hostPostQuality_.value_or(prismaBase_));
-        prisma_.setImageLoader([](const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba) {
+        prisma_->setQuality(hostPostQuality_.value_or(prismaBase_));
+        prisma_->setImageLoader([](const std::string& path, int& w, int& h, std::vector<uint8_t>& rgba) {
             std::string bytes;
             return platform::readContentFile(path, bytes) && render::decodeImage(bytes, w, h, rgba);
         });
@@ -187,8 +268,8 @@ void GameClient::initStep(gfx::Device& dev, int step) {
         if(manifest_["lens"].getBool("enabled",false)) {
             std::string bytes,lensError;
             if(platform::readContentFile("cameras.json",bytes) &&
-               lensCameras_.loadOffscreenAsset(bytes,&lensError) &&
-               lensCameras_.init(dev,r3d_)) {
+               lensCameras_->loadOffscreenAsset(bytes,&lensError) &&
+               lensCameras_->init(dev,*r3d_)) {
                 lensCamerasActive_=true;
             } else {
                 std::fprintf(stderr,"[lens] disabled: %s\n",
@@ -197,13 +278,13 @@ void GameClient::initStep(gfx::Device& dev, int step) {
         }
         break;
     case 2:
-        view_.setGpuDeviceLease(gpuDeviceLease_);
-        view_.init(dev, rules_);
-        view_.setSelectionOutline(manifest_.getBool("selectionOutline", true));
+        view_->setGpuDeviceLease(gpuDeviceLease_);
+        view_->init(dev, rules_);
+        view_->setSelectionOutline(manifest_.getBool("selectionOutline", true));
         break;     // models, textures, atlases of every type
     case 3:
-        fx_.setGpuDeviceLease(gpuDeviceLease_);
-        fx_.init(dev, rules_);
+        fx_->setGpuDeviceLease(gpuDeviceLease_);
+        fx_->init(dev, rules_);
         break;
     case 4: initAudio(); break;
     case 5: initUi(); break;
@@ -244,21 +325,69 @@ void GameClient::initAudio() {
         }
     }
     menuMusic();
+    loadHaptics();
+}
+
+void GameClient::loadHaptics() {
+    namespace hp = platform::haptics;
+    hp::Config config = hp::defaultConfig();
+    std::string err;
+    const Json& block = manifest_["haptics"];
+    if (block.isObject() && !hp::parseConfig(block, config, &err)) {
+        std::fprintf(stderr, "game.json haptics: %s (built-in defaults used)\n", err.c_str());
+        config = hp::defaultConfig();
+    }
+    hp::system().configure(config);
+    hapticSimRules_.clear();
+    for (size_t i = 0; i < config.rules.size(); ++i) {
+        const int kind = game::script::simEventType(config.rules[i].event);
+        if (kind >= 0) hapticSimRules_[uint16_t(kind)].push_back(i);
+    }
+    if (std::ifstream f(platform::userDataDir() + "/haptics.cfg"); f) {
+        try {
+            hp::Settings s;
+            if (hp::parseSettings(Json::parse(std::string(std::istreambuf_iterator<char>(f), {})), s, &err)) hp::system().setSettings(s);
+            else std::fprintf(stderr, "haptics.cfg: %s\n", err.c_str());
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "haptics.cfg: %s\n", e.what());
+        }
+    }
+    // Device acceptance (AIVERSE_HAPTICS_PROBE=1; Android: setprop debug.aiverse.env0): list the devices the
+    // backend sees and play the built-in explosion on all of them once.
+    if (const char* probe = std::getenv("AIVERSE_HAPTICS_PROBE"); probe && *probe && std::string(probe) != "0") {
+        auto& h = hp::system();
+        const auto devices = h.devices();
+        std::fprintf(stderr, "haptics: probe backend=%s devices=%zu enabled=%d strength=%.2f\n", hp::detail::backend().name,
+                     devices.size(), int(h.settings().enabled), double(h.settings().strength));
+        for (const auto& d : devices)
+            std::fprintf(stderr, "haptics: device %d %s '%s' dual=%d amplitude=%d\n", d.index, d.kind == hp::DeviceKind::Phone ? "phone" : "gamepad",
+                         d.name.c_str(), int(d.dualMotor), int(d.amplitude));
+        h.play("explosion", 1, hp::Target::All);
+        std::fprintf(stderr, "haptics: probe played explosion: phone patterns=%llu motor calls=%llu\n",
+                     (unsigned long long)h.stats().patternCalls, (unsigned long long)h.stats().motorCalls);
+    }
+}
+
+void GameClient::hapticSimEvent(const SimEvent& ev) {
+    const auto it = hapticSimRules_.find(ev.type);
+    if (it == hapticSimRules_.end() || !sim_ || spectator_) return;
+    auto& haptics = platform::haptics::system();
+    const World& w = sim_->world();
+    const bool mine = ev.player == human_;
+    const Owner* owner = ev.a.valid() && w.alive(ev.a) ? w.tryGetConst<Owner>(ev.a) : nullptr;   // const: no change notification
+    const bool target = owner && owner->player == human_;
+    for (size_t index : it->second) {
+        if (index >= haptics.config().rules.size()) continue;
+        const auto& r = haptics.config().rules[index];
+        if (r.who == "self" ? !mine : r.who == "target" ? !target : !(mine || target || mod().isVisible(*sim_, human_, ev.pos))) continue;
+        const float magnitude = r.magnitude == "value" ? float(ev.value) : r.magnitude == "fixed" ? float(double(ev.value) / 65536.0) : 1.f;
+        haptics.triggerRule(index, magnitude);
+    }
 }
 
 void GameClient::saveAudioSettings() {
     std::ofstream f(platform::userDataDir() + "/audio.cfg");
     if (f) f << audio_.saveSettings();
-}
-
-// After the simulation advanced: sounds of what happened, acknowledgements, listener at the camera.
-void GameClient::acknowledgeSelectionClick(Entity target) {
-    const auto* owner = sim_->world().alive(target) ? sim_->world().tryGet<Owner>(target) : nullptr;
-    if (!owner || owner->player != human_ || spectator_) {
-        sound_.resetSelectionClicks();
-        return;
-    }
-    if (sound_.onSelectionClick(*sim_, target)) heardSelection_ = selection_;
 }
 
 void GameClient::updateAudio(double dt) {
@@ -295,28 +424,6 @@ void GameClient::updateAudio(double dt) {
     audio_.update(dt);
 }
 
-void GameClient::presentOrder(const Command& c) {
-    if (c.units.empty()) return;
-    switch (c.type) {
-    case kCmdMove: case kCmdAttack: case kCmdSmart: case kCmdPatrol: case kCmdRally:
-    case kCmdSend: case kCmdFollow: case kCmdGuard: case kCmdGather: case kCmdRepair:
-        break;
-    default: return;
-    }
-    Vec3 pos = c.point;
-    if (c.target.valid())
-        if (const auto* transform = sim_->world().tryGet<Transform>(c.target)) pos = transform->pos;
-    SimEvent event{kViewEventOrder, c.player, c.units.front(), c.target, c.type, pos};
-    event.flags = c.flags;
-    pendingOrders_.push_back(event);
-    viewScripts_.queueLocalOrder(event);
-}
-
-void GameClient::pingMap(float3 point) {
-    pendingPings_.push_back({point, human_});
-    sound_.play(Cue::Ping);
-}
-
 void GameClient::toMenu() {
     playback_.reset();
     pendingPings_.clear();
@@ -327,11 +434,13 @@ void GameClient::toMenu() {
     hostCheckpoint_.clear();
     mapLoading_ = false; loadingTypes_.clear(); loadingSplash_.shutdown();
     sound_.detach();
+    platform::haptics::system().stopAll();
     natureStop();
-    fx_.stopMatch();
+    fx_->stopMatch();
     audio_.stopAll(0.2f, combatBuses());
     noticeEvents_.reset();
     city_.reset(); sim_.reset();
+    hybridAoFrame_={};hybridAoPolicyInvalid_=false;
     setScreen(Screen::Menu);
     menuMusic();
 }
@@ -368,51 +477,54 @@ void GameClient::applyLanguage(const std::string& tag, bool save) {
 
 Json GameClient::startRuntimeTextureMaterial(size_t type,size_t choice,size_t material,
         const Json& graph,const Json& overrides,const render::texture_graph::ResidentMaterialOptions& options){
+#if !defined(NDEBUG)
+    if(livePatchAppearanceActive_)throw std::runtime_error("LivePatch owns the appearance slot");
+#endif
     if(!dev_||!gpuDeviceLease_.validFor(*dev_)||!inMatch()||runtimeTextureTask_)
         throw std::runtime_error("runtime texture target unavailable or request active");
-    const auto current=view_.graphMaterialTarget(type,choice,material);
+    const auto current=view_->graphMaterialTarget(type,choice,material);
     if(!current)throw std::runtime_error("runtime texture material not resident");
-    auto result=runtimeTextureGraph_.startResidentMaterial(graph,overrides,runtimeTextureScope_,gpuDeviceLease_,options,current->identity);
+    auto result=runtimeTextureGraph_->startResidentMaterial(graph,overrides,runtimeTextureScope_,gpuDeviceLease_,options,current->identity);
     runtimeTextureRequest_=result.getStr("request");
     runtimeTextureTask_=view::RuntimeTextureGraphTask{runtimeTextureRequest_,type,choice,current->identity};
     runtimeTextureState_="queued";runtimeTextureReason_.clear();return runtimeTextureMaterialStatus();
 }
 std::optional<GameView::GraphMaterialTargetInfo> GameClient::runtimeTextureMaterialTarget(size_t type,size_t choice,size_t material)const{
     if(!dev_||!gpuDeviceLease_.validFor(*dev_)||!inMatch())return {};
-    return view_.graphMaterialTarget(type,choice,material);
+    return view_->graphMaterialTarget(type,choice,material);
 }
 render::texture_graph::NativeGraphImageRead GameClient::readRuntimeTextureMaterialImage(
         size_t type,size_t choice,const view::LiveAppearanceMaterialTarget& target,
         std::string_view output)const{
     if(!dev_||!gpuDeviceLease_.validFor(*dev_)||!inMatch()||mapLoading_||runtimeTextureTask_)return {};
-    const auto state=runtimeTextureGraph_.status();
+    const auto state=runtimeTextureGraph_->status();
     if(state.getBool("busy")||state.getBool("gpuTextureSetReady"))return {};
-    return view_.readGraphMaterialImage(type,choice,target,output);
+    return view_->readGraphMaterialImage(type,choice,target,output);
 }
 render::texture_graph::GraphImageReclaimResult GameClient::collectRuntimeTextureMaterialImages(size_t type,size_t choice,size_t material,
         const view::LiveAppearanceMaterialTarget& target,const render::texture_graph::GraphImageRoots& external){
     if(!dev_||!gpuDeviceLease_.validFor(*dev_)||!inMatch()||runtimeTextureTask_)
         throw std::runtime_error("runtime texture collection requires an idle live presentation host");
-    const auto graphState=runtimeTextureGraph_.status();
+    const auto graphState=runtimeTextureGraph_->status();
     if(graphState.getBool("busy")||graphState.getBool("gpuTextureSetReady"))
         throw std::runtime_error("runtime texture collection requires released graph results");
-    const auto result=view_.collectGraphMaterialImages(type,choice,material,target,external,
+    const auto result=view_->collectGraphMaterialImages(type,choice,material,target,external,
         [this](const render::Model& model,std::vector<std::span<const render::Material>>& roots){
             return appendRuntimeGraphImageRoots(model,roots);
         });
-    if(result.detached)runtimeTextureGraph_.invalidateOutputReuseReceipt();
+    if(result.detached)runtimeTextureGraph_->invalidateOutputReuseReceipt();
     return result;
 }
 bool GameClient::appendRuntimeGraphImageRoots(const render::Model& model,
         std::vector<std::span<const render::Material>>& roots)const{
-    return r3d_.appendGraphImageRoots(model,roots)&&
+    return r3d_->appendGraphImageRoots(model,roots)&&
         (!insetR3d_||insetR3d_->appendGraphImageRoots(model,roots))&&
-        lensModelSnapshot_.appendGraphImageRoots(model,roots);
+        lensModelSnapshot_->appendGraphImageRoots(model,roots);
 }
 void GameClient::setAutomaticRuntimeGraphImageCollection(GameView::GraphImageRootProvider provider,
         bool recycleSlots,bool detachCompletedReplay){
-    if(!provider){view_.setAutomaticGraphImageCollection({});return;}
-    view_.setAutomaticGraphImageCollection(
+    if(!provider){view_->setAutomaticGraphImageCollection({});return;}
+    view_->setAutomaticGraphImageCollection(
         [this,provider=std::move(provider),detachCompletedReplay](const render::Model& model,
                 std::vector<std::span<const render::Material>>& roots){
             if(!provider(model,roots))return false;
@@ -421,24 +533,24 @@ void GameClient::setAutomaticRuntimeGraphImageCollection(GameView::GraphImageRoo
             if(detachCompletedReplay){
                 // Both owner-thread renderers must be ready before mutating
                 // either. A capture on the inset must not discard main replay.
-                if(!r3d_.canDetachCompletedGraphImageReplay()||
+                if(!r3d_->canDetachCompletedGraphImageReplay()||
                    (insetR3d_&&!insetR3d_->canDetachCompletedGraphImageReplay()))return false;
-                if(!r3d_.detachCompletedGraphImageReplay())return false;
+                if(!r3d_->detachCompletedGraphImageReplay())return false;
                 if(insetR3d_&&!insetR3d_->detachCompletedGraphImageReplay())return false;
-                lensModelSnapshot_.clear();
+                lensModelSnapshot_->clear();
             }
             return appendRuntimeGraphImageRoots(model,roots);
         },recycleSlots);
 }
 Json GameClient::runtimeTextureMaterialStatus()const{
-    auto r=runtimeTextureGraph_.status();
+    auto r=runtimeTextureGraph_->status();
     r.set("applicationState",Json::string(runtimeTextureState_));
     r.set("applicationReason",Json::string(runtimeTextureReason_));
     r.set("applicationRequest",Json::string(runtimeTextureRequest_));
-    const auto sweep=view_.automaticGraphImageCollectionStats();
-    r.set("activeModelReaders",Json::string(std::to_string(view_.modelResources().activeModelReaders())));
-    r.set("automaticCollectionEnabled",Json::fromBool(view_.automaticGraphImageCollectionEnabled()));
-    r.set("automaticRecyclingEnabled",Json::fromBool(view_.automaticGraphImageRecyclingEnabled()));
+    const auto sweep=view_->automaticGraphImageCollectionStats();
+    r.set("activeModelReaders",Json::string(std::to_string(view_->modelResources().activeModelReaders())));
+    r.set("automaticCollectionEnabled",Json::fromBool(view_->automaticGraphImageCollectionEnabled()));
+    r.set("automaticRecyclingEnabled",Json::fromBool(view_->automaticGraphImageRecyclingEnabled()));
     r.set("automaticCollectionInspected",Json::string(std::to_string(sweep.inspected)));
     r.set("automaticCollectionDetached",Json::string(std::to_string(sweep.detached)));
     r.set("automaticCollectionDeferred",Json::string(std::to_string(sweep.deferred)));
@@ -447,7 +559,7 @@ Json GameClient::runtimeTextureMaterialStatus()const{
 bool GameClient::cancelRuntimeTextureMaterial(const std::string& request){
     if(!dev_||!gpuDeviceLease_.validFor(*dev_)||!runtimeTextureTask_||runtimeTextureTask_->request!=request)return false;
     Json p=Json::object();p.set("request",Json::string(request));
-    runtimeTextureGraph_.cancel(p,runtimeTextureScope_);
+    runtimeTextureGraph_->cancel(p,runtimeTextureScope_);
     runtimeTextureTask_.reset();runtimeTextureState_="cancelled";runtimeTextureReason_="cancelled by native caller";return true;
 }
 void GameClient::tickRuntimeTextureMaterial(gfx::Device& dev){
@@ -457,18 +569,18 @@ void GameClient::tickRuntimeTextureMaterial(gfx::Device& dev){
     bool targetCurrent=inMatch();
     if(runtimeTextureTask_&&targetCurrent){
         const auto& task=*runtimeTextureTask_;
-        const auto current=view_.graphMaterialTarget(task.type,task.choice,task.target.material);
+        const auto current=view_->graphMaterialTarget(task.type,task.choice,task.target.material);
         targetCurrent=current&&current->identity.publication==task.target.publication&&current->identity.version==task.target.version;
     }
     if(runtimeTextureTask_&&!targetCurrent&&gpuDeviceLease_.validFor(dev)){
         const auto request=runtimeTextureTask_->request;
-        const auto s=runtimeTextureGraph_.status();
+        const auto s=runtimeTextureGraph_->status();
         if(s.getStr("request")==request&&(s.getStr("state")=="queued"||s.getStr("state")=="pending"||s.getStr("state")=="ready"))
             cancelRuntimeTextureMaterial(request);
     }
-    runtimeTextureGraph_.tick(dev,runtimeTextureScope_);
+    runtimeTextureGraph_->tick(dev,runtimeTextureScope_);
     if(!runtimeTextureTask_)return;
-    const auto s=runtimeTextureGraph_.status();
+    const auto s=runtimeTextureGraph_->status();
     using Decision=view::RuntimeTextureGraphDecision;
     const auto decision=view::decideRuntimeTextureGraph(*runtimeTextureTask_,s.getStr("request"),s.getStr("state"),
         s.getBool("busy"),s.getBool("gpuTextureSetReady"),targetCurrent);
@@ -478,19 +590,19 @@ void GameClient::tickRuntimeTextureMaterial(gfx::Device& dev){
     runtimeTextureTask_.reset();
     if(decision==Decision::Failed){runtimeTextureState_="failed";runtimeTextureReason_=s.getStr("reason");return;}
     std::string why;
-    const bool ok=view_.applyCompletedGraphMaterial(task.type,task.choice,task.target,
-        runtimeTextureGraph_,runtimeTextureScope_,task.request,&why);
+    const bool ok=view_->applyCompletedGraphMaterial(task.type,task.choice,task.target,
+        *runtimeTextureGraph_,runtimeTextureScope_,task.request,&why);
     runtimeTextureState_=ok?"applied":"failed";runtimeTextureReason_=std::move(why);
     // A refused target must not leave a completed resident set holding the owner.
-    if(!ok){const auto after=runtimeTextureGraph_.status();
+    if(!ok){const auto after=runtimeTextureGraph_->status();
         if(after.getStr("request")==task.request&&after.getStr("state")=="ready"&&!after.getBool("published")){
-            Json p=Json::object();p.set("request",Json::string(task.request));runtimeTextureGraph_.cancel(p,runtimeTextureScope_);
+            Json p=Json::object();p.set("request",Json::string(task.request));runtimeTextureGraph_->cancel(p,runtimeTextureScope_);
         }
     }
 }
 
 void GameClient::shutdown() {
-    if(view_.modelMutationBlocked())
+    if(view_->modelMutationBlocked())
         throw std::logic_error("GameClient shutdown: live Model read or graph transaction");
     if (campaignCamera_) {
         platform::setPointerLock(false);
@@ -508,7 +620,7 @@ void GameClient::shutdown() {
             if(!dev_ || !dev_->waitForResourceIdle())
                 std::fprintf(stderr,"[lens] shutdown: GPU did not reach idle; LENS render targets leaked\n");
             else
-                lensCameras_.shutdownAfterGpuIdle();
+                lensCameras_->shutdownAfterGpuIdle();
         } catch(const std::exception& e) {
             std::fprintf(stderr,"[lens] shutdown failed (%s); LENS render targets leaked\n",e.what());
         }
@@ -516,10 +628,10 @@ void GameClient::shutdown() {
     loadingSplash_.shutdown();
     net_.reset(); // detaches from the simulation before it goes away
     stopLan();
-    fx_.shutdown();
+    fx_->shutdown();
     sound_.detach();
     audio_.shutdown();
-    horizonFrameTiming_.detach(*dev_);
+    horizonFrameTiming_->detach(*dev_);
     if (cavernsVisual_) {
         // Shutdown of a GPU owner requires genuine device-idle proof.
         // If unavailable, keep that owner inert instead of destructing live
@@ -533,20 +645,29 @@ void GameClient::shutdown() {
     if (worldScene_) { worldScene_->shutdown(*dev_); worldScene_.reset(); }
     if(dev_&&!runtimeTextureRequest_.empty()){
         if(!dev_->waitForResourceIdle())throw std::runtime_error("runtime texture graph shutdown: GPU idle barrier failed");
-        runtimeTextureGraph_.shutdownAfterIdle(*dev_);
+        runtimeTextureGraph_->shutdownAfterIdle(*dev_);
         runtimeTextureTask_.reset();runtimeTextureState_="idle";runtimeTextureReason_.clear();runtimeTextureRequest_.clear();
     }
     ui_.setDynamicTexture("portrait",{},portraitSize_,portraitSize_);
-    selectionPortrait_.shutdown();
-    portraitModel_.shutdown(*dev_);
-    view_.shutdown(*dev_);
-    prisma_.shutdown();
-    r3d_.setBakedLighting(nullptr);
+    selectionPortrait_->shutdown();
+    portraitModel_->shutdown(*dev_);
+    if(!view_->finishSunVsmCheckedResidentReplay(*r3d_))
+        throw std::runtime_error("LENS resident packet CPU detachment pending at shutdown");
+    view_->shutdown(*dev_);
+    if(hybridAoHost_&&!hybridAoHost_->shutdown(*dev_)){
+        // Cannot release in-flight resources on a borrowed editor device.
+        std::fprintf(stderr,"[hybrid-ao] GPU idle unavailable; owner quarantined\n");
+        (void)hybridAoHost_.release();
+    }
+    hybridAoHost_.reset();hybridAoController_.reset();hybridAoLastStatus_.clear();
+    hybridAoFrame_={};hybridAoPolicyInvalid_=false;
+    prisma_->shutdown();
+    r3d_->setBakedLighting(nullptr);
     baked_.release();
-    r3d_.shutdown();
+    r3d_->shutdown();
     spine_.shutdown();
     shutdownUi();
-    minimap_.release(*dev_);
+    minimap_->release(*dev_);
     overlay_.shutdown();
     // All owned render resources are gone while gfx::Device still exists.
     // Editor-hosted clients only drop their borrowed lease; the editor owns
@@ -557,31 +678,31 @@ void GameClient::shutdown() {
     dev_=nullptr;
 }
 
-world::PhysisNatureRuntime::Targets GameClient::natureTargets() {
+auto GameClient::natureTargets() {
     world::PhysisNatureRuntime::Targets t;
 #ifndef AIVERSE_CLIENT_NO_FX
-    t.particles = &fx_.particles();
+    t.particles = &fx_->particles();
 #endif
     t.files = [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); };
     t.audio = &audio_;
     t.scene = worldScene_.get();
-    t.prisma = &prisma_;
+    t.prisma = prisma_.get();
     return t;
 }
 
 void GameClient::natureStart(const Json& map) {
-    if (nature_.start(map, natureTargets()))
+    if (nature_->start(map, natureTargets()))
         std::fprintf(stderr, "[physis] nature presentation on\n");
 }
 
 void GameClient::natureUpdate(float dt) {
-    if (!sim_ || !nature_.configured()) return;
+    if (!sim_ || !nature_->configured()) return;
     world::PhysisNatureRuntime::View v;
     v.focusX = cam_.target.x; v.focusY = cam_.target.y; v.focusZ = cam_.target.z;
     v.dt = dt;
     v.secondsPerTick = 1.0 / double(std::max<uint32_t>(1, sim_->tickRate()));
     v.sourceToken = uint64_t(uintptr_t(sim_.get()));
-    const auto stats = nature_.update(sim_->world(), v, natureTargets());
+    const auto stats = nature_->update(sim_->world(), v, natureTargets());
     static const bool dbg = std::getenv("AIVERSE_PHYSIS_DEBUG") != nullptr;
     static int frames = 0;
     if (dbg && stats.active && ++frames % 60 == 0)
@@ -593,939 +714,172 @@ void GameClient::natureUpdate(float dt) {
                      stats.sprays, double(stats.maxSpray), stats.embers, stats.scars);
 }
 
-void GameClient::natureStop() { nature_.stop(natureTargets()); }
+void GameClient::natureStop() { nature_->stop(natureTargets()); }
+
+void GameClient::configureHybridAo(const Json& map) {
+    // Map settings override the project default. Invalid optional
+    // presentation settings do not prevent loading an otherwise valid map.
+    hybridAoFrame_={};hybridAoPolicyInvalid_=false;
+    render::hybrid::SceneAoPolicy policy{};
+    try {
+        const auto& local=map["renderLighting"];
+        const auto& project=manifest_["renderLighting"];
+        policy=render::sceneAoPolicy(local.has("hybridAo")?local["hybridAo"]:project["hybridAo"]);
+    }catch(const std::exception& e){hybridAoPolicyInvalid_=true;std::fprintf(stderr,"[hybrid-ao] %s\n",e.what());}
+    if(!hybridAoController_)hybridAoController_=std::make_unique<render::hybrid::SceneAoController>();
+    hybridAoController_->configure(policy);
+    if(lensCamerasActive_)lensCameras_->host().postFx().configureHybridAo(policy);
+    hybridAoLastStatus_.clear();
+}
+
+render::PostProcess* GameClient::beginHybridAo(uint32_t width,uint32_t height,bool coverageReady){
+    if(!hybridAoController_||!hybridAoController_->requested())return prisma_.get();
+    if(!hybridAoHost_)hybridAoHost_=std::make_unique<render::LumaHost>();
+    // Count before disabling the producer's early camera culling. Oversized
+    // scenes keep their ordinary rendering policy instead of drawing an
+    // unbounded full world merely to reject the geometry budget later.
+    const auto& policy=hybridAoController_->policy();
+    const auto primitiveBudget=policy.maxPrimitives;
+    coverageReady=coverageReady&&scene_->objects.size()<=primitiveBudget;
+    render::hybrid::HybridAoReceiverRegion region{};
+    if(coverageReady&&planet()){
+        // Independent, opt-in curved presentation producer. Do not warm
+        // expensive leaf buffers on an uncertified or unsupported request.
+        coverageReady=policy.certified&&policy.planetaryWorld&&!policy.cutout()&&
+            !policy.customSourcesCertified&&!worldScene_&&!cavernsVisual_&&
+            prisma_->active()&&!prisma_->wantsSpecularGBuffer()&&
+            render::hybrid::hybridAoCompositeBackend(*dev_)&&
+            render::hybrid::hybridAoTraceBackend(*dev_,true,false)&&
+            render::hybrid::planSceneAo(policy,width,height,true,true,false).ready()&&
+            view_->preparePlanetHybridAoCoverage(*scene_,
+                primitiveBudget-uint32_t(scene_->objects.size()),policy.triangles);
+    }else if(coverageReady&&(worldScene_||cavernsVisual_)){
+        const auto remaining=primitiveBudget-uint32_t(scene_->objects.size());
+        coverageReady=!cavernsVisual_&&(!worldScene_||worldScene_->completeHybridAoCoverage(remaining));
+        if(!coverageReady&&policy.regionalWorld&&!policy.cutout()&&!policy.customSourcesCertified){
+            const float halo=std::nextafter(float(render::hybrid::hybridAoRegionMinHalo(
+                policy.radius,policy.bias,policy.epsilon,policy.distanceError,policy.boundsPadding)),1024.f);
+            const float extent=float(policy.regionHalfExtent);
+            if(cavernsVisual_){
+                // Center the 3D receiver box on the actual cave streaming
+                // lattice, not a guessed surface-plane camera altitude.
+                region=cavernsVisual_->hybridAoReceiverRegion(extent,float(policy.regionHalfHeight),halo);
+            }else{
+                const auto target=r3d_->camera().target;
+                const float x=std::floor(target.x),z=std::floor(target.z);
+                region.enabled=true;region.bounds={x-extent,z-extent,x+extent,z+extent};region.halo=halo;
+            }
+            uint32_t worldPrimitives=0;
+            coverageReady=region.enabled&&region.valid()&&
+                (!worldScene_||worldScene_->completeHybridAoCoverage(remaining,region,{},1,&worldPrimitives))&&
+                worldPrimitives<=remaining&&
+                (!cavernsVisual_||cavernsVisual_->completeHybridAoCoverage(remaining-worldPrimitives,region));
+            if(!coverageReady)region={};
+        }
+    }
+    if(hybridAoController_->begin(*hybridAoHost_,*dev_,*r3d_,*prisma_,width,height,coverageReady,region))
+        return hybridAoHost_->pipeline.get();
+    return prisma_.get();
+}
+
+void GameClient::finishHybridAo(){
+    HybridAoFrameDiagnostics report{};
+    report.serial=++hybridAoPrimarySerial_;
+    report.mapIndex=mapIndex_;report.submissionFence=dev_->gpuSubmissionFence();
+    report.invalidPolicy=hybridAoPolicyInvalid_;
+    report.status="off";
+    if(hybridAoController_){
+        auto& controller=*hybridAoController_;
+        report.requested=controller.requested();
+        report.temporalRequested=report.requested&&controller.policy().temporal;
+        report.nativeValidationRequested=report.requested&&controller.policy().nativeValidation;
+        report.nativeAssistRequested=report.requested&&controller.policy().nativeAssist&&!controller.policy().nativeValidation;
+        report.admitted=controller.admitted();
+        if(report.admitted&&hybridAoHost_){
+            // Snapshot this exact view before finish cancels the capture
+            // provider. Never borrow last-view stats for a refused/off map.
+            const auto capture=r3d_->automaticOpaqueAoStats();
+            report.primitives=capture.primitives;report.uniqueGeometry=capture.uniqueGeometry;
+            report.published=capture.published;report.rejected=capture.rejected;
+            report.staticSceneRevision=capture.staticSceneRevision;
+            report.reusedStaticRevision=capture.reusedStaticRevision;
+            report.reactiveHistoryRevision=capture.reactiveHistoryRevision;
+            report.reactiveBoxes=capture.reactiveBoxes;
+            report.reactivePoseSources=capture.reactivePoseSources;
+            report.nativeOpaquePlanReady=capture.nativeOpaquePlanReady;
+            report.nativeOpaqueTriangles=capture.nativeOpaqueTriangles;
+            report.nativeOpaqueInstances=capture.nativeOpaqueInstances;
+            const auto region=r3d_->automaticOpaqueAoReceiverRegion();
+            report.regionalCoverage=region.enabled;
+            report.planetaryCoverage=planet()&&capture.published&&!capture.rejected;
+            report.receiverRegion=region.bounds;report.receiverYBounded=region.boundedY;
+            report.receiverYBounds=region.yBounds;
+            if(hybridAoHost_->pipeline){
+                const auto& post=*hybridAoHost_->pipeline;
+                const auto result=post.hybridNativeAoStats();
+                report.encoded=result.encoded;report.consumed=result.consumed;report.fenced=result.fenced;
+                report.software=result.consumed&&post.hybridAoBackend()==render::hybrid::HybridTraceBackend::SoftwareCompute;
+                const auto temporal=post.hybridNativeAoTemporalStats();
+                report.temporalConsumed=report.consumed&&temporal.consumed;
+                report.historyAvailable=report.temporalConsumed&&temporal.historyUsed;
+                report.legacyDirect=!hybridAoHost_->enabled&&!post.enabled();
+                const auto validation=post.hybridAoNativeValidationReport();
+                report.nativeValidationSceneReady=validation.sceneReady;report.nativeValidationSubmitted=validation.submitted;
+                report.nativeValidationSubmittedView=validation.submittedView;report.nativeValidationSubmittedFence=validation.submittedFence;
+                report.nativeValidationSubmittedRays=validation.submittedRays;
+                const auto& c=validation.completed;
+                report.nativeValidationCompleted=c.valid;report.nativeValidationGeometryValid=c.valid&&c.geometryValid;
+                report.nativeValidationCompletedView=c.view;report.nativeValidationCompletedFence=c.fence;
+                report.nativeValidationCompletedRevision=c.revision;
+                report.nativeValidationAgreedHits=c.agreedHits;report.nativeValidationAgreedMisses=c.agreedMisses;
+                report.nativeValidationConflicts=c.conflicts;report.nativeValidationUnknown=c.unknown;
+                const auto assist=post.hybridAoNativeAssistReport();
+                report.nativeAssistSceneReady=assist.sceneReady;report.nativeAssistEncoded=assist.encoded;
+                report.nativeAssistView=assist.view;report.nativeAssistFence=assist.fence;report.nativeAssistRays=assist.rays;
+                report.nativeAssistAdaptive=assist.adaptive;report.nativeAssistComparable=assist.comparable;
+                report.nativeAssistSelected=assist.selected;report.nativeAssistWarmGeometry=assist.warmGeometry;
+                report.nativeAssistPreferred=assist.timing.preferred;
+                report.nativeAssistSoftwareTraceMs=assist.timing.softwareMs;report.nativeAssistHardwareTraceMs=assist.timing.assistMs;
+                report.nativeAssistSoftwareTimingSamples=assist.timing.softwareSamples;
+                report.nativeAssistHardwareTimingSamples=assist.timing.assistSamples;
+                report.nativeAssistCountsSubmitted=assist.countsSubmitted;
+                const auto& ac=assist.completed;
+                report.nativeAssistCountsCompleted=ac.valid;report.nativeAssistCountsView=ac.view;
+                report.nativeAssistCountsFence=ac.fence;report.nativeAssistCountsRevision=ac.revision;
+                report.nativeAssistCountsRays=ac.rays;report.nativeAssistPrefixAccepted=ac.accepted;
+                report.nativeAssistNoPrefixFallback=ac.noPrefixFallback;report.nativeAssistPrefixFallback=ac.prefixFallback;
+                report.nativeAssistInvalid=ac.invalid;
+            }
+            const auto& plan=controller.plan();
+            report.width=plan.width;report.height=plan.height;report.divisor=plan.divisor;
+            controller.finish(*hybridAoHost_,*r3d_);
+        }
+        report.status=controller.status();
+    }
+    hybridAoFrame_=std::move(report);
+    if(hybridAoFrame_.requested&&hybridAoFrame_.status!=hybridAoLastStatus_){
+        hybridAoLastStatus_=hybridAoFrame_.status;
+        std::fprintf(stderr,"[hybrid-ao] %s\n",hybridAoLastStatus_.c_str());
+    }
+}
 
 void GameClient::configurePrisma(const Json& map) {
-    prisma_.configure(manifest_["postfx"], map["postfx"]);
+    prisma_->configure(manifest_["postfx"], map["postfx"]);
+    configureHybridAo(map);
     std::vector<std::string> prismaWarnings;
-    prismaVolumes_ = render::parsePrismaVolumes(manifest_["prismaVolumes"], map["prismaVolumes"], &prismaWarnings);
+    *prismaVolumes_ = render::parsePrismaVolumes(manifest_["prismaVolumes"], map["prismaVolumes"], &prismaWarnings);
     for (const auto& issue : prismaWarnings)
         std::fprintf(stderr, "[prisma] %s\n", issue.c_str());
-    prisma_.setQuality(hostPostQuality_.value_or(prismaBase_));
-}
-
-std::vector<std::string> GameClient::matchFileList(bool replay) const {
-    return MatchFiles::list(std::filesystem::path(saveDir())/"matches", replay);
-}
-
-bool GameClient::writeMatchFile(const std::string& slot, bool replay) {
-    if (!sim_ || netMatch_ || city_ || playback_ || mapLoading_ || mapIndex_ >= maps_.size()) {
-        error_ = "A local match is required";
-        return false;
-    }
-    MatchFile file;
-    file.map = maps_[mapIndex_].file;
-    file.setup = matchSetup_.dump();
-    file.contentHash = matchContentHash_;
-    file.seed = sim_->config().seed;
-    if (replay) {
-        auto& timeline = file.replay;
-        timeline.module = sim_->module().name();
-        timeline.mapPath = file.map;
-        timeline.rulesPath = manifest_.getStr("rules","rules.json");
-        timeline.seed = file.seed;
-        timeline.dataHash = file.contentHash;
-        timeline.tickRate = sim_->tickRate();
-        timeline.inputDelay = sim_->config().inputDelayTicks;
-        timeline.endTick = sim_->tick();
-        timeline.finalChecksum = sim_->checksum();
-        timeline.commands = sim_->executedCommands();
-    } else {
-        file.simulation = sim_->serialize();
-        for (const auto& bot : bots_) file.bots.emplace_back(bot.player(),bot.saveState());
-    }
-    if (!MatchFiles::write(std::filesystem::path(saveDir())/"matches",slot,replay,file,error_)) return false;
-    platform::syncUserData();
-    slotsDirty_ = true;
-    error_.clear();
-    return true;
-}
-
-bool GameClient::openMatchFile(const std::string& slot, bool replay) {
-    if (netMatch_ || city_) { error_ = "Leave the network match first"; return false; }
-    MatchFile file;
-    if (!MatchFiles::read(std::filesystem::path(saveDir())/"matches",slot,replay,file,error_)) return false;
-    if (file.nativeReplay) {
-        describeNetMaps();
-        const auto recorded = std::filesystem::path(file.map).lexically_normal().generic_string();
-        const auto found = std::find_if(netMaps_.begin(),netMaps_.end(),[&](const auto& m) {
-            const auto suffix = "/" + m.file;
-            return m.dataHash == file.contentHash && (recorded == m.file ||
-                (recorded.size() >= suffix.size() && recorded.compare(recorded.size()-suffix.size(),suffix.size(),suffix)==0));
-        });
-        if (found == netMaps_.end()) { error_ = "Replay content does not match an installed map"; return false; }
-        file.map = found->file;
-    }
-    auto map = std::find_if(maps_.begin(),maps_.end(),[&](const auto& m){ return m.file == file.map; });
-    if (map == maps_.end()) { error_ = "Saved map is unavailable"; return false; }
-    if (replay && (file.replay.module != "game" || file.replay.tickRate == 0 || file.replay.tickRate > 1000 ||
-        file.replay.seed != file.seed || file.replay.dataHash != file.contentHash)) {
-        error_ = "Incompatible replay setup";
-        return false;
-    }
-    return startMatch(size_t(map-maps_.begin()),Json(),&file,replay);
-}
-
-bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile* file, bool playback, std::optional<uint8_t> localSeat) {
-    if (idx >= maps_.size() || netMatch_ || (file && city_)) return false;
-    // A new map/game is a camera cut. Retire the old view's private
-    // exposure + motion history without releasing shared render sizes.
-    prisma_.retireView(3ULL);
-    r3d_.retireObjectMotionView(3ULL,
-        dev_ ? dev_->gpuSubmissionFence() : 0);
-    std::string text;
-    if (!platform::readContentFile(maps_[idx].file, text)) { error_ = "map not found: " + maps_[idx].file; return false; }
-    Json map;
+    prisma_->setQuality(hostPostQuality_.value_or(prismaBase_));
+    // Local reflection probes of the map (engine ReflectionProbes.h): baked by the renderer after load.
     try {
-        map = Json::parse(text);
-        Json setup = Json::object();
-        if (file) setup = Json::parse(file->setup);
-        else {
-            setup.set("vars",initialVars); setup.set("players",startPlayers_); setup.set("deck",startDeck_);
-            setup.set("human",Json::number(int64_t(human_))); setup.set("spectator",Json::fromBool(spectator_));
-            setup.set("difficulty",Json::number(int64_t(difficulty_)));
-            Json sets = Json::array();
-            for (const auto& id : startRuleSets_) sets.push(Json::string(id));
-            setup.set("ruleSets",std::move(sets));
-        }
-        if (localSeat) {
-            const auto& players = map["players"];
-            if (!players.isArray() || players.size()==0 || players.size()>255 || *localSeat>players.size() ||
-                (*localSeat && players[*localSeat-1].getBool("waves")))
-                throw std::runtime_error("The selected local seat is unavailable on this map");
-            Json controllers = Json::array();
-            for (size_t i=0; i<players.size(); ++i) {
-                Json row = Json::object();
-                row.set("controller", Json::string(controllerName(i+1==*localSeat ? SeatController::Human : SeatController::Computer)));
-                controllers.push(std::move(row));
-            }
-            setup.set("players",std::move(controllers));
-            setup.set("human",Json::number(int64_t(*localSeat ? *localSeat : 1)));
-            setup.set("spectator",Json::fromBool(*localSeat==0));
-        }
-        const int human = int(setup.getInt("human",1));
-        if (human < 0 || human > 255) throw std::runtime_error("Invalid saved seat");
-        game::mergeInitialVars(map,setup["vars"]);
-        const auto playerError = mergeStartPlayers(map,setup["players"],human,setup["deck"]);
-        if (!playerError.empty()) throw std::runtime_error(playerError);
-        if (setup["ruleSets"].size()) {
-            Json sets = map["ruleSets"].isArray() ? map["ruleSets"] : Json::array();
-            for (const auto& id : setup["ruleSets"].items())
-                if (rulesJson_["ruleSets"][id.str()].isArray()) sets.push(id);
-            if (sets.size()) map.set("ruleSets",sets);
-        }
-        std::string terr; // 2D tile maps: the tileset decides cell kinds / levels / fields
-        if (!applyTilesToMap(map, [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, &terr)) throw std::runtime_error(terr);
-        SimConfig cfg;
-        // startMatch owns offline play. Network peers construct their simulation in Lobby.
-        cfg.singleAuthorityPhysics = !playback;
-        cfg.seed = uint64_t(std::time(nullptr));
-        if (const char* sd = std::getenv("AIVERSE_SEED")) cfg.seed = uint64_t(std::strtoull(sd, nullptr, 10));   // testing: reproducible matches
-        if (file) cfg.seed = file->seed;
-        if (playback) {
-            cfg.tickRate = file->replay.tickRate;
-            cfg.inputDelayTicks = file->replay.inputDelay;
-        }
-        auto candidate = std::make_unique<Simulation>(cfg, std::make_unique<GameCore>());
-        Json rules = rulesJson_;
-        if (!embedScripts(rules, map, [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, &terr)) throw std::runtime_error(terr);
-        if (!file) cityPrepare(rules, map);
-        Hasher content;
-        content.str(rules.dump()); content.str(map.dump());
-        if (file && !file->nativeReplay && content.value() != file->contentHash) throw std::runtime_error("Match rules or map changed");
-        candidate->setup(rules, map);
-        std::vector<ComputerPlayer> restoredBots;
-        if (file && !playback) {
-            if (!candidate->deserialize(file->simulation,&terr)) throw std::runtime_error(terr);
-            AIConfig ai;
-            const auto difficulty = setup.getInt("difficulty",1);
-            ai.thinkTicks = difficulty == 0 ? 30 : difficulty == 1 ? 15 : 8;
-            ai.firstAttackArmy = difficulty == 0 ? 12 : difficulty == 1 ? 8 : 6;
-            for (const auto& [seat,bytes] : file->bots) {
-                if (!candidate->player(seat)) throw std::runtime_error("Unknown saved bot seat");
-                restoredBots.emplace_back(seat,cfg.seed,ai);
-                if (!restoredBots.back().loadState(bytes) || restoredBots.back().player()!=seat)
-                    throw std::runtime_error("Invalid saved bot state");
-            }
-        }
-        if (playback) {
-            for (const auto& command : file->replay.commands) candidate->inject(command);
-            candidate->setCommandSink([](Command&&) -> uint32_t { return 0; });
-        }
-        sim_ = std::move(candidate);
-        if (!city_) { human_ = uint8_t(human); spectator_ = setup.getBool("spectator"); }
-        difficulty_ = int(setup.getInt("difficulty",1));
-        playback_ = playback ? std::optional<Replay>(file->replay) : std::nullopt;
-        playbackSpeed_ = 1; playbackPaused_ = false;
-        bots_ = std::move(restoredBots);
-        matchSetup_ = std::move(setup); matchContentHash_ = content.value();
-        mapCamera_ = map["camera"];
-        startPlayers_ = startDeck_ = Json(); startRuleSets_.clear();
-        hostPaused_ = false; pendingHostSteps_ = 0;
-        if (!file && !city_) for (const auto& seat : sim_->players()) {
-            const auto& authored = map["players"][size_t(seat.slot - 1)];
-            const auto controller = authored.has("controller") ? seat.controller :
-                (seat.slot == human_ && !spectator_ ? SeatController::Human : SeatController::Computer);
-            if (seat.controller != controller) sim_->inject(seatControllerCommand(seat.slot, controller, true));
-        }
-        attachNoticeEvents(false);
-        cityAttach();
-        horizonFrameTiming_.detach(*dev_);
-        if (cavernsVisual_) {
-            if(!cavernsVisual_->closeAfterGpuIdle(*dev_))
-                throw std::runtime_error(
-                    "Caverns previous game visual GPU owner still in flight");
-            cavernsVisual_.reset();
-        }
-        if (worldScene_) { worldScene_->shutdown(*dev_); worldScene_.reset(); }
-        // Optional authored cave volume for BOTH standalone GameClient and
-        // the Editor Play Game window. This is visual-only; no Box3D/nav ACK.
-        const Json& caves=map["terraweaveCaverns"].isObject()
-            ? map["terraweaveCaverns"] : map["extra"]["terraweaveCaverns"];
-        lastCavernsVisualJson_=Json();
-        if(caves.isObject()) {
-            lastCavernsVisualJson_=caves;
-            auto frozen=std::make_shared<terraweave::caverns::CaveVolumeSnapshot>(
-                terraweave::caverns::caveSnapshotFromJson(caves));
-            cavernsVisual_=std::make_unique<
-                terraweave::caverns::CaveClientVisualHost>();
-            cavernsVisual_->open(std::move(frozen));
-        }
-        // static scenery streamed around the camera instead of being loaded whole. The key is "streamedWorld" here:
-        // in these maps "world" is the planet system (FPS maps keep the same block under "world")
-        if (const Json& sw = map["streamedWorld"]; sw.getBool("async")) {
-            worldScene_ = std::make_unique<world::WorldScene>(sw, platform::makeContentReader(platform::contentRoot()), view_.textureCache());
-            worldRadius_ = int(std::clamp<int64_t>(sw.getInt("viewRadius", 2), 0, 4));
-        }
-        scriptUiReset();
-        if (std::getenv("AIVERSE_SCRIPT_LOG"))   // view scripts' log lines too ("[view]" / "[view error]")
-            viewScripts_.onLog = [](const ScriptLogEntry& e) {
-                std::printf("[view%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };
-        if (viewScripts_.load(*sim_, rules, map, uint8_t(spectator_ ? 0 : human_))) viewScripts_.attach(*sim_);
-        view_.lights().configure(manifest_["lighting"], map["lighting"], map["lights"]); // day/night, map lights
-        if (auto pe = game::configurePlayerColors(manifest_["playerColors"]); !pe.empty()) std::fprintf(stderr, "%s\n", pe.c_str());
-        configurePrisma(map);
-        natureStart(map);
-        configureBakedLighting(maps_[idx].file);
-        quality_.reset(int(r3d_.shadowQuality()), int(r3d_.lights.quality()));
+        r3d_->setReflectionProbes(render::reflection_probe::parse(map["reflectionProbes"]));
     } catch (const std::exception& e) {
-        error_ = e.what(); return false;
+        r3d_->setReflectionProbes({});
+        std::fprintf(stderr, "[probes] %s\n", e.what());
     }
-    mapIndex_ = idx;
-    if (!file) for (auto& p : sim_->players()) {
-        const auto& authored = map["players"][size_t(p.slot - 1)];
-        if (authored.has("controller") ? p.controller != SeatController::Computer : (p.slot == human_ && !spectator_)) continue;
-        AIConfig c;
-        c.thinkTicks = difficulty_ == 0 ? 30 : difficulty_ == 1 ? 15 : 8;
-        c.firstAttackArmy = difficulty_ == 0 ? 12 : difficulty_ == 1 ? 8 : 6;
-        bots_.emplace_back(p.slot, sim_->config().seed, c);
-    }
-    selection_.clear();
-    for (auto& g : groups_) g.clear();
-    view_.setTiles(map["tiles"]);
-    {   // generated maps (map / world body "generate"): the view reads the map the simulation was built from
-        const Json& vm = mod().generatedMap() ? *mod().generatedMap() : map;
-        // planets: bodies / heights / cells from the simulation's Surface (visual keys from the map); flat: unchanged
-        if (mod().surface(*sim_)) view_.setSimWorld(mod().state(*sim_).surface, mod().state(*sim_).grid, vm);
-        else view_.setWorld(vm);
-        view_.setTerrainMaterial(vm["terrainMaterial"], mod().state(*sim_).grid.w, mod().state(*sim_).grid.h);
-        view_.setTerrainDetail(vm);
-    }
-    view_.buildTerrain(*dev_, mod().state(*sim_).grid);
-    if (std::getenv("AIVERSE_SCRIPT_LOG") && mod().scripts())   // testing (screenshots, captures): script log lines on stdout
-        mod().scripts()->onLog = [](const ScriptLogEntry& e) {
-            std::printf("[script%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };
-    if (const char* ff = std::getenv("AIVERSE_FAST_FORWARD"); !file && ff) { // testing (screenshots): bots play N game seconds first
-        const uint32_t ticks = uint32_t(std::max(0.0, std::atof(ff)) * sim_->tickRate());
-        std::vector<ComputerPlayer> ffBots = bots_;   // the human slot is played by a bot too while fast-forwarding
-        if (!spectator_) ffBots.emplace_back(human_, sim_->config().seed, AIConfig{});
-        for (uint32_t i = 0; i < ticks && sim_->result() == 0; ++i) { for (auto& b : ffBots) b.update(*sim_); sim_->step(); }
-        bots_.assign(ffBots.begin(), ffBots.begin() + long(bots_.size()));
-    }
-    sceneFromSim(*sim_, scene_, 0, spectator_ ? 0 : human_);
-    fitCamera();
-    buildMinimap(map);
-    mode_ = Mode::Normal;
-    setScreen(Screen::Playing);
-    audio_.stopAll(0.1f, combatBuses());
-    sound_.attach(*sim_, spectator_ ? 0 : human_, maps_[idx].file);
-    fx_.configureEntityEffects(rulesJson_, map);   // data-declared entity effects (SpectraFX)
-    fx_.startMatch(*sim_, spectator_ ? 0 : human_, view_, mod().state(*sim_).grid);
-    heardSelection_.clear();
-    beginMapLoading();
-    error_.clear();
-    return true;
-}
-
-// game.json camera "bounds": the target stays inside the box (equal min and max lock an axis), also while dragging.
-void GameClient::clampCameraToBounds() {
-    if (!camBounded_) return;
-    cam_.target.x = std::clamp(cam_.target.x, camBounds_[0], std::max(camBounds_[0], camBounds_[2]));
-    cam_.target.z = std::clamp(cam_.target.z, camBounds_[1], std::max(camBounds_[1], camBounds_[3]));
-}
-
-void GameClient::fitCamera() {
-    if (planet()) { fitPlanetCamera(); return; }
-    auto& g = mod().state(*sim_).grid;
-    float3 c{g.w * 0.5f, 0, g.h * 0.5f};
-    bool small = std::max(g.w, g.h) <= 48;
-    if (!small) for (auto& o : scene_.objects) if (o.owner == human_ && rules_.types[o.type].structure) { c = o.pos; break; }
-    cam_.target = {c.x, 0, c.z};
-    cam_.pitch = 0.95f; cam_.yaw = 0;
-    cam_.maxDistance = std::max(40.0f, float(std::max(g.w, g.h)) * 1.3f);
-    const auto overhead = render::overheadCameraFrom(manifest_);
-    cam_.designAspect = overhead.designAspect;
-    const float viewportAspect = platform::windowHeight() > 0 ? platform::windowWidth() / platform::windowHeight() : 1.6f;
-    cam_.distance = small ? std::max(g.w / cam_.projectionAspect(viewportAspect), float(g.h)) * 1.05f + 4 : 24.0f;
-    render::applyOverheadCamera(overhead, cam_, float(platform::framebufferHeight())); // game.json "camera" (2D games)
-    camBounded_ = overhead.bounded;
-    for (int i = 0; i < 4; ++i) camBounds_[i] = overhead.bounds[i];
-    clampCameraToBounds();
-    if (const char* e = std::getenv("AIVERSE_CAM")) { // testing (close-up screenshots): "x,z,distance[,pitchDeg[,yawDeg]]"
-        float v[5] = {c.x, c.z, cam_.distance, cam_.pitch * 57.2958f, cam_.yaw * 57.2958f};
-        int n = std::sscanf(e, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
-        if (n >= 2) { cam_.target = {v[0], 0, v[1]}; cam_.distance = v[2]; cam_.pitch = v[3] / 57.2958f; cam_.yaw = v[4] / 57.2958f; cam_.minDistance = std::min(cam_.minDistance, v[2]); }
-    }
-    if (hasStartCamera_) {   // host "Play from here"
-        hasStartCamera_ = false;
-        const float* v = startCamera_;
-        cam_.target = {v[0], 0, v[1]}; cam_.distance = std::clamp(v[2], 2.0f, cam_.maxDistance);
-        cam_.pitch = std::clamp(v[3], 10.0f, 89.0f) / 57.2958f; cam_.yaw = v[4] / 57.2958f;
-        cam_.minDistance = std::min(cam_.minDistance, cam_.distance);
-    }
-    topDownConfigure();   // top-down heroes: follow camera on the own hero (ClientTopDown.cpp)
-}
-
-// ------------------------------------------------------------------ picking / selection
-
-bool GameClient::groundAt(float sx, float sy, float3& out) const {
-    if (planet()) { // planet picking -> sim-space point (anchor(body) + body-local, Surface.h)
-        int body; float3 local;
-        if (!view_.pickPlanet(cam_, sx, sy, platform::windowWidth(), platform::windowHeight(), body, local)) return false;
-        out = GameView::bodyToSim(body, local);
-        return true;
-    }
-    return cam_.screenToGround(sx, sy, platform::windowWidth(), platform::windowHeight(), out);
-}
-
-Entity GameClient::pick(float sx, float sy) const {
-    float3 g;
-    if (!groundAt(sx, sy, g)) return kNullEntity;
-    Entity best; float bestD = 1e9f;
-    for (auto& o : scene_.objects) {
-        if (!o.selectable(rules_)) continue;
-        const UnitType& t = rules_.types[o.type];
-        if (view_.spriteHit(cam_, o, static_cast<GameCore&>(sim_->module()).state(*sim_).grid, sx, sy, platform::windowWidth(), platform::windowHeight())) {
-            if (bestD > 0.01f) { best = o.entity; bestD = 0.01f; } // sprites stand above their ground point
-            continue;
-        }
-        if (t.layer & kLayerAir) { // flyers are drawn above the ground: test in screen space
-            float2 sp;
-            if (objectScreen(o, 2.4f, sp)) {
-                float d = std::hypot(sp.x - sx, sp.y - sy);
-                if (d < 22 && d * 0.05f < bestD) { best = o.entity; bestD = d * 0.05f; }
-            }
-            continue;
-        }
-        float r = view_.selectionRadius(o.type) + (t.structure ? 0.2f : 0.35f);
-        float d = std::hypot(g.x - o.pos.x, g.z - o.pos.z);
-        if (planet()) { // same body, 3D distance between the picked ground point and the object's (body-local)
-            int gb; float3 gl;
-            if (o.body < 0 || !GameView::simToBody(g, gb, gl) || gb != o.body) continue;
-            d = length(gl - o.pos);
-        }
-        if (d < r && d < bestD) { best = o.entity; bestD = d; }
-    }
-    return best;
-}
-
-void GameClient::cleanSelection() {
-    World& w = sim_->world();
-    selection_.erase(std::remove_if(selection_.begin(), selection_.end(), [&](Entity e) {
-        const auto* unit = w.tryGetConst<Unit>(e);
-        return !unit || (unit->flags & kUnitInHand) || !rules_.types[unit->type].selectable;
-    }), selection_.end());
-}
-
-bool GameClient::selectionHasGarrison() const {
-    for (Entity e : selection_) if (sim_->world().has<Garrison>(e)) return true;
-    return false;
-}
-
-bool GameClient::selectionBuilds() const {   // a builder is selected (repair / reclaim modes)
-    for (Entity e : selection_)
-        if (auto* u = sim_->world().tryGet<Unit>(e); u && !rules_.types[u->type].builds.empty()) return true;
-    return false;
-}
-
-void GameClient::selectBox(float x0, float y0, float x1, float y1, bool add) {
-    if (x0 > x1) std::swap(x0, x1);
-    if (y0 > y1) std::swap(y0, y1);
-    std::vector<Entity> units, structs;
-    for (auto& o : scene_.objects) {
-        if (o.owner != human_ || !o.selectable(rules_)) continue;
-        float2 sp;
-        float y = (rules_.types[o.type].layer & kLayerAir) ? 2.4f : 0.3f;
-        if (!objectScreen(o, y, sp)) continue;
-        if (sp.x < x0 || sp.x > x1 || sp.y < y0 || sp.y > y1) continue;
-        (rules_.types[o.type].structure ? structs : units).push_back(o.entity);
-    }
-    if (!add) selection_.clear();
-    for (Entity e : units.empty() ? structs : units)
-        if (std::find(selection_.begin(), selection_.end(), e) == selection_.end()) selection_.push_back(e);
-}
-
-void GameClient::selectSameType(Entity e) {
-    auto* u = sim_->world().tryGet<Unit>(e);
-    if (!u) return;
-    selection_.clear();
-    for (auto& o : scene_.objects) {
-        if (o.owner != human_ || o.type != u->type || !o.selectable(rules_)) continue;
-        float2 sp;
-        if (objectScreen(o, o.pos.y, sp) && sp.x >= 0 && sp.y >= 0 &&
-            sp.x <= platform::windowWidth() && sp.y <= platform::windowHeight())
-            selection_.push_back(o.entity);
-    }
-}
-
-void GameClient::command(uint16_t type, float sx, float sy, bool queue) {
-    cleanSelection();
-    if (selection_.empty()) return;
-    Command c;
-    c.type = type;
-    c.flags = queue ? kCmdQueue : 0;
-    c.units = selection_;
-    float3 g;
-    const bool hitGround = groundAt(sx, sy, g);
-    if (hitGround) c.point = {Fixed::fromInt(int64_t(std::lround(g.x * 256))) / 256, Fixed{}, Fixed::fromInt(int64_t(std::lround(g.z * 256))) / 256};
-    if (planet() && hitGround) c.point = simPoint(g);   // planets: all three coordinates
-    Entity t = pick(sx, sy);
-    if (type != kCmdMove && type != kCmdPatrol) c.target = t;
-    if (type == kCmdSmart && selectionHasGarrison()) {
-        if (!t.valid() || !sim_->world().has<Garrison>(t)) return;
-        c.type = kCmdSend; c.param = sendPercent_;
-        std::vector<Entity> src;
-        for (Entity e : selection_) if (e != t && sim_->world().has<Garrison>(e)) src.push_back(e);
-        c.units = src;
-    }
-    if (!hitGround && !c.target.valid()) return;
-    issue(c);
-    if (hitGround) markers_.push_back({g, time_ + 0.6});
-}
-
-Vec3 GameClient::placeCentre(float sx, float sy, bool& ok) {
-    ok = false;
-    float3 g;
-    if (placeType_ < 0 || !groundAt(sx, sy, g)) return {};
-    if (planet()) { ok = true; return simPoint(g); }   // the sim snaps footprints on faces (snapToFootprint)
-    const UnitType& t = rules_.types[size_t(placeType_)];
-    float cx = std::floor(g.x) + (t.footprintW % 2 ? 0.5f : 0.0f), cz = std::floor(g.z) + (t.footprintH % 2 ? 0.5f : 0.0f);
-    ok = true;
-    return {Fixed::fromInt(int64_t(cx * 2)) / 2, Fixed{}, Fixed::fromInt(int64_t(cz * 2)) / 2};
-}
-
-// ------------------------------------------------------------------ input
-
-void GameClient::event(const Event& incoming) {
-    // UI/platform routing sees the physical device; only world-level gameplay
-    // receives the logical button assigned to semantic Select/Command Actions.
-    Event mapped=incoming;
-    const Event& e=mapped;
-    if (mapLoading_) { if (e.type == EventType::KeyDown && e.key == Key::Escape) toMenu(); return; }
-    if (!padInjecting_ && (e.type == EventType::MouseMove || e.type == EventType::MouseDown || e.type == EventType::TouchBegin))
-        gamepad_.mouseUsed(e.x, e.y);   // a real pointer hides the pad cursor (ClientGamepad.cpp)
-    const bool encounterPointer = campaignCamera_ && screen_ == Screen::Playing && !howtoOpen_ &&
-        (e.type == EventType::MouseMove || e.type == EventType::MouseDown || e.type == EventType::MouseUp ||
-         e.type == EventType::MouseWheel) && platform::pointerLocked();
-    if (encounterPointer && e.type == EventType::MouseWheel) return;
-    bool uiWants = !encounterPointer && ui_.handleEvent(e);
-    if (e.type == EventType::FocusLost) {
-        std::fill_n(keys_,int(platform::Key::Count),false);
-        mouseX_ = mouseY_ = -1;
-        edgePointer_.reset();
-    }
-    if(screen_!=Screen::Playing || e.type==EventType::FocusLost){entityActions_.cancel();entityPointer_=false;mapTapPending_=false;}
-    if (e.type == EventType::KeyDown && e.key == Key::F8 && !e.repeat) ui_.toggleDebugger();
-    // a press that started on the UI keeps the pointer until release (dragging out of a panel
-    // must not start a selection box); a press that started in the world ignores the UI
-    if (e.type == EventType::MouseDown || e.type == EventType::TouchBegin) uiOwnsPointer_ = uiWants;
-    if (e.type == EventType::MouseMove || e.type == EventType::TouchMove) uiWants = uiWants && !boxing_ && !sendDrag_ && !panning_;
-    if (e.type == EventType::MouseUp || e.type == EventType::TouchEnd || e.type == EventType::TouchCancel) uiWants = uiOwnsPointer_;
-    inputShortcuts_.setTopDownEnabled(screen_==Screen::Playing && topDownActive());
-    inputShortcuts_.setPlanetEnabled(screen_==Screen::Playing && planet());
-    inputShortcuts_.setPossessionEnabled(screen_==Screen::Playing && possessedUnit().valid());
-    const auto inputActions=inputShortcuts_.onEvent(e,screen_==Screen::Playing && !uiWants && !howtoOpen_ && sim_);
-    if(!uiWants && screen_==Screen::Playing && !topDownActive() &&
-       !regionSwipe_.enabled && !planet() && !possessedUnit().valid() &&
-       (e.type==EventType::MouseDown||e.type==EventType::MouseUp)) {
-        mapped.button=inputShortcuts_.logicalMouseButton(incoming.button);
-        if(mapped.button<0)return; // unassigned physical button cannot select/order
-    }
-    if (!uiWants) overlay_.handleEvent(e);
-    mapDragEvent(e, uiWants);   // rules "mapClick": drag from a map-drag HUD element onto the map (ClientScriptCmd.cpp)
-    if (e.type == EventType::KeyDown || e.type == EventType::KeyUp) {
-        const int code=int(e.key);
-        if (code>=0 && code<int(platform::Key::Count)) {
-            const bool allowed=screen_==Screen::Playing && !uiWants &&
-                               !ui_.textInputFocused() && !howtoOpen_;
-            // Legacy camera/top-down fallbacks are presentation-only: a key
-            // captured by a text field or modal must never stay latched here.
-            keys_[code]=e.type==EventType::KeyDown && allowed;
-        }
-    }
-    if (campaignCamera_ && screen_ == Screen::Playing && e.type == EventType::MouseMove && !howtoOpen_) {
-        if (platform::pointerLocked()) encounterLook_.motion(e.deltaX, e.deltaY);
-        else if (!uiWants && mouseX_ >= 0) encounterLook_.motion(e.x - mouseX_, e.y - mouseY_);
-        mouseX_ = e.x;
-        mouseY_ = e.y;
-        return;
-    }
-    if (e.type == EventType::MouseMove || e.type == EventType::MouseDown) { mouseX_ = e.x; mouseY_ = e.y; }
-    // A view script with ui.on("back", fn) owns Esc / Android Back (which arrives as Escape) during a match: the engine's
-    // pause / resume / tool cancel are skipped; a true return cancels the pointer interaction in progress (docs/scripting.md)
-    if (e.type == EventType::KeyDown && e.key == Key::Escape && !e.repeat && sim_ && !howtoOpen_ &&
-        (screen_ == Screen::Playing || screen_ == Screen::Paused) && viewScripts_.hasUiHandler("back")) {
-        Json args = Json::object();
-        args.set("screen", Json::string(screen_ == Screen::Paused ? "paused" : "playing"));
-        args.set("platform", Json::string(platform::name()));
-        if (viewScripts_.uiEvent(*sim_, "back", args)) {
-            mapDrag_ = false; skillDragging_ = false; skillTouch_ = -1; rectDrag_ = false; uiOwnsPointer_ = false;
-            if (mode_ != Mode::Normal) mode_ = Mode::Normal;
-        }
-        return;
-    }
-    if (e.type == EventType::KeyDown && !e.repeat && e.key != Key::Unknown && sim_ &&
-        screen_ == Screen::Playing && !uiWants && !ui_.textInputFocused() && !howtoOpen_ &&
-        viewScripts_.hasUiHandler("keydown")) {
-        Json args = Json::object();
-        args.set("key", Json::string(ClientGamepad::keyName(e.key)));
-        args.set("shift", Json::fromBool(e.mods & platform::kModShift));
-        args.set("ctrl", Json::fromBool(e.mods & platform::kModCtrl));
-        args.set("alt", Json::fromBool(e.mods & platform::kModAlt));
-        args.set("super", Json::fromBool(e.mods & platform::kModSuper));
-        if (viewScripts_.uiEvent(*sim_, "keydown", args)) {
-            keys_[int(e.key)] = false;
-            inputShortcuts_.suppressKey(e.key);
-            return;
-        }
-    }
-    // Script HUD drags own their pointer from button press through release on the world.
-    if(skillDragging_) {
-        const bool begin=e.type==EventType::MouseDown||e.type==EventType::TouchBegin;
-        if(begin){
-            if(e.type==EventType::TouchBegin&&skillTouch_!=-1&&skillTouch_!=e.touchId){skillDragging_=false;mode_=Mode::Normal;return;}
-            skillStartX_=e.x;skillStartY_=e.y;skillTouch_=e.type==EventType::TouchBegin?e.touchId:-1;
-        }
-        if(e.type==EventType::FocusLost||e.type==EventType::TouchCancel||
-           (e.type==EventType::KeyDown&&e.key==Key::Escape)||
-           (e.type==EventType::MouseDown&&e.button==1)) {
-            skillDragging_=false;skillTouch_=-1;mode_=Mode::Normal;return;
-        }
-        if(begin||e.type==EventType::MouseMove||e.type==EventType::TouchMove||e.type==EventType::MouseUp||e.type==EventType::TouchEnd){
-            if((e.type==EventType::TouchMove||e.type==EventType::TouchEnd)&&e.touchId!=skillTouch_)return;
-            mouseX_=e.x;mouseY_=e.y;
-            auto move=e;move.type=EventType::MouseMove;
-            ui_.handleEvent(move);skillOverWorld_=!ui_.pointerOverUi();
-            if(e.type==EventType::MouseUp||e.type==EventType::TouchEnd){
-                if(screen_==Screen::Playing&&skillOverWorld_&&std::hypot(e.x-skillStartX_,e.y-skillStartY_)>=6){
-                    auto click=e;click.type=EventType::MouseDown;click.button=0;toolMouseDown(click);
-                }
-                skillDragging_=false;skillTouch_=-1;mode_=Mode::Normal;uiOwnsPointer_=false;
-            }
-            return;
-        }
-    }
-    // mobile apps go quiet in the background; desktop keeps playing when the window loses focus
-    if (e.type == EventType::FocusLost && platform::isTouchDevice()) audio_.setPaused(true);
-    if (e.type == EventType::FocusGained) audio_.setPaused(false);
-    // hosted battles on phones: away in the background (nobody waits for our input), back with a reconnect if long
-    if (battle_ && net_ && e.type == EventType::FocusLost && platform::isTouchDevice()) net_->suspend(net::nowMs());
-    if (battle_ && net_ && e.type == EventType::FocusGained && net_->suspended()) net_->resume(net::nowMs());
-    if (e.type == EventType::Resized) luaEmit("resize", Json());   // UI scripts: safe area, layout
-    if (howtoOpen_ && e.type == EventType::KeyDown && e.key == Key::Escape) { howtoOpen_ = false; return; }
-    // the game's own screens (ui/lib/meta.lua): Esc / Android back goes through ui.back()
-    if (screen_ == Screen::Menu && !engineMenu_ && e.type == EventType::KeyDown && e.key == Key::Escape && !e.repeat) { luaEmit("back", Json()); return; }
-    if (screen_ == Screen::Paused && e.type == EventType::KeyDown && e.key == Key::Escape && !uiWants) { setScreen(Screen::Playing); return; }
-    if (screen_ != Screen::Playing || !sim_) return;
-    if (!planet() && !uiWants && e.type == EventType::MouseDown && e.button == 0 && (e.mods & platform::kModAlt)) {
-        float3 point;
-        if (groundAt(e.x, e.y, point)) pingMap(point);
-        return;
-    }
-    if (planet() && planetCameraEvent(e, uiWants, inputActions)) return;   // orbit camera (ClientPlanet.cpp)
-    if (regionEvent(e, uiWants)) return;
-    if (topDownEvent(e, uiWants, inputActions)) return;   // top-down heroes: sticks, buttons, WASD + mouse aim (ClientTopDown.cpp)
-    World& w = sim_->world();
-    switch (e.type) {
-    case EventType::MouseDown:
-        if (uiWants) return;
-        downX_ = e.x; downY_ = e.y;
-        if (toolMouseDown(e)) return;   // skills, rect tools, hand, possession (ClientActions.cpp)
-        if (e.button == 0) {
-            if (mode_ == Mode::Place) {
-                bool ok;
-                Vec3 c = placeCentre(e.x, e.y, ok);
-                if (!ok) sound_.play(Cue::Error);
-                if (ok && placeProducer_.valid()) {
-                    Command cmd; cmd.type = kCmdPlace; cmd.units = {placeProducer_}; cmd.point = c;
-                    issue(cmd);
-                    placeProducer_ = kNullEntity;
-                    mode_ = Mode::Normal;
-                    return;
-                }
-                if (ok) {
-                    Command cmd; cmd.type = kCmdBuild; cmd.param = placeType_; cmd.flags = (e.mods & platform::kModShift) ? kCmdQueue : 0;
-                    for (Entity s : selection_)
-                        if (auto* u = w.tryGet<Unit>(s); u && std::find(rules_.types[u->type].builds.begin(), rules_.types[u->type].builds.end(), uint16_t(placeType_)) != rules_.types[u->type].builds.end()) { cmd.units = {s}; break; }
-                    cmd.point = c;
-                    if (!cmd.units.empty()) issue(cmd);
-                }
-                if (!(e.mods & platform::kModShift)) mode_ = Mode::Normal;
-                return;
-            }
-            if (scriptCommandClick(e)) return;   // ClientScriptCmd.cpp
-            if (mode_ == Mode::Ability || mode_ == Mode::Claim) {
-                float3 g;
-                if (groundAt(e.x, e.y, g)) {
-                    Command c;
-                    c.type = mode_ == Mode::Claim ? kCmdClaim : kCmdAbility;
-                    c.point = {Fixed::fromRatio(int64_t(g.x * 256), 256), Fixed{}, Fixed::fromRatio(int64_t(g.z * 256), 256)};
-                    if (planet()) c.point = simPoint(g);
-                    if (mode_ == Mode::Ability) {
-                        c.param = abilityIndex_;
-                        c.target = pick(e.x, e.y);
-                        for (Entity s2 : selection_) {
-                            auto& st = rules_.types[w.get<Unit>(s2).type];
-                            if (size_t(abilityIndex_) < st.abilities.size()) c.units.push_back(s2);
-                        }
-                    }
-                    issue(c);
-                }
-                mode_ = Mode::Normal;
-                return;
-            }
-            if (mode_ == Mode::Move || mode_ == Mode::AttackMove || mode_ == Mode::Patrol || mode_ == Mode::Rally) {
-                command(mode_ == Mode::Move ? kCmdMove : mode_ == Mode::AttackMove ? kCmdAttack : mode_ == Mode::Patrol ? kCmdPatrol : kCmdRally, e.x, e.y, e.mods & platform::kModShift);
-                mode_ = Mode::Normal;
-                return;
-            }
-            if (mode_ == Mode::Repair || mode_ == Mode::Reclaim) {   // field operations: click the unit / wreck
-                command(mode_ == Mode::Repair ? kCmdRepair : kCmdReclaim, e.x, e.y, e.mods & platform::kModShift);
-                mode_ = Mode::Normal;
-                return;
-            }
-            Entity t = pick(e.x, e.y);
-            if (t.valid() && w.has<Garrison>(t) && w.get<Owner>(t).player == human_) {
-                sendDrag_ = true; // Mushroom-Wars gesture: drag from own building to a target
-                if (std::find(selection_.begin(), selection_.end(), t) == selection_.end()) {
-                    if (!(e.mods & platform::kModShift)) selection_.clear();
-                    selection_.push_back(t);
-                }
-                acknowledgeSelectionClick(t);
-                return;
-            }
-            if (t.valid() && selectionHasGarrison() && w.has<Garrison>(t)) { command(kCmdSmart, e.x, e.y, false); return; }
-            boxing_ = true;
-        } else if (e.button == 1) {
-            if (mode_ != Mode::Normal) { mode_ = Mode::Normal; rectDrag_ = false; return; }
-            command(kCmdSmart, e.x, e.y, e.mods & platform::kModShift);
-        } else {
-            panning_ = true;
-        }
-        break;
-    case EventType::MouseMove:
-        hover_ = uiWants ? kNullEntity : pick(e.x, e.y);
-        if (mapTapPending_ && std::hypot(e.x - mapTapX_, e.y - mapTapY_) > 10) {   // the press became a drag: pan from here
-            mapTapPending_ = false; panning_ = true; downX_ = e.x; downY_ = e.y;
-        }
-        if (panning_) {
-            float3 a, b;
-            if (groundAt(downX_, downY_, a) && groundAt(e.x, e.y, b)) { cam_.target += a - b; clampCameraToBounds(); }
-            downX_ = e.x; downY_ = e.y;
-        }
-        if (sendDrag_) {
-            Entity t = pick(e.x, e.y);
-            if (t.valid() && w.has<Garrison>(t) && w.get<Owner>(t).player == human_ &&
-                std::find(selection_.begin(), selection_.end(), t) == selection_.end()) selection_.push_back(t); // swipe-select
-        }
-        break;
-    case EventType::MouseUp:
-        if (mapTapPending_) {
-            mapTapPending_ = false;
-            if (e.button == 0) { mapClickTap(e.x, e.y); panning_ = false; break; }
-        }
-        if (toolMouseUp(e)) { panning_ = false; break; }
-        if (e.button == 0) {
-            if (sendDrag_) {
-                Entity t = pick(e.x, e.y);
-                bool moved = std::hypot(e.x - downX_, e.y - downY_) > 10;
-                if (moved && t.valid() && w.has<Garrison>(t)) command(kCmdSmart, e.x, e.y, false);
-                sendDrag_ = false;
-            } else if (boxing_) {
-                boxing_ = false;
-                bool add = e.mods & platform::kModShift;
-                if (std::hypot(e.x - downX_, e.y - downY_) > 6) selectBox(downX_, downY_, e.x, e.y, add);
-                else {
-                    Entity t = pick(e.x, e.y);
-                    if (t.valid() && time_ - lastClickTime_ < 0.3 && w.get<Owner>(t).player == human_) selectSameType(t);
-                    else if (t.valid()) {
-                        if (!add) selection_.clear();
-                        if (std::find(selection_.begin(), selection_.end(), t) == selection_.end()) selection_.push_back(t);
-                    } else if (!add) selection_.clear();
-                    acknowledgeSelectionClick(t);
-                    lastClickTime_ = time_;
-                }
-            }
-        }
-        panning_ = false;
-        break;
-    case EventType::MouseWheel: {
-        if (uiWants) return;
-        // Mouse wheel drives semantic CameraZoom (potentially rebound/scaled per project).
-        const auto* zoom=inputShortcuts_.system().state("CameraZoom");
-        if(zoom && zoom->value.x!=0.0f)
-            cam_.distance=std::clamp(cam_.distance*std::pow(0.88f,zoom->value.x),
-                                     cam_.minDistance,cam_.maxDistance);
-        break;
-    }
-    case EventType::TouchBegin:
-        if (uiWants && touches_.empty()) return;
-        touches_[e.touchId] = {e.x, e.y};
-        if (touches_.size() == 1) {
-            downX_ = mouseX_ = e.x; downY_ = mouseY_ = e.y; touchMoved_ = false;
-            if (rectMode()) { rectDrag_ = true; rectX_ = e.x; rectY_ = e.y; sendDrag_ = false; break; }
-            Entity t = pick(e.x, e.y);
-            sendDrag_ = t.valid() && w.has<Garrison>(t) && w.get<Owner>(t).player == human_;
-            if (sendDrag_) {
-                if (std::find(selection_.begin(), selection_.end(), t) == selection_.end()) selection_ = {t};
-                acknowledgeSelectionClick(t);
-            }
-        } else if (touches_.size() == 2) {
-            sendDrag_ = false;
-            auto it = touches_.begin(); auto a = it->second; auto b = (++it)->second;
-            pinchDist_ = std::hypot(a.first - b.first, a.second - b.second);
-            downX_ = (a.first + b.first) * 0.5f; downY_ = (a.second + b.second) * 0.5f;
-        }
-        break;
-    case EventType::TouchMove: {
-        if (!touches_.count(e.touchId)) return;
-        touches_[e.touchId] = {e.x, e.y};
-        if (touches_.size() == 1) {
-            if (std::hypot(e.x - downX_, e.y - downY_) > 12) touchMoved_ = true;
-            mouseX_ = e.x; mouseY_ = e.y;
-            if (rectDrag_) break;   // painting a rect, not panning
-            if (sendDrag_) {
-                Entity t = pick(e.x, e.y);
-                if (t.valid() && w.has<Garrison>(t) && w.get<Owner>(t).player == human_ &&
-                    std::find(selection_.begin(), selection_.end(), t) == selection_.end()) selection_.push_back(t);
-            } else if (touchMoved_) {
-                float3 a,b;
-                const auto* drag=inputShortcuts_.system().state("CameraTouchDrag");
-                // Use normalized semantic gesture deltas, with legacy fallback
-                // for projects that define their own complete input asset.
-                const float dx=drag?drag->value.x:e.x-downX_;
-                const float dy=drag?drag->value.y:e.y-downY_;
-                if(groundAt(e.x-dx,e.y-dy,a)&&groundAt(e.x,e.y,b))
-                    cam_.target+=a-b;
-                downX_=e.x;downY_=e.y;
-            }
-        } else if (touches_.size() == 2) {
-            auto it = touches_.begin(); auto a = it->second; auto b = (++it)->second;
-            const float rawDistance=std::hypot(a.first-b.first,a.second-b.second);
-            const auto* pinch=inputShortcuts_.system().state("CameraPinch");
-            const float appliedDelta=pinch?pinch->value.x:rawDistance-pinchDist_;
-            // Keep the previous reference distance, not the authored scaling,
-            // so CameraPinch modifiers can tune sensitivity without jumps.
-            if(pinchDist_>1 && rawDistance>1)
-                cam_.distance=std::clamp(cam_.distance*pinchDist_/
-                        std::max(1.0f,pinchDist_+appliedDelta),
-                        cam_.minDistance,cam_.maxDistance);
-            pinchDist_=rawDistance;
-            const float cx=(a.first+b.first)*0.5f,cy=(a.second+b.second)*0.5f;
-            const auto* pan=inputShortcuts_.system().state("CameraTouchPan");
-            const float px=pan?pan->value.x:cx-downX_;
-            const float py=pan?pan->value.y:cy-downY_;
-            float3 p0,p1;
-            if(groundAt(cx-px,cy-py,p0)&&groundAt(cx,cy,p1))
-                cam_.target+=p0-p1;
-            downX_=cx;downY_=cy;
-            touchMoved_=true;
-        }
-        break;
-    }
-    case EventType::TouchEnd: case EventType::TouchCancel: {
-        if (!touches_.count(e.touchId)) return;
-        bool single = touches_.size() == 1 && e.type == EventType::TouchEnd;
-        touches_.erase(e.touchId);
-        // a pinch ends with one finger left: it pans from where it is (not from the pinch midpoint)
-        if (touches_.size() == 1) { downX_ = touches_.begin()->second.first; downY_ = touches_.begin()->second.second; }
-        if (rectDrag_) {
-            Event up = e; up.type = EventType::MouseUp; up.button = 0;
-            if (single) toolMouseUp(up); else rectDrag_ = false;
-            break;
-        }
-        if (single) {
-            if (sendDrag_) {
-                if (touchMoved_) command(kCmdSmart, e.x, e.y, false);
-            } else if (!touchMoved_ && !uiWants) {
-                Entity t = pick(e.x, e.y);
-                if (mapClickTap(e.x, e.y)) {   // rules "mapClick": a tap is the game's tap command, as a mouse click
-                } else if (mode_ == Mode::Move || mode_ == Mode::Place || mode_ == Mode::Ability || mode_ == Mode::Claim || mode_ == Mode::Skill || mode_ == Mode::Drop || mode_ == Mode::ScriptCmd) {
-                    Event fake = e; fake.type = EventType::MouseDown; fake.button = 0; fake.mods = 0;
-                    event(fake);
-                } else if (t.valid() && w.get<Owner>(t).player == human_ && !selectionHasGarrison()) {
-                    if (time_ - lastClickTime_ < 0.3) selectSameType(t); else selection_ = {t};
-                    acknowledgeSelectionClick(t);
-                    lastClickTime_ = time_;
-                } else if (!selection_.empty()) {
-                    command(mode_ == Mode::AttackMove ? kCmdAttack : kCmdSmart, e.x, e.y, false);
-                    mode_ = Mode::Normal;
-                } else if (t.valid() && w.get<Owner>(t).player == human_) {
-                    selection_ = {t};
-                    acknowledgeSelectionClick(t);
-                }
-            }
-        }
-        sendDrag_ = false;
-        break;
-    }
-    case EventType::KeyDown: {
-        if (uiWants) return;
-        const bool ctrl = e.mods & (platform::kModCtrl | platform::kModSuper);
-        if (e.key == Key::Escape && possessedUnit().valid() && mode_ == Mode::Normal) { Command c; c.type = kCmdPossess; issue(c); break; }
-        if (e.key == Key::Escape && mode_ == Mode::Normal && !cardPage_.empty()) {
-            const auto slash = cardPage_.rfind('/');
-            cardPage_ = slash == std::string::npos ? "" : cardPage_.substr(0,slash);
-            break;
-        }
-        if (e.key == Key::Escape) { if (mode_ != Mode::Normal) { mode_ = Mode::Normal; rectDrag_ = false; } else setScreen(Screen::Paused); }
-        if (possessedUnit().valid()) break;   // WASD steers the possessed creature
-        if(!ctrl && scriptCommandKey(e.key)) {
-            inputShortcuts_.suppressKey(e.key);
-            break; // authored script hotkeys still take precedence
-        }
-        if (!ctrl && selection_ == cardKeySelection_) {
-            const auto it = cardKeys_.find(e.key);
-            if (it != cardKeys_.end() && size_t(it->second) < actions_.size()) {
-                inputShortcuts_.suppressKey(e.key);
-                if (!e.repeat && actions_[size_t(it->second)]) actions_[size_t(it->second)]();
-                break;
-            }
-        }
-        if (e.key >= Key::Num1 && e.key <= Key::Num9) {
-            int gi = int(e.key) - int(Key::Num0);
-            if (ctrl) groups_[size_t(gi)] = selection_;
-            else if (selectionHasGarrison() && gi <= 4) sendPercent_ = gi * 25; // garrison games: 1-4 = 25..100%
-            else if (!groups_[size_t(gi)].empty()) {
-                selection_ = groups_[size_t(gi)];
-                cleanSelection();
-            }
-        }
-        applyRtsActions(inputActions,!ctrl);
-        break;
-    }
-    default: break;
-    }
-}
-
-// Semantic RTS Actions can fire on a physical event OR after a timed
-// Hold/Pulse interval. Both paths must send the same validated Commands.
-void GameClient::applyRtsActions(const std::vector<std::string>& actions,bool allowOrders) {
-    if(actions.empty() || !sim_ || screen_!=Screen::Playing ||
-       topDownActive() || possessedUnit().valid())return;
-    const auto fired=[&](const char* name){
-        return std::find(actions.begin(),actions.end(),name)!=actions.end();
-    };
-    if(allowOrders && !selection_.empty()) {
-        if(fired("Move"))mode_=Mode::Move;
-        if(fired("AttackMove"))mode_=Mode::AttackMove;
-        if(fired("Patrol"))mode_=Mode::Patrol;
-        if(mod().fieldOps() && selectionBuilds()) {
-            if(fired("Repair"))mode_=Mode::Repair;
-            if(fired("Reclaim"))mode_=Mode::Reclaim;
-        }
-        if(fired("Stop")){Command c;c.type=kCmdStop;c.units=selection_;issue(c);}
-        if(fired("Hold")){Command c;c.type=kCmdHold;c.units=selection_;issue(c);}
-    }
-    if(fired("FocusCamera"))fitCamera();
-}
-
-void GameClient::attachNoticeEvents(bool confirmedOnly) {
-    notices_.clear();
-    activeNoticeIndices_.clear();
-    messageLogOpen_ = false;
-    cardPage_.clear();
-    cameraShake_.clear();
-    shakeBindings_.clear();
-    std::unordered_set<uint16_t> events;
-    for (const auto& binding : manifest_["camera"]["shakes"].items()) {
-        const int kind = game::script::simEventType(binding.getStr("event"));
-        if (kind < 0) continue;
-        events.insert(uint16_t(kind));
-        shakeBindings_[uint16_t(kind)].push_back(binding);
-    }
-    noticeEvents_ = collectNoticeEvents(*sim_, confirmedOnly, std::move(events));
-}
-
-void GameClient::notice(const std::string& text, double duration, std::string style) {
-    if (style.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
-        style.clear();
-    notices_.push_back({text, std::move(style), time_ + (std::isfinite(duration) ? std::max(0.0, duration) : 2.5)});
-    if (notices_.back().until > time_) activeNoticeIndices_.push_back(notices_.size() - 1);
-}
-
-void GameClient::noticeMissingResource(int64_t resource) {
-    if (resource >= 0 && size_t(resource) < rules_.resources.size())
-        notice(tr("notice.not_enough", Args().str("resource", rules_.resources[size_t(resource)].name)));
-}
-
-void GameClient::processEvents() {
-    if (!noticeEvents_ || !sim_) return;
-    // Input can be confirmed before the corresponding tick is simulated.
-    const uint32_t confirmed = netMatch_ && net_ && net_->session()
-        ? std::min(sim_->tick(), net_->session()->confirmedNext()) : 0;
-    for (const auto& ev : noticeEvents_->drain(confirmed)) {
-        const auto shakes = shakeBindings_.find(ev.type);
-        if (shakes != shakeBindings_.end() && (spectator_ || ev.player == human_ || mod().isVisible(*sim_, human_, ev.pos))) {
-            const Unit* source = sim_->world().alive(ev.a) ? sim_->world().tryGet<Unit>(ev.a) : nullptr;
-            const int64_t type = ev.type == kEvDied ? ev.value : source ? source->type : -1;
-            for (const auto& binding : shakes->second) {
-                if (binding.has("type") && (type < 0 || size_t(type) >= rules_.types.size() ||
-                    rules_.types[size_t(type)].id != binding.getStr("type"))) continue;
-                if (binding.has("ability") && (ev.type != kEvAbility || !source || source->type >= rules_.types.size() ||
-                    ev.value < 0 || size_t(ev.value) >= rules_.types[source->type].abilities.size() ||
-                    rules_.types[source->type].abilities[size_t(ev.value)].id != binding.getStr("ability"))) continue;
-                cameraShake_.start(binding, float(ev.pos.x.toDouble()), float(ev.pos.z.toDouble()));
-            }
-        }
-        if (ev.type == kEvChat && ev.message) {
-            const auto* sender = sim_->player(ev.player);
-            if (sender) notice(sender->name + ": " + ev.message->text, 2.5, "chat");
-            continue;
-        }
-        if (ev.type == kEvMessage) {
-            if (ev.player != 0 && (ev.player != human_ || spectator_)) continue;
-            if (ev.message) notice(ev.message->text, ev.message->duration, ev.message->style);
-            else {
-                const auto& texts = mod().state(*sim_).trig.messages;
-                if (ev.value >= 0 && size_t(ev.value) < texts.size()) notice(texts[size_t(ev.value)]);
-            }
-            continue;
-        }
-        if (ev.player != human_ || spectator_) continue;
-        if (ev.type == kEvNotEnough) {
-            if (ev.value == 255) notice(tr("notice.need_supply"));
-            else if (ev.value == 254) notice(tr("notice.no_room"));
-            else noticeMissingResource(ev.value);
-        } else if (ev.type == kEvBuildDone) notice(tr("notice.built", Args().str("name", rules_.types[size_t(ev.value)].name)));
-        else if (ev.type == kEvReadyToPlace) notice(tr("notice.ready_to_place", Args().str("name", rules_.types[size_t(ev.value)].name)));
-        else if (ev.type == kEvResearched) notice(tr("notice.researched", Args().str("name", rules_.techs[size_t(ev.value)].name)));
-        else if (ev.type == kEvLevelUp) notice(tr("notice.hero_level", Args().num("level", ev.value)));
-        else if (ev.type == kEvLowPower) notice(tr("notice.low_power"));
-        else if (ev.type == kEvUpgraded) notice(tr("notice.upgraded", Args().str("name", rules_.types[size_t(ev.value)].name)));
-        else if (ev.type == kEvRegionClaimed) notice(tr("notice.region_claimed"));
-        else if (ev.type == kEvPlayerDefeated) notice(tr("notice.defeated"));
-    }
+    if (!r3d_->reflectionProbeStats().error.empty())
+        std::fprintf(stderr, "[probes] %s\n", r3d_->reflectionProbeStats().error.c_str());
 }
 
 // View scripts: presentation requests -> notices, particle effects, sounds (never into the sim).
@@ -1547,7 +901,7 @@ void GameClient::runViewScripts(float dt) {
         if(dx!=0||dy!=0){p={};if(!groundAt(mapDragX_+dx,mapDragY_+dy,p))target.overWorld=false;}
         target.x=p.x;target.z=p.z;
     }
-    if(screen_==Screen::Playing&&entityPointer_)if(const auto* source=entityActions_.source()){
+    if(screen_==Screen::Playing&&entityPointer_)if(const auto* source=entityActions_->source()){
         target.active=true;target.ability=source->abilityId;target.caster=source->entity.packed();
         float3 p{};target.overWorld=groundAt(mouseX_,mouseY_,p)&&!ui_.pointerOverUi();target.x=p.x;target.z=p.z;
     }
@@ -1602,10 +956,10 @@ void GameClient::runViewScripts(float dt) {
     scriptUiFrame();
     for (auto& r : viewScripts_.takeRequests()) {
         if (r.kind == game::ViewRequest::Notice) notice(r.text, r.duration, r.style);
-        else if (r.kind == game::ViewRequest::Effect) fx_.playEffect(r.text, r.x, r.y, r.z);
+        else if (r.kind == game::ViewRequest::Effect) fx_->playEffect(r.text, r.x, r.y, r.z);
         else if (r.kind == game::ViewRequest::ShakeCamera)
             cameraShake_.start(r.shake, float(r.shake["x"].toDouble(cam_.target.x)), float(r.shake["z"].toDouble(cam_.target.z)));
-        else if (r.kind != game::ViewRequest::Sound) fx_.scriptEffect(r);
+        else if (r.kind != game::ViewRequest::Sound) fx_->scriptEffect(r);
         else {
             audio::PlayParams pp;
             pp.positional = r.positioned; pp.x = r.x; pp.z = r.z;
@@ -1618,11 +972,17 @@ bool GameClient::hostCanControl() const {
     return !mapLoading_ && sim_ && !netMatch_ && !city_ &&
         (screen_ == Screen::Playing || screen_ == Screen::Paused);
 }
+bool GameClient::hostCanDebug() const {
+    return hostCanControl()&&!playback_&&!sim_->hasCommandSink();
+}
 bool GameClient::hostPaused() const {
-    return hostCanControl() && (hostPaused_ || screen_ == Screen::Paused || topDownPaused());
+    return hostCanControl() && (hostPaused_ || screen_ == Screen::Paused || directControlPaused());
 }
 bool GameClient::hostCanStep() const {
-    return hostCanControl() && hostPaused_ && screen_ == Screen::Playing && !topDownPaused();
+#if !defined(NDEBUG)
+    if(pausedPresentation_||pausedPresentationFault_||livePatchAppearanceActive_||studioObjectAuthority_.locked())return false;
+#endif
+    return hostCanControl() && hostPaused_ && screen_ == Screen::Playing && !directControlPaused();
 }
 bool GameClient::hostCheckpoint(bool restore) {
     if(!hostCanStep())return false;
@@ -1642,10 +1002,16 @@ double GameClient::simulationSpeed() const {
     return hostCanControl()&&hostSpeed_>0?hostSpeed_:defaultSimSpeed;
 }
 bool GameClient::setHostSpeed(double speed) {
+#if !defined(NDEBUG)
+    if(studioObjectAuthority_.locked())return false;
+#endif
     if(!hostCanControl()||!(speed>=0.25&&speed<=100))return false;
     hostSpeed_=speed;return true;
 }
 bool GameClient::setHostPaused(bool paused) {
+#if !defined(NDEBUG)
+    if(!paused&&(pausedPresentation_||pausedPresentationFault_||livePatchAppearanceActive_||studioObjectAuthority_.locked()))return false;
+#endif
     if (!hostCanControl()) return false;
     if (!paused) pendingHostSteps_ = 0;
     hostPaused_ = paused;
@@ -1713,9 +1079,7 @@ std::string GameClient::cursorState() {
     const Entity hovered = pick(mouseX_, mouseY_);
     const Unit* target = w.alive(hovered) ? w.tryGet<Unit>(hovered) : nullptr;
     if (mode_ == Mode::Place && placeType_ >= 0) {
-        bool onMap = false;
-        const Vec3 centre = placeCentre(mouseX_, mouseY_, onMap);
-        return onMap && mod().canPlace(*sim_, human_, uint16_t(placeType_), centre) ? "place" : "invalid";
+        return buildPreview(mouseX_, mouseY_).allowed ? "place" : "invalid";
     }
     if (mode_ == Mode::Move || mode_ == Mode::AttackMove || mode_ == Mode::Ability || mode_ == Mode::Skill || entityPointer_) {
         float3 ground;
@@ -1741,25 +1105,124 @@ std::string GameClient::cursorState() {
     }
     return "normal";
 }
+#if !defined(NDEBUG)
+bool GameClient::canRenderPausedPresentation() const {
+    // Use only an already published local scene, never a replay/network
+    // session, map-load or hosted target transition.
+    return !pausedPresentation_&&!pausedPresentationFault_&&hostPaused()&&
+        sim_&&!playback_&&!mapJustLoaded_&&!hostColor_.valid()&&pendingHostSteps_==0&&
+        scene_->tick==sim_->tick()&&!std::getenv("AIVERSE_CAM_FLY");
+}
+bool GameClient::renderPausedPresentation(gfx::Device& dev) {
+    if(!canRenderPausedPresentation()||!dev.gpuHealthy())return false;
+    auto* const owner=sim_.get();
+    const auto tick=owner->tick();
+    constexpr std::size_t MaxCheckpointBytes=64u*1024u*1024u;
+    // After an object edit the authoritative state must be exactly the expected post-edit (or restored) state.
+    if(livePatchObjectExpected_&&livePatchObjectExpected_->first==tick) {
+        bool same=false;
+        try {same=owner->checksum()==livePatchObjectExpected_->second;} catch(...) {}
+        if(!same){pausedPresentationFault_=true;
+            std::fputs("[livepatch] object edit state mismatch at paused refresh\n",stderr);return false;}
+    }
+    std::string before;
+    try {before=owner->serialize();}
+    catch(...) {return false;}
+    if(before.empty()||before.size()>MaxCheckpointBytes)return false;
+    pendingHostSteps_=0;
+    pausedPresentation_=true;
+    struct Reset {bool& flag;~Reset(){flag=false;}} reset{pausedPresentation_};
+    try {
+        frame(dev,0.);
+        // Serialization covers the authoritative command queue and RNG as
+        // well as tick/world. A mismatch is a recovery fault, not a result.
+        if(sim_.get()==owner&&hostPaused()&&owner->tick()==tick&&
+           owner->serialize()==before&&dev.gpuHealthy())
+            return fx_->gpuLiveAppearanceFrameReady()&&prisma_->liveTuning().ready(); // retryable presentation failure, rollback still allowed
+    } catch(...) {
+        // A caller may not resume or capture a partially executed preview.
+    }
+    pausedPresentationFault_=true;
+    std::fputs("[livepatch] paused presentation invariant failed; restart or verified recovery required\n",stderr);
+    return false;
+}
+#endif
+
+// Runtime compute selection: a headless device of the render backend's kind (Vulkan / Metal) runs GPU twins next to
+// the render device; GL backends get none (no second context), so their algorithms stay on the CPU.
+// AIVERSE_COMPUTE=auto|cpu|gpu sets the starting mode of every algorithm (default auto: by device load).
+void GameClient::computeFrame(gfx::Device& dev, double cpuFrameMs) {
+    if (!sim_) return;
+    auto* core = dynamic_cast<GameCore*>(&sim_->module());
+    if (!core) return;
+    if (!computeRuntime_) {
+        const char* env = std::getenv("AIVERSE_COMPUTE");
+        const compute::ComputeMode mode = compute::parseComputeMode(env ? env : "auto");
+        const gfx::Backend backend = dev.info().backend;
+        compute::ComputeRuntime::DeviceFactory factory;
+        if (mode != compute::ComputeMode::Cpu) {
+#if defined(__APPLE__)
+            if (backend == gfx::Backend::Metal) factory = [] { return gfx::createMetalDevice(nullptr); };
+#elif defined(AIVERSE_WITH_VULKAN)
+            if (backend == gfx::Backend::Vulkan) factory = [] { std::string e; return gfx::createVulkanDevice(gfx::VulkanWindow{}, &e); };
+#endif
+        }
+        (void)backend;
+        computeRuntime_ = std::make_unique<compute::ComputeRuntime>(std::move(factory), mode);
+    }
+    if (core->computeContext().policy != &computeRuntime_->policy()) {
+        gfx::Device* device = computeRuntime_->device();
+        if (!computeRuntime_->frames())
+            std::printf("[compute] runtime CPU/GPU selection: compute device %s\n", device ? device->info().name.c_str() : "none (CPU only)");
+        core->setCompute(computeRuntime_->context(), device);
+    }
+    computeRuntime_->frame(cpuFrameMs, dev.gpuFrameMs());
+}
 
 void GameClient::frame(gfx::Device& dev, double dt) {
-    if (campaignCamera_ && (screen_ != Screen::Playing || !possessedUnit().valid() || !rules_.possession.firstPerson)) {
+    // CPU frame time for the compute policy, closed however this frame returns
+    struct ComputeFrameGuard {
+        GameClient& c; gfx::Device& d; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~ComputeFrameGuard() {
+            try { c.computeFrame(d, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); } catch (...) {}
+        }
+    } computeFrameGuard{*this, dev};
+    // Retry an exceptional previous-view CPU detachment before live reload
+    // or a new primary submission. Empty ticket list is a no-op.
+    const bool residentReplayReady=view_->finishSunVsmCheckedResidentReplay(*r3d_);
+    if(!residentReplayReady)
+        std::fprintf(stderr,"[lens vsm] previous resident packet detachment pending; original replay only\n");
+#if !defined(NDEBUG)
+    const bool presentationOnly=pausedPresentation_;
+    if(studioObjectAuthority_.locked()&&!presentationOnly)return;
+#else
+    constexpr bool presentationOnly=false;
+#endif
+#if !defined(NDEBUG)
+    const bool markupContextRequested=markupContextRequested_;
+    const auto markupContextEpoch=markupContextEpoch_;
+    const auto markupOpaqueEpoch=markupContextRequested?markupContextEpoch:markupOpaqueOnlyEpoch_;
+    markupOpaqueOnlyEpoch_=0;
+    markupContextRequested_=false;markupContextEpoch_=0;
+    if(!presentationOnly)livePatchRelaunchStep();
+#endif
+    if (!presentationOnly && campaignCamera_ && (screen_ != Screen::Playing || !possessedUnit().valid() || !rules_.possession.firstPerson)) {
         cam_ = *campaignCamera_;
         campaignCamera_.reset();
         platform::setPointerLock(false);
     }
     cursorEdge_ = {};
     g_stages.start();
-    lensCameras_.collectRetiredTargets();
-    const bool hostFrozen = hostCanControl() && hostPaused_;
-    const bool singleStep = hostFrozen && hostCanStep() && pendingHostSteps_ > 0;
+    lensCameras_->collectRetiredTargets();
+    const bool hostFrozen = presentationOnly || (hostCanControl() && hostPaused_);
+    const bool singleStep = !presentationOnly && hostFrozen && hostCanStep() && pendingHostSteps_ > 0;
     if (singleStep) --pendingHostSteps_;
     else pendingHostSteps_ = 0;
     if (hostFrozen) dt = 0;
     // Even on menus/loading screens there may be previous per-view motion
     // textures awaiting the GPU completion fence from an old match.
-    prisma_.collectGpuRetirements();
-    r3d_.collectCompletedObjectMotion(dev.gpuCompletedFence());
+    prisma_->collectGpuRetirements();
+    r3d_->collectCompletedObjectMotion(dev.gpuCompletedFence());
     // WorldScene unloads can retain a Model after its last resident cell
     // leaves; only the real Device owner frame hook can enqueue a final GPU
     // retirement token, never a streaming worker or View draw callback.
@@ -1768,42 +1231,52 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     // Previous-frame model uploads can remain GPU-visible after their
     // TypeLooks detach. Drain only before this frame's render submissions;
     // if a backend refuses the idle barrier, retain them for the next frame.
-    if(view_.pendingModelRetirements()!=0 ||
-       view_.pendingRolledBackImages()!=0)
-        view_.collectRetiredModels();
-    if(view_.pendingPaintGpuRetirements()!=0)
-        view_.collectRetiredPaintGpuResources();
-    if(r3d_.pendingProgramRetirements()!=0)
-        r3d_.collectRetiredPrograms();
-    if(r3d_.pendingTargetRetirements()!=0)
-        r3d_.collectRetiredTargets();
-    if(r3d_.hasPendingModelPipelineJobs())
-        r3d_.pollPendingModelPipelineJobs();
-    if(inMatch()&&view_.automaticGraphImageCollectionEnabled()&&!runtimeTextureTask_){
-        const auto graphState=runtimeTextureGraph_.status();
-        if(!graphState.getBool("busy")&&!graphState.getBool("gpuTextureSetReady")&&view_.collectAutomaticGraphImages())
-            runtimeTextureGraph_.invalidateOutputReuseReceipt();
+    if(view_->pendingModelRetirements()!=0 ||
+       view_->pendingRolledBackImages()!=0)
+        view_->collectRetiredModels();
+    if(view_->pendingPaintGpuRetirements()!=0)
+        view_->collectRetiredPaintGpuResources();
+    if(r3d_->pendingProgramRetirements()!=0)
+        r3d_->collectRetiredPrograms();
+    if(r3d_->pendingTargetRetirements()!=0)
+        r3d_->collectRetiredTargets();
+    // Sliced Web loading polls inside its own one-link scope below.
+    if(r3d_->hasPendingModelPipelineJobs()&&!(mapLoading_&&dev.needsSlicedLoadingShaderWarmup())&&
+       !(postLoadWarming_||!postLoadWarmTypes_.empty()))
+        r3d_->pollPendingModelPipelineJobs();
+    framePostLoadWarm(dev); // budgeted: one program link per frame
+    if(inMatch()&&view_->automaticGraphImageCollectionEnabled()&&!runtimeTextureTask_
+#if !defined(NDEBUG)
+       &&!livePatchAppearanceActive_
+#endif
+       ){
+        const auto graphState=runtimeTextureGraph_->status();
+        if(!graphState.getBool("busy")&&!graphState.getBool("gpuTextureSetReady")&&view_->collectAutomaticGraphImages())
+            runtimeTextureGraph_->invalidateOutputReuseReceipt();
     }
     tickRuntimeTextureMaterial(dev);
     const auto frameStarted = std::chrono::steady_clock::now();
     if (mapLoading_) {
-        horizonFrameTiming_.discard();
+        horizonFrameTiming_->discard();
         // This frame does not render camera 3: retire stale motion/exposure
         // history from the previous scene using the GPU submission token.
-        prisma_.retireUnregisteredViews({});
-        r3d_.retireUnregisteredObjectMotionViews({});
-        prisma_.retireUnreferencedSizeCaches();
+        prisma_->retireUnregisteredViews({});
+        r3d_->retireUnregisteredObjectMotionViews({});
+        prisma_->retireUnreferencedSizeCaches();
         frameMapLoading(dev, dt);
         return;
     }
-    if (!worldScene_ || !sim_ || planet()) horizonFrameTiming_.discard();
-    if (mapJustLoaded_) { dt = 0; mapJustLoaded_ = false; }
-    if (sim_ && screen_ == Screen::Playing) updateBackgroundLoading();
+    if (!worldScene_ || !sim_ || planet()) horizonFrameTiming_->discard();
+    if (!presentationOnly && mapJustLoaded_) { dt = 0; mapJustLoaded_ = false; }
+    if (!presentationOnly && sim_ && screen_ == Screen::Playing) updateBackgroundLoading();
     const double backgroundMs = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStarted).count();
     double worldMs = 0;
+    float alpha = 0;
+    if (!presentationOnly) {
     time_ += dt;
     updateGamepad(float(dt));   // pad input as mouse / key events + camera pan (ClientGamepad.cpp)
-    inputShortcuts_.setTopDownEnabled(screen_==Screen::Playing && topDownActive());
+    platform::haptics::system().update(float(dt));   // haptic voices -> gamepad motors / phone (presentation only)
+    inputShortcuts_.setDirectControlEnabled(screen_==Screen::Playing && directControlActive());
     inputShortcuts_.setPlanetEnabled(screen_==Screen::Playing && planet());
     inputShortcuts_.setPossessionEnabled(screen_==Screen::Playing && possessedUnit().valid());
     const bool keyboardAllowed=sim_ && screen_==Screen::Playing &&
@@ -1815,10 +1288,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         std::fill_n(keys_,int(platform::Key::Count),false);
     } else {
         const auto timed=inputShortcuts_.advance(float(dt));
-        if(topDownActive())topDownTimedActions(timed);
-        else if(!regionSwipe_.enabled && !planet())applyRtsActions(timed);
+        if(directControlActive())directControlTimedActions(timed);
+        else if(!regionSwipe_->enabled && !planet())applyRtsActions(timed);
     }
-    float alpha = 0;
     bool netAdvanced = false;
     updateNet(dt, netAdvanced);   // online: the network session drives the sim, even behind the pause menu
     if (netAdvanced && sim_) {
@@ -1837,8 +1309,8 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         const float idleX=idle?idle->value.x:0.0f,idleY=idle?idle->value.y:0.0f;
         float W = platform::windowWidth(), H = platform::windowHeight();
         // edge scrolling only while the cursor is inside the window (macOS reports moves outside it too)
-        const bool panAllowed = !ui_.textInputFocused() && !possessedUnit().valid() && !topDownActive();
-        const bool edges = panAllowed && !regionSwipe_.enabled && !platform::isTouchDevice() &&
+        const bool panAllowed = !ui_.textInputFocused() && !possessedUnit().valid() && !directControlActive();
+        const bool edges = panAllowed && !regionSwipe_->enabled && !platform::isTouchDevice() &&
                            std::string(platform::name()) != "web";
         const auto edge = edgePointer_.sample(edgeScroll_, mouseX_, mouseY_, W, H, float(dt), edges);
         cursorEdge_ = edge;
@@ -1875,23 +1347,34 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             screenFramed_ = true;
         }
         if (quality_.update(dt)) { // too slow for these tiers: step down (keeps the pause menu in sync)
-            r3d_.setShadowQuality(ShadowQuality(quality_.shadows()));
-            r3d_.lights.setQuality(aiverse::render::LightQuality(quality_.lights()));
+            r3d_->setShadowQuality(ShadowQuality(quality_.shadows()));
+            r3d_->lights.setQuality(aiverse::render::LightQuality(quality_.lights()));
             shadowQuality_ = boundShadowQuality_ = quality_.shadows();
-            // post effects follow: one tier down per governor step, but keep the cheap look (low)
+            if (quality_.materials() >= 0) {   // material tier (also the terrain shader tier) is part of the ladder
+                r3d_->setMaterialQuality(render::MaterialQuality(quality_.materials()));
+                matQuality_ = boundMatQuality_ = quality_.materials();
+            }
+            if (quality_.resolutionSteps() > 0) platform::setRenderScaleFactor(quality_.resolutionScale());
+            std::printf("[quality] %s: shadows %d lights %d materials %d resolution %.3f (window %.1f ms, best %.1f ms, previous step %+.0f%%)\n",
+                        quality_.lastChangeDown() ? "down" : "up", quality_.shadows(), quality_.lights(),
+                        quality_.materials(), double(quality_.resolutionScale()), double(quality_.windowMeanMs()), double(quality_.bestFrameMs()),
+                        quality_.hasStepGain() ? double(quality_.lastStepGainPct()) : 0.0);
+            std::fflush(stdout);
+            // post effects follow non-VSM quality steps (back up with them), but keep the cheap look (low)
             if (!hostPostQuality_ && prismaBase_ != render::PrismaQuality::Off)
-                prisma_.setQuality(render::PrismaQuality(std::max(1, int(prismaBase_) - quality_.stepsDown())));
+                prisma_->setQuality(render::PrismaQuality(std::max(1, int(prismaBase_) - quality_.netNonVsmStepsDown())));
         }
 
         if (!playback_ && (!hostFrozen || singleStep)) {
             steerPossessed();
-            topDownFrame(singleStep ? 1.0 / sim_->tickRate() : dt);
+            directControlFrame(singleStep ? 1.0 / sim_->tickRate() : dt);
         }
         if (city_) alpha = cityFrame(dt);   // the city runs on a server: nothing is stepped here
         else if (playback_) {
             if (!playbackPaused_ && sim_->tick() < playback_->endTick) {
                 const auto remaining = playback_->endTick - sim_->tick();
                 sim_->advance(dt * playbackSpeed_,int(std::min<uint32_t>(remaining,64)));
+                playbackKeys_.observe(*sim_);   // seeking (match_files.seek)
                 alpha = float(sim_->alpha());
                 processEvents();
             }
@@ -1901,12 +1384,15 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 setScreen(Screen::Over);
             }
         }
-        else if (!netMatch_ && !topDownPaused() && (!hostFrozen || singleStep)) {   // single player: the escape preview pauses the match
+        else if (!netMatch_ && !directControlPaused() && (!hostFrozen || singleStep)) {   // single player: the escape preview pauses the match
             for (auto& b : bots_) b.update(*sim_);
             const double simSpeed = simulationSpeed();
+            const bool localDebug=hostCanDebug();
             if (singleStep) sim_->step();
-            else if (simSpeed == 1.0) sim_->advance(dt);
-            else sim_->advance(dt * simSpeed, int(8 * simSpeed + .5));   // testing: match time faster than real time
+            else if (simSpeed == 1.0) sim_->advance(dt,8,localDebug);
+            else sim_->advance(dt * simSpeed, int(8 * simSpeed + .5),localDebug);   // testing: match time faster than real time
+            // All systems/commands completed and tick advanced before this pause.
+            if(localDebug&&sim_->consumeDiagnosticPause()){hostPaused_=true;pendingHostSteps_=0;}
             alpha = float(sim_->alpha());
             processEvents();
             if (sim_->result() != 0) {
@@ -1916,49 +1402,71 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             }
         }
     }
+    }
     g_stages.lap(0);   // sim (and everything before it)
-    if (sim_) {
-        scene_.fogRemember = view_.fogLook().remember;
-        sceneFromSim(*sim_, scene_, alpha, (spectator_ || viewScripts_.fogDisabled()) ? 0 : human_);
-        scene_.paintLayers = viewScripts_.paintLayers();
-        scene_.entityFx = viewScripts_.entityFx();
-        if (const auto* unit = sim_->world().tryGetConst<Unit>(hover_); unit && !rules_.types[unit->type].selectable)
-            hover_ = ui_.pointerOverUi() ? kNullEntity : pick(mouseX_, mouseY_);
+#if !defined(NDEBUG)
+    if (presentationOnly && sim_ && livePatchObjectSceneDirty_) {
+        // Stage 31: re-extract the scene read model once after an object edit; derived view inputs are kept.
+        auto layers = scene_->paintLayers; auto entityFx = scene_->entityFx; auto markers = scene_->moveMarkers;
+        scene_->fogRemember = view_->fogLook().remember;
+        sceneFromSim(*sim_, *scene_, alpha, (spectator_ || viewScripts_.fogDisabled()) ? 0 : human_);
+        view_->applyEntityLooks(*scene_);   // LivePatch entity looks (presentation only)
+        scene_->paintLayers = std::move(layers); scene_->entityFx = std::move(entityFx); scene_->moveMarkers = std::move(markers);
         cleanSelection();
-        for (auto& o : scene_.objects) {
+        for (auto& o : scene_->objects) {
             o.selected = std::find(selection_.begin(), selection_.end(), o.entity) != selection_.end();
             o.hovered = o.entity == hover_;
         }
-        scene_.moveMarkers.clear();
-        for (auto& [p, until] : markers_) if (until > time_) scene_.moveMarkers.push_back(p);
+        livePatchObjectSceneDirty_ = false;
+    }
+#endif
+    if (!presentationOnly && sim_) {
+        scene_->fogRemember = view_->fogLook().remember;
+        sceneFromSim(*sim_, *scene_, alpha, (spectator_ || viewScripts_.fogDisabled()) ? 0 : human_);
+        view_->applyEntityLooks(*scene_);   // LivePatch entity looks (presentation only)
+        scene_->paintLayers = viewScripts_.paintLayers();
+        scene_->entityFx = viewScripts_.entityFx();
+        if (const auto* unit = sim_->world().tryGetConst<Unit>(hover_); unit && !rules_.types[unit->type].selectable)
+            hover_ = ui_.pointerOverUi() ? kNullEntity : pick(mouseX_, mouseY_);
+        cleanSelection();
+        for (auto& o : scene_->objects) {
+            o.selected = std::find(selection_.begin(), selection_.end(), o.entity) != selection_.end();
+            o.hovered = o.entity == hover_;
+        }
+        scene_->moveMarkers.clear();
+        for (auto& [p, until] : markers_) if (until > time_) scene_->moveMarkers.push_back(p);
         markers_.erase(std::remove_if(markers_.begin(), markers_.end(), [&](auto& m) { return m.second < time_; }), markers_.end());
-        if (screen_ == Screen::Playing) { topDownPresent(dt, alpha); topDownCamera(dt); }
+        if (screen_ == Screen::Playing) { directControlPresent(dt, alpha); directControlCamera(dt); }
     }
 
     g_stages.lap(1);   // scene
-    if (sim_ && ensureLocalAssets()) {
+    if (!presentationOnly && sim_ && ensureLocalAssets()) {
         // Asset-loading output has no active 3D presentation camera.
-        prisma_.retireUnregisteredViews({});
-        r3d_.retireUnregisteredObjectMotionViews({});
-        prisma_.retireUnreferencedSizeCaches();
+        prisma_->retireUnregisteredViews({});
+        r3d_->retireUnregisteredObjectMotionViews({});
+        prisma_->retireUnreferencedSizeCaches();
         frameMapLoading(dev, dt);
         return;
     }
 
-    luaTick(dt);   // game.on("update", fn) in UI scripts
-    updateAudio(dt);
+    if(!presentationOnly) {
+        luaTick(dt);   // game.on("update", fn) in UI scripts
+        updateAudio(dt);
+    }
     overlay_.newFrame(dt);
+    if(!presentationOnly) {
     drawGamepadCursor();
-    regionSwipe_.configure(manifest_);
-    if (sim_ && regionSwipe_.enabled) {
-        if(sim_->tick()<regionTick_){regionSwipe_.ratio=loadRegionRatio();regionSwipe_.cancel();regionSwipe_.arrows.clear();}
-        regionSwipe_.refresh(*sim_,mod(),human_);
-        regionSwipe_.fit(cam_,float(platform::windowWidth()),float(platform::windowHeight()),sim_->tick()<regionTick_);
+    regionSwipe_->configure(manifest_);
+    if (sim_ && regionSwipe_->enabled) {
+        if(sim_->tick()<regionTick_){regionSwipe_->ratio=loadRegionRatio();regionSwipe_->cancel();regionSwipe_->arrows.clear();}
+        regionSwipe_->refresh(*sim_,mod(),human_);
+        regionSwipe_->fit(cam_,float(platform::windowWidth()),float(platform::windowHeight()),sim_->tick()<regionTick_);
         regionTick_=sim_->tick();
     }
     updateUi();
     renderSelectionPortrait();
     spine_.render(float(dt));   // Spine views into their textures (outside the main pass)
+    }
     g_stages.lap(2);   // ui update
     gfx::PassDesc pass;
     pass.colorTarget = hostColor_;
@@ -1968,45 +1476,58 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         pass.clearColor[0] = 0.18f; pass.clearColor[1] = 0.19f; pass.clearColor[2] = 0.21f;   // geometry-only benchmark background
     }
     render::LightSystem::PreparedFrame lensLightingSnapshot;
+    std::optional<render::SunVsmWorldBounds> lensSunVsmBounds;
+    uint64_t lensSunVsmEpoch=0;
+    bool lensSunVsmFixedTerrain=false;
+    uint64_t lensSunVsmVisualEpoch=0;
+    std::weak_ptr<const render::SunVsmPagePublication> lensSunVsmPublication;
+    const render::SunVsmAudience lensSunVsmPrimary{1,3,1,UINT32_MAX,0};
     if (sim_) {
         if (planet()) { // orbit camera -> view-world Camera; space is black
-            cam_ = view_.updatePlanetCamera(scene_.seconds, float(dt), fbH());
+            if(!presentationOnly)cam_ = view_->updatePlanetCamera(scene_->seconds, float(dt), fbH());
             pass.clearColor[0] = pass.clearColor[1] = pass.clearColor[2] = 0.0f;
         }
         // Apply view.set_camera before streaming, culling and drawing so the
         // world and view.to_screen use the same camera in this frame.
-        runViewScripts(screen_ == Screen::Playing ? float(dt) : 0.0f);
-        if (worldScene_ && !planet()) {   // load / unload chunks for where the camera looks (GPU uploads: before the scene pass)
-            horizonFrameTiming_.begin(dev,worldScene_.get());
+        if(!presentationOnly)runViewScripts(screen_ == Screen::Playing ? float(dt) : 0.0f);
+        // Publish PHYSIS wind before the world update uploads its current
+        // overlays, and before any shadow source receipt is prepared.
+        const bool earlyNature=!presentationOnly&&sunVsmSettings_.enabled()&&nature_->configured();
+        if(earlyNature)natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
+        if (!presentationOnly && worldScene_ && !planet()) {   // load / unload chunks for where the camera looks (GPU uploads: before the scene pass)
+            horizonFrameTiming_->begin(dev,worldScene_.get());
             const Vec3 focus{Fixed::fromInt(int64_t(cam_.target.x)), Fixed{}, Fixed::fromInt(int64_t(cam_.target.z))};
             const auto worldStarted=std::chrono::steady_clock::now();
             worldScene_->update(dev, {&focus, 1}, worldRadius_);
             worldMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-worldStarted).count();
         }
-        prisma_.setViewId(3ULL);
-        prisma_.applyCameraVolumes(prismaVolumes_, cam_.eye());
+        prisma_->setViewId(3ULL);
+#if !defined(NDEBUG)
+        prisma_->enableLiveTuning(3ULL);
+#endif
+        prisma_->applyCameraVolumes(*prismaVolumes_, cam_.eye());
         // The running game has priority over auxiliary editor previews.
         // Up to 256 MiB for two camera-owned output HDR histories.
-        prisma_.setViewQualityPolicy(3ULL,{224,256});
-        const auto viewAssets=view_.ownedPresentationGpuMemoryStats(dev);
-        const auto fxAssets=fx_.ownedGpuMemoryStats();
+        prisma_->setViewQualityPolicy(3ULL,{224,256});
+        const auto viewAssets=view_->ownedPresentationGpuMemoryStats(dev);
+        const auto fxAssets=fx_->ownedGpuMemoryStats();
         const auto streamed=worldScene_
             ? worldScene_->ownedGpuMemoryStats(dev) : render::GpuOwnedMemoryStats{};
-        prisma_.setExternalPresentationAssetsGpuMemory(
+        prisma_->setExternalPresentationAssetsGpuMemory(
             render::GpuOwnedMemoryCounter::saturatingAdd(
                 render::GpuOwnedMemoryCounter::saturatingAdd(
                     viewAssets.knownBytes(),fxAssets.knownBytes()),
                 streamed.knownBytes()));
-        const auto rendererMemory=r3d_.residentMemoryStats();
-        prisma_.setExternalRendererGpuMemory(
+        const auto rendererMemory=r3d_->residentMemoryStats();
+        prisma_->setExternalRendererGpuMemory(
             rendererMemory.liveTextureKnownBytes+
             rendererMemory.liveBufferKnownBytes,
             rendererMemory.pendingMotionKnownBytes);
-        prisma_.setExternalGeometryPoolGpuMemory(
+        prisma_->setExternalGeometryPoolGpuMemory(
             render::geometryPoolStats(dev).allocatedBytes);
         // Presentation-only Halton jitter: gameplay aiming, viewport picking,
         // UI and input continue to use the original unjittered cam_.
-        const auto [renderW,renderH]=prisma_.renderSizeForOutput(fbW(),fbH());
+        const auto [renderW,renderH]=prisma_->renderSizeForOutput(fbW(),fbH());
         // AIVERSE_CAM_FLY="x,z,dist,pitch,yaw>x,z,dist,pitch,yaw@frames":
         // benchmark fly-through. The camera moves linearly from the first
         // pose to the second over the given number of rendered frames (by
@@ -2027,16 +1548,21 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             }
         }
         const auto shakenCam = cameraShake_.sample(cam_, screen_ == Screen::Playing || screen_ == Screen::Over ? dt : 0.);
-        const render::Camera renderCam = prisma_.jitteredCamera(shakenCam,renderW,renderH);
+        const render::Camera renderCam = prisma_->jitteredCamera(shakenCam,renderW,renderH);
         // SpectraFX GPU simulation is encoded before the scene pass.
-        fx_.setPlanetView(planet() ? &view_ : nullptr);
+        fx_->setPlanetView(planet() ? view_.get() : nullptr);
         const auto graphViewProj=renderCam.proj(float(renderW)/float(std::max(1,int(renderH))),
                                               dev.info().clipDepthZeroToOne)*renderCam.view();
-        fx_.prepareGraphGpuFrame(*sim_,scene_,renderCam,graphViewProj,int(renderW),int(renderH),
+        if(!presentationOnly) {
+        fx_->prepareGraphGpuFrame(*sim_,*scene_,renderCam,graphViewProj,int(renderW),int(renderH),
             screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.f);
-        fx_.prepareGpuFrame(screen_ == Screen::Playing || screen_ == Screen::Over
+        fx_->prepareGpuFrame(screen_ == Screen::Playing || screen_ == Screen::Over
                                 ? float(std::clamp(dt,0.0,0.1)) : 0.0f,shakenCam);
-        if (view_.strataDebugInset() && !mapLoading_) {
+        } else {
+            // Publish render-only per-slot texture without stepping simulation.
+            fx_->prepareGpuLiveAppearanceFrame();
+        }
+        if (!presentationOnly && view_->strataDebugInset() && !mapLoading_) {
             if (!insetR3d_ || insetW_ != int(renderW) || insetH_ != int(renderH)) {
                 if (insetColor_.valid()) dev.destroyTexture(insetColor_);
                 if (insetDepth_.valid()) dev.destroyTexture(insetDepth_);
@@ -2057,23 +1583,23 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 insetW_ = int(renderW); insetH_ = int(renderH);
             }
             if (insetR3d_ && insetColor_.valid() && insetDepth_.valid()) {
-                insetR3d_->lighting = r3d_.lighting;
+                insetR3d_->lighting = r3d_->lighting;
                 insetR3d_->lighting.fogDensity = 0;
                 insetR3d_->beginScene(renderCam, int(renderW), int(renderH));
-                view_.drawGeometryInset(*insetR3d_);
+                view_->drawGeometryInset(*insetR3d_);
                 gfx::PassDesc ip;
                 ip.colorTarget = insetColor_;
                 ip.depthTarget = insetDepth_;
                 ip.clearColor[0] = 0.18f; ip.clearColor[1] = 0.19f; ip.clearColor[2] = 0.21f; ip.clearColor[3] = 1.f;
                 insetR3d_->render(ip);
                 dev.endPass();
-                view_.setStrataInsetTexture(insetColor_.id, dev.info().renderTargetFlipY);
+                view_->setStrataInsetTexture(insetColor_.id, dev.info().renderTargetFlipY);
             }
         }
         // Game and Editor Play use the SAME GameClient visual cave owner.
         // GPU preparation occurs outside the renderer pass and never runs
         // from a deterministic Simulation tick or worker thread.
-        if(cavernsVisual_ && !planet()) {
+        if(!presentationOnly && cavernsVisual_ && !planet()) {
             const auto eyecm=terraweave::caverns::PointCm{
                 int64_t(std::llround(double(cam_.target.x)*100.)),
                 cavernsVisual_->suggestedFocusYcm(),
@@ -2083,10 +1609,148 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 std::fprintf(stderr,"[caverns] visual streaming: %s\n",e.what());
             }
         }
-        r3d_.beginScene(renderCam,renderW,renderH);
-        if (worldScene_ && !planet()) worldScene_->draw(r3d_, world::Cell{0, 0, 0}, 1);
-        if (cavernsVisual_ && !planet()) cavernsVisual_->draw(r3d_);
+        // Resolve existing benchmark mode before source preflight. This
+        // does not change ordinary game mode or suppress any extra draws.
+        // AIVERSE_GEOMETRY_ONLY=1: clean geometry benchmark (STRATA/LOD): only
+        // the static geometry scene on a flat grey background; no terrain,
+        // water, sky gradient, fog, HUD; sun shadows only with
+        // AIVERSE_GEOMETRY_SHADOWS=1.
+        static const bool geometryOnly = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_ONLY"); return e && *e && *e != '0'; }();
+        static const bool geometryShadows = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_SHADOWS"); return e && *e && *e != '0'; }();
+        // Deliberate opt-in extension of the existing benchmark. No
+        // ordinary gameplay surface or visibility policy is changed.
+        static const bool geometryTerrain=[]{
+            const char* e=std::getenv("AIVERSE_GEOMETRY_TERRAIN");return e&&*e&&*e!='0';
+        }();
+        static const bool geometrySurfaces=[]{
+            const char* e=std::getenv("AIVERSE_GEOMETRY_SURFACES");return e&&*e&&*e!='0';
+        }();
+        static const bool geometryGround=[]{
+            const char* e=std::getenv("AIVERSE_GEOMETRY_GROUNDFX");return e&&*e&&*e!='0';
+        }();
+        static const bool geometryActors=[]{
+            const char* e=std::getenv("AIVERSE_GEOMETRY_ACTORS");return e&&*e&&*e!='0';
+        }();
+        view_->setGeometryActorBenchmark(geometryOnly&&geometryTerrain&&geometryActors);
+        view_->setGeometryGroundBenchmark(geometryOnly&&geometryTerrain&&geometryGround);
+        view_->setGeometryTerrainBenchmark(geometryOnly&&geometryTerrain);
+        view_->setGeometrySurfaceBenchmark(geometryOnly&&geometryTerrain&&geometrySurfaces);
+        if (geometryOnly) {
+            view_->setGeometryOnly(true);
+            quality_.lock(); // fixed tiers: the adaptive governor would change what is measured
+            r3d_->setProfiling(true); // triangle counters for the corner panel / [strata] log
+            static bool shadowsSet = false;
+            if (!shadowsSet && !geometryShadows) { r3d_->setShadowQuality(render::ShadowQuality::Off); shadowsSet = true; }
+        }
+        r3d_->beginScene(renderCam,renderW,renderH);
         auto& gs = mod().state(*sim_);
+        bool sunVsmSubmitted=false;
+        bool fixedTerrainRequested=false;
+        std::optional<render::Renderer3D::ScopedModelRenderPolicyOverride> sunVsmPolicy;
+        const auto reportSunVsm=[&](const char* status){
+            if(sunVsmSettings_.enabled()&&sunVsmLastStatus_!=status){
+                sunVsmLastStatus_=status;
+                std::fprintf(stderr,"[lighting] VSM %s: %s\n",
+                    render::sunVsmModeName(sunVsmSettings_.mode),status);
+            }
+        };
+        if(sunVsmSettings_.enabled()){
+            const char* status=!spectator_?"player audience not certified; conventional":
+                planet()?"planetary source not certified":
+                cavernsVisual_?"cavern source not certified":
+                !view_->sunVsmGeometryPublished()?"GameView authored geometry not published":
+                worldScene_&&worldScene_->vegetationOwnershipPublished()?
+                    "joint vegetation ownership published; composite game not certified":
+                worldScene_&&worldScene_->sunVsmForestLandscapeReady()?
+                    "finite forest landscape ready; composite game not certified":
+                    "composite game not certified";
+#if !defined(__EMSCRIPTEN__)
+            // Native ordinary primary frames may include the existing
+            // animated model FX owner. Unsupported FX refuse at submission.
+            // Other owners still require their own finite certificates.
+            const auto* encounters=mod().encounters();
+            // Ordinary primary draw, without the geometry-only presentation
+            // overrides. Full visibility remains required. Keep benchmark
+            // behavior unchanged on the dedicated no-FX build.
+            const bool production=!geometryOnly&&!lensCamerasActive_;
+#if defined(AIVERSE_CLIENT_NO_FX)
+            const bool benchmark=geometryOnly&&geometryShadows;
+#else
+            const bool benchmark=false;
+#endif
+            if((production||benchmark)&&spectator_&&!presentationOnly&&
+               (!nature_->configured()||earlyNature)&&
+               !planet()&&!cavernsVisual_&&(!lensCamerasActive_||geometryTerrain)&&mode_==Mode::Normal&&
+               groundCanvas_.empty()&&pendingPings_.empty()&&pendingOrders_.empty()&&
+               (!encounters||!encounters->active())&&
+               (!hybridAoController_||!hybridAoController_->requested())&&
+               r3d_->shadowQuality()==render::ShadowQuality::High&&
+               dev.supportsPersistentDepthAtlas()&&
+               (dev.info().backend==gfx::Backend::Metal||dev.info().backend==gfx::Backend::Vulkan)
+#if !defined(NDEBUG)
+               &&!markupContextRequested
+#endif
+               ){
+                // Explicit native deferred-terrain benchmark only.
+                // Keep default production LOD and caster admission unchanged.
+                const char* fixedTerrain=std::getenv("AIVERSE_VSM_FIXED_TERRAIN");
+                fixedTerrainRequested=benchmark&&geometryTerrain&&lensCamerasActive_&&
+                    fixedTerrain&&std::strcmp(fixedTerrain,"1")==0&&r3d_->setSunVsmFixedTerrainBase(true);
+                render::SunVsmEnvelopeBuilder proof;
+                render::SunVsmWorldBounds envelope;
+                const bool finiteForest=worldScene_&&worldScene_->sunVsmForestLandscapeReady();
+                const bool jointVegetation=worldScene_&&worldScene_->horizonScene();
+                // A Horizon owner always selects the joint proof, even while
+                // its ownership/region is pending. Never retry a Forest-only
+                // certificate for a world that also submits distant casters.
+                const bool worldCertified=!worldScene_||(jointVegetation?
+                    worldScene_->appendSunVsmForestHorizonBounds(proof,{},1,*r3d_,dev):
+                    (finiteForest?worldScene_->appendSunVsmResidentBounds(proof,{},1,dev,r3d_->sceneWind()):
+                        worldScene_->appendSunVsmResidentBounds(proof,{},1)));
+                if(worldCertified&&
+                   ((geometryTerrain||production)?view_->appendSunVsmTerrainBenchmarkBounds(proof,*scene_,*r3d_,gs.grid,time_,lensCamerasActive_,production):
+                    view_->appendSunVsmStaticViewBounds(proof,*scene_,nullptr,*r3d_))&&
+                   proof.finish(envelope)){
+                    const auto viewRevision=view_->sunVsmGeometryRevision();
+                    const auto worldRevision=worldScene_?worldScene_->lumaAuthoredGeometryRevision():0;
+                    if(viewRevision!=sunVsmViewRevision_||worldRevision!=sunVsmRigidWorldRevision_){
+                        ++sunVsmWorldEpoch_;sunVsmViewRevision_=viewRevision;
+                        sunVsmRigidWorldRevision_=worldRevision;
+                    }
+                    auto policy=r3d_->modelRenderPolicyOverrides();
+                    policy.multiDraw=policy.gpuAuthored=policy.lod=false;
+                    sunVsmPolicy.emplace(*r3d_,policy);
+                    sunVsmSubmitted=sunVsmWorldEpoch_&&
+                        r3d_->setSunVsmAudience({1,3,1,UINT32_MAX,0})&&
+                        r3d_->setSunVsmSourceBounds(envelope.lo,envelope.hi)&&
+                        r3d_->requestSunVsmLighting(sunVsmWorldEpoch_,(finiteForest||jointVegetation)?sunVsmWorldEpoch_:0,
+                            sunVsmSettings_.split(),sunVsmSettings_.pageJobs);
+                    if(!sunVsmSubmitted){sunVsmPolicy.reset();status="renderer refused; conventional";}
+                    else if(lensCamerasActive_){
+                        // Only the already-admitted deferred terrain benchmark
+                        // reaches here. Demand cannot grant caster admission.
+                        render::SunVsmProjectionTracker tracker;
+                        if(tracker.update(r3d_->lighting.sunDir,envelope,sunVsmWorldEpoch_,lensSunVsmPrimary))
+                            r3d_->setSunVsmSecondaryDemand(lensCameras_->collectSunVsmSecondaryDemand(tracker.projection()));
+                        lensSunVsmBounds=envelope;lensSunVsmEpoch=sunVsmWorldEpoch_;
+                        lensSunVsmFixedTerrain=fixedTerrainRequested;
+                    }
+                }else status=production?"ordinary primary source incomplete; conventional":jointVegetation?"joint Forest/Horizon benchmark source incomplete; conventional":
+                    (geometryTerrain?"terrain benchmark source incomplete; conventional":
+                    "static benchmark source incomplete; conventional");
+            }
+#endif
+            if(!sunVsmSubmitted){
+                if(fixedTerrainRequested)r3d_->setSunVsmFixedTerrainBase(false);
+                reportSunVsm(status);
+            }
+        }
+        // WorldScene proves either all authored cells or a bounded receiver
+        // column and its ray-support halo. Caverns proves a current 3D box.
+        // A bounded dry planet may use its own exact six-face source proof.
+        auto* mainPost=beginHybridAo(uint32_t(renderW),uint32_t(renderH),true);
+        if (worldScene_ && !planet()) worldScene_->draw(*r3d_, world::Cell{0, 0, 0}, 1);
+        if (cavernsVisual_ && !planet()) cavernsVisual_->draw(*r3d_);
         {   // input state for the overlays (placement footprint / build grids, held keys, modes, cursor)
             static const char* kModes[] = {"normal", "attack", "patrol", "place", "rally", "ability", "claim"};
             OverlayContext oc;
@@ -2097,19 +1761,19 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             float3 g;
             if (groundAt(mouseX_, mouseY_, g)) { oc.hasCursor = true; oc.cursor = g; }
             if (mode_ == Mode::Place && placeType_ >= 0) {
-                bool ok;
-                Vec3 c = placeCentre(mouseX_, mouseY_, ok);
-                if (ok) {
+                const auto preview = buildPreview(mouseX_, mouseY_);
+                if (preview.hit) {
+                    const Vec3 c = preview.centre;
                     oc.placeType = placeType_;
                     oc.placeAt = {float(c.x.toDouble()), 0, float(c.z.toDouble())};
-                    oc.placeOk = mod().canPlace(*sim_, human_, uint16_t(placeType_), c);
+                    oc.placeOk = preview.allowed;
                 }
             }
             oc.keys = keys_; oc.keyCount = int(platform::Key::Count);
             oc.mode = kModes[int(mode_)];
             oc.paused = screen_ == Screen::Paused;
             oc.over = screen_ == Screen::Over;
-            view_.setOverlayContext(oc);
+            view_->setOverlayContext(oc);
         }
         render::CameraModelSnapshot::CaptureGuard lensCaptureGuard;
         // Automatically clear the borrowed GameView capture pointer if
@@ -2119,47 +1783,47 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             ~PreparedCaptureReset() {
                 if(view)view->setCameraPreparedCapture(nullptr);
             }
-        } preparedCaptureReset{lensCamerasActive_?&view_:nullptr};
+        } preparedCaptureReset{lensCamerasActive_?view_.get():nullptr};
         if(lensCamerasActive_) {
-            lensCaptureGuard.begin(lensModelSnapshot_,r3d_);
-            view_.setCameraPreparedCapture(&lensModelSnapshot_);
+            lensCaptureGuard.begin(*lensModelSnapshot_,*r3d_);
+            view_->setCameraPreparedCapture(lensModelSnapshot_.get());
         }
         g_stages.lap(7);
-        // AIVERSE_GEOMETRY_ONLY=1: clean geometry benchmark (STRATA/LOD): only
-        // the static geometry scene on a flat grey background; no terrain,
-        // water, sky gradient, fog, HUD; sun shadows only with
-        // AIVERSE_GEOMETRY_SHADOWS=1.
-        static const bool geometryOnly = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_ONLY"); return e && *e && *e != '0'; }();
-        static const bool geometryShadows = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_SHADOWS"); return e && *e && *e != '0'; }();
-        if (geometryOnly) {
-            view_.setGeometryOnly(true);
-            quality_.lock(); // fixed tiers: the adaptive governor would change what is measured
-            r3d_.setProfiling(true); // triangle counters for the corner panel / [strata] log
-            static bool shadowsSet = false;
-            if (!shadowsSet && !geometryShadows) { r3d_.setShadowQuality(render::ShadowQuality::Off); shadowsSet = true; }
+#if !defined(NDEBUG)
+        const bool markupOpaqueRequested=markupOpaqueEpoch&&hostPaused()&&sim_;
+        if(markupOpaqueRequested)r3d_->requestMarkupOpaqueCapture(markupOpaqueEpoch,1,fbW(),fbH());
+        if(markupContextRequested&&markupContextEpoch&&hostPaused()&&sim_) {
+            if(fbW()>0&&fbH()>0)
+                r3d_->requestMarkupReactiveCapture({markupContextEpoch,dev.frameSerial(),std::uint32_t(fbW()),std::uint32_t(fbH())});
         }
-        view_.draw(r3d_, scene_, time_, (spectator_ || viewScripts_.fogDisabled()) ? nullptr : &gs.vision[human_], gs.grid);
-        pendingPings_.clear();
-        pendingOrders_.clear();
+#endif
+        view_->draw(*r3d_, *scene_, time_, (spectator_ || viewScripts_.fogDisabled()) ? nullptr : &gs.vision[human_], gs.grid);
+#if !defined(NDEBUG)
+        if(markupContextRequested)
+            captureMarkupContext(renderCam,dev.frameSerial(),float(renderW),float(renderH));
+#endif
+        if(!presentationOnly){pendingPings_.clear();pendingOrders_.clear();}
         g_stages.lap(3);   // view
-        for (auto& fe : view_.fieldView().takeEffects()) fx_.playEffect(fe.name, fe.pos.x, fe.pos.y + 0.2f, fe.pos.z);   // grid field particles
-        natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
-        fx_.update(*sim_, scene_, shakenCam, r3d_.viewProj(),renderW,renderH,
+        if(!presentationOnly) {
+        for (auto& fe : view_->fieldView().takeEffects()) fx_->playEffect(fe.name, fe.pos.x, fe.pos.y + 0.2f, fe.pos.z);   // grid field particles
+        if(!earlyNature)natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
+        fx_->update(*sim_, *scene_, shakenCam, r3d_->viewProj(),renderW,renderH,
                    screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
-        fx_.drawModels(r3d_);
-        fx_.drawChainBeams(r3d_, shakenCam);
-        fx_.addLights(r3d_.lights);   // particle lights ("light" module)
+        }
+        fx_->drawModels(*r3d_);
+        fx_->drawChainBeams(*r3d_, shakenCam);
+        fx_->addLights(r3d_->lights);   // particle lights ("light" module)
         if (auto* enc = mod().encounters(); enc && enc->active()) {   // telegraph decals + status rings (EncounterDecals.h)
             auto ground = groundCanvas_;
-            game::appendEncounterDecals(*sim_, mod(), view_, spectator_ ? 0 : human_, ground);
-            view_.drawGround(r3d_, ground);
-        } else view_.drawGround(r3d_, groundCanvas_);
+            game::appendEncounterDecals(*sim_, mod(), *view_, spectator_ ? 0 : human_, ground);
+            view_->drawGround(*r3d_, ground);
+        } else view_->drawGround(*r3d_, groundCanvas_);
         if (mode_ == Mode::Place && placeType_ >= 0) { // ghost of the building to place (its footprint is the "placement" overlay)
-            bool ok;
-            Vec3 c = placeCentre(mouseX_, mouseY_, ok);
-            if (ok) {
-                bool can = mod().canPlace(*sim_, human_, uint16_t(placeType_), c);
-                view_.drawGhost(r3d_, uint16_t(placeType_), {float(c.x.toDouble()), 0, float(c.z.toDouble())}, can, mod().state(*sim_).grid, time_);
+            const auto preview = buildPreview(mouseX_, mouseY_);
+            if (preview.hit) {
+                const Vec3 c = preview.centre;
+                const bool can = preview.allowed;
+                view_->drawGhost(*r3d_, uint16_t(placeType_), {float(c.x.toDouble()), 0, float(c.z.toDouble())}, can, mod().state(*sim_).grid, time_);
             }
         }
         drawToolPreview();
@@ -2168,41 +1832,102 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             preparedCaptureReset.view->setCameraPreparedCapture(nullptr);
             preparedCaptureReset.view=nullptr;
         }
-        const float fogBase = r3d_.lighting.fogDensity;   // a narrow top-down lens: fog as a default lens framing it sees
+        const float fogBase = r3d_->lighting.fogDensity;   // a narrow top-down lens: fog as a default lens framing it sees
         if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::Over)
-            if (topDownActive()) r3d_.lighting.fogDensity = fogBase * topDown_.fogScale();
-        if(lensCamerasActive_) lensLightingSnapshot=r3d_.lights.capturePrepared();
+            if (directControlActive()) r3d_->lighting.fogDensity = fogBase * directControl_.fogScale();
+        if(lensCamerasActive_) lensLightingSnapshot=r3d_->lights.capturePrepared();
         g_stages.lap(4);   // fx, scripts, ground, ghosts
         if (geometryOnly) {
-            r3d_.lighting.skyColor = r3d_.lighting.fogColor = {0.18f, 0.19f, 0.21f};
-            r3d_.lighting.fogDensity = 0;
+            r3d_->lighting.skyColor = r3d_->lighting.fogColor = {0.18f, 0.19f, 0.21f};
+            r3d_->lighting.fogDensity = 0;
         }
-        fx_.contributeVolumes(prisma_);
-        r3d_.render(pass, &prisma_);
-        view_.noteRenderedFrame(r3d_.profile().cameraModelTriangles, r3d_.profile().triangles[0], r3d_.drawCalls());
-        fx_.render(r3d_.lighting,&r3d_);
+        fx_->contributeVolumes(*prisma_);
+#if !defined(NDEBUG)
+        const auto markupPostView=prisma_->viewId();
+        std::uint64_t markupPriorPostSequence=0;
+        if(markupContextRequested)
+            if(const auto* report=prisma_->effectReport(markupPostView))markupPriorPostSequence=report->sequence;
+#endif
+        if(sunVsmSubmitted&&(view_->sunVsmGeometryRevision()!=sunVsmViewRevision_||
+           (worldScene_?worldScene_->lumaAuthoredGeometryRevision():0)!=sunVsmRigidWorldRevision_))
+            r3d_->rejectSunVsmCasterSource();
+        r3d_->render(pass, mainPost);
+#if !defined(NDEBUG)
+        // Retain the primary result before secondary views can alter renderer state.
+        if(markupOpaqueRequested)markupOpaqueCapture_=r3d_->takeMarkupOpaqueCapture();
+#endif
+        if(sunVsmSubmitted)reportSunVsm(r3d_->sunVsmLightingStats().admitted?
+            "binding ready":"pending or fallback");
+        if(lensSunVsmBounds){
+            const auto* owner=r3d_->sunVsmCasterPages();
+            if(!owner||!owner->stats().roster.complete||
+               owner->stats().refusal!=render::SunVsmCasterRefusal::None)
+                lensSunVsmBounds.reset();
+            else if(lensSunVsmFixedTerrain&&!worldScene_&&!cavernsVisual_&&
+                r3d_->sunVsmLightingStats().admitted){
+                const char* checked=std::getenv("AIVERSE_VSM_CHECKED_LENS");
+                const auto epoch=view_->publishedVisualFrame().id;
+                if(checked&&std::strcmp(checked,"1")==0&&
+                   view_->sunVsmCheckedReplayEligible(*scene_,gs.grid,time_,epoch,sunVsmViewRevision_)&&
+                   lensModelSnapshot_->canSubmitFinalizedModels(r3d_->modelRenderPolicyOverrides(),true)){
+                    lensSunVsmPublication=r3d_->publishSunVsmForViews(epoch);
+                    lensSunVsmVisualEpoch=epoch;
+                }
+            }
+        }
+        sunVsmPolicy.reset();
+        view_->noteRenderedFrame(r3d_->profile().cameraModelTriangles, r3d_->profile().triangles[0], r3d_->drawCalls());
+        fx_->render(r3d_->lighting,r3d_.get());
+        if(presentationOnly)fx_->renderPreparedGraphPool(r3d_->lighting,r3d_.get());
         // GPU billboards share this scene depth/pass; no separate pass and no
         // duplicate CPU draw of GPU-owned hybrid emitter instances.
-        fx_.renderGpu(r3d_.viewProj(),shakenCam);
+        fx_->renderGpu(r3d_->viewProj(),shakenCam);
         // PRISMA: current-frame particle alpha/depth coverage for MotionBlur.
         // Callback runs only when the HDR motion/reactive pass is active;
-        // it reuses particle geometry already submitted by fx_.render().
-        if (fx_.hasReactiveGeometry())
-            r3d_.addMotionReactiveDraw([this](gfx::Device& gpu,
+        // it reuses particle geometry already submitted by fx_->render().
+        if (fx_->hasReactiveGeometry())
+            r3d_->addMotionReactiveDraw([this](gfx::Device& gpu,
                     gfx::TextureHandle sceneDepth, int width, int height) {
-                fx_.renderReactive(gpu,sceneDepth,width,height);
+                fx_->renderReactive(gpu,sceneDepth,width,height);
             });
-        r3d_.lighting.fogDensity = fogBase;
-        r3d_.resolvePrisma();   // post effects (if any) under the HUD
+        r3d_->lighting.fogDensity = fogBase;
+        r3d_->resolvePrisma();   // post effects (if any) under the HUD
+#if !defined(NDEBUG)
+        // Consume before any secondary camera can reset its own renderer state.
+        if(markupContextRequested)markupReactiveCoverage_=r3d_->takeMarkupReactiveCapture();
+        if(markupContextRequested&&markupContextEpoch&&hostPaused()&&sim_&&fbW()>0&&fbH()>0) {
+            const markup::FrameKey frame{markupContextEpoch,dev.frameSerial(),std::uint32_t(fbW()),std::uint32_t(fbH())};
+            const auto* report=prisma_->effectReport(markupPostView);
+            if(report&&markup::postExecutionMatches(frame,markupPostView,markupPriorPostSequence,
+                    report->viewId,report->sequence,report->frameSerial,report->outputWidth,report->outputHeight)) {
+                markup::PostExecution p;
+                p.frame=frame;p.viewId=report->viewId;p.sequence=report->sequence;
+                p.sourceWidth=std::uint32_t(report->width);p.sourceHeight=std::uint32_t(report->height);
+                p.quality=unsigned(report->quality);p.compositorPasses=unsigned(std::max(0,report->compositorPasses));
+                p.sceneReady=report->sceneReady;p.hdr=report->hdr;p.compositeEncoded=report->compositeEncoded;
+                p.toneMapping=report->toneMappingEncoded;p.manualExposure=report->manualExposureEncoded;
+                p.manualEV=report->manualExposureEV;p.graphFallback=report->shaderGraphFallback;
+                p.reactiveAccepted=report->reactiveInputAccepted;p.velocityAccepted=report->objectVelocityInputAccepted;
+                const auto count=std::min(report->effects.size(),markup::PostExecution::MaxEffects);
+                for(std::size_t i=0;i<count;++i) {
+                    const auto& e=report->effects[i];
+                    p.add({render::prismaType(e.type).id,e.authored,e.requested,e.pipelinePrepared,e.encoded,e.degraded});
+                }
+                p.truncated|=report->effects.size()>count;
+                if(p.matches(frame))markupPostExecution_=std::move(p);
+            }
+        }
+#endif
+        finishHybridAo();
         g_stages.lap(5);   // render
-        prisma_.clearCameraVolumes();
+        prisma_->clearCameraVolumes();
         if (!geometryOnly) {
-            view_.drawOverlays(shakenCam, scene_, platform::windowWidth(), platform::windowHeight());
-            view_.drawCanvas(canvas_);
+            view_->drawOverlays(shakenCam, *scene_, platform::windowWidth(), platform::windowHeight());
+            view_->drawCanvas(canvas_);
         }
         if (static const bool hud = geometryOnly || std::getenv("AIVERSE_STRATA_DEBUG"); hud)
-            view_.drawStrataHud(platform::windowWidth(), platform::windowHeight());
-        topDownDraw();
+            view_->drawStrataHud(platform::windowWidth(), platform::windowHeight());
+        directControlDraw();
         // races (rules "race" + map "race", docs/races.md): the same HUD as every other client
         if (auto* drv = mod().driving(); drv && drv->racing(*sim_))
             ui::drawRaceHud(loc_, drv->raceView(*sim_, human_), sim_->tick(), sim_->tickRate());
@@ -2213,8 +1938,15 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     overlay_.render();
     ui_.setTarget(hostColor_, hostDepth_);   // linear UI blending reopens this pass
     static const bool hideUi = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_ONLY"); return e && *e && *e != '0'; }();
-    if (!hideUi || !sim_) ui_.render();
-    if (cursors_.enabled() && !platform::isTouchDevice())
+    if (!hideUi || !sim_) {
+#if !defined(NDEBUG)
+        if(markupOpaqueEpoch&&hostPaused()&&sim_&&fbW()>0&&fbH()>0)
+            markupUiCoverage_=ui_.renderMarkupCoverage({markupOpaqueEpoch,dev.frameSerial(),std::uint32_t(fbW()),std::uint32_t(fbH())});
+        else
+#endif
+            ui_.render();
+    }
+    if (!presentationOnly && cursors_.enabled() && !platform::isTouchDevice())
         cursors_.show(platform::pointerLocked() ? std::string{} : cursorState(), time_);
     dev.endPass();
     g_stages.lap(6);   // hud
@@ -2222,17 +1954,86 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     // A separate offscreen path after the already presented scene/UI pass.
     // Never replay GameView::draw: its animation, event and appearance updates
     // are stateful, even with MotionWeave's universal View adapter.
-    if(lensCamerasActive_ && sim_ && !mapLoading_ && dev.gpuHealthy() &&
-       view_.visualFrameReadyFor(mod().state(*sim_).grid,time_)) {
+    if(!presentationOnly && lensCamerasActive_ && sim_ && !mapLoading_ && dev.gpuHealthy() &&
+       view_->visualFrameReadyFor(mod().state(*sim_).grid,time_)) {
         // Use the actual multi-owner committed epoch, never an unrelated
         // client counter. Failed primary updates cannot be replayed by RT.
-        const auto published=view_.publishedVisualFrame();
+        const auto published=view_->publishedVisualFrame();
         const render::CameraVisualFrameId visualId{
             uint64_t(sim_->tick()),published.id,time_};
-        const auto result=lensCameras_.renderPrepared(
-            lensModelSnapshot_,visualId,float(dt),
-            [&](const render::CameraModelSnapshot& snapshot,
+        // Current primary proof + the exact same published visual epoch.
+        // Initial LENS AO admits only complete rigid opaque snapshots;
+        // dynamic/terrain/custom/streamed/planet paths retain ordinary LENS.
+        const bool secondaryAoCoverage=hybridAoController_&&hybridAoController_->policy().secondaryViews&&
+            hybridAoFrame_.consumed&&hybridAoFrame_.published&&hybridAoFrame_.staticSceneRevision&&
+            !hybridAoFrame_.rejected&&lensModelSnapshot_->dropped()==0&&
+            !worldScene_&&!cavernsVisual_&&!planet();
+        fx_->retainVolumeViews(lensCameras_->host().entities());
+        std::optional<render::Renderer3D::ScopedModelRenderPolicyOverride> checkedLensPolicy;
+        bool checkedLensAttempted=false,checkedLensReplaced=false;
+        const auto env=[](const char* key)->std::string_view{
+            const char* value=std::getenv(key);return value?std::string_view(value):std::string_view{};
+        };
+        bool residentReplay=residentReplayReady&&env("AIVERSE_VSM_CHECKED_LENS_STRATA")=="1";
+        // Unverified native diagnostic only, never a production switch.
+        // The extra experiment flag is required even with all existing
+        // checked fixed-terrain benchmark flags set.
+        const auto residentBenchmark=render::sunVsmResidentBenchmarkPolicy(
+            lensSunVsmFixedTerrain&&env("AIVERSE_VSM_FIXED_TERRAIN")=="1",
+            env("AIVERSE_VSM_CHECKED_LENS")=="1",residentReplay,
+            env("AIVERSE_VSM_CHECKED_LENS_COARSE_EXPERIMENT")=="1",
+            env("AIVERSE_VSM_CHECKED_LENS_COARSE"),env("AIVERSE_VSM_CHECKED_LENS_COARSE_PIXELS"));
+        auto* timingPipeline=lensCameras_->host().pipeline();
+        const bool timingEnabled=env("AIVERSE_VSM_CHECKED_LENS_TIMING")=="1"&&
+            env("AIVERSE_VSM_CHECKED_LENS")=="1";
+        if(timingPipeline){
+            timingPipeline->setViewTimingEnabled(timingEnabled);
+            if(timingEnabled)for(const auto& timing:timingPipeline->takeViewTimings()){
+                const auto& ctx=timing.context;const auto& mem=timing.rendererMemory;
+                std::fprintf(stderr,"[lens vsm timing] view=%llu frame=%llu fence=%llu mode=%u width=%d height=%d cpu_ms=%.4f gpu_valid=%d gpu_ms=%.4f geometry_revision=%llu world_epoch=%llu visual_epoch=%llu target=%llu mask=%u hdr=%d depth=%d error_px=%.1f matched=%d admitted=%d clean=%d detached=%d camera_tri=%llu shadow_tri=%llu retained_packets=%zu retained_records=%zu page_writes=%zu dynamic_page_writes=%zu memory_observed=%d renderer_texture_known_bytes=%llu renderer_buffer_known_bytes=%llu pending_motion_known_bytes=%llu unknown_textures=%zu unknown_buffers=%zu multi_version_buffers=%zu vp_bits=",
+                    static_cast<unsigned long long>(timing.view),static_cast<unsigned long long>(timing.frame),
+                    static_cast<unsigned long long>(timing.fence),unsigned(timing.mode),timing.width,timing.height,
+                    timing.cpuMs,int(timing.gpuValid),timing.gpuMs,
+                    static_cast<unsigned long long>(ctx.geometryRevision),
+                    static_cast<unsigned long long>(ctx.worldEpoch),static_cast<unsigned long long>(ctx.visualEpoch),
+                    static_cast<unsigned long long>(timing.targetAssetKey),unsigned(timing.visibilityMask),
+                    int(timing.hdr),int(timing.depth),double(ctx.requestedErrorPixels),
+                    int(ctx.matched),int(ctx.admitted),int(ctx.clean),int(timing.ownerDetached),
+                    static_cast<unsigned long long>(ctx.cameraTriangles),static_cast<unsigned long long>(ctx.shadowTriangles),
+                    ctx.retainedPackets,ctx.retainedRecords,ctx.pageWrites,ctx.dynamicPageWrites,
+                    int(timing.memoryObserved),static_cast<unsigned long long>(mem.liveTextureKnownBytes),static_cast<unsigned long long>(mem.liveBufferKnownBytes),
+                    static_cast<unsigned long long>(mem.pendingMotionKnownBytes),
+                    mem.unknownTextures,mem.unknownBuffers,mem.multiVersionBuffers);
+                for(const auto bits:timing.viewProjectionBits)std::fprintf(stderr,"%08x",unsigned(bits));
+                std::fputc('\n',stderr);
+            }
+        }
+        bool residentReplaySubmitted=false;
+        double residentSubmitUs=0;
+        auto submitLens=[&](const render::CameraModelSnapshot& snapshot,
                 const render::EcsCameraView& camera,render::Renderer3D& renderer){
+                checkedLensPolicy.reset();
+                checkedLensAttempted=checkedLensReplaced=false;
+                residentReplaySubmitted=false;residentSubmitUs=0;
+                if(lensSunVsmBounds&&lensSunVsmFixedTerrain&&camera.visibilityMask==UINT32_MAX)
+                    renderer.setSunVsmFixedTerrainBase(true);
+                if(!lensSunVsmPublication.expired()&&lensSunVsmVisualEpoch==visualId.presentationFrame&&
+                   !secondaryAoCoverage&&!camera.camera.obliqueClip&&camera.visibilityMask==UINT32_MAX&&
+                   !worldScene_&&!cavernsVisual_&&spectator_&&
+                   view_->sunVsmCheckedReplayEligible(*scene_,mod().state(*sim_).grid,time_,
+                       visualId.presentationFrame,sunVsmViewRevision_)){
+                    auto policy=renderer.modelRenderPolicyOverrides();
+                    policy.lod=policy.multiDraw=policy.gpuAuthored=false;
+                    if(residentReplay)policy.instancing=false;
+                    if(snapshot.canSubmitFinalizedModels(policy,true)){
+                        checkedLensPolicy.emplace(renderer,policy);
+                        auto audience=lensSunVsmPrimary;audience.view=camera.entity.packed();
+                        audience.layers=camera.visibilityMask;
+                        checkedLensAttempted=renderer.requestCheckedBorrowedSunVsmLighting(lensSunVsmPublication,
+                               audience,visualId.presentationFrame,lensSunVsmEpoch);
+                        if(!checkedLensAttempted)checkedLensPolicy.reset();
+                    }
+                }
                 if(worldScene_ && !planet())
                     worldScene_->draw(renderer,world::Cell{0,0,0},1);
                 if(cavernsVisual_ && !planet())cavernsVisual_->draw(renderer);
@@ -2240,43 +2041,175 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 // but reuse the primary frame's already uploaded GPU state.
                 if(!planet()) {
                     auto& gs=mod().state(*sim_);
-                    view_.drawPreparedTerrainFog(renderer,gs.grid,
+                    view_->drawPreparedTerrainFog(renderer,gs.grid,
                         (spectator_||viewScripts_.fogDisabled())?nullptr:&gs.vision[human_],time_,published.id);
-                    view_.drawPreparedSprites(renderer,published.id);
+                    view_->drawPreparedSprites(renderer,published.id);
                 }
                 // Renderer3D::beginScene reset the per-camera light list.
                 // Reuse primary-frame particle lights without collecting FX again.
                 renderer.lights.replayPrepared(lensLightingSnapshot);
                 // Re-submit final pose/material/attachment packets directly.
                 // GameView::draw and MotionWeave::update are NOT repeated.
-                snapshot.submit(renderer,camera.entity.packed());
-            },{},[&](const render::EcsCameraView& camera,
+                if(renderer.sunVsmCheckedBorrowing()){
+                    // Fixed terrain and static scene originals are independently
+                    // enumerated; selected primary STRATA aliases never replay
+                    // in the checked lane. Remaining model packets replay once.
+                    const auto replaceGeometry=[&](){
+                        if(!snapshot.canSubmitFinalizedModels(renderer.modelRenderPolicyOverrides(),true))return false;
+                        if(!residentReplay)return view_->submitSunVsmCheckedGeometryReplay(renderer,*scene_,
+                            mod().state(*sim_).grid,time_,visualId.presentationFrame,sunVsmViewRevision_);
+                        const auto start=std::chrono::steady_clock::now();
+                        residentReplaySubmitted=view_->submitSunVsmCheckedResidentReplay(renderer,*scene_,
+                            mod().state(*sim_).grid,time_,visualId.presentationFrame,sunVsmViewRevision_,
+                            camera.entity.packed(),residentBenchmark.selection,residentBenchmark.errorPixels);
+                        residentSubmitUs=std::chrono::duration<double,std::micro>(
+                            std::chrono::steady_clock::now()-start).count();
+                        return residentReplaySubmitted;
+                    };
+                    if(replaceGeometry()){
+                        checkedLensReplaced=true;
+                        snapshot.submitGeometry(renderer);
+                        // The policy was checked before any scene packets were
+                        // replaced. Do not retry the whole snapshot afterwards.
+                        snapshot.forEachFinalizedModel(true,[&](const render::ModelDraw& d){
+                            renderer.drawModel(d);
+                        });
+                    }else{
+                        renderer.rejectSunVsmCasterSource();
+                        // No owner packets have been replaced. Restore the
+                        // ordinary per-camera model policy before fallback.
+                        checkedLensPolicy.reset();
+                        snapshot.submit(renderer,camera.entity.packed());
+                    }
+                }else snapshot.submit(renderer,camera.entity.packed());
+            };
+        auto afterLens=[&](const render::EcsCameraView& camera,
                      render::Renderer3D& renderer,int width,int height) {
+                if(checkedLensAttempted&&std::getenv("AIVERSE_LENS_LOG")){
+                    const auto& st=renderer.sunVsmLightingStats();
+                    std::fprintf(stderr,"[lens vsm] view=%llu replaced=%d matched=%d admitted=%d result=%u records=%zu excluded=%zu compare_us=%.2f cpu_record_bytes=%zu model_triangles=%llu cached_models=%u resident_strata_draws=%llu\n",
+                        static_cast<unsigned long long>(camera.entity.packed()),int(checkedLensReplaced),
+                        int(st.borrowCohortMatched),int(st.admitted),unsigned(st.borrowCohortResult),
+                        st.borrowCohortRecords,st.borrowCohortExclusions,st.borrowCohortCompareUs,
+                        st.borrowCohortCpuBytes,
+                        static_cast<unsigned long long>(renderer.profile().cameraModelTriangles),
+                        unsigned(renderer.profile().cachedModels),
+                        static_cast<unsigned long long>(st.residentStrataModelDraws));
+                    if(residentReplaySubmitted){
+                        const auto& sceneGeometry=view_->geometryScene();
+                        const auto selection=sceneGeometry.sunVsmResidentReplayStats();
+                        const auto& raster=renderer.modelStats().sunVsmResidentRaster;
+                        using Pass=render::SunVsmResidentRasterPass;
+                        const auto* owner=renderer.sunVsmCasterPages();
+                        // Page-write counts are reported only with an owner.
+                        // CPU submit timing excludes the render/post passes;
+                        // receipt triangles are not encoded GPU triangles.
+                        std::fprintf(stderr,
+                            "[lens vsm resident] view=%llu mode=%s config_refused=%d error_px=%.1f submit_us=%.2f coarse_packets=%zu exact_packets=%zu original_fallbacks=%zu coarse_refusals=%zu pool_full=%zu retained_packets=%zu retained_records=%zu receipt_original_tri=%llu receipt_selected_tri=%llu camera_coarse_tri=%llu shadow_original_tri=%llu coarse_virtual_draws=%llu coarse_conventional_draws=%llu checked_draw_failures=%llu unexpected_passes=%llu atlas_owner=%d page_writes=%zu dynamic_page_writes=%zu\n",
+                            static_cast<unsigned long long>(camera.entity.packed()),
+                            render::sunVsmResidentSelectionName(residentBenchmark.selection),int(residentBenchmark.refused),
+                            double(residentBenchmark.errorPixels),residentSubmitUs,
+                            selection.coarsePackets,selection.exactPackets,selection.originalFallbacks,
+                            selection.coarseRefusals,selection.poolExhaustedInstances,
+                            sceneGeometry.pendingCheckedSunVsmResidentPackets(),sceneGeometry.pendingCheckedSunVsmResidentRecords(),
+                            static_cast<unsigned long long>(selection.coarseOriginalTriangles),
+                            static_cast<unsigned long long>(selection.coarseSelectedTriangles),
+                            static_cast<unsigned long long>(raster.receiverTriangles[size_t(Pass::Camera)]),
+                            static_cast<unsigned long long>(raster.originalTriangles[size_t(Pass::SunNear)]),
+                            static_cast<unsigned long long>(st.coarseResidentVirtualDraws),
+                            static_cast<unsigned long long>(st.coarseResidentConventionalDraws),
+                            static_cast<unsigned long long>(raster.checkedDrawFailures),
+                            static_cast<unsigned long long>(raster.unexpectedPasses),
+                            int(owner!=nullptr),owner?size_t(owner->stats().depth.pagesRendered):size_t(0),
+                            owner?size_t(owner->stats().dynamicDepth.pagesRendered):size_t(0));
+                    }
+                }
+                if(timingEnabled&&timingPipeline){
+                    const auto& st=renderer.sunVsmLightingStats();
+                    // 0 ordinary/unmatched, 1 checked original, 2 exact,
+                    // 3 coarse conventional, 4 coarse directional, 5 mixed.
+                    uint32_t mode=0;
+                    if(checkedLensReplaced&&st.admitted&&st.borrowCohortMatched){
+                        mode=1;
+                        if(residentReplaySubmitted){
+                            const auto choice=view_->geometryScene().sunVsmResidentReplayStats();
+                            const auto kinds=unsigned(choice.coarsePackets>0)+unsigned(choice.exactPackets>0)+unsigned(choice.originalFallbacks>0);
+                            if(kinds>1||(st.coarseResidentVirtualDraws&&st.coarseResidentConventionalDraws))mode=5;
+                            else if(st.coarseResidentVirtualDraws)mode=4;
+                            else if(st.coarseResidentConventionalDraws)mode=3;
+                            else if(st.residentStrataModelDraws)mode=2;
+                        }
+                    }
+                    render::CameraRenderPipeline::ViewTimingContext context;
+                    context.geometryRevision=sunVsmViewRevision_;context.worldEpoch=lensSunVsmEpoch;
+                    context.visualEpoch=visualId.presentationFrame;
+                    context.mode=mode;context.requestedErrorPixels=residentBenchmark.errorPixels;
+                    context.matched=st.borrowCohortMatched;context.admitted=st.admitted;
+                    context.cameraTriangles=renderer.profile().cameraModelTriangles;
+                    context.shadowTriangles=renderer.profile().triangles[0];
+                    const auto& sceneGeometry=view_->geometryScene();
+                    context.retainedPackets=sceneGeometry.pendingCheckedSunVsmResidentPackets();
+                    context.retainedRecords=sceneGeometry.pendingCheckedSunVsmResidentRecords();
+                    const auto* owner=renderer.sunVsmCasterPages();
+                    if(owner){
+                        context.pageWrites=owner->stats().depth.pagesRendered;
+                        context.dynamicPageWrites=owner->stats().dynamicDepth.pagesRendered;
+                    }
+                    const auto& raster=renderer.modelStats().sunVsmResidentRaster;
+                    context.clean=mode>=1&&mode<=4&&context.matched&&context.admitted&&owner&&
+                        !context.pageWrites&&!context.dynamicPageWrites&&!st.pipelineFallbacks&&
+                        !raster.checkedDrawFailures&&!raster.unexpectedPasses;
+                    timingPipeline->setCurrentViewTimingContext(context);
+                }
+                checkedLensPolicy.reset();
                 // The already updated particle population is reprojected
                 // into each camera's still-open draw pass. No FX tick/event.
-                fx_.renderPrepared(camera.camera,renderer.viewProj(),
+                fx_->renderPrepared(camera.camera,renderer.viewProj(),
                                    width,height,renderer.lighting,&renderer);
-            });
+                // The prepared source snapshot belongs to the primary visibility
+                // audience. Only unrestricted LENS views may reuse it.
+                if(camera.visibilityMask==UINT32_MAX)
+                    if(auto* post=lensCameras_->host().postFx().prismaForView(camera.entity))
+                        fx_->contributeVolumes(*post,camera.entity.packed());
+            };
+        // Only after post resolution, managed AO completion and endPass:
+        // the owner may detach the finished view without revoking the atlas.
+        const render::CameraCompletedView completedLens=[&](const render::EcsCameraView& camera,
+                render::Renderer3D& renderer){
+            if(!view_->finishSunVsmCheckedResidentReplay(renderer)){
+                if(timingEnabled&&timingPipeline)timingPipeline->invalidateCurrentViewTiming();
+                residentReplay=false;
+                std::fprintf(stderr,"[lens vsm] view=%llu resident packet detachment refused; retaining ownership\n",
+                    static_cast<unsigned long long>(camera.entity.packed()));
+            }
+        };
+        // Independent feedback remains active even when the narrow checked
+        // replay is refused. Ordinary production cameras are unchanged.
+        const auto result=lensSunVsmBounds?
+            lensCameras_->renderPreparedWithSunVsmFeedback(*lensModelSnapshot_,visualId,float(dt),
+                lensSunVsmPrimary,*lensSunVsmBounds,lensSunVsmEpoch,submitLens,{},afterLens,secondaryAoCoverage,completedLens):
+            lensCameras_->renderPrepared(*lensModelSnapshot_,visualId,float(dt),
+                submitLens,{},afterLens,secondaryAoCoverage,completedLens);
         if(std::getenv("AIVERSE_LENS_LOG") && !result.diagnostics.empty())
             std::fprintf(stderr,"[lens] submitted=%zu skipped=%zu diagnostics=%zu\n",
                 result.submitted,result.skipped,result.diagnostics.size());
-    }
+    }else if(lensCamerasActive_)lensCameras_->invalidateSunVsmFeedback();
     if (!sim_) {
         // Menu-only output: no active camera view; avoid keeping the
         // previous match's private histories and size caches indefinitely.
-        prisma_.retireUnregisteredViews({});
-        r3d_.retireUnregisteredObjectMotionViews({});
-        prisma_.retireUnreferencedSizeCaches();
+        prisma_->retireUnregisteredViews({});
+        r3d_->retireUnregisteredObjectMotionViews({});
+        prisma_->retireUnreferencedSizeCaches();
     }
     // CPU includes full client callback work (not clamped simulation dt);
     // GPU completion is matched later through the tagged gfx query.
-    horizonFrameTiming_.finish(worldScene_.get(),frameStarted);
+    if(!presentationOnly)horizonFrameTiming_->finish(worldScene_.get(),frameStarted);
     if (std::getenv("AIVERSE_STREAM_TRACE") && sim_ && !mapLoading_) {
         static auto previous = frameStarted;
         const double interval = std::chrono::duration<double,std::milli>(frameStarted-previous).count(); previous=frameStarted;
         const double cpu = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStarted).count();
         size_t missing=0;
-        for(const auto& o:scene_.objects) if(!o.isProjectile && !view_.typeLoaded(o.type) && assetDistance(o)<assetRadius()-12.0f) ++missing;
+        for(const auto& o:scene_->objects) if(!o.isProjectile && !view_->typeLoaded(o.type) && assetDistance(o)<assetRadius()-12.0f) ++missing;
         std::fprintf(stderr,"[stream-frame] tick=%u interval=%.3f cpu=%.3f x=%.3f z=%.3f pending=%zu missing=%zu stalls=%zu background=%.3f world=%.3f\n",unsigned(sim_->tick()),interval,cpu,cam_.target.x,cam_.target.z,backgroundTypes_.size(),missing,loadingStalls_,backgroundMs,worldMs);
     }
     if (!startupReported_ && !mapLoading_) {

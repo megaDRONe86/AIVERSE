@@ -19,7 +19,7 @@ namespace ecfg = platform::inputflow_config;
 namespace {
 const char* kValueNames[]{"Boolean","Axis1D","Axis2D","Axis3D"};
 const char* kDeviceNames[]{"Keyboard","Mouse Button","Mouse Axis","Mouse Wheel",
-                            "Gamepad Button","Gamepad Axis","Touch"};
+                            "Gamepad Button","Gamepad Axis","Touch","Voice"};
 const char* kModifierNames[]{"Scale","Negate","Dead Zone","Swizzle","Normalize"};
 const char* kTriggerNames[]{"Down","Pressed","Released","Hold","Tap","Chord",
                             "Double Tap","Hold & Release","Pulse","Not Chord"};
@@ -149,11 +149,11 @@ public:
             ImGui::TextWrapped("FPS: this asset REPLACES ALL built-in actions, not just edited keys. "
                                "Save only a complete FPS action scheme.");
         if(ImGui::Button("Use FPS defaults")) {
-            asset_=platform::inputflow_presets::fpsReference();dirty_=true;error_.clear();capture_.reset();
+            asset_=platform::inputflow_presets::characterReference();dirty_=true;error_.clear();capture_.reset();
         }
         ImGui::SameLine();
         if(ImGui::Button("Use RTS defaults")) {
-            asset_=platform::inputflow_presets::rtsReference();dirty_=true;error_.clear();capture_.reset();
+            asset_=platform::inputflow_presets::unitsReference();dirty_=true;error_.clear();capture_.reset();
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Replaces the mappings in this editor buffer; Save to persist.");
         if(ImGui::Button("Reload"))load(dir);
@@ -303,14 +303,15 @@ private:
                         ImGui::EndCombo();
                     }
                     int device=int(mapping.control.device);
-                    if(ImGui::Combo("Device",&device,kDeviceNames,7)){
+                    if(ImGui::Combo("Device",&device,kDeviceNames,8)){
                         mapping.control.device=ei::Device(device);mapping.control.code=0;
                         mapping.control.deviceIndex=0;dirty_=true;
                     }
                     dirty_|=ImGui::InputInt("Code",&mapping.control.code);
                     if(mapping.control.device==ei::Device::GamepadAxis||
                        mapping.control.device==ei::Device::GamepadButton||
-                       mapping.control.device==ei::Device::Touch)
+                       mapping.control.device==ei::Device::Touch||
+                       mapping.control.device==ei::Device::Voice)
                         dirty_|=ImGui::InputInt("Device index",&mapping.control.deviceIndex);
                     if(ImGui::SmallButton("Capture keyboard key"))capture_=std::pair{i,j};
                     dirty_|=ImGui::Checkbox("Consume",&mapping.consume);

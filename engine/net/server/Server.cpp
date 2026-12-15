@@ -1,4 +1,5 @@
 #include "ServerInternal.h"
+#include "../LockstepMode.h"
 #include <algorithm>
 #include <set>
 #include "../../data/Json.h"
@@ -274,6 +275,11 @@ void Server::Impl::handle(Client& c, const Bytes& msg) {
         if (Member* m = member(*room, c.id); m && m->slot) m->clockRate = cr.rate;
         break;
     }
+    case Msg::MarkupPause: {   // a player's MARKUP pauses / resumes the match for everyone (Stage 47)
+        MarkupPauseMsg mp;
+        if (room && room->match && decode(r, mp)) onMarkupPause(c, *room, mp.on != 0);
+        break;
+    }
     case Msg::Away: {   // the app went to the background: stop waiting for its input (frames resume it)
         const bool away = r.u8() != 0;
         if (Member* m = room && room->match ? member(*room, c.id) : nullptr; m && m->slot && away) m->synced = false;
@@ -299,6 +305,12 @@ void Server::Impl::onHello(Client& c, ByteReader& r) {
     HelloMsg h;
     if (!decode(r, h) || h.protocol != kProtocolVersion) {
         sendError(c, ErrorCode::Version, NetText("net.error.version"));
+        c.conn->update(now);
+        c.conn->close();
+        return;
+    }
+    if (!lockstepSupported()) {   // a float-built server cannot confirm or verify lockstep input (LockstepMode.h)
+        sendError(c, ErrorCode::NumericMode, NetText("net.error.numeric_mode"));
         c.conn->update(now);
         c.conn->close();
         return;

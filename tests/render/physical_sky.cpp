@@ -11,16 +11,20 @@ using namespace aiverse::gfx;
 struct DeviceProbe final:Device {
     DeviceInfo deviceInfo;std::string error="injected failure",vs,fs,msl;
     float weatherX=0,weatherZ=0;
+    mat4 skyInverse;float3 skyOrigin;
     int draws=0,shaders=0,destroyed=0;bool fail=false,open=false;
     TextureHandle attachment,depthAttachment;
+    bool targets=false,failTextures=false;
+    uint32_t textures=0,released=0;
+    bool supportsRenderTargetPasses()const override{return targets;}
     const DeviceInfo& info()const override{return deviceInfo;}
     const std::string& lastError()const override{return error;}
     BufferHandle createBuffer(const BufferDesc&)override{return {1};}
     void updateBuffer(BufferHandle,const void*,size_t,size_t)override{}
     void destroyBuffer(BufferHandle)override{}
-    TextureHandle createTexture(const TextureDesc&)override{return {1};}
+    TextureHandle createTexture(const TextureDesc& t)override{CHECK(t.width>0&&t.height>0&&t.renderTarget);return failTextures?TextureHandle{}:TextureHandle{10+(++textures)};}
     void updateTexture(TextureHandle,int,int,int,int,const void*,int)override{}
-    void destroyTexture(TextureHandle)override{}
+    void destroyTexture(TextureHandle)override{++released;}
     ShaderHandle createShader(const ShaderDesc& s)override{++shaders;vs=s.glslVertex;fs=s.glslFragment;msl=s.msl;return fail?ShaderHandle{}:ShaderHandle{1};}
     void destroyShader(ShaderHandle)override{++destroyed;}
     PipelineHandle createPipeline(const PipelineDesc& p)override{CHECK(p.colorFormat==PixelFormat::RGBA16F);CHECK(!p.depthWrite);return {1};}
@@ -35,7 +39,14 @@ struct DeviceProbe final:Device {
     void setVertexBuffer(BufferHandle,size_t)override{}
     void setIndexBuffer(BufferHandle,size_t)override{}
     void setTexture(int,TextureHandle t)override{CHECK(t.valid()&&t!=attachment&&t!=depthAttachment);}
-    void setUniforms(int,const void* ptr,size_t bytes)override{CHECK(bytes==272);const auto* f=static_cast<const float*>(ptr);for(size_t i=0;i<bytes/4;++i)CHECK(std::isfinite(f[i]));weatherX=f[56];weatherZ=f[57];}
+    void setUniforms(int,const void* ptr,size_t bytes)override{
+        CHECK(bytes==400);
+        const auto* f=static_cast<const float*>(ptr);
+        for(size_t i=0;i<bytes/4;++i)CHECK(std::isfinite(f[i]));
+        weatherX=f[56];weatherZ=f[57];
+        std::copy_n(f,16,skyInverse.m);
+        skyOrigin={f[71],f[75],f[79]};
+    }
     void draw(uint32_t count,uint32_t)override{CHECK(count==3&&open);++draws;}
     void drawIndexed(uint32_t,uint32_t,int32_t,uint32_t)override{}
 };
@@ -47,6 +58,46 @@ int main(int argc,char** argv){
     parsePhysicalSky(Json::parse(R"({"physicalSky":{"enabled":1,"coverage":"bad","typo":0}})"),{},&errors);CHECK(errors.size()==3);
     s.cloudThickness=0;s.coverage=2;s.extinction=std::numeric_limits<float>::quiet_NaN();
     s=sanitizePhysicalSky(s);CHECK(s.cloudThickness==100&&s.coverage==1&&std::isfinite(s.extinction));
+    // Night sky settings and celestial evaluation.
+    {
+        std::vector<std::string> nightErrors;
+        auto n=parsePhysicalSky(Json::parse(R"({"physicalSky":{"stars":false,"moonPhase":0.5,"latitude":60,"milkyWay":2}})"),{},&nightErrors);
+        CHECK(nightErrors.empty()&&!n.stars&&n.moon&&n.moonPhase==.5f&&n.latitude==60&&n.milkyWay==2);
+        n.moonPhase=7;n.latitude=200;n.starBrightness=std::numeric_limits<float>::infinity();
+        n=sanitizePhysicalSky(n);CHECK(n.moonPhase==1&&n.latitude==90&&n.starBrightness==1);
+        auto near=[](float a,float b,float e){return std::fabs(a-b)<=e;};
+        PhysicalSkySettings c;c.latitude=90;
+        auto e=evaluatePhysicalSkyCelestial(c,{0,-1,0});
+        CHECK(near(e.pole.y,1,1e-4f));
+        c.latitude=0;e=evaluatePhysicalSkyCelestial(c,{0,1,0});
+        CHECK(near(e.pole.y,0,1e-4f)&&near(e.pole.z,1,1e-4f)); // north defaults to +Z
+        c.latitude=45;c.moonTilt=0;
+        const float3 sunNight=normalize(float3{.2f,-.4f,-1});
+        c.moonPhase=.5f;e=evaluatePhysicalSkyCelestial(c,sunNight);
+        CHECK(near(e.moonIllumination,1,1e-4f));
+        CHECK(dot(e.moonDir,sunNight)<-.6f&&e.moonDir.y>0); // full moon opposite the night sun, above the horizon
+        c.moonPhase=0;CHECK(near(evaluatePhysicalSkyCelestial(c,sunNight).moonIllumination,0,1e-5f));
+        c.moonPhase=.25f;CHECK(near(evaluatePhysicalSkyCelestial(c,sunNight).moonIllumination,.5f,1e-4f));
+        CHECK(near(length(e.axisX),1,1e-4f)&&near(dot(e.axisX,e.axisY),0,1e-4f)&&near(dot(e.axisX,e.pole),0,1e-4f));
+        // Stars turn with the sun around the pole: celestial coordinates of a fixed star stay put.
+        const float3 star=normalize(float3{.3f,.7f,-.2f});
+        for(float a:{.3f,1.7f,-2.4f}) {
+            const auto t=evaluatePhysicalSkyCelestial(c,physicalSkyRotate(sunNight,e.pole,a));
+            const float3 moved=physicalSkyRotate(star,e.pole,a);
+            CHECK(near(dot(moved,t.axisX),dot(star,e.axisX),1e-4f)&&near(dot(moved,t.axisY),dot(star,e.axisY),1e-4f));
+        }
+        // A waxing (first-quarter) moon sits east of the sun: counter-clockwise about the pole.
+        c.moonPhase=.25f;e=evaluatePhysicalSkyCelestial(c,sunNight);
+        CHECK(dot(cross(sunNight,e.moonDir),e.pole)>0);
+        // North +Z, Y up: east is -X; a sun in the east has a negative (eastern) hour angle, so stars
+        // rise in the east: the meridian axis of the sky frame is turned towards the west of the sun.
+        c.moonPhase=.4f;c.latitude=45;
+        const auto rising=evaluatePhysicalSkyCelestial(c,normalize(float3{-1,.1f,0}));
+        CHECK(near(dot(cross(rising.axisX,rising.axisY),rising.pole),1,1e-4f));
+        const auto later=evaluatePhysicalSkyCelestial(c,physicalSkyRotate(normalize(float3{-1,.1f,0}),rising.pole,-.5f));
+        const float3 fixedStar=physicalSkyRotate(normalize(float3{-.6f,.3f,.2f}),rising.pole,-.5f); // star moved west with the sky
+        CHECK(near(dot(fixedStar,later.axisX),dot(normalize(float3{-.6f,.3f,.2f}),rising.axisX),1e-4f));
+    }
     CHECK(physicalSkyBudget(0).cloudSteps==0);CHECK(physicalSkyBudget(2).cloudSteps<physicalSkyBudget(3).cloudSteps);
     DeviceProbe device;PhysicalSky sky;PostFrame frame;frame.width=640;frame.height=360;
     auto render=[&](TextureHandle dst){return sky.draw(device,frame,s,3,12,{1},{2},dst,{4},{1});};
@@ -55,6 +106,17 @@ int main(int argc,char** argv){
     s.enabled=true;CHECK(render({3}));CHECK(device.draws==1&&!device.open);
     CHECK(render({3}));CHECK(device.shaders==1); // pipeline reuse
     if(argc==2){const std::string base=argv[1];std::ofstream(base+".vert")<<"#version 330 core\n"<<device.vs;std::ofstream(base+".frag")<<"#version 330 core\n"<<device.fs;std::ofstream(base+".metal")<<device.msl;}
+    // A micron-scale projection keeps exactly the same ray grid as the camera moves.
+    // Cloud and shadow sampling retain the true world-space origin.
+    frame.relativeViewProj=mat4::perspective(.74f,16.f/9.f,.000045f,65.f,true);
+    frame.hasRelativeViewProj=true;
+    CHECK(render({3}));const auto centered=device.skyInverse;
+    frame.cameraPos={2.7f,3.8f,-7.42f};
+    frame.viewProj=frame.relativeViewProj*mat4::translate(frame.cameraPos*-1.f);
+    CHECK(render({3}));
+    CHECK(std::equal(centered.m,centered.m+16,device.skyInverse.m));
+    CHECK(length(device.skyOrigin-frame.cameraPos)==0.f);
+    frame.hasRelativeViewProj=false;
     const float2 displacement{12,-8};
     CHECK(sky.draw(device,frame,s,3,999,{1},{2},{3},{4},{1},&displacement));
     CHECK(device.weatherX==-12&&device.weatherZ==8); // positive world advection
@@ -63,5 +125,43 @@ int main(int argc,char** argv){
     device.fail=true;CHECK(!render({3}));CHECK(!sky.lastError().empty());
     const int attempts=device.shaders;CHECK(!render({3}));CHECK(device.shaders==attempts);
     sky.shutdown(device);device.fail=false;CHECK(render({3}));sky.shutdown(device);
+    // A translated eye and clock stay on the same world grid. Changed sun, weather
+    // profile or a camera outside its retained centre refreshes the lighting once.
+    DeviceProbe field;field.targets=true;
+    PhysicalSky shafts;auto skySettings=PhysicalSkySettings{};skySettings.enabled=true;
+    PostFrame full;full.width=1920;full.height=1080;
+    auto visit=[&](double time){CHECK(shafts.draw(field,full,skySettings,3,time,{1},{2},{3},{4},{1}));};
+    visit(0);CHECK(field.draws==2&&field.textures==2);
+    full.cameraPos.x+=1;visit(1);CHECK(field.draws==3);
+    skySettings.coverage=.8f;visit(1);CHECK(field.draws==5);
+    full.lighting.sunDir={.1f,1.f,.35f};visit(1);CHECK(field.draws==7);
+    full.cameraPos.x+=100000;visit(1);CHECK(field.draws==9);
+    full.cameraPos.y=skySettings.cloudBase+10;visit(1);CHECK(field.draws==10);
+    shafts.shutdown(field);CHECK(field.released==2);
+    full.cameraPos.y=0;field.failTextures=true;
+    visit(1);CHECK(field.draws==11);
+    visit(2);CHECK(field.draws==12);
+    shafts.shutdown(field);
+    DeviceProbe clouds;clouds.targets=true;
+    PhysicalSky angular;PhysicalSkySettings deck;deck.enabled=true;deck.godRays=false;
+    PostFrame up;up.width=1921;up.height=1081;
+    up.viewProj.at(3,1)=1;
+    auto frameVisit=[&](){CHECK(angular.draw(clouds,up,deck,3,0,{1},{2},{3},{4},{1}));};
+    frameVisit();CHECK(clouds.draws==2&&clouds.textures==2);
+    frameVisit();CHECK(clouds.draws==4&&clouds.textures==2);
+    up.width=1600;frameVisit();CHECK(clouds.draws==6&&clouds.released==2);
+    up.viewProj.at(3,1)=-1;frameVisit();CHECK(clouds.draws==7);
+    up.viewProj.at(3,1)=1;up.cameraPos.y=deck.cloudBase;frameVisit();CHECK(clouds.draws==8);
+    up.cameraPos.y=0;deck.clouds=false;frameVisit();CHECK(clouds.draws==9);
+    angular.shutdown(clouds);CHECK(clouds.released==4);
+    clouds.failTextures=true;deck.clouds=true;frameVisit();CHECK(clouds.draws==10);
+    angular.shutdown(clouds);
+    DeviceProbe moonDeck;moonDeck.targets=true;PhysicalSky moonField;
+    up.width=960;up.height=640;up.lighting.sunDir={.15f,-.45f,-1};
+    deck.moonPhase=.5f;deck.moon=true;
+    CHECK(moonField.draw(moonDeck,up,deck,3,0,{1},{2},{3},{4},{1}) && moonDeck.draws==2);
+    deck.moon=false;
+    CHECK(moonField.draw(moonDeck,up,deck,3,0,{1},{2},{3},{4},{1}) && moonDeck.draws==3);
+    moonField.shutdown(moonDeck);CHECK(moonDeck.released==2);
     std::puts("Physical sky configuration, quality, GPU lifetime and failure checks passed");
 }

@@ -1,7 +1,9 @@
 #include "Prisma.h"
+#include "LocalFogData.h"
 #include "PrismaCompositor.h"
 #include <array>
 #include "../gfx/GpuTier.h"
+#include "../bake/Half.h"
 #include "PrismaVolumes.h"
 #include "PrismaRhiExecutor.h"
 #include "PrismaCompositeTextureLayout.h"
@@ -15,7 +17,17 @@
 #include <limits>
 #include <set>
 #include "PrismaShaders.h"
+#include "PrismaMacroReceiverShaders.h"
+#include "PrismaMacroPlanarResolveShaders.h"
+#include "PrismaMacroTriangleResolveShaders.h"
+#include "PrismaMacroTriangleLargeResolveShaders.h"
+#include "PrismaMacroTriangleVirtualResolveShaders.h"
+#include "PrismaMacroFocusShaders.h"
 #include "PrismaShadersExtra.h"
+#include "SurfaceGBuffer.h"
+#include "RtReflections.h"
+#include "RtDenoise.h"
+#include "RtReflectionComposite.h"
 #include "third_party/smaa/AreaTex.h"
 #include "third_party/smaa/SearchTex.h"
 
@@ -23,14 +35,19 @@ namespace aiverse::render {
 
 namespace {
 
-// Depth of Field and Motion Blur are regular effects: they run whenever a
-// profile lists them (enabled, quality tier). Their environment variables
-// remain only as kill switches ("0"). The other runtime opt-ins
-// (temporal resolve, auto exposure, graph passes) still need "1".
+// Depth of Field, Motion Blur and Temporal Resolve are regular effects: they
+// run whenever a profile lists them (enabled, quality tier; temporal also
+// needs HDR High). Their environment variables remain only as kill switches
+// ("0"). Temporal resolve became a default because the final colour must be
+// resolved whenever anything (screen lighting noise, SSR, PCSS) varies per
+// frame. The other runtime opt-ins (jitter, upscale, auto exposure, graph
+// passes) still need "1".
 bool prismaOptIn(const char* key) {
     const char* flag = std::getenv(key);
     if (std::strcmp(key, "AIVERSE_PRISMA_DOF") == 0 ||
-        std::strcmp(key, "AIVERSE_PRISMA_MOTION_BLUR") == 0)
+        std::strcmp(key, "AIVERSE_PRISMA_MOTION_BLUR") == 0 ||
+        std::strcmp(key, "AIVERSE_PRISMA_MACRO_FOCUS") == 0 ||
+        std::strcmp(key, "AIVERSE_PRISMA_TEMPORAL") == 0)
         return !(flag && std::strcmp(flag, "0") == 0);
     return flag && std::strcmp(flag, "1") == 0;
 }
@@ -55,7 +72,8 @@ enum Role { kScene = 0, kAa = 1, kBloomDown = 10, kBloomUp = 20, kTilt0 = 30, kT
            kAoBuffer = 60, kAoOut = 61, kSsrOut = 62, kFlare0 = 63, kFlare1 = 64, kFlare2 = 65,
            kStreak0 = 66, kStreak1 = 67, kHalo0 = 68, kHalo1 = 69, kHalo2 = 70,
            kSmaaEdges = 140, kSmaaWeights = 141, kPostLdr0 = 142, kPostLdr1 = 143, kFsrOut = 144,
-           kHistogramBins = 150, kHistogramMean = 151, kCompositorSlot = 256 };
+           kHistogramBins = 150, kHistogramMean = 151, kCompositorSlot = 256,
+           kSsrHitOut = 71, kRtOut = 72, kMacroRasterColor = 73, kMacroReceiverMetadata = 74, kLiveAlternateScene = 75 };   // 2026-11-29 ray-traced reflections
 
 struct SimpleU { float px[4]; float p0[4]; float sun[4]; };
 // Only the HDR luminance prefilter needs the camera-authored region.
@@ -70,6 +88,8 @@ struct DepthOfFieldU {
     float px[4], p0[4], depthInfo[4], focusInfo[4];
 };
 const char* kDepthOfFieldFields[] = {"px", "p0", "depthInfo", "focusInfo"};
+struct MacroFocusU {float px[4],depthInfo[4],lens[4],focus[4],source[4],plane[4];};
+const char* kMacroFocusFields[]={"px","depthInfo","lens","focus","source","plane"};
 struct MotionBlurU {
     float px[4], p0[4], sun[4], depthInfo[4], tapInfo[4];
 };
@@ -88,6 +108,47 @@ struct TemporalUniforms {
     float jitter[4];
     float inputPx[4]; // reciprocal native 3D scene resolution
 };
+struct ReceiverTemporalUniforms {
+    TemporalUniforms temporal{};
+    macro::ReceiverMotionMappings mappings{};
+};
+static_assert(sizeof(ReceiverTemporalUniforms)==13u*16u+macro::maxTemporalReceiverSources*80u);
+static_assert(sizeof(ReceiverTemporalUniforms)<=4096);
+struct PlanarReceiverTemporalUniforms {
+    ReceiverTemporalUniforms receiver{};
+    macro::SurfaceRayPlanarResolveUniforms planar{};
+};
+static_assert(sizeof(PlanarReceiverTemporalUniforms)==sizeof(ReceiverTemporalUniforms)+
+    sizeof(macro::SurfaceRayPlanarResolveUniforms));
+static_assert(sizeof(PlanarReceiverTemporalUniforms)<=4096);
+struct DualPlanarReceiverTemporalUniforms {
+    ReceiverTemporalUniforms receiver{};
+    macro::SurfaceRayPlanarResolveUniforms planar{},second{};
+};
+static_assert(sizeof(DualPlanarReceiverTemporalUniforms)==sizeof(ReceiverTemporalUniforms)+
+    2u*sizeof(macro::SurfaceRayPlanarResolveUniforms));
+static_assert(sizeof(DualPlanarReceiverTemporalUniforms)<=4096);
+struct TriangleReceiverTemporalUniforms {
+    ReceiverTemporalUniforms receiver{};
+    macro::SurfaceRayPlanarResolveUniforms planar{};
+    macro::SurfaceRayTriangleResolveExtra triangle{};
+};
+static_assert(sizeof(TriangleReceiverTemporalUniforms)==sizeof(PlanarReceiverTemporalUniforms)+
+    sizeof(macro::SurfaceRayTriangleResolveExtra));
+static_assert(sizeof(TriangleReceiverTemporalUniforms)<=4096);
+struct LargeTriangleReceiverTemporalUniforms {
+    TemporalUniforms temporal{};
+    macro::SurfaceRayTriangleLargeMappings mappings{};
+    macro::SurfaceRayPlanarResolveUniforms planar{};
+    macro::SurfaceRayTriangleLargeExtra triangles{};
+};
+static_assert(sizeof(LargeTriangleReceiverTemporalUniforms)==3856u);
+static_assert(sizeof(LargeTriangleReceiverTemporalUniforms)<=4096);
+struct VirtualTriangleReceiverTemporalUniforms {
+    PlanarReceiverTemporalUniforms planar{};
+    float4 page{};
+};
+static_assert(sizeof(VirtualTriangleReceiverTemporalUniforms)==3216u);
 const char* kMotionFields[] = {
     "px", "p0", "sun", "inv0", "inv1", "inv2", "inv3",
     "prev0", "prev1", "prev2", "prev3"
@@ -116,21 +177,31 @@ const char* kCompositeFields[] = {"px", "grade0", "grade1", "lift", "gamma", "ga
 
 struct Built { std::string vs, fs, msl; };
 
+#if defined(__EMSCRIPTEN__)
+constexpr bool kBuildPrismaMsl = false;
+#else
+constexpr bool kBuildPrismaMsl = true;
+#endif
+
 // Wraps a common-subset body (PrismaShaders.h) into GLSL ES 3.00 and MSL.
 Built buildProgram(const char* const* fields, size_t fieldCount, uint32_t texMask, const std::string& defines,
-                   const char* helpers, const char* body, uint32_t depthMask = 0) {
+                   const char* helpers, const char* body, uint32_t depthMask = 0,
+                   const char* mslHelpers = nullptr) {
     Built b;
     b.vs = "layout(location = 0) in vec2 a_pos;\nout vec2 v_screen;\n"
            "void main() { v_screen = a_pos * 0.5 + 0.5; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
     std::string block = "layout(std140) uniform U0 {";
-    std::string mstruct = "struct U0 {", mlocals;
+    std::string mstruct, mlocals;
+    if constexpr (kBuildPrismaMsl) mstruct = "struct U0 {";
     for (size_t i = 0; i < fieldCount; ++i) {
         block += std::string(" vec4 ") + fields[i] + ";";
-        mstruct += std::string(" float4 ") + fields[i] + ";";
-        mlocals += std::string("    const float4 ") + fields[i] + " = u." + fields[i] + ";\n";
+        if constexpr (kBuildPrismaMsl) {
+            mstruct += std::string(" float4 ") + fields[i] + ";";
+            mlocals += std::string("    const float4 ") + fields[i] + " = u." + fields[i] + ";\n";
+        }
     }
     block += " };\n";
-    mstruct += " };\n";
+    if constexpr (kBuildPrismaMsl) mstruct += " };\n";
     const std::string common = "#define TUV(p) (px.z > 0.5 ? vec2((p).x, 1.0 - (p).y) : (p))\n"
                                "#define TDIR(d) (px.z > 0.5 ? vec2((d).x, -(d).y) : (d))\n";
     std::string gTex, mArgs, gMacros, mMacros;
@@ -143,19 +214,28 @@ Built buildProgram(const char* const* fields, size_t fieldCount, uint32_t texMas
         gTex += "uniform sampler2D tex" + n + ";\n";
         gMacros += "#define TEX" + n + "(p) texture(tex" + n + ", p)\n";
         const bool isDepth = (depthMask & (1u << t)) != 0;
-        mArgs += std::string(", ") + (isDepth ? "depth2d<float>" : "texture2d<float>") +
-                 " tex" + n + " [[texture(" + n + ")]], sampler tex" + n + "_s [[sampler(" + n + ")]]";
-        mMacros += "#define TEX" + n + "(p) " + (isDepth ? "vec4(" : "") +
-                   "tex" + n + ".sample(tex" + n + "_s, p)" + (isDepth ? ")" : "") + "\n";
+        // Native receiver colour and packed provenance share exact integer slots.
+        if((t==0||t==1||t==5||t==6)&&!isDepth){
+            gMacros += "#define FETCH"+n+"(p) texelFetch(tex"+n+", ivec2(p), 0)\n";
+            if constexpr (kBuildPrismaMsl)
+                mMacros += "#define FETCH"+n+"(p) tex"+n+".read(uint2(p), 0)\n";
+        }
+        if constexpr (kBuildPrismaMsl) {
+            mArgs += std::string(", ") + (isDepth ? "depth2d<float>" : "texture2d<float>") +
+                     " tex" + n + " [[texture(" + n + ")]], sampler tex" + n + "_s [[sampler(" + n + ")]]";
+            mMacros += "#define TEX" + n + "(p) " + (isDepth ? "vec4(" : "") +
+                       "tex" + n + ".sample(tex" + n + "_s, p)" + (isDepth ? ")" : "") + "\n";
+        }
     }
     b.fs = defines + block + gTex + "in vec2 v_screen;\nout vec4 o_color;\n" + common + gMacros +
            "#define RETURN(c) { o_color = (c); return; }\n#define PF_FN\n" + (helpers ? helpers : "") +
            "void main() {\n    vec2 s = v_screen;\n" + body + "}\n";
-    b.msl = "#include <metal_stdlib>\nusing namespace metal;\n" + defines +
+    if constexpr (kBuildPrismaMsl)
+        b.msl = "#include <metal_stdlib>\nusing namespace metal;\n" + defines +
             "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n" + mstruct +
             "struct VIn { float2 pos [[attribute(0)]]; };\nstruct VOut { float4 pos [[position]]; float2 screen; };\n"
             "vertex VOut vs_main(VIn in [[stage_in]]) { VOut o; o.pos = float4(in.pos, 0.0, 1.0); o.screen = in.pos * 0.5 + 0.5; return o; }\n" +
-            common + mMacros + "#define RETURN(c) return (c)\n#define PF_FN static\n" + (helpers ? helpers : "") +
+            common + mMacros + "#define RETURN(c) return (c)\n#define PF_FN static\n" + (mslHelpers ? mslHelpers : (helpers ? helpers : "")) +
             "fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]]" + mArgs + ") {\n" + mlocals +
             "    vec2 s = in.screen;\n" + body + "}\n";
     return b;
@@ -177,6 +257,18 @@ PrismaQuality Prisma::defaultQualityFor(const gfx::Device& dev, bool mobile) {
         return PrismaQuality::Medium;
     }
     return PrismaQuality::High;
+}
+
+bool Prisma::screenReflectionRay(float& maxDistance, float& thickness, int& steps) const {
+    for (const PrismaEffect* e : settings_.activeAt(quality_)) {
+        if (e->type != PrismaType::ScreenSpaceReflections || !(e->get("intensity") > 0.f)) continue;
+        maxDistance = e->get("maxDistance");
+        thickness = e->get("thickness");
+        const float s = e->get("steps");
+        steps = std::isfinite(s) ? int(s) : 0;
+        return true;
+    }
+    return false;
 }
 
 bool Prisma::init(gfx::Device& dev) {
@@ -204,6 +296,56 @@ void Prisma::retireTarget(gfx::TextureHandle& t) {
     if (fence) retiredTargets_.retire(t,fence);
     else unfencedTargets_.push_back(t);
     t = {};
+}
+
+void Prisma::retireMacroReceiverHistory(TemporalView& view) {
+    retireTarget(view.receiverHistory);
+    view.receiverSources.clear();view.receiverValid=false;view.receiverNativeJitterGrid=false;
+    view.planarBudget={};
+}
+bool Prisma::canPrepareMacroReceiverHistory(int w,int h) const {
+    const auto policy=viewQualityPolicies_.find(viewId_);
+    const uint32_t maxMiB=policy==viewQualityPolicies_.end()?0u:policy->second.maxTemporalHistoryMiB;
+    if(!dev_||!macro::temporalReceiverHistoryBudget(w,h,maxMiB)||
+       dev_->maxUniformBytes()<sizeof(ReceiverTemporalUniforms)||
+       dev_->maxFragmentTextureSlots()<7||failed_[kMacroReceiverResolve]||failed_[kMacroReceiverStore])return false;
+    uint32_t otherLive=0;
+    for(const auto& [id,other]:temporalViews_)
+        if(id!=viewId_&&other.receiverHistory.valid())++otherLive;
+    return otherLive<macro::maxTemporalReceiverHistoryViews;
+}
+bool Prisma::prepareMacroReceiverHistory(TemporalView& view,int w,int h) {
+    if(!canPrepareMacroReceiverHistory(w,h)||!program(kMacroReceiverResolve).valid()||
+       !program(kMacroReceiverStore).valid()){
+        retireMacroReceiverHistory(view);return false;
+    }
+    if(view.receiverHistory.valid()){
+        gfx::TextureInfo info{};
+        if(dev_->textureInfo(view.receiverHistory,info)&&info.width==w&&info.height==h&&
+           info.format==gfx::PixelFormat::RGBA16F)return true;
+        retireMacroReceiverHistory(view);
+    }
+    gfx::TextureDesc td;td.width=w;td.height=h;td.format=gfx::PixelFormat::RGBA16F;
+    td.renderTarget=true;td.filter=gfx::Filter::Nearest;td.label="MACRO lossless packed receiver history";
+    view.receiverHistory=dev_->createTexture(td);
+    view.receiverValid=false;
+    return view.receiverHistory.valid();
+}
+gfx::TextureHandle Prisma::macroReceiverHistoryForDiagnostics(uint64_t id) const {
+    const auto it=temporalViews_.find(id);
+    return it!=temporalViews_.end()&&it->second.valid&&it->second.receiverValid?
+        it->second.receiverHistory:gfx::TextureHandle{};
+}
+gfx::TextureHandle Prisma::macroReceiverColorForDiagnostics(uint64_t id) const {
+    const auto it=temporalViews_.find(id);
+    return it!=temporalViews_.end()&&it->second.valid&&it->second.receiverValid?
+        it->second.history[it->second.current]:gfx::TextureHandle{};
+}
+
+gfx::TextureHandle Prisma::macroFocusHistoryForDiagnostics(uint64_t id) const {
+    const auto it=macroFocusViews_.find(id);
+    return it!=macroFocusViews_.end()&&it->second.valid?
+        it->second.history[it->second.current]:gfx::TextureHandle{};
 }
 
 void Prisma::destroySized(Sized& s) {
@@ -235,6 +377,8 @@ void Prisma::collectCompletedSizes(uint64_t completedGpuFence) {
             s.graphExecutor->collectCompleted(completedGpuFence);
 }
 void Prisma::retireView(uint64_t id) {
+    liveTuning_.retireView(id);
+    macroTileHistories_.erase(id);macroSurfaceRayGovernors_.erase(id);
     lensWaterViews_.erase(id);
     shockwaves_.erase(id);
     if (auto it = dlssViews_.find(id); it != dlssViews_.end()) {
@@ -254,18 +398,33 @@ void Prisma::retireView(uint64_t id) {
     viewExposureMeterRegions_.erase(id);
     viewManualExposure_.erase(id);
     viewDepthOfField_.erase(id);
+    viewMacroFocus_.erase(id);
+    macroBokehViews_.erase(id);
+    if(auto it=macroFocusViews_.find(id);it!=macroFocusViews_.end()){
+        for(auto& h:it->second.history)retireTarget(h);
+        macroFocusViews_.erase(it);
+    }
     if (auto it = temporalViews_.find(id); it != temporalViews_.end()) {
         for (auto& h : it->second.history) retireTarget(h);
+        retireMacroReceiverHistory(it->second);
         temporalViews_.erase(it);
     }
+    if (auto it = rtViews_.find(id); it != rtViews_.end()) {
+        releaseRtView(it->second);
+        rtViews_.erase(it);
+    }
+    rtGovernors_.erase(id);
+    rtTimingRequestFrame_.erase(id);
+    rtFrameGpuTimings_.erase(id);   // a late sample for the released view only refills an unused row
     requestedOutputSizes_.erase(id);
+    if(macroRasterView_==id){macroRasterPlan_={};macroRasterSceneReady_=false;}
     adaptiveViews_.erase(id);
     viewQualityPolicies_.erase(id);
     viewHistoryAdmissionRejected_.erase(id);
     scopedGpuTimings_.erase(id);
     effectReports_.erase(id);
     adaptivePressure_.erase(id);
-    motionViews_.erase(id); // only matrix state + borrowed GPU handles
+    motionViews_.erase(id); // CPU matrix/continuity state + borrowed GPU handles
     viewDimensions_.erase(id); // the shared size cache itself stays resident
     // If the current presentation view was closed, keep its stable ID for
     // compatibility with callers; the next render seeds fresh history.
@@ -283,6 +442,8 @@ size_t Prisma::retireUnregisteredViews(
     append(viewExposureMeterRegions_);
     append(viewManualExposure_);
     append(temporalViews_);
+    append(rtViews_);
+    append(rtGovernors_);
     append(adaptiveViews_);
     append(viewQualityPolicies_);
     append(viewHistoryAdmissionRejected_);
@@ -290,6 +451,11 @@ size_t Prisma::retireUnregisteredViews(
     append(effectReports_);
     append(adaptivePressure_);
     append(motionViews_);
+    append(macroTileHistories_);
+    append(macroSurfaceRayGovernors_);
+    append(viewMacroFocus_);
+    append(macroFocusViews_);
+    append(macroBokehViews_);
     append(viewDimensions_);
     append(requestedOutputSizes_);
     size_t count=0;
@@ -495,6 +661,13 @@ Prisma::MemoryStats Prisma::memoryStats() const {
             out.liveTextures += view.ownedHistoryTextures;
             out.viewHistoryKnownBytes += view.ownedHistoryKnownBytes;
         }
+        if(const auto focus=macroFocusViews_.find(id);focus!=macroFocusViews_.end()){
+            uint64_t bytes=0;size_t textures=0,unknown=0;
+            for(const auto& h:focus->second.history)addTexture(h,bytes,textures,unknown);
+            view.ownedHistoryKnownBytes+=bytes;view.ownedHistoryTextures+=textures;
+            view.unknownTextures+=unknown;out.unknownTextures+=unknown;
+            out.liveTextures+=textures;out.viewHistoryKnownBytes+=bytes;
+        }
         if (const auto history = temporalViews_.find(id);
             history != temporalViews_.end()) {
             for (const auto& h : history->second.history) {
@@ -504,6 +677,10 @@ Prisma::MemoryStats Prisma::memoryStats() const {
                 view.unknownTextures += unknown;
                 out.unknownTextures += unknown;
             }
+            size_t receiverUnknown=0;
+            addTexture(history->second.receiverHistory,view.ownedTemporalKnownBytes,
+                view.ownedTemporalTextures,receiverUnknown);
+            view.unknownTextures+=receiverUnknown;out.unknownTextures+=receiverUnknown;
             out.liveTextures += view.ownedTemporalTextures;
             out.temporalHistoryKnownBytes += view.ownedTemporalKnownBytes;
             out.viewHistoryKnownBytes += view.ownedTemporalKnownBytes;
@@ -519,6 +696,10 @@ Prisma::MemoryStats Prisma::memoryStats() const {
             addTexture(h, out.viewHistoryKnownBytes,
                        out.liveTextures, out.unknownTextures);
     }
+    for(const auto& [id,focus]:macroFocusViews_){
+        if(viewDimensions_.count(id))continue;
+        for(const auto& h:focus.history)addTexture(h,out.viewHistoryKnownBytes,out.liveTextures,out.unknownTextures);
+    }
     // Count unattributed camera histories once without repeatedly querying
     // RHI metadata; these may be awaiting the next retireView() call.
     for (const auto& [id, history] : temporalViews_) {
@@ -526,6 +707,7 @@ Prisma::MemoryStats Prisma::memoryStats() const {
         uint64_t bytes=0;
         for (const auto& h : history.history)
             addTexture(h, bytes, out.liveTextures, out.unknownTextures);
+        addTexture(history.receiverHistory,bytes,out.liveTextures,out.unknownTextures);
         out.temporalHistoryKnownBytes += bytes;
         out.viewHistoryKnownBytes += bytes;
     }
@@ -537,6 +719,8 @@ Prisma::MemoryStats Prisma::memoryStats() const {
     for (const auto& [path, tex] : graphTextures_)
         addTexture(tex, out.otherLiveKnownBytes,
                    out.liveTextures, out.unknownTextures);
+    for(const auto& page:macroVirtualTrianglePages_)
+        addTexture(page.texture,out.otherLiveKnownBytes,out.liveTextures,out.unknownTextures);
     out.liveKnownBytes = out.sharedSizeKnownBytes +
                          out.viewHistoryKnownBytes + out.otherLiveKnownBytes;
     return out;
@@ -555,6 +739,7 @@ void Prisma::releaseRetiredSizesAfterGpuIdle() {
     unfencedTargets_.clear();
 }
 void Prisma::shutdown() {
+    liveTuning_.reset();liveHdrReleaseRequested_=false;
     compositorInputFence_ = 0;
     clearSceneHdrContributor();
     if (!dev_) return;
@@ -575,9 +760,32 @@ void Prisma::shutdown() {
     viewExposureFreeze_.clear();
     viewExposureMeterRegions_.clear();
     viewManualExposure_.clear();
-    for (auto& [id, view] : temporalViews_)
+    viewMacroFocus_.clear();
+    for(auto& [id,focus]:macroFocusViews_)for(auto& h:focus.history)release(h);
+    macroFocusViews_.clear();
+    macroBokehViews_.clear();
+    for (auto& [id, view] : temporalViews_){
         for (auto& h : view.history) release(h);
+        release(view.receiverHistory);
+    }
     temporalViews_.clear();
+    for (auto& [id, view] : rtViews_) {
+        release(view.reflection); release(view.aux);
+        for (auto& h : view.history) release(h);
+        view.denoise.forEach([&](gfx::TextureHandle& t) { release(t); });
+    }
+    rtViews_.clear();
+    rtGovernors_.clear();
+    if (rtTimingSubscriber_) dev_->gpuTimingRouter().unsubscribe(rtTimingSubscriber_);
+    rtTimingSubscriber_ = 0;
+    rtTimingRequestFrame_.clear();
+    rtFrameGpuTimings_.clear();
+    rtTimingPending_ = 0;
+    if (rtPass_) rtPass_->shutdown();
+    rtPass_.reset();
+    if (rtDenoise_) rtDenoise_->shutdown();
+    rtDenoise_.reset();
+    rtFrame_.reset(); rtFrameFresh_ = false;
     adaptiveViews_.clear();
     viewQualityPolicies_.clear();
     viewHistoryAdmissionRejected_.clear();
@@ -588,8 +796,13 @@ void Prisma::shutdown() {
     externalGeometryPoolKnownBytes_=0;
     externalPresentationAssetKnownBytes_=0;
     motionViews_.clear();
+    macroTileHistories_.clear();macroSurfaceRayGovernors_.clear();
     viewDimensions_.clear();
     requestedOutputSizes_.clear();
+    macroRasterPlan_={};macroRasterSceneReady_=false;
+    macroReceiverSceneAdmitted_=false;macroReceiverSceneThrottled_=false;
+    macroReceiverSceneFence_=0;macroReceiverSceneSerial_=0;macroReceiverSceneView_=0;
+    macroTileCompositionRequested_=false;macroTileCompositionTarget_={};
     for (auto& [p, l] : luts_) release(l.tex);
     luts_.clear();
     for(auto& [path,t]:graphTextures_)release(t);
@@ -612,6 +825,12 @@ void Prisma::shutdown() {
     for (auto& [m, sp] : composites_) { dev_->destroyPipeline(sp.second); dev_->destroyShader(sp.first); }
     composites_.clear();
     compositeFailed_.clear();
+    for(auto& [key,sp]:macroPlanarReceiverPrograms_){
+        if(sp.second.valid())dev_->destroyPipeline(sp.second);
+        if(sp.first.valid())dev_->destroyShader(sp.first);
+    }
+    macroPlanarReceiverPrograms_.clear();
+    for(auto& page:macroVirtualTrianglePages_){release(page.texture);page={};}
     if (triangle_.valid()) dev_->destroyBuffer(triangle_);
     release(black_);
     triangle_ = {};
@@ -657,12 +876,14 @@ void Prisma::configure(const Json& game, const Json& map, std::vector<std::strin
     std::vector<std::string> local;
     setSettings(parsePrisma(game, map, issues ? issues : &local));
     fogSettings_={};fogScene_.clear();fogTime_=fogEpoch_=-1;
+    readLocalFog(game,map,fogSettings_,fogScene_,issues?issues:&local);
     skySettings_=parsePhysicalSky(game,map,issues?issues:&local);
     skyEpoch_=-1;skyTime_=-1;clearPhysicalSkyAdvection();
     if (!issues) for (auto& m : local) std::fprintf(stderr, "[postfx] %s\n", m.c_str());
 }
 
 void Prisma::setSettings(PrismaSettings s) {
+    liveTuning_.reset();releaseLiveHdrReserve();
     compositorInputFence_ = 0;
     // Native/ECS callers may bypass parsePrisma. Normalize all authored
     // numeric/color/bool parameters against the GPU-free catalog before
@@ -677,11 +898,118 @@ void Prisma::setSettings(PrismaSettings s) {
     error_.clear();
 }
 
+bool Prisma::prepareLiveHdr(uint64_t publication,uint64_t version,HdrMode mode){
+    const auto& t=liveTuning_.hdrTarget();
+    if(!t||t->publication!=publication||t->version!=version||t->quality!=quality_||
+       !liveTuning_.ready()||!dev_||!dev_->gpuHealthy()||!dev_->canUpdateSharedBuffers()||
+       std::getenv("AIVERSE_HDR")||!dev_->supports(gfx::PixelFormat::RGBA16F)||
+       !prismaLiveHdrReserveBounded(t->width,t->height)||
+       (mode!=HdrMode::On&&mode!=HdrMode::Off&&mode!=HdrMode::Auto))return false;
+    const auto dimensions=viewDimensions_.find(t->view);
+    if(dimensions==viewDimensions_.end()||dimensions->second!=std::pair<int,int>{t->width,t->height})return false;
+    if(!composite(0).valid())return false;
+    for(auto& cache:sizes_)if(cache.w==t->width&&cache.h==t->height){
+        const auto scene=cache.targets.find(kScene);
+        const auto oldFormat=t->hdr?gfx::PixelFormat::RGBA16F:gfx::PixelFormat::RGBA8;
+        if(scene==cache.targets.end()||!scene->second.tex.valid()||scene->second.format!=oldFormat||
+           !depthFor(cache,t->width,t->height).valid())return false;
+        const auto opposite=t->hdr?gfx::PixelFormat::RGBA8:gfx::PixelFormat::RGBA16F;
+        auto& alternate=cache.targets[kLiveAlternateScene];
+        if(alternate.tex.valid()&&alternate.w==t->width&&alternate.h==t->height&&alternate.format==opposite)return true;
+        // Never retire the current scene or publish the candidate until
+        // the alternate color allocation has actually succeeded.
+        gfx::TextureDesc desc{};
+        desc.width=t->width;desc.height=t->height;desc.format=opposite;
+        desc.renderTarget=true;desc.filter=gfx::Filter::Linear;desc.label="PRISMA LivePatch alternate scene";
+        auto prepared=dev_->createTexture(desc);
+        if(!prepared.valid())return false;
+        retireTarget(alternate.tex);alternate={prepared,t->width,t->height,opposite};
+        liveHdrReleaseRequested_=false;return true;
+    }
+    return false;
+}
+bool Prisma::publishLiveHdr(uint64_t publication,uint64_t version,HdrMode mode){
+    // Recheck the resident reserve and owner at the publication safe point.
+    if(!prepareLiveHdr(publication,version,mode))return false;
+    const auto t=*liveTuning_.hdrTarget();
+    if(!liveTuning_.publishHdr(publication,version,mode))return false;
+    if(hdrAtQuality(mode,quality_,true)){
+        const auto size=std::pair<int,int>{t.width,t.height};
+        hdrFailedSizes_.erase(std::remove(hdrFailedSizes_.begin(),hdrFailedSizes_.end(),size),hdrFailedSizes_.end());
+        hdrFailed_=false;
+    }
+    return true;
+}
+bool Prisma::restoreLiveHdr(uint64_t publication,uint64_t version,const PrismaHdrLiveTarget& prior){
+    if(!dev_||!dev_->gpuHealthy()||!liveTuning_.restoreHdr(publication,version,prior))return false;
+    if(prior.hdr){
+        const auto size=std::pair<int,int>{prior.width,prior.height};
+        hdrFailedSizes_.erase(std::remove(hdrFailedSizes_.begin(),hdrFailedSizes_.end(),size),hdrFailedSizes_.end());
+        hdrFailed_=false;
+    }
+    return true;
+}
+bool Prisma::prepareLiveGraph(uint64_t publication,uint64_t version,const Json* graph,
+                              const std::shared_ptr<const PrismaCompositor>& compositor){
+    const auto& t=liveTuning_.graphTarget();
+    if(!t||t->publication!=publication||t->version!=version||!liveTuning_.ready()||
+       bool(graph)==bool(compositor)||!dev_||!dev_->gpuHealthy())return false;
+    // Candidate failures must not surface as the live view's error.
+    const std::string liveError=error_;
+    const auto resident=[this](const std::vector<std::string>& paths){
+        for(const auto& path:paths){
+            const auto it=graphTextures_.find(path);
+            if(it==graphTextures_.end()||!it->second.valid())return false;
+        }
+        return true;
+    };
+    bool ok=true;
+    if(graph){
+        const std::string key=graph->dump(-1);
+        ok=t->shaderGraph&&composite(t->compositeMask,graph,&key).valid();
+        if(ok){const auto paths=graphPaths_.find(key);ok=paths!=graphPaths_.end()&&resident(paths->second);}
+    }else{
+        ok=t->compositor;
+        for(PrismaGraphId i=1;ok&&i<compositor->graph().resources().size();++i)
+            if(compositor->graph().resources()[i].external)
+                ok=std::binary_search(t->cameraInputs.begin(),t->cameraInputs.end(),compositor->cameraInput(i));
+        using Op=PrismaCompositorOp;
+        for(const auto& cmd:compositor->commands()){
+            if(!ok)break;
+            if(cmd.op==Op::ShaderGraph)ok=composite(0,&cmd.shader,&cmd.shaderKey).valid()&&resident(cmd.textures);
+            else ok=program(cmd.op==Op::Bright?kPrefilter:cmd.op==Op::Downsample?kDown:cmd.op==Op::Add?kUp:kBlur).valid();
+        }
+    }
+    error_=liveError;
+    return ok;
+}
+bool Prisma::publishLiveGraph(uint64_t publication,uint64_t version,const Json* graph,
+                              std::shared_ptr<const PrismaCompositor> compositor){
+    // Recheck pipelines and residency at the publication safe point.
+    if(!prepareLiveGraph(publication,version,graph,compositor))return false;
+    return liveTuning_.publishGraph(publication,version,graph,std::move(compositor));
+}
+void Prisma::collectLiveHdrReserve(){
+    // Rollback refresh must be allowed to swap back to the original
+    // color before releasing the reserve. Existing fences own retirement.
+    if(!liveHdrReleaseRequested_||liveTuning_.hdrPending())return;
+    for(auto& cache:sizes_){
+        const auto it=cache.targets.find(kLiveAlternateScene);
+        if(it!=cache.targets.end()){retireTarget(it->second.tex);cache.targets.erase(it);}
+    }
+    liveHdrReleaseRequested_=false;
+}
 void Prisma::applyCameraVolumes(const PrismaVolumeStack& stack, float3 eye, uint32_t cameraMask) {
     settings_ = stack.resolve(baseSettings_, eye, cameraMask);
+    liveTuning_.apply(viewId_,settings_);
 }
 
-void Prisma::clearCameraVolumes() { settings_ = baseSettings_; }
+void Prisma::clearCameraVolumes() {
+    // An overlay that leaves no active effect (or quality Off) skips the
+    // post chain: still close the stack receipt for this view.
+    if (!active()) liveTuning_.completeInactive(viewId_, settings_);
+    liveTuning_.endView(); settings_ = baseSettings_;
+}
 
 void Prisma::setViewExposureFreeze(uint64_t id, bool freeze) {
     viewExposureFreeze_[id] = freeze;
@@ -748,6 +1076,7 @@ bool Prisma::preflightUpscale(int outputW,int outputH,int renderW,int renderH) {
     if (history.width!=outputW || history.height!=outputH ||
         history.inputWidth!=renderW || history.inputHeight!=renderH) {
         for (auto& handle:history.history) retireTarget(handle);
+        retireMacroReceiverHistory(history);
         history.width=outputW;history.height=outputH;
         history.inputWidth=renderW;history.inputHeight=renderH;
         history.current=0;history.valid=false;
@@ -787,6 +1116,34 @@ void Prisma::acceptViewGpuTiming(uint64_t id,double gpuMs) {
     ++row.sampleSequence; // only a real completed scoped GPU query
 }
 
+void Prisma::pollRtFrameTimings(gfx::Device& dev) {
+    if (!rtTimingSubscriber_) return;
+    auto& router = dev.gpuTimingRouter();
+    router.poll(dev);   // the router is the only consumer of takeGpuTimings: other subscribers keep their samples
+    for (const auto& t : router.take(rtTimingSubscriber_)) {
+        if (rtTimingPending_) --rtTimingPending_;
+        if (!t.valid || !std::isfinite(t.milliseconds) || t.milliseconds <= 0.0 || t.milliseconds > 1000.0) continue;
+        auto& row = rtFrameGpuTimings_[t.tag];
+        row.ms = t.milliseconds;
+        ++row.sequence;
+    }
+}
+
+bool Prisma::requestRtFrameTiming(gfx::Device& dev) {
+    auto& router = dev.gpuTimingRouter();
+    if (!rtTimingSubscriber_) rtTimingSubscriber_ = router.subscribe();
+    if (!rtTimingSubscriber_ || rtTimingPending_ >= 8) return false;
+    const uint64_t frame = dev.frameSerial();
+    if (frame) {   // one request per view and device frame (a view resolved twice in a frame is timed once)
+        auto [it, fresh] = rtTimingRequestFrame_.try_emplace(viewId_, frame);
+        if (!fresh && it->second == frame) return false;
+        it->second = frame;
+    }
+    if (!router.request(dev, rtTimingSubscriber_, viewId_)) return false;
+    ++rtTimingPending_;
+    return true;
+}
+
 const Prisma::ViewEffectReport* Prisma::effectReport(uint64_t id) const {
     const auto it = effectReports_.find(id);
     return it == effectReports_.end() ? nullptr : &it->second;
@@ -809,7 +1166,54 @@ std::vector<Prisma::ViewGpuTiming> Prisma::viewGpuTimings() const {
     return out;
 }
 
+// Baseline whole-view supersampling is intentionally opt-in and limited
+// to compatible HDR presentation. Do not silently displace any temporal,
+// external upscale, graph, depth-dependent or additional scene effect.
+bool Prisma::macroRasterCompatible() const {
+    if(!dev_||!dev_->gpuHealthy()||!active()||!hdrRequested()||
+       quality_!=PrismaQuality::High||settings_.compositor||
+       skySettings_.enabled||fogSettings_.enabled||underwater_.blend>0.f||
+       canonicalTemporalRequested()||dlssActive()||spatialUpscaleActive())return false;
+    const auto backend=dev_->info().backend;
+    if(backend!=gfx::Backend::Metal&&backend!=gfx::Backend::Vulkan&&backend!=gfx::Backend::GL33)return false;
+    for(const auto* effect:settings_.activeAt(quality_)){
+        switch(effect->type){
+            case PrismaType::ColorGrade:case PrismaType::Lut:case PrismaType::Posterize:
+            case PrismaType::Vignette:case PrismaType::Fade:case PrismaType::Letterbox:
+            case PrismaType::Grain: break;
+            default:return false;
+        }
+    }
+    return true;
+}
+
+bool Prisma::preflightMacroRaster(const macro::RasterSamplingPlan& plan) {
+    if(!plan.active()||
+       std::find(hdrFailedSizes_.begin(),hdrFailedSizes_.end(),
+           std::pair<int,int>{int(plan.renderWidth),int(plan.renderHeight)})!=hdrFailedSizes_.end()||
+       !program(kMacroBoxResolve).valid()||!composite(0).valid())return false;
+    Sized& cache=sized(int(plan.renderWidth),int(plan.renderHeight));
+    const bool previousHdr=hdrFrame_;
+    hdrFrame_=true;
+    const auto scene=target(cache,kScene,int(plan.renderWidth),int(plan.renderHeight)).tex;
+    const auto resolved=target(cache,kMacroRasterColor,int(plan.outputWidth),int(plan.outputHeight)).tex;
+    hdrFrame_=previousHdr;
+    const auto depth=depthFor(cache,int(plan.renderWidth),int(plan.renderHeight));
+    const auto scratch=depthFor(cache,int(plan.outputWidth),int(plan.outputHeight),true);
+    const auto exact=[&](gfx::TextureHandle handle,uint32_t w,uint32_t h,gfx::PixelFormat format){
+        gfx::TextureInfo info{};
+        return handle.valid()&&dev_->textureInfo(handle,info)&&
+               info.width==int(w)&&info.height==int(h)&&info.format==format;
+    };
+    return scene!=resolved&&depth!=scratch&&
+        exact(scene,plan.renderWidth,plan.renderHeight,gfx::PixelFormat::RGBA16F)&&
+        exact(resolved,plan.outputWidth,plan.outputHeight,gfx::PixelFormat::RGBA16F)&&
+        exact(depth,plan.renderWidth,plan.renderHeight,gfx::PixelFormat::Depth)&&
+        exact(scratch,plan.outputWidth,plan.outputHeight,gfx::PixelFormat::Depth);
+}
+
 std::pair<int,int> Prisma::renderSizeForOutput(int width,int height) {
+    macroRasterPlan_={};macroRasterSceneReady_=false;macroRasterView_=viewId_;
     const auto temporal=temporalRenderSizeForOutput(width,height);
     width=std::max(1,width);
     height=std::max(1,height);
@@ -834,6 +1238,17 @@ std::pair<int,int> Prisma::renderSizeForOutput(int width,int height) {
     if (auto it=dlssViews_.find(viewId_); it!=dlssViews_.end()) it->second.jitterActive=false;
     if (spatialUpscaleActive())
         return prismaScaledRenderSize(width,height,settings_.find(PrismaType::Fsr)->get("renderScale"));
+    const uint32_t rate=macroRasterRequested_?macroRasterRequested_:
+        macro::rasterSamplingRateFromString(std::getenv("AIVERSE_MACRO_SSAA"));
+    if(rate>1&&macroRasterCompatible()){
+        macro::RasterSamplingPlan plan;
+        if(macro::planRasterSampling(uint32_t(width),uint32_t(height),rate,macroRasterBudget_,plan)){
+            if(!plan.active()||preflightMacroRaster(plan)){
+                macroRasterPlan_=plan;
+                return {int(plan.renderWidth),int(plan.renderHeight)};
+            }
+        }
+    }
     return temporal;
 }
 
@@ -852,15 +1267,14 @@ std::pair<int,int> Prisma::temporalRenderSizeForOutput(int width,int height) {
         return {width,height};
     }
     const auto* effect=settings_.find(PrismaType::TemporalResolve);
-    const char* temporal=std::getenv("AIVERSE_PRISMA_TEMPORAL");
+    const bool temporal=prismaOptIn("AIVERSE_PRISMA_TEMPORAL");
     const char* upscale=std::getenv("AIVERSE_PRISMA_UPSCALE");
     const char* jitter=std::getenv("AIVERSE_PRISMA_JITTER");
     // History quotas must protect normal 1:1 temporal resolve too; Stage 42
     // can accumulate without jitter and without temporal upscaling.
     const bool temporalActive=effect && effect->enabled &&
         int(quality_)>=int(effect->minQuality) &&
-        temporal && std::strcmp(temporal,"1")==0 &&
-        effect->get("historyWeight")>0;
+        temporal && effect->get("historyWeight")>0;
     if (!temporalActive) {
         adaptiveViews_.erase(viewId_);
         adaptivePressure_.erase(viewId_);
@@ -878,6 +1292,7 @@ std::pair<int,int> Prisma::temporalRenderSizeForOutput(int width,int height) {
             history->second.valid=false;
             history->second.preflightRejected=true;
             for (auto& handle:history->second.history) retireTarget(handle);
+            retireMacroReceiverHistory(history->second);
         }
         adaptiveViews_.erase(viewId_);
         adaptivePressure_.erase(viewId_);
@@ -1004,12 +1419,12 @@ std::pair<int,int> Prisma::temporalRenderSizeForOutput(int width,int height) {
 Camera Prisma::jitteredCamera(Camera camera, int width, int height) {
     if (width <= 0 || height <= 0) return camera;
     const auto* effect = settings_.find(PrismaType::TemporalResolve);
-    const char* temporal = std::getenv("AIVERSE_PRISMA_TEMPORAL");
+    const bool temporal = prismaOptIn("AIVERSE_PRISMA_TEMPORAL");
     const char* jitter = std::getenv("AIVERSE_PRISMA_JITTER");
     bool eligible = dev_ && dev_->gpuHealthy() &&
         enabled_ && settings_.enabled &&
         quality_ == PrismaQuality::High && hdrRequested() &&
-        temporal && std::strcmp(temporal,"1") == 0 &&
+        temporal &&
         jitter && std::strcmp(jitter,"1") == 0 &&
         effect && effect->enabled && int(quality_) >= int(effect->minQuality) &&
         effect->get("historyWeight") > 0 && effect->get("jitterPixels") > 0 &&
@@ -1082,6 +1497,38 @@ Camera Prisma::jitteredCamera(Camera camera, int width, int height) {
     return camera;
 }
 
+bool Prisma::supportsLegacyLocalSurfaceLighting()const {
+    // Pre-frame admission cannot rely on last frame's negotiated HDR.
+    if(!active())return false;
+    for(const auto* e:settings_.activeAt(quality_)){
+        switch(e->type){
+            case PrismaType::MotionBlur:case PrismaType::TemporalResolve:
+            case PrismaType::Dlss:case PrismaType::ScreenSpaceReflections:
+            case PrismaType::RayTracedReflections:return false;
+            default:break;
+        }
+    }
+    return true;
+}
+bool Prisma::supportsStaticSurfaceHistory()const {
+    // Canonical camera reconstruction from scene depth. External temporal
+    // upscalers are not part of this initial contract.
+    return dev_&&dev_->gpuHealthy()&&active()&&hdrRequested()&&!dlssActive();
+}
+
+bool Prisma::acceptStaticSurfaceHistory(std::span<const StaticSurfaceHistoryKey> keys,bool complete){
+    if(keys.empty()&&complete&&motionViews_.find(viewId_)==motionViews_.end())return false;
+    auto& view=motionViews_[viewId_];
+    if(!view.staticSurfaces.accept(keys,complete))return false;
+    view.valid=false;++view.cutEpoch;
+    view.objectVelocity={};view.reactiveMask={};
+    if(auto it=temporalViews_.find(viewId_);it!=temporalViews_.end())it->second.valid=false;
+    if(auto it=dlssViews_.find(viewId_);it!=dlssViews_.end())it->second.valid=false;
+    macroTileHistories_.erase(viewId_);
+    // Not a camera teleport: exposure remains owned by the normal meter.
+    return true;
+}
+
 bool Prisma::wantsObjectMotionVectors() const {
     if (!enabled_ || !settings_.enabled || !hdrFrame_) return false;
     const auto activeEffect = [this](PrismaType type, const char* flag) {
@@ -1133,7 +1580,51 @@ void Prisma::acceptMotionReactiveMask(gfx::TextureHandle texture) {
 void Prisma::acceptMotionReactiveMask(MotionTextureInput input) {
     setMotionReactiveMask(viewId_, input);
 }
+macro::ScreenTileHistory* Prisma::macroTileHistory() {
+    constexpr size_t maxViews=16;
+    if(!macroTileCompositionTarget_.valid())return nullptr;
+    const auto sample=scopedGpuTimings_.find(viewId_);
+    const uint64_t sequence=sample==scopedGpuTimings_.end()?0:sample->second.sampleSequence;
+    auto it=macroTileHistories_.find(viewId_);
+    if(it==macroTileHistories_.end()){
+        if(macroTileHistories_.size()>=maxViews)return nullptr;
+        it=macroTileHistories_.try_emplace(viewId_).first;
+        it->second.replayGovernor().reset(sequence);
+    }
+    // Consume the existing view timing owner; do not begin a nested
+    // query or drain another component's GPU timing queue.
+    if(dev_)it->second.replayGovernor().observe(dev_->frameSerial(),sequence,
+        sample==scopedGpuTimings_.end()?0.0:sample->second.lastGpuMs,
+        sample==scopedGpuTimings_.end()?0:sample->second.gpuFenceAtRead,
+        dev_->gpuCompletedFence());
+    return &it->second;
+}
+
+macro::SurfaceRayBudgetLimits Prisma::macroSurfaceRayBudgetLimits(
+        uint64_t sites,uint32_t width,uint32_t height,bool adaptive){
+    constexpr size_t maxViews=16;
+    const auto fixed=macro::fixedSurfaceRayLimits(sites);
+    if(!adaptive||!fixed.sites||!width||!height||!dev_||!dev_->gpuHealthy()){
+        macroSurfaceRayGovernors_.erase(viewId_);return fixed;
+    }
+    auto it=macroSurfaceRayGovernors_.find(viewId_);
+    if(it==macroSurfaceRayGovernors_.end()){
+        if(macroSurfaceRayGovernors_.size()>=maxViews)return fixed;
+        it=macroSurfaceRayGovernors_.try_emplace(viewId_).first;
+    }
+    // Same host-owned, completed scope as tile and bokeh governors; never
+    // drain a timing queue, issue a nested query or use frame/FPS timing.
+    const auto sample=scopedGpuTimings_.find(viewId_);
+    const bool present=sample!=scopedGpuTimings_.end();
+    return it->second.observe(width,height,fixed.sites,dev_->frameSerial(),
+        present?sample->second.sampleSequence:0,present?sample->second.lastGpuMs:0.,
+        present?sample->second.gpuFenceAtRead:0,dev_->gpuCompletedFence());
+}
+
 void Prisma::resetMotionHistory(uint64_t id) {
+    macroTileHistories_.erase(id);macroSurfaceRayGovernors_.erase(id);
+    macroBokehViews_.erase(id);
+    if(auto it=macroFocusViews_.find(id);it!=macroFocusViews_.end())it->second.valid=false;
     // Epoch is created even if the camera has not rendered before; this
     // prevents a renderer's prior transform history from surviving a cut.
     auto& view = motionViews_[id];
@@ -1141,20 +1632,28 @@ void Prisma::resetMotionHistory(uint64_t id) {
     ++view.cutEpoch;
     view.objectVelocity = {};
     view.reactiveMask = {};
-    if (auto it = temporalViews_.find(id); it != temporalViews_.end())
-        it->second.valid = false;
+    if (auto it = temporalViews_.find(id); it != temporalViews_.end()){
+        it->second.valid=false;it->second.receiverValid=false;it->second.receiverSources.clear();
+        it->second.receiverNativeJitterGrid=false;it->second.planarBudget={};
+    }
     // A host-reported camera cut invalidates exposure as well as velocity:
     // preserve its allocated 1x1 history but do not reuse old luminance.
     resetAutoExposure(id);
 }
 void Prisma::resetMotionHistory() {
+    macroTileHistories_.clear();macroSurfaceRayGovernors_.clear();
+    macroBokehViews_.clear();
+    for(auto& [id,focus]:macroFocusViews_)focus.valid=false;
     for (auto& [id, view] : motionViews_) {
         view.valid = false;
         ++view.cutEpoch;
         view.objectVelocity = {};
         view.reactiveMask = {};
     }
-    for (auto& [id, view] : temporalViews_) view.valid = false;
+    for (auto& [id, view] : temporalViews_) {
+        view.valid=false;view.receiverValid=false;view.receiverSources.clear();view.receiverNativeJitterGrid=false;
+        view.planarBudget={};
+    }
     resetAutoExposure(); // all-camera cut/profile transition
 }
 
@@ -1180,13 +1679,12 @@ Prisma::RuntimeCapabilities Prisma::runtimeCapabilities() const {
     out.hdrRequested=hdrRequested();
     out.hdrEffectiveLastFrame=hdrFrame_ && stats_.width>0 && sceneReady_;
     const auto* effect=settings_.find(PrismaType::TemporalResolve);
-    const char* temporal=std::getenv("AIVERSE_PRISMA_TEMPORAL");
+    const bool temporal=prismaOptIn("AIVERSE_PRISMA_TEMPORAL");
     const char* jitter=std::getenv("AIVERSE_PRISMA_JITTER");
     const char* upscale=std::getenv("AIVERSE_PRISMA_UPSCALE");
     const char* adaptive=std::getenv("AIVERSE_PRISMA_ADAPTIVE");
     out.temporalRequested=effect && effect->enabled &&
-        temporal && std::strcmp(temporal,"1")==0 &&
-        effect->get("historyWeight")>0;
+        temporal && effect->get("historyWeight")>0;
     out.temporalPipelinePrepared=pipes_[kTemporalResolve].valid();
     out.velocityPipelinePrepared=pipes_[kMotionVectors].valid();
     out.temporalResolvedLastFrame=stats_.temporalResolved;
@@ -1292,18 +1790,28 @@ Prisma::Sized& Prisma::sized(int w, int h) {
     return s;
 }
 
-Prisma::Target& Prisma::target(Sized& s, int role, int w, int h) {
+Prisma::Target& Prisma::target(Sized& s, int role, int w, int h,bool compactReceiver) {
     w = std::max(w, 1); h = std::max(h, 1);
     Target& t = s.targets[role];
-    const auto format = hdrFrame_ ? gfx::PixelFormat::RGBA16F : gfx::PixelFormat::RGBA8;
+    const auto format = role==kMacroReceiverMetadata?
+        (compactReceiver?gfx::PixelFormat::RGBA16F:gfx::PixelFormat::RGBA32F):
+        hdrFrame_ ? gfx::PixelFormat::RGBA16F : gfx::PixelFormat::RGBA8;
     if (t.tex.valid() && t.w == w && t.h == h && t.format == format) return t;
+    if(role==kScene){
+        auto it=s.targets.find(kLiveAlternateScene);
+        if(it!=s.targets.end()&&it->second.tex.valid()&&it->second.w==w&&it->second.h==h&&it->second.format==format){
+            std::swap(t,it->second);return t;
+        }
+    }
     retireTarget(t.tex); // HDR/size switches can overlap previous GPU frames
     gfx::TextureDesc td;
     td.width = w; td.height = h;
     td.renderTarget = true;
-    td.filter = role == kMotionVelocity ? gfx::Filter::Nearest : gfx::Filter::Linear;
-    td.label = "postfx target";
+    td.filter = role == kMotionVelocity || role == kMacroReceiverMetadata ?
+        gfx::Filter::Nearest : gfx::Filter::Linear;
+    td.label = role==kMacroReceiverMetadata?"MACRO current receiver metadata":"postfx target";
     td.format = format; t.format = format;
+    t.macroStorageAttempted=false;t.macroStorage=false;
     t.tex = dev_->createTexture(td);
     t.w = w; t.h = h;
     return t;
@@ -1323,15 +1831,184 @@ gfx::TextureHandle Prisma::depthFor(Sized& s, int w, int h, bool scratch) {
     return s.depths[key] = dev_->createTexture(td);
 }
 
+gfx::TextureHandle Prisma::macroVirtualTrianglePage(const std::shared_ptr<const macro::SurfaceRayTrianglePatch>& proof,
+        float4& info,bool& reused){
+    info={};reused=false;
+    if(!dev_||!proof||!dev_->gpuHealthy()||!dev_->supports(gfx::PixelFormat::RGBA32F)||
+       !dev_->gpuSubmissionFence()||dev_->maxFragmentTextureSlots()<8)return {};
+    const uint64_t fence=dev_->gpuSubmissionFence(),completed=dev_->gpuCompletedFence();
+    MacroVirtualTrianglePage* slot=nullptr;
+    for(auto& entry:macroVirtualTrianglePages_){
+        if(entry.texture.valid()){
+            const auto held=entry.proof.lock();
+            if(held==proof&&!held.owner_before(proof)&&!proof.owner_before(held)){
+                gfx::TextureInfo ti{};
+                if(!dev_->textureInfo(entry.texture,ti)||ti.format!=gfx::PixelFormat::RGBA32F||
+                   ti.width!=int(entry.info.z)||ti.height!=int(entry.info.w))return {};
+                entry.lastUseFence=fence;info=entry.info;reused=true;return entry.texture;
+            }
+        }
+        if(!entry.texture.valid()){
+            if(!slot||slot->texture.valid())slot=&entry;
+        }else if(entry.lastUseFence&&completed>=entry.lastUseFence&&
+                 (!slot||(slot->texture.valid()&&entry.lastUseFence<slot->lastUseFence)))slot=&entry;
+    }
+    if(!slot)return {};
+    macro::SurfaceRayVirtualPage packed;
+    if(!macro::packSurfaceRayVirtualPage(*proof,packed))return {};
+    release(slot->texture);*slot={};
+    gfx::TextureDesc td;td.width=int(packed.info.z);td.height=int(packed.info.w);
+    td.format=gfx::PixelFormat::RGBA32F;td.filter=gfx::Filter::Nearest;td.data=packed.texels.data();
+    td.label="MACRO immutable triangle BVH page";
+    slot->texture=dev_->createTexture(td);slot->lastUseFence=fence;
+    gfx::TextureInfo ti{};
+    if(!slot->texture.valid()||!dev_->gpuHealthy()||!dev_->textureInfo(slot->texture,ti)||ti.format!=td.format||
+       ti.width!=td.width||ti.height!=td.height)return {};
+    slot->proof=proof;slot->info=packed.info;info=slot->info;return slot->texture;
+}
+gfx::PipelineHandle Prisma::macroPlanarReceiverProgram(const macro::SurfaceRayProgram& p,
+        const macro::SurfaceRayProgram* second,bool triangle,bool largeTriangle,bool virtualTriangle){
+    if((second&&triangle)||((largeTriangle||virtualTriangle)&&!triangle)||(largeTriangle&&virtualTriangle))return {};
+    const auto bytesNeeded=virtualTriangle?sizeof(VirtualTriangleReceiverTemporalUniforms):
+        largeTriangle?sizeof(LargeTriangleReceiverTemporalUniforms):
+        triangle?sizeof(TriangleReceiverTemporalUniforms):
+        second?sizeof(DualPlanarReceiverTemporalUniforms):sizeof(PlanarReceiverTemporalUniforms);
+    if(!dev_||dev_->maxUniformBytes()<bytesNeeded||dev_->maxFragmentTextureSlots()<(virtualTriangle?8:7)||!dev_->gpuHealthy())return {};
+    auto key=p.specializationKey();
+    if(triangle)key=std::string(virtualTriangle?"MACRO_VIRTUAL128_V1":largeTriangle?"MACRO_TRIANGLE16_V1":"MACRO_TRIANGLE2_V1")+key;
+    if(second){
+        // Binary length prefix makes the tuple exact, not a hash or a
+        // concatenation with ambiguous boundaries. Distinct from v2 single.
+        std::string dual="MACRO_PAIR2_V1";
+        const uint32_t bytes=uint32_t(key.size());
+        for(uint32_t i=0;i<4;++i)dual.push_back(char((bytes>>(8*i))&255u));
+        dual+=key;dual+=second->specializationKey();key=std::move(dual);
+    }
+    if(const auto found=macroPlanarReceiverPrograms_.find(key);found!=macroPlanarReceiverPrograms_.end())
+        return found->second.second;
+    size_t variants=0;
+    for(const auto& [name,ignored]:macroPlanarReceiverPrograms_){
+        (void)ignored;variants+=name.starts_with("MACRO_VIRTUAL128_V1")==virtualTriangle;
+    }
+    if(variants>=(virtualTriangle?macro::maxSurfaceRayVirtualPrograms:macro::maxSurfaceRayPlanarResolvePrograms))return {};
+    // Memoize failures as well: no unbounded per-frame compilation retry.
+    auto& result=macroPlanarReceiverPrograms_[key];
+    try{
+        std::vector<std::string> names;
+        for(const auto* name:kTemporalFields)names.emplace_back(name);
+        prisma::appendMacroReceiverFields(names,largeTriangle?uint32_t(macro::maxSurfaceRayTriangleLargeMappingRows):
+            macro::maxTemporalReceiverSources);
+        macro::appendSurfaceRayPlanarResolveFields(names);
+        if(second)macro::appendSurfaceRayPlanarResolveFields(names,true);
+        if(virtualTriangle)names.emplace_back("triVirtualInfo");
+        else if(largeTriangle)macro::appendSurfaceRayTriangleLargeFields(names);
+        else if(triangle)macro::appendSurfaceRayTriangleResolveFields(names);
+        std::vector<const char*> fields;fields.reserve(names.size());
+        for(const auto& name:names)fields.push_back(name.c_str());
+        const auto body=virtualTriangle?prisma::macroTriangleVirtualReceiverResolveBody():
+            largeTriangle?prisma::macroTriangleLargeReceiverResolveBody():
+            triangle?prisma::macroTriangleReceiverResolveBody():prisma::macroPlanarReceiverResolveBody(second!=nullptr);
+        if(body.empty())return {};
+        const auto graph=macro::surfaceRayPairShaderFunctions(p);
+        const auto common=std::string(prisma::kTemporalResolveHelpers)+prisma::kMacroReceiverHelpers;
+        auto glsl=common+texture_graph::gpu::materializedGlsl(graph)+prisma::kMacroPlanarResolveHelpers;
+        // Both independent roots and the four history taps share one compiled
+        // tracer. Inlining the specialized graph at every site can spend
+        // minutes in the Metal compiler before displaying the first frame.
+        auto msl=std::string("\n#pragma clang fp reassociate(off) contract(off)\n"
+            "#define AIVERSE_PAIRED_RAY_FRAGMENT 1\n"
+            "#define sqrt(x) metal::precise::sqrt(x)\n")+
+            common+graph+prisma::kMacroPlanarResolveHelpers;
+        if(second){
+            const auto next=prisma::macroPlanarSecondGraph(*second);
+            if(next.empty())return {};
+            const auto helpers=prisma::macroPlanarSecondSymbols(prisma::kMacroPlanarResolveHelpers);
+            glsl+=texture_graph::gpu::materializedGlsl(next)+helpers;
+            msl+=next+helpers;
+        }
+        if(triangle){glsl+=prisma::kMacroTriangleResolveHelpers;msl+=prisma::kMacroTriangleResolveHelpers;}
+        if(largeTriangle){glsl+=prisma::kMacroTriangleLargeResolveHelpers;msl+=prisma::kMacroTriangleLargeResolveHelpers;}
+        if(virtualTriangle){glsl+=prisma::kMacroTriangleVirtualResolveHelpers;msl+=prisma::kMacroTriangleVirtualResolveHelpers;}
+        const Built b=buildProgram(fields.data(),fields.size(),virtualTriangle?255u:127u,"",
+            glsl.c_str(),body.c_str(),1u<<3,msl.c_str());
+        if(b.vs.size()+b.fs.size()+b.msl.size()>macro::maxSurfaceRayPlanarResolveSourceBytes)return {};
+        gfx::ShaderDesc sd;
+        sd.glslVertex=b.vs.c_str();sd.glslFragment=b.fs.c_str();sd.msl=b.msl.c_str();
+        sd.textureSlots=virtualTriangle?8:7;sd.uniformSlots=1;sd.linearTarget=true;
+        sd.label=virtualTriangle?"PRISMA paired virtual triangle graph history":largeTriangle?"PRISMA paired large triangle graph history":
+            triangle?"PRISMA paired triangle graph history":"PRISMA paired planar graph history";
+        const auto shader=dev_->createShader(sd);
+        if(!shader.valid())return {};
+        gfx::PipelineDesc pd;
+        pd.shader=shader;pd.attrs[0]={0,gfx::VertexFormat::Float2,0};
+        pd.attrCount=1;pd.stride=8;pd.indexType=gfx::IndexType::None;pd.cull=gfx::CullMode::None;
+        pd.depthTest=false;pd.depthWrite=false;pd.colorFormat=gfx::PixelFormat::RGBA16F;pd.label=sd.label;
+        const auto pipe=dev_->createPipeline(pd);
+        if(!pipe.valid()){dev_->destroyShader(shader);return {};}
+        result={shader,pipe};return pipe;
+    }catch(...){return {};}
+}
+
 gfx::PipelineHandle Prisma::program(Prog p) {
     if (pipes_[p].valid() || failed_[p]) return pipes_[p];
+    if(p==kMacroFocus||p==kMacroFocusMeter){
+        const bool meter=p==kMacroFocusMeter;
+        const std::string helpers=std::string(prisma::kMacroFocusHelpers)+
+            (meter?"":prisma::kMacroFocusDiskTable);
+        Built b=buildProgram(kMacroFocusFields,6,7u,"",
+            helpers.c_str(),meter?prisma::kMacroFocusMeter:prisma::kMacroFocusFar,1u<<1);
+        gfx::ShaderDesc sd;
+        sd.glslVertex=b.vs.c_str();sd.glslFragment=b.fs.c_str();sd.msl=b.msl.c_str();
+        sd.textureSlots=3;sd.uniformSlots=1;sd.linearTarget=true;
+        sd.label=meter?"PRISMA MACRO autofocus meter":"PRISMA MACRO far defocus";
+        shaders_[p]=dev_->createShader(sd);
+        if(!shaders_[p].valid()){failed_[p]=true;return {};}
+        gfx::PipelineDesc pd;
+        pd.shader=shaders_[p];pd.attrs[0]={0,gfx::VertexFormat::Float2,0};
+        pd.attrCount=1;pd.stride=8;pd.indexType=gfx::IndexType::None;pd.cull=gfx::CullMode::None;
+        pd.depthTest=false;pd.depthWrite=false;
+        pd.colorFormat=meter?gfx::PixelFormat::RGBA32F:gfx::PixelFormat::RGBA16F;pd.label=sd.label;
+        pipes_[p]=dev_->createPipeline(pd);
+        if(!pipes_[p].valid())failed_[p]=true;
+        return pipes_[p];
+    }
+    if(p==kMacroReceiverResolve||p==kMacroReceiverStore){
+        const bool resolve=p==kMacroReceiverResolve;
+        std::vector<std::string> names;
+        for(const auto* name:kTemporalFields)names.emplace_back(name);
+        if(resolve)prisma::appendMacroReceiverFields(names);
+        std::vector<const char*> fields;fields.reserve(names.size());
+        for(const auto& name:names)fields.push_back(name.c_str());
+        const auto body=resolve?prisma::macroReceiverResolveBody():prisma::macroReceiverStoreBody();
+        if(body.empty()){failed_[p]=true;return {};}
+        const std::string helpers=std::string(resolve?prisma::kTemporalResolveHelpers:"")+
+            prisma::kMacroReceiverHelpers;
+        // Slots 3/5: actual depth and current raw owner metadata; slot 6
+        // previous validated owner/depth. Store samples only slots 3/5.
+        Built b=buildProgram(fields.data(),fields.size(),resolve?127u:40u,"",
+            helpers.c_str(),body.c_str(),1u<<3);
+        gfx::ShaderDesc sd;
+        sd.glslVertex=b.vs.c_str();sd.glslFragment=b.fs.c_str();sd.msl=b.msl.c_str();
+        sd.textureSlots=resolve?7:6;sd.uniformSlots=1;sd.linearTarget=true;
+        sd.label=resolve?"PRISMA receiver-aware temporal resolve":"PRISMA verified receiver history store";
+        shaders_[p]=dev_->createShader(sd);
+        if(!shaders_[p].valid()){failed_[p]=true;return {};}
+        gfx::PipelineDesc pd;
+        pd.shader=shaders_[p];pd.attrs[0]={0,gfx::VertexFormat::Float2,0};
+        pd.attrCount=1;pd.stride=8;pd.indexType=gfx::IndexType::None;pd.cull=gfx::CullMode::None;
+        pd.depthTest=false;pd.depthWrite=false;
+        pd.colorFormat=gfx::PixelFormat::RGBA16F;pd.label=sd.label;
+        pipes_[p]=dev_->createPipeline(pd);
+        if(!pipes_[p].valid())failed_[p]=true;
+        return pipes_[p];
+    }
     if (p >= kAo) {
         // PrismaShadersExtra.h passes: one shared uniform block (ExtraU).
         struct XDef { const char* body; const char* helpers; uint32_t tex; uint32_t depth; const char* label; };
         static const XDef xdefs[kProgCount - kAo] = {
             {prisma::kAo, nullptr, 1, 1, "prisma ambient occlusion"},
             {prisma::kAoApply, prisma::kAoApplyHelpers, 7, 4, "prisma ambient occlusion apply"},
-            {prisma::kSsr, nullptr, 3, 2, "prisma screen-space reflections"},
+            {prisma::kSsr, prisma::kSsrHelpers, 3, 2, "prisma screen-space reflections"},
             {prisma::kFlareGhost, prisma::kFlareHelpers, 1, 0, "prisma lens flare ghosts"},
             {prisma::kSmaaEdge, nullptr, 1, 0, "prisma smaa edges"},
             {prisma::kSmaaWeight, prisma::kSmaaWeightHelpers, 7, 0, "prisma smaa weights"},
@@ -1340,8 +2017,40 @@ gfx::PipelineHandle Prisma::program(Prog p) {
             {prisma::kFsrRcas, nullptr, 1, 0, "prisma fsr rcas"},
             {prisma::kHistogram, nullptr, 1, 0, "prisma exposure histogram"},
             {prisma::kHistogramResolve, nullptr, 1, 0, "prisma exposure histogram percentiles"},
+            // Body derived from the kSsr entry at build time (SurfaceGBuffer.h): tex2 = surface G-buffer.
+            {nullptr, nullptr, 7, 2, "prisma screen-space reflections (surface G-buffer)"},
+            // RT reflections (RtReflectionComposite.h): SSR hit (derived from kSsrGbuffer), temporal, composite.
+            {nullptr, nullptr, 7, 2, "prisma SSR hit (RT reflections hybrid)"},
+            {rtrefl::kRtTemporal, nullptr, 7, 4, "prisma RT reflection temporal"},
+            {rtrefl::kRtComposite, nullptr, 127, 32, "prisma RT reflection composite"},
+            {prisma::kMacroBoxResolve, nullptr, 1, 0, "prisma MACRO raster box resolve"},
         };
-        const XDef& d = xdefs[p - kAo];
+        XDef d = xdefs[p - kAo];
+        std::string extraHelpers;
+        static const std::string ssrGbufferBody = gbuffer::prismaSsrBody(xdefs[kSsr - kAo].body);
+        static const std::string ssrHitBody = rtrefl::ssrHitBody(ssrGbufferBody);
+        if (p == kSsrHit) {
+            const XDef& depthSsr = xdefs[kSsr - kAo];
+            if (ssrHitBody.empty()) {
+                failed_[p] = true;
+                error_ = "prisma SSR hit variant: kSsr anchors missing";
+                return {};
+            }
+            d.body = ssrHitBody.c_str();
+            extraHelpers = std::string(depthSsr.helpers ? depthSsr.helpers : "") + gbuffer::kPrismaHelpers;
+            d.helpers = extraHelpers.c_str();
+        }
+        if (p == kSsrGbuffer) {
+            const XDef& depthSsr = xdefs[kSsr - kAo];
+            if (ssrGbufferBody.empty()) {
+                failed_[p] = true;
+                error_ = "prisma SSR surface G-buffer variant: kSsr anchors missing";
+                return {};
+            }
+            d.body = ssrGbufferBody.c_str();
+            extraHelpers = std::string(depthSsr.helpers ? depthSsr.helpers : "") + gbuffer::kPrismaHelpers;
+            d.helpers = extraHelpers.c_str();
+        }
         const std::string helpers = std::string(prisma::kExtraHelpers) + (d.helpers ? d.helpers : "");
         Built b = buildProgram(kExtraFields, sizeof(kExtraFields) / sizeof(kExtraFields[0]), d.tex, "",
                                helpers.c_str(), d.body, d.depth);
@@ -1483,7 +2192,9 @@ gfx::PipelineHandle Prisma::composite(uint32_t mask, const Json* graphData,
         (mask & kPfUnderwaterDepth) ? (1u << 5) : 0);
     if(graphData) {
         auto at=b.fs.find("// SG_CODE");b.fs.replace(at,10,graphProgram.glsl);
-        at=b.msl.find("// SG_CODE");b.msl.replace(at,10,graphProgram.msl);
+        if constexpr (kBuildPrismaMsl) {
+            at=b.msl.find("// SG_CODE");b.msl.replace(at,10,graphProgram.msl);
+        }
     }
     gfx::ShaderDesc sd;
     sd.glslVertex = b.vs.c_str(); sd.glslFragment = b.fs.c_str(); sd.msl = b.msl.c_str();
@@ -1672,8 +2383,148 @@ bool Prisma::smaaTextures() {
     return true;
 }
 
+bool Prisma::wantsRayTracedReflections() const {
+    if (!dev_ || !enabled_ || !settings_.enabled || !dev_->info().rayTracing || !dev_->textureTableCaps().supported) return false;
+    if (!hdrRequested()) return false;
+    // Device tier ceiling Off (weak mobile GPU): no TLAS, no specular G-buffer, SSR / raster as without the effect.
+    if (gfx::rayTracingTierFor(dev_->info().name, true, true) == gfx::RayTracingTier::Off) return false;
+    for (const PrismaEffect* e : settings_.activeAt(quality_))
+        if (e->type == PrismaType::RayTracedReflections && e->get("intensity") > 0) return true;
+    return false;
+}
+
+void Prisma::acceptRayTracing(const RtFrameResources& frame) {
+    if (!rtFrame_) rtFrame_ = std::make_shared<RtFrameResources>();
+    *rtFrame_ = frame;
+    rtFrameFresh_ = true;
+}
+
+void Prisma::acceptSpecularGBuffer(gfx::TextureHandle weight, gfx::TextureHandle environment, int w, int h) {
+    const bool ok = weight.valid() && environment.valid() && w > 0 && h > 0;
+    specularWeight_ = ok ? weight : gfx::TextureHandle{};
+    specularEnvironment_ = ok ? environment : gfx::TextureHandle{};
+    specularW_ = ok ? w : 0; specularH_ = ok ? h : 0;
+}
+
+void Prisma::releaseRtView(RtView& v) {
+    retireTarget(v.reflection); retireTarget(v.aux);
+    for (auto& t : v.history) retireTarget(t);
+    v.denoise.forEach([&](gfx::TextureHandle& t) { retireTarget(t); });
+    v = RtView{};
+}
+
+bool Prisma::wantsSurfaceGBuffer() const {
+    if (wantsRayTracedReflections()) return true;
+    if (!hdrFrame_) return false;
+    for (const PrismaEffect* e : settings_.activeAt(quality_))
+        if (e->type == PrismaType::ScreenSpaceReflections && e->get("intensity") > 0 && e->get("surfaceGBuffer") > 0.5f)
+            return true;
+    return false;
+}
+
+void Prisma::acceptSurfaceGBuffer(gfx::TextureHandle texture, int w, int h) {
+    surfaceGBuffer_ = texture.valid() && w > 0 && h > 0 ? texture : gfx::TextureHandle{};
+    surfaceGBufferW_ = surfaceGBuffer_.valid() ? w : 0;
+    surfaceGBufferH_ = surfaceGBuffer_.valid() ? h : 0;
+}
+
+bool Prisma::admitMacroReceiverScene(const gfx::PassDesc& out,int w,int h) {
+    // Reject expensive replay BEFORE main-opaque inventory/encoding for
+    // settings and dimensions that the receiver resolve cannot consume.
+    const char* flag=std::getenv("AIVERSE_MACRO_TEMPORAL_RECEIVERS");
+    if(!flag||std::strcmp(flag,"1")!=0||!hdrFrame_||!sceneReady_||!dev_||
+       !canonicalTemporalRequested()||!dev_->gpuHealthy()||!dev_->gpuSubmissionFence()||
+       (dev_->info().backend!=gfx::Backend::Metal&&dev_->info().backend!=gfx::Backend::Vulkan)||
+       !dev_->supports(gfx::PixelFormat::RGBA32F)||!dev_->supports(gfx::PixelFormat::RGBA16F)||
+       !dev_->supportsRenderTargetPasses()||macroRasterSceneReady_||
+       viewHistoryAdmissionRejected_.count(viewId_)||!canPrepareMacroReceiverHistory(w,h))return false;
+    const auto prior=temporalViews_.find(viewId_);
+    if(prior!=temporalViews_.end()&&prior->second.preflightRejected)return false;
+    int ow=w,oh=h;gfx::TextureInfo output{};
+    if(out.colorTarget.valid()){
+        if(!dev_->textureInfo(out.colorTarget,output)||output.width<=0||output.height<=0)return false;
+        ow=output.width;oh=output.height;
+    }else if(const auto requested=requestedOutputSizes_.find(viewId_);requested!=requestedOutputSizes_.end()){
+        ow=requested->second.first;oh=requested->second.second;
+    }else if(dev_->framebufferWidth()>0&&dev_->framebufferHeight()>0){
+        ow=dev_->framebufferWidth();oh=dev_->framebufferHeight();
+    }
+    if(ow!=w||oh!=h)return false;
+    const auto active=[&](PrismaType type){
+        const auto* e=settings_.find(type);
+        return e&&e->enabled&&int(quality_)>=int(e->minQuality)?e:nullptr;
+    };
+    const auto* temporal=active(PrismaType::TemporalResolve);
+    if(!temporal||temporal->get("historyWeight")<=0.f)return false;
+    if(const auto* motion=active(PrismaType::MotionBlur);
+       motion&&prismaOptIn("AIVERSE_PRISMA_MOTION_BLUR")&&motion->get("intensity")>0.f&&motion->get("maxPixels")>0.f)return false;
+    if(const auto* dof=active(PrismaType::DepthOfField);dof&&prismaOptIn("AIVERSE_PRISMA_DOF")){
+        const auto lens=viewDepthOfField_.find(viewId_);
+        const bool overridden=lens!=viewDepthOfField_.end();
+        if((!overridden||lens->second.enabled)&&dof->get("intensity")>0.f&&
+           (overridden?lens->second.maxBlur:dof->get("maxBlur"))>0.f)return false;
+    }
+    if(const auto pressure=adaptivePressure_.find(viewId_);
+       pressure!=adaptivePressure_.end()&&pressure->second.overLimit)return false;
+    auto& governor=temporalViews_[viewId_].receiverReplayGovernor;
+    if(const auto timing=scopedGpuTimings_.find(viewId_);timing!=scopedGpuTimings_.end()){
+        const uint64_t completed=dev_->gpuCompletedFence(),fence=timing->second.gpuFenceAtRead;
+        const bool fresh=completed&&fence&&completed>=fence&&completed-fence<=8;
+        governor.observe(timing->second.sampleSequence,timing->second.lastGpuMs,
+            temporal->get("targetGpuMs"),fresh);
+    }
+    macroReceiverSceneThrottled_=governor.throttled;
+    if(governor.throttled)return false;
+    // Preflight optional shaders before any world geometry encoder opens.
+    // No receiver texture allocation here; only proven scenes request it.
+    return program(kMacroReceiverResolve).valid()&&program(kMacroReceiverStore).valid();
+}
+bool Prisma::wantsMacroReceiverReplay() const {
+    const char* flag=std::getenv("AIVERSE_MACRO_TEMPORAL_RECEIVERS");
+    return flag&&std::strcmp(flag,"1")==0&&macroReceiverSceneAdmitted_&&
+        hdrFrame_&&sceneReady_&&dev_&&dev_->gpuHealthy()&&macroReceiverSceneView_==viewId_&&
+        macroReceiverSceneFence_&&macroReceiverSceneFence_==dev_->gpuSubmissionFence()&&
+        macroReceiverSceneSerial_==dev_->frameSerial();
+}
+macro::TemporalReceiverTargets Prisma::macroReceiverReplayTargets(int w,int h,gfx::TextureHandle nativeDepth) {
+    if(!wantsMacroReceiverReplay()||nativeDepth!=sceneDepthForMotion_||
+       !macro::temporalReceiverBudget(w,h,1)||!dev_->gpuSubmissionFence())return {};
+    // Reuse the current size owner's cache and existing scratch depth.
+    // No second temporal history or unbounded per-camera allocations.
+    for(auto& cache:sizes_)if(cache.w==w&&cache.h==h){
+        macro::TemporalReceiverTargets t{target(cache,kMacroReceiverMetadata,w,h).tex,
+            depthFor(cache,w,h,true),nativeDepth,w,h,viewId_,
+            dev_->gpuSubmissionFence(),dev_->frameSerial()};
+        if(macro::validTemporalReceiverTargets(*dev_,t,nativeDepth,w,h))return t;
+        return {};
+    }
+    return {};
+}
+
+macro::TemporalReceiverTargets Prisma::macroReceiverNativeTargets(int w,int h,gfx::TextureHandle nativeDepth) {
+    if(!wantsMacroReceiverReplay()||nativeDepth!=sceneDepthForMotion_||
+       !macro::temporalReceiverBudget(w,h,1)||!dev_->gpuSubmissionFence())return {};
+    // Same size-cache role as raw replay, not an additional resident
+    // current texture. A format switch uses the existing fence retirement.
+    for(auto& cache:sizes_)if(cache.w==w&&cache.h==h){
+        macro::TemporalReceiverTargets t{target(cache,kMacroReceiverMetadata,w,h,true).tex,
+            {},nativeDepth,w,h,viewId_,dev_->gpuSubmissionFence(),dev_->frameSerial(),true};
+        if(macro::validTemporalReceiverTargets(*dev_,t,nativeDepth,w,h))return t;
+        return {};
+    }
+    return {};
+}
+
 gfx::PassDesc Prisma::scenePass(const gfx::PassDesc& out, int w, int h) {
+    collectLiveHdrReserve();
+    const bool requestMacroTiles=macroTileCompositionRequested_;
+    macroTileCompositionRequested_=false;macroTileCompositionTarget_={};
+    macroRasterSceneReady_=false;
+    macroReceiverSceneAdmitted_=false;macroReceiverSceneThrottled_=false;
+    macroReceiverSceneFence_=0;macroReceiverSceneSerial_=0;macroReceiverSceneView_=viewId_;
     if(dev_)checkGpuDevice(*dev_);
+    surfaceGBuffer_ = {}; surfaceGBufferW_ = surfaceGBufferH_ = 0;   // only this frame's G-buffer is valid
+    specularWeight_ = specularEnvironment_ = {}; specularW_ = specularH_ = 0;
     // A failed HDR allocation is not retried every frame for the same
     // size, but a new size gets a fresh attempt (quality changes and
     // init() forget all failures).
@@ -1695,15 +2546,41 @@ gfx::PassDesc Prisma::scenePass(const gfx::PassDesc& out, int w, int h) {
         return scenePass(out, w, h);
     }
     if (!sceneReady_) return out;
+    // Keep ownership in the existing size cache. Upgrade only on explicit
+    // request, before any scene draws. A failed storage upgrade preserves
+    // the original HDR target and never forces the LDR fallback.
+    if(requestMacroTiles&&hdrFrame_&&!macroRasterSamplingActive()&&dev_&&
+       dev_->supportsStorageTexture(gfx::PixelFormat::RGBA16F,gfx::TextureDimension::Texture2D)){
+        auto& scene=target(s,kScene,w,h);
+        if(!scene.macroStorageAttempted){
+            scene.macroStorageAttempted=true;
+            gfx::TextureDesc td;
+            td.width=w;td.height=h;td.format=gfx::PixelFormat::RGBA16F;
+            td.renderTarget=true;td.storage=true;td.filter=gfx::Filter::Linear;
+            td.label="postfx native HDR MACRO storage scene";
+            const auto upgraded=dev_->createTexture(td);
+            if(upgraded.valid()){
+                retireTarget(scene.tex);scene.tex=upgraded;scene.macroStorage=true;
+            }
+        }
+        p.colorTarget=scene.tex;
+        if(scene.macroStorage)macroTileCompositionTarget_=scene.tex;
+    }
     // Track the last successfully allocated post scene pass for this view.
     // Several view IDs may point to the same size-owned render-target cache.
     viewDimensions_[viewId_] = {w, h};
+    macroRasterSceneReady_=macroRasterSamplingActive()&&hdrFrame_&&
+        macroRasterPlan_.renderWidth==uint32_t(w)&&macroRasterPlan_.renderHeight==uint32_t(h);
+    if(macroRasterSamplingActive()&&!macroRasterSceneReady_)macroRasterPlan_={};
     if (hdrFrame_) for (int i = 0; i < 3; ++i) {
         const float c = std::max(p.clearColor[i], 0.0f);
         p.clearColor[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
     }
     p.clearColorEnabled = true;     // the composite covers every pixel; clearing is cheaper than loading on tilers
     p.clearDepthEnabled = true;
+    macroReceiverSceneFence_=dev_?dev_->gpuSubmissionFence():0;
+    macroReceiverSceneSerial_=dev_?dev_->frameSerial():0;
+    if(!requestMacroTiles)macroReceiverSceneAdmitted_=admitMacroReceiverScene(out,w,h);
     return p;
 }
 
@@ -1809,10 +2686,43 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     SceneHdrContributor contribution;
     if(sceneHdrFence_==dev.gpuSubmissionFence()&&sceneHdrView_==viewId_)contribution=std::move(sceneHdrContributor_);
     clearSceneHdrContributor();
+    const auto rasterPlan=macroRasterView_==viewId_?macroRasterPlan_:macro::RasterSamplingPlan{};
+    macroTileCompositionTarget_={};macroTileCompositionRequested_=false;
+    const bool rasterSceneReady=macroRasterSceneReady_&&macroRasterView_==viewId_;
+    macroRasterPlan_={};macroRasterSceneReady_=false;
     stats_ = {};
+    // Only successful consecutive lens resolves may carry a governor.
+    // The local candidate below commits after the checked gather.
+    bool previousBokehValid=false;
+    if(auto it=macroBokehViews_.find(viewId_);it!=macroBokehViews_.end()){
+        previousBokehValid=it->second.valid;it->second.valid=false;
+    }
+    // Skipped or failed resolve must never seed the next autofocus frame.
+    bool previousMacroFocusValid=false;
+    if(auto it=macroFocusViews_.find(viewId_);it!=macroFocusViews_.end()){
+        previousMacroFocusValid=it->second.valid;it->second.valid=false;
+    }
+    stats_.macroRasterBudgetLimited=rasterPlan.budgetLimited;
+    stats_.macroReceiverReplayThrottled=macroReceiverSceneThrottled_&&
+        macroReceiverSceneView_==viewId_&&macroReceiverSceneFence_==dev.gpuSubmissionFence()&&
+        macroReceiverSceneSerial_==dev.frameSerial();
+    if(wantsMacroReceiverReplay()&&macro::validTemporalReceiverFrame(dev,f.macroReceivers,
+            sceneDepthForMotion_,f.width,f.height,viewId_)&&
+            macro::validCompactReceiverTable(f.macroReceivers.sources)){
+        stats_.macroReceiverMrtEncoded=f.macroReceivers.targets.nativeMrt;
+        stats_.macroReceiverReplayEncoded=!stats_.macroReceiverMrtEncoded;
+        stats_.macroReceiverSources=uint32_t(f.macroReceivers.sources.size());
+    }
+    macroReceiverSceneAdmitted_=false;macroReceiverSceneThrottled_=false;
+    macroReceiverSceneFence_=0;macroReceiverSceneSerial_=0;
+    // Encoded publication alone is not history acceptance. The optional
+    // resolve below validates each current and previous receiver tap.
     auto& effectReport = effectReports_[viewId_];
     ++effectReport.sequence;
     effectReport.viewId = viewId_;
+    effectReport.frameSerial = dev.frameSerial();
+    effectReport.outputWidth = effectReport.outputHeight = 0;
+    effectReport.compositeEncoded = false;
     effectReport.quality = quality_;
     effectReport.hdr = hdrFrame_;
     effectReport.sceneReady = sceneReady_;
@@ -1825,6 +2735,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     effectReport.autoExposureHighlightRejection = 0;
     effectReport.autoExposureFrozen = false;
     effectReport.autoExposureRegionMetered = false;
+    effectReport.toneMappingEncoded = false;
     effectReport.manualExposureEncoded = false;
     effectReport.manualExposureEV = 0.0f;
     effectReport.autoExposureBoxMetered = false;
@@ -1835,6 +2746,9 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     effectReport.motionBlurReactiveEdgesEnabled = false;
     effectReport.effects.clear();
     if (!sceneReady_) {
+        if(auto it=temporalViews_.find(viewId_);it!=temporalViews_.end()&&it->second.receiverHistory.valid()){
+            it->second.valid=false;retireMacroReceiverHistory(it->second);
+        }
         for (const auto& e : settings_.effects) {
             EffectExecution state{};
             state.type = e.type;
@@ -1867,6 +2781,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     // size is still filled correctly by the ordinary composite fallback.
     stats_.width=w;stats_.height=h;
     stats_.outputWidth=outW;stats_.outputHeight=outH;
+    effectReport.outputWidth=outW;effectReport.outputHeight=outH;
     Sized& set = sized(w, h);
     Target scene = target(set, kScene, w, h);
     const float flip = dev.info().renderTargetFlipY ? 1.0f : 0.0f;
@@ -1876,9 +2791,10 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         for (auto* e : active) if (e->type == t) return e;
         return nullptr;
     };
-    const float seed = float(frame_ % 61) * 0.173f;
+    const float seed = fixedSamplingSeed_?0.f:float(frame_ % 61) * 0.173f;
 
     // Atmosphere contributes to the HDR scene before exposure, motion and temporal resolve.
+    dev.setGpuPassLabel("post.sky");
     if(skySettings_.enabled&&hdrFrame_) {
         const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if(skyEpoch_<0)skyEpoch_=now;
@@ -1886,9 +2802,10 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         if(sky_.draw(dev,f,skySettings_,int(quality_),skyTime_>=0?skyTime_:now-skyEpoch_,
                      scene.tex,depthFor(set,w,h),skyTarget.tex,depthFor(set,w,h,true),triangle_,
                      skyAdvection_?&skyDisplacement_:nullptr)) {
-            scene=skyTarget;++stats_.passes;++stats_.effects;
+            scene=skyTarget;++stats_.passes;++stats_.effects;stats_.physicalSkyEncoded=true;
         } else if(!sky_.lastError().empty())error_=sky_.lastError();
     }
+    dev.setGpuPassLabel("post.fog");
     if(fogSettings_.enabled&&hdrFrame_) {
         const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if(fogEpoch_<0)fogEpoch_=now;
@@ -1901,6 +2818,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
 
     // SpectraFX (or another world-space radiance owner) contributes before
     // exposure/bloom/tonemap. PRISMA only schedules and validates the output.
+    dev.setGpuPassLabel("post.spectra");
     if(contribution&&hdrFrame_){
         const auto result=contribution(dev,f,scene.tex,depthFor(set,w,h));
         gfx::TextureInfo info{};
@@ -1910,11 +2828,13 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }else error_="External HDR scene contribution rejected; retaining scene color";
     }
 
+    dev.setGpuPassLabel("post.compositor");
     if (settings_.compositor) {
         scene = runCompositor(set, scene, *settings_.compositor, compositorInputs, flip, effectReport.compositorPasses);
         if (effectReport.compositorPasses) ++stats_.effects;
     }
 
+    dev.setGpuPassLabel("post.ssao_ssr");
     // ---- 2026-11-22: screen-space AO and reflections change scene radiance, so they
     // run before exposure metering, motion blur, DoF and bloom. Depth is sampled
     // (the scene pass has ended); every pass attaches its own scratch depth.
@@ -1954,19 +2874,407 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
                 if (stats_.passes > before) { scene = applied; aoEncoded = true; }
             }
         }
-        if (const PrismaEffect* r = find(PrismaType::ScreenSpaceReflections);
-            r && r->get("intensity") > 0 && depthTex.valid() && scene.tex.valid() && program(kSsr).valid()) {
+        // SSR uniforms (shared by the SSR composite and the RT hybrid SSR hit pass).
+        const auto fillSsr = [&](ExtraU& x, const PrismaEffect& r) {
             const SsrPlan plan = ssrPlan(quality_);
+            fillExtra(x, w, h);
+            put(x.p0, r.get("intensity"), r.get("maxDistance"), r.get("thickness"),
+                std::min(r.get("steps"), float(plan.maxSteps)));
+            put(x.p1, r.get("minNormalY"), r.get("fresnel"), r.get("edgeFade"), float(plan.refine));
+            // Ray jitter varies per frame only when the canonical temporal resolve averages it
+            // (thin bright objects then resolve to a smooth reflection); otherwise static.
+            put(x.p2, 1.0f / float(w), 1.0f / float(h), r.get("roughness"),
+                canonicalTemporalRequested() ? float(frame_ % 64) : 0.0f);
+            const float roughCutoff = std::clamp(r.get("roughCutoff"), 0.05f, 1.0f);
+            put(x.p3, std::max(roughCutoff - 0.35f, 0.0f), roughCutoff, std::clamp(r.get("metallicBoost"), 0.0f, 1.0f), 1.0f);
+        };
+        // ---- Ray-traced reflections (RtReflections.h): replaces SSR's composite when it runs (no double
+        // count: in hybrid mode SSR only feeds the hit image), otherwise SSR runs exactly as before.
+        if (const PrismaEffect* rte = find(PrismaType::RayTracedReflections); rte && rte->get("intensity") > 0) {
+            stats_.rtReason.clear();
+            const auto fail = [&](std::string why) { stats_.rtReason = std::move(why); return false; };
+            // ---- Quality tiers (RtQualityGovernor): device ceiling (gfx::rayTracingTierFor) + load steps from this
+            // view's completed GPU timings. The governed copy of the effect replaces the authored one below; at
+            // level 0 on a Full device it is the authored effect (same plan, same frame).
+            PrismaEffect governed = *rte;
+            bool governorOff = false;
+            {
+                RtGovernorView& gv = rtGovernors_[viewId_];
+                const gfx::RayTracingTier ceiling =
+                    gfx::rayTracingTierFor(dev.info().name, dev.info().rayTracing, dev.textureTableCaps().supported);
+                RtReflectionSettings authored;
+                authored.full = rte->text == "full";
+                authored.resolutionScale = std::clamp(rte->get("resolutionScale"), 0.25f, 1.0f);
+                authored.bounces = int(std::clamp<long>(std::lround(rte->get("bounces")), 1L, 4L));
+                authored.denoiseIterations = int(std::lround(std::clamp(rte->get("denoiseIterations"), 0.0f, 5.0f)));
+                authored.samplesPerPixel = int(std::clamp<long>(std::lround(rte->get("samplesPerPixel")), 1L, 4L));
+                authored.maxRoughness = std::clamp(rte->get("maxRoughness"), 0.05f, 1.0f);
+                authored.shadowRays = rte->get("shadowRays") > 0.5f;
+                if (!gv.initialized || !(gv.authored == authored) || gv.ceiling != ceiling) {
+                    gv.governor.reset(authored, ceiling);
+                    gv.authored = authored;
+                    gv.ceiling = ceiling;
+                    gv.initialized = true;
+                }
+                stats_.rtGovernorTimer.clear();
+                if (rte->get("adaptive") > 0.5f) {
+                    const double budget = std::max(rte->get("gpuBudgetMs"), 1.0f);
+                    pollRtFrameTimings(dev);
+                    if (auto t = scopedGpuTimings_.find(viewId_); t != scopedGpuTimings_.end()) {
+                        // The host feeds this view's scoped GPU timing (editor viewports): it wins.
+                        stats_.rtGovernorTimer = "view";
+                        if (t->second.sampleSequence != gv.lastSample) {
+                            gv.lastSample = t->second.sampleSequence;
+                            gv.governor.update(t->second.lastGpuMs, budget);
+                        }
+                    } else {
+                        // No host timing (renderbench, game client): PRISMA's own whole-frame timer.
+                        requestRtFrameTiming(dev);
+                        if (auto f = rtFrameGpuTimings_.find(viewId_); f != rtFrameGpuTimings_.end()) {
+                            stats_.rtGovernorTimer = "frame";
+                            if (f->second.sequence != gv.lastFrameSample) {
+                                gv.lastFrameSample = f->second.sequence;
+                                gv.governor.update(f->second.ms, budget);
+                            }
+                        }
+                    }
+                } else if (gv.governor.level() != 0) {
+                    gv.governor.reset(authored, ceiling);
+                }
+                const RtReflectionSettings& a = gv.governor.applied();
+                const auto set = [&](const char* name, float value) {
+                    const PrismaTypeDef& td = prismaType(PrismaType::RayTracedReflections);
+                    int off = 0;
+                    for (const auto& p : td.params) {
+                        if (std::string_view(p.name) == name) { governed.values[size_t(off)] = value; return; }
+                        off += p.kind == PrismaParamKind::Color ? 3 : p.kind == PrismaParamKind::Text ? 0 : 1;
+                    }
+                };
+                if (!(a == authored)) {   // only a changed level rewrites the effect
+                    governed.text = a.full ? "full" : "hybrid";
+                    set("resolutionScale", a.resolutionScale);
+                    set("bounces", float(a.bounces));
+                    set("denoiseIterations", float(a.denoiseIterations));
+                    set("samplesPerPixel", float(a.samplesPerPixel));
+                    set("maxRoughness", a.maxRoughness);
+                    set("shadowRays", a.shadowRays ? 1.0f : 0.0f);
+                }
+                governorOff = gv.governor.tier() == gfx::RayTracingTier::Off;
+                stats_.rtTierCeiling = gfx::rayTracingTierName(ceiling);
+                stats_.rtTier = gfx::rayTracingTierName(gv.governor.tier());
+                stats_.rtGovernorLevel = gv.governor.level();
+                stats_.rtGovernorChanges = gv.governor.changes();
+                stats_.rtGovernorGpuMs = gv.governor.smoothedMs();
+                stats_.rtQualityPreset = rtReflectionQualityName(int(std::lround(rte->get("quality"))));
+                stats_.rtAppliedScale = a.resolutionScale;
+                stats_.rtAppliedMaxRoughness = a.maxRoughness;
+                stats_.rtAppliedIterations = a.denoiseIterations;
+                stats_.rtAppliedShadowRays = a.shadowRays;
+            }
+            rte = &governed;
+            const auto encode = [&]() -> bool {
+                if (!hdrFrame_) return fail("needs an HDR frame");
+                if (!dev.info().rayTracing) return fail("device has no ray tracing");
+                if (!dev.textureTableCaps().supported) return fail("bindless texture tables unavailable");
+                if (governorOff) return fail(stats_.rtTierCeiling == "off" ? "quality tier off on this device (SSR / raster)"
+                                                                          : "quality governor stepped down to off (SSR / raster)");
+                if (!rtFrameFresh_ || !rtFrame_) return fail("no ray tracing scene published this frame (Renderer3D::render with this post chain)");
+                const RtFrameResources& rf = *rtFrame_;
+                stats_.rtInstances = rf.instanceCount;
+                if (!rf.available) return fail(rf.reason.empty() ? std::string("ray tracing scene unavailable") : rf.reason);
+                if (!surfaceGBuffer_.valid() || surfaceGBufferW_ != w || surfaceGBufferH_ != h)
+                    return fail("surface G-buffer not written this frame");
+                if (!specularWeight_.valid() || specularW_ != w || specularH_ != h)
+                    return fail("specular G-buffer not written this frame");
+                if (!depthTex.valid() || !scene.tex.valid()) return fail("scene depth/colour unavailable");
+                if (!rtPass_) rtPass_ = std::make_shared<RtReflectionPass>();
+                if (!rtPass_->init(dev, rf.textureCapacity)) return fail(rtPass_->lastError());
+                if (!program(kRtComposite).valid()) return fail("composite pipeline unavailable");
+                const RtReflectionPlan plan = rtReflectionPlan(*rte, w, h, quality_);
+                bool hybrid = plan.hybrid;
+                gfx::TextureHandle ssrHit;
+                // Hybrid: SSR first. Full mode with an authored SSR effect: SSR is the fallback where
+                // every ray missed (geometry drawn but not in the TLAS), so the chain stays
+                // RT -> SSR -> environment specular of the model (box probes / global environment).
+                const PrismaEffect* authoredSsr = find(PrismaType::ScreenSpaceReflections);
+                const bool ssrFallback = !hybrid && authoredSsr && authoredSsr->get("intensity") > 0;
+                if (hybrid || ssrFallback) {
+                    const Target hit = program(kSsrHit).valid() ? target(set, kSsrHitOut, w, h) : Target{};
+                    if (!hit.tex.valid()) hybrid = false;   // SSR anchors missing: full mode (reported below)
+                    else {
+                        const PrismaEffect ssrDefaults = defaultPrismaEffect(PrismaType::ScreenSpaceReflections);
+                        ExtraU x{};
+                        fillSsr(x, authoredSsr ? *authoredSsr : ssrDefaults);
+                        x.p0[0] = 1.0f;   // the hit image is not scaled: the composite applies the RT weight
+                        const int before = stats_.passes;
+                        draw(set, hit, pipes_[kSsrHit], &x, sizeof x, {{0, scene.tex}, {1, depthTex}, {2, surfaceGBuffer_}});
+                        if (stats_.passes > before) ssrHit = hit.tex; else hybrid = false;
+                    }
+                }
+                RtView& v = rtViews_[viewId_];
+                if (!v.reflection.valid() || v.width != plan.width || v.height != plan.height) {
+                    releaseRtView(v);
+                    const auto make = [&](bool storage, const char* label) {
+                        gfx::TextureDesc td;
+                        td.width = plan.width; td.height = plan.height;
+                        td.format = gfx::PixelFormat::RGBA16F;
+                        td.filter = gfx::Filter::Nearest;
+                        td.storage = storage; td.renderTarget = !storage;
+                        td.label = label;
+                        return dev.createTexture(td);
+                    };
+                    v.reflection = make(true, "RT reflections (radiance, confidence)");
+                    v.aux = make(true, "RT reflections aux (hit distance, roughness, view distance)");
+                    v.history[0] = make(false, "RT reflections history 0");
+                    v.history[1] = make(false, "RT reflections history 1");
+                    v.width = plan.width; v.height = plan.height;
+                    if (!v.reflection.valid() || !v.aux.valid() || !v.history[0].valid() || !v.history[1].valid()) {
+                        releaseRtView(v);
+                        return fail("reflection image allocation failed: " + dev.lastError());
+                    }
+                }
+                const float3 moved = f.cameraPos - v.previousCameraPos;
+                if (!(dot(moved, moved) <= 144.0f)) v.valid = false;   // camera cut (same rule as the motion history)
+                // Camera forward (centre ray): a rotation jump above ~45 degrees in one frame is a cut too.
+                float3 forward{0, 0, -1};
+                {
+                    const float4 a = inverseViewProjFrame * float4{0, 0, zeroToOne > 0.5f ? 0.5f : 0.0f, 1};
+                    if (std::fabs(a.w) > 1e-12f) {
+                        const float3 pt{a.x / a.w, a.y / a.w, a.z / a.w};
+                        const float3 dv = pt - f.cameraPos;
+                        const float len = std::sqrt(dot(dv, dv));
+                        if (len > 1e-6f) forward = dv * (1.0f / len);
+                    }
+                }
+                if (v.valid && dot(forward, v.previousForward) < 0.7071f) v.valid = false;
+                RtReflectionView view;
+                std::memcpy(view.invViewProj, inverseViewProjFrame.m, sizeof view.invViewProj);
+                view.eye[0] = f.cameraPos.x; view.eye[1] = f.cameraPos.y; view.eye[2] = f.cameraPos.z;
+                view.flipY = flip > 0.5f;
+                view.zeroToOne = zeroToOne > 0.5f;
+                view.width = plan.width; view.height = plan.height;
+                view.sceneWidth = w; view.sceneHeight = h;
+                view.maxRoughness = std::clamp(rte->get("maxRoughness"), 0.05f, 1.0f);
+                view.rayDistance = rte->get("rayDistance") > 0 ? rte->get("rayDistance") : rf.sceneRayDistance;
+                view.hybrid = hybrid;
+                view.shadowRays = rte->get("shadowRays") > 0.5f;
+                view.samplesPerPixel = plan.samplesPerPixel;
+                view.ssrAccept = std::clamp(rte->get("ssrAccept"), 0.0f, 1.0f);
+                view.ssrFallback = ssrFallback && ssrHit.valid();
+                view.bounces = plan.bounces;
+                view.bounceMaxRoughness = plan.bounceMaxRoughness;
+                view.glass = plan.glass;
+                view.glassLayers = plan.glassLayers;
+                view.glassTint = std::clamp(rte->get("glassTint"), 0.0f, 1.0f);
+                // AO at hits: radius 0 = the scene's ambientOcclusion radius (the raster SSAO it stands in for), else 1.
+                if (rte->get("hitAo") > 0.5f) {
+                    view.hitAoRays = int(std::lround(std::clamp(rte->get("hitAoRays"), 1.0f, 2.0f)));
+                    float radius = rte->get("hitAoRadius");
+                    if (!(radius > 0.0f)) {
+                        const PrismaEffect* ssao = find(PrismaType::AmbientOcclusion);
+                        radius = ssao && ssao->get("intensity") > 0 ? ssao->get("radius") : 1.0f;
+                    }
+                    view.hitAoRadius = radius;
+                    view.hitAoStrength = std::clamp(rte->get("hitAoStrength"), 0.0f, 4.0f);
+                }
+                view.lumaLights = rte->get("lumaLights") > 0.5f;
+                // Diagnostics (rt/phantoms): each reflected pixel shows the colour of the TLAS row its ray hit
+                // (rtDebugInstanceColor), unfiltered: no denoiser, no temporal history, the composite writes it as is.
+                const bool debugInstances = rte->get("debugInstances") > 0.5f;
+                view.debugInstances = debugInstances;
+                view.frameIndex = v.frame;
+                const Lighting& L = f.lighting;
+                view.sunDir[0] = L.sunDir.x; view.sunDir[1] = L.sunDir.y; view.sunDir[2] = L.sunDir.z;
+                view.sunIntensity = L.sunIntensity;
+                const float3 sc = L.sunColor, sk = L.skyColor, gr = L.groundColor;
+                const float sunC[3] = {sc.x, sc.y, sc.z}, skyC[3] = {sk.x, sk.y, sk.z}, grC[3] = {gr.x, gr.y, gr.z};
+                for (int i = 0; i < 3; ++i) {   // authored sRGB -> scene-linear (model shader rtsDecodeScene, HDR)
+                    view.sunColor[i] = rtSrgbDecode(sunC[i]);
+                    view.skyColor[i] = rtSrgbDecode(skyC[i]);
+                    view.groundColor[i] = rtSrgbDecode(grC[i]);
+                }
+                {   // the model shader's fog (rtsDecodeScene(u_fog.rgb), density), applied along the reflected ray
+                    const float fogC[3] = {L.fogColor.x, L.fogColor.y, L.fogColor.z};
+                    for (int i = 0; i < 3; ++i) view.fogColor[i] = rtSrgbDecode(fogC[i]);
+                    view.fogDensity = std::isfinite(L.fogDensity) ? std::max(L.fogDensity, 0.0f) : 0.0f;
+                }
+                RtReflectionTargets targets;
+                targets.depth = depthTex; targets.surfaceGbuffer = surfaceGBuffer_; targets.ssrHit = ssrHit;
+                targets.reflection = v.reflection; targets.aux = v.aux;
+                if (!rtPass_->dispatch(rf, view, targets)) return fail(rtPass_->lastError());
+                stats_.rtGlass = view.glass;
+                stats_.rtHitAo = view.hitAoRays > 0;
+                stats_.rtLumaLights = rtPass_->lumaLightCount();
+                // Measured path statistics (aux.w = ray segments per sample): async diagnostic readback of
+                // the aux image every 30 frames per Prisma, never waits on the GPU; the report shows the last one.
+                if (!rtPathStats_) rtPathStats_ = std::make_shared<RtPathStats>();
+                if (!rtPathStats_->pending && (rtPathStats_->frames++ % 30u) == 2u) {
+                    std::weak_ptr<RtPathStats> weak = rtPathStats_;
+                    const float shadowFactor = view.shadowRays ? 2.0f : 1.0f;
+                    const int spp = view.samplesPerPixel;
+                    rtPathStats_->pending = dev.readTextureAsync(v.aux, gfx::TextureReadbackDesc{},
+                        [weak, shadowFactor, spp](gfx::TextureReadbackResult r) {
+                            auto st = weak.lock();
+                            if (!st) return;
+                            st->pending = false;
+                            if (!r.success() || r.format != gfx::PixelFormat::RGBA16F) return;
+                            const size_t n = size_t(r.width) * size_t(r.height);
+                            if (r.pixels.size() < n * 8) return;
+                            double segments = 0;
+                            size_t traced = 0;
+                            for (size_t i = 0; i < n; ++i) {
+                                uint16_t wbits;
+                                std::memcpy(&wbits, r.pixels.data() + i * 8 + 6, 2);
+                                const float wv = bake::halfToFloat(wbits);
+                                if (wv > 0.5f) { segments += wv; ++traced; }
+                            }
+                            st->measured = true;
+                            st->tracedShare = float(double(traced) / double(n));
+                            st->meanPathLength = traced ? float(segments / double(traced)) : 0.0f;
+                            st->raysPerTracedPixel = st->meanPathLength * float(spp) * shadowFactor;
+                        });
+                }
+                stats_.rtBounces = plan.bounces;
+                stats_.rtBouncesRequested = plan.requestedBounces;
+                stats_.rtSamplesPerPixel = plan.samplesPerPixel;
+                if (rtPathStats_->measured) {
+                    stats_.rtMeanPathLength = rtPathStats_->meanPathLength;
+                    stats_.rtRaysPerTracedPixel = rtPathStats_->raysPerTracedPixel;
+                    stats_.rtTracedShare = rtPathStats_->tracedShare;
+                }
+                gfx::TextureHandle reflection = v.reflection;
+                bool temporal = false, denoised = false;
+                // ---- Denoiser (RtDenoise.h): temporal + a-trous + upsample; replaces kRtTemporal when on.
+                stats_.rtDenoiseReason.clear();
+                if (rte->get("denoise") > 0.5f && !debugInstances) {
+                    const int iterCap = quality_ >= PrismaQuality::High ? 5 : quality_ == PrismaQuality::Medium ? 3 : 2;
+                    if (!rtDenoise_) rtDenoise_ = std::make_shared<RtDenoisePass>();
+                    if (!rtDenoise_->init(dev)) stats_.rtDenoiseReason = rtDenoise_->lastError();
+                    else {
+                        if (!RtDenoisePass::matches(v.denoise, plan.width, plan.height, w, h)) {
+                            v.denoise.forEach([&](gfx::TextureHandle& t) { retireTarget(t); });
+                            v.denoise = RtDenoiseImages{};
+                            v.denoiseValid = false;
+                        }
+                        if (!rtDenoise_->ensure(v.denoise, plan.width, plan.height, w, h)) {
+                            stats_.rtDenoiseReason = rtDenoise_->lastError();
+                            v.denoise.forEach([&](gfx::TextureHandle& t) { retireTarget(t); });
+                            v.denoise = RtDenoiseImages{};
+                        } else {
+                            RtDenoiseView dv;
+                            std::memcpy(dv.invViewProj, inverseViewProjFrame.m, sizeof dv.invViewProj);
+                            std::memcpy(dv.prevViewProj, v.previousViewProj.m, sizeof dv.prevViewProj);
+                            std::memcpy(dv.prevInvViewProj, v.previousInvViewProj.m, sizeof dv.prevInvViewProj);
+                            dv.eye[0] = f.cameraPos.x; dv.eye[1] = f.cameraPos.y; dv.eye[2] = f.cameraPos.z;
+                            dv.prevEye[0] = v.previousCameraPos.x; dv.prevEye[1] = v.previousCameraPos.y; dv.prevEye[2] = v.previousCameraPos.z;
+                            dv.flipY = view.flipY; dv.zeroToOne = view.zeroToOne;
+                            dv.width = plan.width; dv.height = plan.height; dv.sceneWidth = w; dv.sceneHeight = h;
+                            dv.historyValid = v.valid && v.denoiseValid;
+                            dv.temporal = rte->get("temporal") > 0.5f;
+                            dv.historyFrames = std::clamp(rte->get("historyFrames"), 1.0f, 128.0f);
+                            dv.fireflyClamp = std::max(rte->get("fireflyClamp"), 0.0f);
+                            dv.iterations = std::min(int(std::lround(std::clamp(rte->get("denoiseIterations"), 0.0f, 5.0f))), iterCap);
+                            dv.maxRoughness = view.maxRoughness;
+                            dv.mirrorRoughness = view.mirrorRoughness;
+                            dv.maxRadius = 8.0f * float(plan.width) / 320.0f + 8.0f;   // ~16 px at 320, ~32 at 960
+                            RtDenoiseInputs di;
+                            di.reflection = v.reflection; di.aux = v.aux; di.depth = depthTex; di.surfaceGbuffer = surfaceGBuffer_;
+                            RtDenoiseResult dr;
+                            stats_.rtHistoryReset = !dv.historyValid;
+                            if (rtDenoise_->run(dv, di, v.denoise, dr)) {
+                                reflection = dr.output;
+                                denoised = true;
+                                temporal = dv.temporal;
+                                v.denoiseValid = true;
+                                stats_.rtDenoiseIterations = dv.iterations;
+                                stats_.rtDenoisePasses = dr.passes;
+                            } else {
+                                stats_.rtDenoiseReason = rtDenoise_->lastError();
+                                v.denoiseValid = false;
+                            }
+                        }
+                    }
+                    if (!denoised && !stats_.rtDenoiseReason.empty()) {
+                        static std::string lastDenoise;
+                        if (lastDenoise != stats_.rtDenoiseReason) {
+                            lastDenoise = stats_.rtDenoiseReason;
+                            std::fprintf(stderr, "[postfx] rayTracedReflections denoiser inactive: %s\n", lastDenoise.c_str());
+                        }
+                    }
+                } else if (v.denoiseValid) {
+                    v.denoiseValid = false;   // history goes stale while off
+                }
+                stats_.rtDenoise = denoised;
+                if (!denoised && rte->get("temporal") > 0.5f && !debugInstances && program(kRtTemporal).valid()) {
+                    const int next = 1 - v.current;
+                    ExtraU x{};
+                    fillExtra(x, plan.width, plan.height);
+                    std::memcpy(x.vp0, v.previousViewProj.m, sizeof v.previousViewProj.m);   // previous frame
+                    put(x.p0, 1.0f / float(plan.width), 1.0f / float(plan.height), v.valid ? 1.0f : 0.0f, 0.85f);
+                    const Target dst{v.history[next], plan.width, plan.height, gfx::PixelFormat::RGBA16F};
+                    const int before = stats_.passes;
+                    draw(set, dst, pipes_[kRtTemporal], &x, sizeof x,
+                         {{0, v.reflection}, {1, v.history[v.current]}, {2, depthTex}});
+                    if (stats_.passes > before) { v.current = next; reflection = v.history[next]; temporal = true; }
+                }
+                const Target out = target(set, kRtOut, w, h);
+                if (!out.tex.valid()) return fail("composite target unavailable");
+                ExtraU c{};
+                fillExtra(c, w, h);
+                const float maxRough = view.maxRoughness;
+                put(c.p0, std::clamp(rte->get("intensity"), 0.0f, 1.0f), maxRough, maxRough * 0.75f, view.fogDensity);
+                if (denoised) put(c.p1, 1.0f / float(w), 1.0f / float(h), 1.0f, 0);   // scene-size premultiplied image
+                else put(c.p1, 1.0f / float(plan.width), 1.0f / float(plan.height), 0, debugInstances ? 1.0f : 0.0f);
+                const int before = stats_.passes;
+                draw(set, out, pipes_[kRtComposite], &c, sizeof c,
+                     {{0, scene.tex}, {1, reflection}, {2, surfaceGBuffer_}, {3, specularWeight_},
+                      {4, specularEnvironment_}, {5, depthTex}, {6, v.aux}});
+                if (stats_.passes <= before) return fail("composite draw failed");
+                scene = out;
+                v.previousViewProj = f.viewProj;
+                v.previousInvViewProj = inverseViewProjFrame;
+                v.previousCameraPos = f.cameraPos;
+                v.previousForward = forward;
+                v.valid = true;
+                ++v.frame;
+                stats_.rtHybrid = hybrid;
+                stats_.rtTemporal = temporal;
+                stats_.rtWidth = plan.width; stats_.rtHeight = plan.height;
+                if (plan.hybrid && !hybrid) stats_.rtReason = "hybrid unavailable (SSR hit variant), full mode used";
+                stats_.rtSsrFallback = view.ssrFallback;
+                return true;
+            };
+            stats_.rtReflections = encode();
+            if (!stats_.rtReflections) {
+                if (auto it = rtViews_.find(viewId_); it != rtViews_.end()) it->second.valid = false;
+                static std::string lastReason;
+                if (stats_.rtReason != lastReason) {
+                    lastReason = stats_.rtReason;
+                    std::fprintf(stderr, "[postfx] rayTracedReflections inactive: %s\n", lastReason.c_str());
+                }
+            }
+        }
+        rtFrameFresh_ = false;
+        if (const PrismaEffect* r = find(PrismaType::ScreenSpaceReflections);
+            !stats_.rtReflections && r && r->get("intensity") > 0 && depthTex.valid() && scene.tex.valid() && program(kSsr).valid()) {
             const Target reflected = target(set, kSsrOut, w, h);
+            // Surface G-buffer (opt-in, surfaceGBuffer = 1): same-size texture of THIS frame only.
+            const bool useGbuffer = r->get("surfaceGBuffer") > 0.5f && surfaceGBuffer_.valid() &&
+                                    surfaceGBufferW_ == w && surfaceGBufferH_ == h && program(kSsrGbuffer).valid();
+            stats_.ssrSurfaceGBuffer = useGbuffer;
             if (reflected.tex.valid()) {
                 ExtraU x{};
-                fillExtra(x, w, h);
-                put(x.p0, r->get("intensity"), r->get("maxDistance"), r->get("thickness"),
-                    std::min(r->get("steps"), float(plan.maxSteps)));
-                put(x.p1, r->get("minNormalY"), r->get("fresnel"), r->get("edgeFade"), float(plan.refine));
-                put(x.p2, 1.0f / float(w), 1.0f / float(h), r->get("roughness"), 0);
+                fillSsr(x, *r);
+                // p3.w = 0: the forward model SSR already reflected the model pixels (PostFrame); the
+                // G-buffer variant then leaves every model pixel to it (no double reflection, no mirror
+                // on skin / cloth) and reflects only what the forward pass cannot (non-model surfaces).
+                if (useGbuffer && f.forwardModelReflections) x.p3[3] = 0.0f;
+                stats_.ssrSkipsModelPixels = useGbuffer && f.forwardModelReflections;
                 const int before = stats_.passes;
-                draw(set, reflected, pipes_[kSsr], &x, sizeof x, {{0, scene.tex}, {1, depthTex}});
+                if (useGbuffer)
+                    draw(set, reflected, pipes_[kSsrGbuffer], &x, sizeof x, {{0, scene.tex}, {1, depthTex}, {2, surfaceGBuffer_}});
+                else
+                    draw(set, reflected, pipes_[kSsr], &x, sizeof x, {{0, scene.tex}, {1, depthTex}});
                 if (stats_.passes > before) { scene = reflected; ssrEncoded = true; }
             }
         }
@@ -1988,6 +3296,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         resetAutoExposure(viewId_);
     }
 
+    dev.setGpuPassLabel("post.exposure");
     // ---- Stage 23: GPU-only HDR eye adaptation (linear scene -> log luminance
     // pyramid -> 1x1 exposure ping-pong). The 1x1 multiplier is applied in
     // composite BEFORE tone mapping; never post-process UI/HUD.
@@ -1998,19 +3307,18 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     // profile-authored manual mode; the old GPU auto flag is not required
     // when the user explicitly selected fixed HDR exposure.
     const auto manualOverride = viewManualExposure_.find(viewId_);
-    const bool manualSelected = hdrFrame_ && autoEffect &&
-        (manualOverride != viewManualExposure_.end()
-            ? manualOverride->second.enabled
-            : autoEffect->get("manualExposure") > 0.5f);
-    const float manualRawEV = manualSelected
-        ? (manualOverride != viewManualExposure_.end()
-            ? manualOverride->second.ev : autoEffect->get("manualEV"))
-        : 0.0f;
+    const bool inheritedManual=autoEffect&&(manualOverride!=viewManualExposure_.end()?
+        manualOverride->second.enabled:autoEffect->get("manualExposure")>0.5f);
+    const bool manualSelected=hdrFrame_&&autoEffect&&liveTuning_.outputManualMode(viewId_,inheritedManual);
+    const float inheritedEV=autoEffect?(manualOverride!=viewManualExposure_.end()?
+        manualOverride->second.ev:autoEffect->get("manualEV")):0.f;
+    const float manualRawEV=manualSelected?liveTuning_.outputManualEV(viewId_,inheritedEV):0.f;
     // Guard both JSON and native-mutated profiles: NaN/Inf must never
     // propagate into scene-linear color or produce invalid HDR pixels.
     const float manualEV = std::isfinite(manualRawEV)
         ? std::clamp(manualRawEV,-12.0f,12.0f) : 0.0f;
-    if (manualSelected) resetAutoExposure(viewId_);
+    const bool preserveManualHistory=manualSelected&&(liveTuning_.hasManualOverride(viewId_)||liveTuning_.hdrExposureHold(viewId_));
+    if(manualSelected&&!preserveManualHistory)resetAutoExposure(viewId_);
     const char* autoFlag = std::getenv("AIVERSE_PRISMA_AUTO_EXPOSURE");
     const bool autoRequested = hdrFrame_ && autoEffect && !manualSelected &&
         autoFlag && std::strcmp(autoFlag, "1") == 0;
@@ -2019,9 +3327,10 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     // position may therefore use independent cinematic exposure controls.
     const auto freezeOverride = viewExposureFreeze_.find(viewId_);
     const bool freezeRequested = autoRequested &&
-        (freezeOverride != viewExposureFreeze_.end()
+        (liveTuning_.outputExposurePending(viewId_)||liveTuning_.hdrPending()||
+         (freezeOverride != viewExposureFreeze_.end()
             ? freezeOverride->second
-            : autoEffect->get("freezeExposure") > 0.5f);
+            : autoEffect->get("freezeExposure") > 0.5f));
     ExposureMeterRegion meterRegion{};
     if (autoEffect) {
         meterRegion.enabled = autoEffect->get("meterRegionEnabled") > 0.5f;
@@ -2055,6 +3364,15 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     }
     const bool histogramRequested = autoRequested && autoEffect->get("histogram") > 0.5f;
     bool histogramEncoded = false;
+    // meterInterval N > 1: measure every Nth frame and keep the last adapted exposure between
+    // meters. The adaptation time step spans the skipped frames, so speed in seconds is unchanged.
+    if (!automaticExposure.valid() && autoRequested) {
+        const int interval = std::clamp(int(autoEffect->get("meterInterval") + 0.5f), 1, 8);
+        if (auto it = exposureViews_.find(viewId_); interval > 1 && it != exposureViews_.end() &&
+            it->second.valid && it->second.history[it->second.current].valid() &&
+            ++it->second.skipped < interval)
+            automaticExposure = it->second.history[it->second.current];
+    }
     if (!automaticExposure.valid() && autoRequested &&
         program(kExposureLog).valid() &&
         program(kExposureReduce).valid() && program(kExposureAdapt).valid()) {
@@ -2064,15 +3382,20 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         int pw = w, ph = h;
         bool valid = source.valid();
         for (int level = 0; valid && (pw > 1 || ph > 1) && level < 15; ++level) {
-            const int nextW = std::max(1, (pw + 1) / 2);
-            const int nextH = std::max(1, (ph + 1) / 2);
+            // 4:1 per axis where the source allows it: the four taps sit one source texel from the
+            // block centre, so each bilinear fetch averages a 2x2 quad and one pass covers 4x4 texels
+            // (half the passes of a 2:1 pyramid; each tiny pass costs a render-pass round trip).
+            // The luminance pass takes log2 of those 2x2 radiance means (a metering-only bias).
+            const int fx = pw >= 4 ? 4 : 2, fy = ph >= 4 ? 4 : 2;
+            const int nextW = std::max(1, (pw + fx - 1) / fx);
+            const int nextH = std::max(1, (ph + fy - 1) / fy);
             const Target mip = target(set, kExposureMip + level, nextW, nextH);
             if (!mip.tex.valid() || !depthFor(set, nextW, nextH).valid()) {
                 valid = false;
                 break;
             }
             ExposureMeterU measure{};
-            put(measure.px, 1.0f / float(pw), 1.0f / float(ph), flip, 0);
+            put(measure.px, float(fx / 2) / float(pw), float(fy / 2) / float(ph), flip, 0);
             if (level == 0) {
                 put(measure.p0, autoEffect->get("centerWeight"),
                     autoEffect->get("centerRadius"),
@@ -2174,7 +3497,8 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
                 ? std::clamp(float(timeNow - exposureView.time), 0.0f, 0.1f)
                 : 0.0f;
             SimpleU adapt{};
-            put(adapt.px, 1, 1, flip, 0);
+            // px.xy: partial dark adaptation (kExposureAdapt); darkAdaptation 0 = the old full adaptation.
+            put(adapt.px, autoEffect->get("darkAdaptation"), autoEffect->get("darkEV"), flip, 0);
             put(adapt.p0, dt, autoEffect->get("speedUp"),
                 autoEffect->get("speedDown"), exposureView.valid ? 1.0f : 0.0f);
             put(adapt.sun, autoEffect->get("keyValue"),
@@ -2186,18 +3510,21 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
             exposureView.current = nextIndex;
             exposureView.valid = true;
             exposureView.time = timeNow;
+            exposureView.skipped = 0;
             automaticExposure = nextExposure;
             exposureRegionMeteredThisFrame = regionRequested;
         } else {
             exposureView.valid = false;
         }
         } // complete metering pyramid only
-    } else if (!automaticExposure.valid()) {
+    } else if (!automaticExposure.valid()&&!preserveManualHistory&&
+               !(!hdrFrame_&&liveTuning_.hdrExposureHold(viewId_))) {
         // No authored/usable meter this frame: preserve allocated storage,
         // but invalidate previous luminance for the next cold frame.
         resetAutoExposure(viewId_);
     }
 
+    dev.setGpuPassLabel("post.velocity_motion");
     // ---- Stage 42: one camera/object velocity pass feeds both HDR temporal
     // reconstruction and shutter blur. Temporal history is keyed by viewId,
     // not shared by same-resolution Scene/Game cameras.
@@ -2231,20 +3558,33 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     const PrismaEffect* motionEffect = find(PrismaType::MotionBlur);
     const PrismaEffect* temporalEffect = find(PrismaType::TemporalResolve);
 
-    const char* temporalFlag = std::getenv("AIVERSE_PRISMA_TEMPORAL");
+    const bool temporalFlag = prismaOptIn("AIVERSE_PRISMA_TEMPORAL");
     const bool motionRequested = hdrFrame_ && motionEffect &&
         prismaOptIn("AIVERSE_PRISMA_MOTION_BLUR") && motionEffect->get("intensity")>0 &&
         motionEffect->get("maxPixels")>0;
     const bool rejectedHistory = viewHistoryAdmissionRejected_.count(viewId_) != 0 ||
         (temporalViews_.count(viewId_) != 0 &&
          temporalViews_.at(viewId_).preflightRejected);
-    const bool temporalRequested = hdrFrame_ && temporalEffect && temporalFlag &&
-        std::strcmp(temporalFlag,"1")==0 && !rejectedHistory &&
+    const bool temporalRequested = hdrFrame_ && temporalEffect && temporalFlag && !rejectedHistory &&
         temporalEffect->get("historyWeight")>0;
     std::string dlssReason;
     const bool dlssWanted = !temporalRequested && dlssActive(&dlssReason);
     const gfx::TextureHandle sceneDepth = depthFor(set,w,h);
     const gfx::TextureHandle scratchDepth = depthFor(set,w,h,true);
+    mat4 previousReceiverProjection=motionView.previousViewProj;
+    bool mappedMacroMotion=false;
+    if(temporalRequested&&previousValid){
+        const auto old=temporalViews_.find(viewId_);
+        if(old!=temporalViews_.end()&&old->second.valid&&
+           old->second.width==outW&&old->second.height==outH&&
+           old->second.inputWidth==w&&old->second.inputHeight==h&&
+           !old->second.macroStamp.uncertain&&!f.macroTemporal.uncertain&&
+           old->second.macroStamp.count==old->second.macroRigid.identity.count&&
+           f.macroTemporal.count==f.macroRigidMotion.identity.count){
+            mappedMacroMotion=macro::rigidMacroPreviousProjection(old->second.macroRigid,
+                f.macroRigidMotion,motionView.previousViewProj,previousReceiverProjection);
+        }
+    }
     Target velocity;
     if (previousValid && (motionRequested || temporalRequested || dlssWanted) &&
         scene.tex.valid() && sceneDepth.valid() && scratchDepth.valid() &&
@@ -2254,11 +3594,11 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
             MotionUniforms vectors{};
             put(vectors.px,1.0f/float(w),1.0f/float(h),flip,0);
             put(vectors.p0,dev.info().clipDepthZeroToOne?1.0f:0.0f,
-                validVelocity?1.0f:0.0f,0,0);
+                validVelocity&&!mappedMacroMotion?1.0f:0.0f,0,0);
             const mat4 inverseViewProj=f.viewProj.inverse();
             std::memcpy(vectors.inv0,inverseViewProj.m,sizeof inverseViewProj.m);
-            std::memcpy(vectors.prev0,motionView.previousViewProj.m,
-                        sizeof motionView.previousViewProj.m);
+            std::memcpy(vectors.prev0,previousReceiverProjection.m,
+                        sizeof previousReceiverProjection.m);
             gfx::PassDesc pass{};
             pass.colorTarget=velocity.tex;
             pass.depthTarget=scratchDepth; // cannot bind sampled scene depth as attachment
@@ -2327,6 +3667,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
                 motionEffect->get("reactiveTapRejection") > 0.001f;
         }
     }
+    dev.setGpuPassLabel("post.dof");
     // ---- Depth of Field: camera-linear focus plane (metricFocus)
     // while preserving the existing device-depth result for old profiles.
     // The scene depth texture must NEVER be attached for depth writes while
@@ -2392,6 +3733,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }
     }
 
+    dev.setGpuPassLabel("post.fxaa");
     // ---- FXAA: the composite reads the anti-aliased image instead of the scene
     const PrismaEffect* smaaEffect = find(PrismaType::Smaa);
     const bool smaaWanted = smaaEffect && program(kSmaaEdge).valid() && program(kSmaaWeight).valid() &&
@@ -2463,6 +3805,503 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         } // valid SDR FXAA attachments only
     }
 
+    dev.setGpuPassLabel("post.temporal");
+    // Native-output temporal reconstruction runs after shutter blur and DoF
+    // but BEFORE bloom, lens flare/streaks/halation, tilt-shift and sun
+    // shafts: those read `src`, and reading the unresolved (jittered, noisy)
+    // frame made their halos follow the per-frame jitter/noise (strobing
+    // bloom around HDR LED strips). History is never sampled by later passes,
+    // so they cannot shrink it.
+    float2 fallbackJitter{};
+    if (const auto it=temporalViews_.find(viewId_);
+        it!=temporalViews_.end() && it->second.jitterActive)
+        fallbackJitter=it->second.currentJitterUv;
+    bool temporalResolved=false;
+    const gfx::TextureHandle outputDepth = temporalRequested
+        ? depthFor(set,outW,outH,true) : gfx::TextureHandle{};
+    if (temporalRequested && src.tex.valid() && sceneDepth.valid() &&
+        outputDepth.valid() && program(kTemporalResolve).valid()) {
+        auto& history=temporalViews_[viewId_];
+        if (history.width != outW || history.height != outH ||
+            history.inputWidth != w || history.inputHeight != h) {
+            for (auto& handle : history.history) retireTarget(handle);
+            retireMacroReceiverHistory(history);
+            history.width=outW;history.height=outH;
+            history.inputWidth=w;history.inputHeight=h;
+            history.valid=false;history.current=0;
+        }
+        for (auto& handle : history.history) {
+            if (handle.valid()) continue;
+            gfx::TextureDesc desc{};
+            desc.width=outW;desc.height=outH;
+            desc.format=gfx::PixelFormat::RGBA16F;
+            desc.filter=gfx::Filter::Nearest;
+            desc.renderTarget=true;
+            desc.label="prisma temporal camera history";
+            handle=dev.createTexture(desc);
+        }
+        const int next=1-history.current;
+        const gfx::TextureHandle targetHistory=history.history[next];
+        const gfx::TextureHandle previousHistory=history.history[history.current];
+        if (targetHistory.valid() && previousHistory.valid()) {
+            const bool receiverWanted=(stats_.macroReceiverReplayEncoded||stats_.macroReceiverMrtEncoded)&&
+                w==outW&&h==outH&&!rasterSceneReady&&!motionRequested&&!motionBlurEncoded&&!depthOfFieldEncoded;
+            bool receiverMode=receiverWanted&&prepareMacroReceiverHistory(history,w,h);
+            const bool pointOptIn=prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_POINT_HISTORY");
+            const bool unresolvedJitter=f.resolvedJitter.x==0.f&&f.resolvedJitter.y==0.f;
+            const bool nativeJitterNow=receiverMode&&stats_.macroReceiverReplayEncoded&&
+                !stats_.macroReceiverMrtEncoded&&pointOptIn&&
+                prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_JITTER_HISTORY")&&history.jitterActive&&unresolvedJitter&&
+                macro::nativeGraphJitterFrameMatches(f.macroReceivers.sources,f.viewProj,uint32_t(w),uint32_t(h),
+                    history.currentJitterUv);
+            macro::ReceiverMotionMappings mappings{};
+            uint32_t mappedSources=0,mappedGraphs=0,mappedGraphPoints=0;
+            const bool nativeJitterPair=nativeJitterNow&&history.receiverNativeJitterGrid&&
+                macro::nativeGraphJitterFrameMatches(history.receiverSources,motionView.previousViewProj,
+                    uint32_t(w),uint32_t(h),history.previousJitterUv);
+            if(receiverMode&&history.valid&&previousValid&&history.receiverValid){
+                // Exact graph grid mapping remains unjittered. Point
+                // matching can cross two proven native jitter phases only.
+                const bool noJitter=!history.jitterActive&&history.currentJitterUv.x==0.f&&history.currentJitterUv.y==0.f&&
+                    history.previousJitterUv.x==0.f&&history.previousJitterUv.y==0.f&&unresolvedJitter&&
+                    !history.receiverNativeJitterGrid;
+                const macro::GraphReceiverMappingContext graph{f.viewProj,uint32_t(w),uint32_t(h),
+                    pointOptIn,nativeJitterPair,nativeJitterPair?history.currentJitterUv:float2{},
+                    nativeJitterPair?history.previousJitterUv:float2{}};
+                mappedSources=macro::buildReceiverMotionMappings(f.macroReceivers.sources,
+                    history.receiverSources,motionView.previousViewProj,mappings,
+                    (noJitter||nativeJitterPair)?&graph:nullptr,&mappedGraphs,&mappedGraphPoints);
+            }
+            macro::SurfaceRayPlanarResolvePlan planarPlan{},secondPlan{};
+            macro::SurfaceRayTriangleResolvePlan trianglePlan{};
+            macro::SurfaceRayTriangleLargeMappings largeMappings{};
+            macro::SurfaceRayTriangleLargeExtra largePatch{};
+            gfx::TextureHandle virtualPage{};float4 virtualInfo{};bool virtualReused=false;
+            gfx::PipelineHandle planarPipe{};
+            const bool pairedRequested=macro::surfaceRayPlanarOptIn()&&
+                prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_REINTERSECTION_RESOLVE");
+            const bool adaptivePlanar=pairedRequested&&prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_REINTERSECTION_ADAPTIVE");
+            const bool multiPlanar=pairedRequested&&prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_REINTERSECTION_MULTI");
+            const bool triangleRequested=pairedRequested&&prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_TRIANGLE_RESOLVE");
+            const bool largeTriangleRequested=triangleRequested&&
+                prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_TRIANGLE_LARGE_RESOLVE")&&
+                dev.maxUniformBytes()>=sizeof(LargeTriangleReceiverTemporalUniforms);
+            const bool virtualTriangleRequested=triangleRequested&&macro::surfaceRayTriangleVirtualOptIn()&&
+                prismaOptIn("AIVERSE_MACRO_SURFACE_RAY_TRIANGLE_VIRTUAL_RESOLVE")&&
+                dev.maxUniformBytes()>=sizeof(VirtualTriangleReceiverTemporalUniforms)&&dev.maxFragmentTextureSlots()>=8&&
+                dev.supports(gfx::PixelFormat::RGBA32F);
+            if(!adaptivePlanar)history.planarBudget={};
+            bool planarTimingUsed=false;double planarGpuMs=0.;
+            uint32_t planarCap=macro::maxSurfaceRayPlanarResolveSites;
+            if(receiverMode&&mappedGraphPoints&&pairedRequested){
+                // If multi mode was explicitly requested, even a non-replay
+                // receiver permutation must not silently use approximate
+                // point rows without paired certificates.
+                const bool pairReplay=stats_.macroReceiverReplayEncoded&&!stats_.macroReceiverMrtEncoded;
+                if(pairReplay&&triangleRequested&&macro::surfaceRayTriangleReplayOptIn()&&
+                   (virtualTriangleRequested||dev.maxUniformBytes()>=sizeof(TriangleReceiverTemporalUniforms))&&
+                   macro::makeSurfaceRayTriangleResolvePlan(f.macroReceivers.sources,history.receiverSources,
+                       mappings,uint32_t(w),uint32_t(h),trianglePlan,virtualTriangleRequested?
+                           macro::maxSurfaceRayVirtualFaces:largeTriangleRequested?
+                           macro::maxSurfaceRayTriangleLargeFaces:macro::maxSurfaceRayTriangleResolveFaces))
+                    planarPlan=trianglePlan.base;
+                else if(pairReplay)macro::makeSurfaceRayPlanarResolvePlan(f.macroReceivers.sources,history.receiverSources,
+                    mappings,uint32_t(w),uint32_t(h),planarPlan,0,multiPlanar);
+                if(multiPlanar||triangleRequested){
+                    if(multiPlanar&&!trianglePlan.base.program&&planarPlan.program&&
+                       dev.maxUniformBytes()>=sizeof(DualPlanarReceiverTemporalUniforms))
+                        macro::makeSurfaceRayPlanarResolvePlan(f.macroReceivers.sources,history.receiverSources,
+                            mappings,uint32_t(w),uint32_t(h),secondPlan,uint32_t(planarPlan.uniforms.gate.x),true);
+                    const auto removed=macro::restrictSurfaceRayPlanarPointRows(mappings,planarPlan,secondPlan);
+                    mappedSources-=removed;mappedGraphs-=removed;mappedGraphPoints-=removed;
+                    // Canonical graph-key order avoids extra PSOs if projected
+                    // coverage rankings of the two chosen sources swap.
+                    if(secondPlan.program&&secondPlan.program->specializationKey()<planarPlan.program->specializationKey())
+                        std::swap(planarPlan,secondPlan);
+                }
+            }
+            // A STRATA point row is never allowed to reach the ordinary
+            // approximate history consumer. Only a selected triangle plan
+            // can keep it; a subsequent PSO/page failure removes that row.
+            if(mappedGraphPoints){
+                const auto removed=macro::restrictSurfaceRayStrataPointRows(mappings,f.macroReceivers.sources,trianglePlan.base);
+                mappedSources-=removed;mappedGraphs-=removed;mappedGraphPoints-=removed;
+            }
+            const bool virtualTriangle=virtualTriangleRequested&&trianglePlan.patch&&
+                trianglePlan.patch->faces.size()>macro::maxSurfaceRayTriangleResolveFaces;
+            const bool largeTriangle=!virtualTriangle&&trianglePlan.patch&&
+                trianglePlan.patch->faces.size()>macro::maxSurfaceRayTriangleResolveFaces;
+            if(planarPlan.program){
+                bool scheduleReady=true;
+                if(adaptivePlanar){
+                    const auto timing=scopedGpuTimings_.find(viewId_);
+                    const bool present=timing!=scopedGpuTimings_.end();
+                    auto& budget=history.planarBudget;
+                    planarTimingUsed=budget.observe(present?timing->second.sampleSequence:0,
+                        present?timing->second.lastGpuMs:0.,present?timing->second.gpuFenceAtRead:0,
+                        dev.gpuCompletedFence(),temporalEffect->get("targetGpuMs"));
+                    if(planarTimingUsed)planarGpuMs=timing->second.lastGpuMs;
+                    planarCap=budget.cap;
+                    scheduleReady=macro::applySurfaceRayPlanarResolveSchedule(planarPlan,uint32_t(w),uint32_t(h),
+                        planarCap,budget.ordinal,true);
+                    if(secondPlan.program)
+                        scheduleReady=macro::applySurfaceRayPlanarResolveSchedule(secondPlan,uint32_t(w),uint32_t(h),
+                            planarCap,budget.ordinal,true)&&scheduleReady;
+                }
+                if(largeTriangle){
+                    // Charge the worst-case 18 neighbourhood rays times
+                    // every competing face, not just the two final roots.
+                    planarCap=macro::surfaceRayTriangleLargeSiteCap(planarCap,uint32_t(trianglePlan.patch->faces.size()));
+                    scheduleReady=scheduleReady&&macro::applySurfaceRayPlanarResolveSchedule(planarPlan,
+                        uint32_t(w),uint32_t(h),planarCap,history.planarBudget.ordinal,adaptivePlanar)&&
+                        macro::compactSurfaceRayTriangleMappings(mappings,largeMappings)&&
+                        macro::packSurfaceRayTriangleLargePatch(trianglePlan,largePatch);
+                }
+                if(virtualTriangle){
+                    planarCap=std::min(planarCap,macro::maxSurfaceRayVirtualSites);
+                    scheduleReady=scheduleReady&&macro::applySurfaceRayPlanarResolveSchedule(planarPlan,
+                        uint32_t(w),uint32_t(h),planarCap,history.planarBudget.ordinal,adaptivePlanar);
+                }
+                // Shared global schedule: mutually exclusive receiver owner
+                // branches can launch at most ONE pair at a scheduled pixel.
+                if(secondPlan.program)scheduleReady=scheduleReady&&
+                    secondPlan.sites==planarPlan.sites&&secondPlan.uniforms.gate.z==planarPlan.uniforms.gate.z&&
+                    secondPlan.uniforms.n.w==planarPlan.uniforms.n.w;
+                if(scheduleReady)planarPipe=macroPlanarReceiverProgram(*planarPlan.program,secondPlan.program,
+                    trianglePlan.base.program!=nullptr,largeTriangle,virtualTriangle);
+                if(planarPipe.valid()&&virtualTriangle){
+                    const auto* source=macro::temporalReceiverByOwner(f.macroReceivers.sources,uint32_t(planarPlan.uniforms.gate.x));
+                    if(source&&source->graphHistory.trianglePatch.get()==trianglePlan.patch)
+                        virtualPage=macroVirtualTrianglePage(source->graphHistory.trianglePatch,virtualInfo,virtualReused);
+                    if(!virtualPage.valid())planarPipe={};
+                }
+                if(!planarPipe.valid()){
+                    if(macro::disableSurfaceRayPlanarResolveRow(planarPlan,mappings)){
+                        --mappedSources;--mappedGraphs;--mappedGraphPoints;
+                    }
+                    if(macro::disableSurfaceRayPlanarResolveRow(secondPlan,mappings)){
+                        --mappedSources;--mappedGraphs;--mappedGraphPoints;
+                    }
+                    planarPlan={};secondPlan={};trianglePlan={};
+                }
+            }
+            const bool canUseHistory=history.valid&&previousValid&&velocity.tex.valid();
+            const bool canonicalCompatible=mappedMacroMotion||
+                macro::permitTemporalHistory(history.macroStamp,f.macroTemporal);
+            bool useHistory=false;
+            TemporalUniforms uniforms{};
+            const auto encodeResolve=[&](bool local)->bool{
+                useHistory=local?(history.valid&&previousValid&&history.receiverValid&&mappedSources>0):
+                    (canUseHistory&&canonicalCompatible&&!(triangleRequested&&f.macroTemporal.involved()));
+                put(uniforms.px,1.0f/float(outW),1.0f/float(outH),flip,local&&nativeJitterNow?1.f:0.f);
+                // Mixed-owner spatial sharpening is not provenance-safe.
+                put(uniforms.inputPx,1.0f/float(w),1.0f/float(h),
+                    local?0.f:temporalEffect->get("reconstructionSharpness"),
+                    local?(stats_.macroReceiverMrtEncoded?1.f:0.f):
+                        (useHistory&&mappedMacroMotion?1.f:0.f));
+                put(uniforms.p0,dev.info().clipDepthZeroToOne?1.0f:0.0f,
+                    useHistory?1.0f:0.0f,temporalEffect->get("historyWeight"),
+                    temporalEffect->get("reactiveStrength"));
+                put(uniforms.sun,temporalEffect->get("depthThreshold"),
+                    temporalEffect->get("motionScale"),validReactive?1.0f:0.0f,
+                    temporalEffect->get("historyConfidence"));
+                put(uniforms.jitter,history.currentJitterUv.x,history.currentJitterUv.y,
+                    history.previousJitterUv.x,history.previousJitterUv.y);
+                const mat4 inverseViewProj=f.viewProj.inverse();
+                std::memcpy(uniforms.inv0,inverseViewProj.m,sizeof inverseViewProj.m);
+                std::memcpy(uniforms.prev0,previousReceiverProjection.m,sizeof previousReceiverProjection.m);
+                if(local){
+                    gfx::RenderTargetPassDesc pass;
+                    pass.colorCount=1;pass.colors[0].texture=targetHistory;
+                    pass.colors[0].clearColor[3]=1.f;pass.depth.texture=outputDepth;
+                    if(!dev.beginRenderTargets(pass))return false;
+                    if(!dev.setPipelineChecked(planarPipe.valid()?planarPipe:pipes_[kMacroReceiverResolve])){dev.endPass();return false;}
+                }else{
+                    gfx::PassDesc pass{};
+                    pass.colorTarget=targetHistory;pass.depthTarget=outputDepth;
+                    pass.clearColor[3]=1.f;dev.beginPass(pass);dev.setPipeline(pipes_[kTemporalResolve]);
+                }
+                dev.setViewport({0,0,outW,outH});dev.setVertexBuffer(triangle_);
+                if(local){
+                    if(planarPipe.valid()&&virtualTriangle){
+                        VirtualTriangleReceiverTemporalUniforms u{};u.planar.receiver.temporal=uniforms;
+                        u.planar.receiver.mappings=mappings;u.planar.planar=planarPlan.uniforms;u.page=virtualInfo;
+                        dev.setUniforms(0,&u,sizeof u);
+                    }else if(planarPipe.valid()&&largeTriangle){
+                        LargeTriangleReceiverTemporalUniforms u{};u.temporal=uniforms;u.mappings=largeMappings;
+                        u.planar=planarPlan.uniforms;u.triangles=largePatch;
+                        dev.setUniforms(0,&u,sizeof u);
+                    }else if(planarPipe.valid()&&trianglePlan.base.program){
+                        TriangleReceiverTemporalUniforms u{};u.receiver.temporal=uniforms;
+                        u.receiver.mappings=mappings;u.planar=planarPlan.uniforms;u.triangle=trianglePlan.extra;
+                        dev.setUniforms(0,&u,sizeof u);
+                    }else if(planarPipe.valid()&&secondPlan.program){
+                        DualPlanarReceiverTemporalUniforms u{};u.receiver.temporal=uniforms;
+                        u.receiver.mappings=mappings;u.planar=planarPlan.uniforms;u.second=secondPlan.uniforms;
+                        dev.setUniforms(0,&u,sizeof u);
+                    }else if(planarPipe.valid()){
+                        PlanarReceiverTemporalUniforms u{};u.receiver.temporal=uniforms;
+                        u.receiver.mappings=mappings;u.planar=planarPlan.uniforms;
+                        dev.setUniforms(0,&u,sizeof u);
+                    }else{
+                        ReceiverTemporalUniforms u{};u.temporal=uniforms;u.mappings=mappings;
+                        dev.setUniforms(0,&u,sizeof u);
+                    }
+                }else dev.setUniforms(0,&uniforms,sizeof uniforms);
+                dev.setTexture(0,src.tex);
+                dev.setTexture(1,useHistory?previousHistory:black_);
+                dev.setTexture(2,velocity.tex.valid()?velocity.tex:black_);
+                dev.setTexture(3,sceneDepth);
+                dev.setTexture(4,validReactive?motionView.reactiveMask.texture:black_);
+                if(local){
+                    dev.setTexture(5,f.macroReceivers.targets.metadata);
+                    dev.setTexture(6,useHistory?history.receiverHistory:black_);
+                    if(planarPipe.valid()&&virtualTriangle)dev.setTexture(7,virtualPage);
+                }
+                dev.draw(3);dev.endPass();++stats_.passes;
+                return !local||dev.gpuHealthy();
+            };
+            // Failure in the optional permutation falls back to the existing
+            // conservative stamp path; never publish partial receiver data.
+            if(receiverMode&&!encodeResolve(true))receiverMode=false;
+            if(!receiverMode)encodeResolve(false);
+            stats_.macroTemporalHistoryEligible=useHistory&&f.macroTemporal.involved();
+            stats_.macroTemporalHistoryRejected=canUseHistory&&!useHistory;
+            stats_.macroRigidMotionUsed=useHistory&&mappedMacroMotion&&!receiverMode;
+            stats_.macroReceiverHistoryUsed=receiverMode&&useHistory;
+            stats_.macroReceiverMatchedSources=stats_.macroReceiverHistoryUsed?mappedSources:0u;
+            stats_.macroSurfaceRayHistoryMappedSources=stats_.macroReceiverHistoryUsed?mappedGraphs:0u;
+            stats_.macroSurfaceRayPointHistoryMappedSources=stats_.macroReceiverHistoryUsed?mappedGraphPoints:0u;
+            stats_.macroSurfaceRayJitterHistoryMappedSources=stats_.macroReceiverHistoryUsed&&nativeJitterPair?mappedGraphPoints:0u;
+            const bool pairedEncoded=stats_.macroReceiverHistoryUsed&&planarPipe.valid();
+            stats_.macroSurfaceRayReintersectionMappedSources=pairedEncoded?(secondPlan.program?2u:1u):0u;
+            stats_.macroSurfaceRayReintersectionSites=pairedEncoded?planarPlan.sites:0u;
+            if(pairedEncoded){
+                stats_.macroSurfaceRayReintersectionCap=planarCap;
+                stats_.macroSurfaceRayReintersectionStride=uint32_t(planarPlan.uniforms.gate.z);
+                stats_.macroSurfaceRayReintersectionPhaseCode=uint32_t(planarPlan.uniforms.n.w);
+                stats_.macroSurfaceRayReintersectionAdaptive=adaptivePlanar;
+                stats_.macroSurfaceRayReintersectionMulti=secondPlan.program!=nullptr;
+                stats_.macroSurfaceRayReintersectionTriangleFaces=trianglePlan.patch?
+                    uint32_t(trianglePlan.patch->faces.size()):0u;
+                stats_.macroSurfaceRayReintersectionTriangleTestLimit=18u*planarPlan.sites*
+                    (virtualTriangle?macro::maxSurfaceRayVirtualFaceVisits:stats_.macroSurfaceRayReintersectionTriangleFaces);
+                if(virtualTriangle){
+                    stats_.macroSurfaceRayReintersectionVirtualNodeLimit=18u*planarPlan.sites*macro::maxSurfaceRayVirtualNodeVisits;
+                    stats_.macroSurfaceRayReintersectionVirtualPageBytes=uint32_t(virtualInfo.z*virtualInfo.w)*16u;
+                    stats_.macroSurfaceRayReintersectionVirtualPageReused=virtualReused;
+                }
+                stats_.macroSurfaceRayReintersectionOwners={uint32_t(planarPlan.uniforms.gate.x),
+                    uint32_t(secondPlan.uniforms.gate.x)};
+                stats_.macroSurfaceRayReintersectionProjectedPixels={planarPlan.estimatedPixels,secondPlan.estimatedPixels};
+                stats_.macroSurfaceRayReintersectionTimingUsed=adaptivePlanar&&planarTimingUsed;
+                stats_.macroSurfaceRayReintersectionGpuMs=planarTimingUsed?planarGpuMs:0.;
+                if(adaptivePlanar)history.planarBudget.encoded();
+            }
+            // Previous receiver texture is no longer sampled: overwrite it
+            // in the SAME command stream, after canonical colour resolve.
+            // Store exactly the stable output grid and validated D32 depth.
+            bool stored=false;
+            if(receiverMode&&history.receiverHistory.valid()){
+                gfx::RenderTargetPassDesc pass;
+                pass.colorCount=1;pass.colors[0].texture=history.receiverHistory;
+                // All-zero packed metadata is explicitly invalid.
+                pass.depth.texture=outputDepth;
+                if(dev.beginRenderTargets(pass)){
+                    if(dev.setPipelineChecked(pipes_[kMacroReceiverStore])){
+                        dev.setViewport({0,0,outW,outH});dev.setVertexBuffer(triangle_);
+                        dev.setUniforms(0,&uniforms,sizeof uniforms);
+                        dev.setTexture(3,sceneDepth);dev.setTexture(5,f.macroReceivers.targets.metadata);
+                        dev.draw(3);++stats_.passes;stored=dev.gpuHealthy();
+                    }
+                    dev.endPass();
+                }
+            }
+            if(stored){
+                history.receiverSources.assign(f.macroReceivers.sources.begin(),f.macroReceivers.sources.end());
+                history.receiverValid=true;history.receiverNativeJitterGrid=nativeJitterNow;
+            }else retireMacroReceiverHistory(history);
+            stats_.macroReceiverHistoryStored=stored;
+            history.current=next;
+            history.valid=true;
+            history.macroStamp=f.macroTemporal;
+            history.macroRigid=f.macroRigidMotion;
+            history.previousJitterUv=history.currentJitterUv;
+            src={targetHistory,outW,outH,gfx::PixelFormat::RGBA16F};
+            temporalResolved=true;
+            stats_.temporalResolved=true;
+            stats_.temporalUpscaled=outW>w || outH>h;
+            stats_.temporalJittered=history.jitterActive;
+            stats_.jitterPixelX=history.currentJitterUv.x*float(w);
+            stats_.jitterPixelY=history.currentJitterUv.y*float(h);
+        } else {history.valid=false;retireMacroReceiverHistory(history);}
+    } else {
+        // Release camera-owned HDR history if its effect is off or the
+        // viewport switched to an unsupported quality/format.
+        auto it=temporalViews_.find(viewId_);
+        if (it!=temporalViews_.end()) {
+            for(auto& handle:it->second.history)retireTarget(handle);
+            retireMacroReceiverHistory(it->second);
+            temporalViews_.erase(it);
+        }
+    }
+
+    // ---- MACRO lens: depth-aware far-only defocus AFTER canonical history.
+    // Never bake a view-dependent blur into the sharp temporal/receiver
+    // history, and never apply a second blur over an authored LENS/DoF/tilt
+    // effect. Only native-size HDR depth/colour grids are certified here.
+    {
+        auto focusSettings=macro::automaticMacroFocusSettings();
+        focusSettings.enabled=prismaOptIn("AIVERSE_PRISMA_MACRO_FOCUS");
+        if(const auto it=viewMacroFocus_.find(viewId_);it!=viewMacroFocus_.end())
+            focusSettings=it->second;
+        const auto plan=macro::planMacroFocus(f.macroFocus,focusSettings,f.depthNear,f.depthFar);
+        if(plan.valid&&hdrFrame_&&dev.gpuHealthy()&&dev.supportsRenderTargetPasses()&&
+           w==outW&&h==outH&&!rasterSceneReady&&!dlssWanted&&
+           !motionBlurEncoded&&!depthOfFieldEncoded&&!find(PrismaType::DepthOfField)&&
+           !find(PrismaType::TiltShift)&&viewDepthOfField_.count(viewId_)==0&&
+           f.resolvedJitter.x==0.f&&f.resolvedJitter.y==0.f&&
+           src.tex.valid()&&src.w==w&&src.h==h&&sceneDepth.valid()&&black_.valid()&&program(kMacroFocus).valid()){
+            // Borrow the existing size-owned DoF colour target and scratch
+            // depth; the actual sampled scene depth is never attached.
+            const Target destination=target(set,kDof,w,h);
+            const auto scratch=depthFor(set,w,h,true);
+            gfx::TextureInfo depthInfo{};
+            if(destination.tex.valid()&&destination.tex!=src.tex&&
+               scratch.valid()&&scratch!=sceneDepth&&
+               dev.textureInfo(sceneDepth,depthInfo)&&depthInfo.width==w&&depthInfo.height==h&&
+               depthInfo.format==gfx::PixelFormat::Depth){
+                auto bokeh=macro::planMacroBokeh(focusSettings,w,h,quality_==PrismaQuality::High);
+                const uint8_t bokehCeiling=bokeh.tapLimit;
+                const bool adaptBokeh=macro::macroBokehTimingAdaptive(focusSettings,bokeh);
+                macro::MacroBokehGovernor bokehGovernor{};
+                bool bokehTimingUsed=false;
+                double bokehGpuMs=0.;
+                if(adaptBokeh){
+                    const auto timing=scopedGpuTimings_.find(viewId_);
+                    const bool hasTiming=timing!=scopedGpuTimings_.end();
+                    const uint64_t seq=hasTiming?timing->second.sampleSequence:0;
+                    const auto prior=macroBokehViews_.find(viewId_);
+                    if(previousBokehValid&&previousValid&&prior!=macroBokehViews_.end()&&
+                       prior->second.governor.ceiling==bokehCeiling&&
+                       prior->second.governor.targetGpuMs==focusSettings.bokehTargetGpuMs){
+                        bokehGovernor=prior->second.governor;
+                        const bool fresh=hasTiming&&macro::macroBokehTimingFresh(seq,
+                            timing->second.gpuFenceAtRead,dev.gpuCompletedFence());
+                        const double ms=hasTiming?timing->second.lastGpuMs:0.;
+                        bokehTimingUsed=bokehGovernor.observe(seq,ms,fresh);
+                        if(bokehTimingUsed)bokehGpuMs=ms;
+                    }else{
+                        // Baseline the current sequence: timings from before
+                        // this lens policy/cut/extent may not steer it.
+                        bokehGovernor.reset(bokehCeiling,focusSettings.bokehTargetGpuMs,seq);
+                    }
+                    bokeh.tapLimit=bokehGovernor.cap;
+                }
+                MacroFocusU u{};
+                put(u.px,1.f/float(w),1.f/float(h),flip,float(uint8_t(focusSettings.bokehMode)));
+                put(u.depthInfo,f.depthNear,f.depthFar,f.orthographic?1.f:0.f,float(bokeh.tapLimit));
+                put(u.lens,plan.focusDistance,plan.projectionY,plan.minSharpRange,plan.sharpFraction);
+                put(u.plane,focusSettings.focalPlaneSlope,focusSettings.fadeEndHalfHeightMetres,focusSettings.gradualFarDefocus?1.f:0.f,0);
+                put(u.focus,plan.radiusCapPixels,plan.fullBlurHalfHeight,plan.autofocus?1.f:0.f,bokeh.compactSmallRadius?1.f:0.f);
+                // Temporal resolves colour onto the unjittered grid, but
+                // original D32 remains in current native sample positions.
+                const float2 depthJitter=temporalResolved?fallbackJitter:float2{};
+                const float spotPixels=macro::macroFocusSpotRadius(focusSettings,w,h);
+                put(u.source,depthJitter.x,depthJitter.y,0,spotPixels);
+                gfx::TextureHandle meteredFocus;
+                MacroFocusView* meterView=nullptr;
+                int meterIndex=0;bool meterUsedHistory=false;
+                double meterTime=0;
+                // Checked 1x1 GPU pass. Unsupported meter keeps the
+                // original stateless centre-D32/fixed-focus shader.
+                if(plan.autofocus&&focusSettings.responseSeconds>0.f&&
+                   dev.supports(gfx::PixelFormat::RGBA32F)&&program(kMacroFocusMeter).valid()){
+                    auto& mv=macroFocusViews_[viewId_];
+                    for(auto& handle:mv.history)if(!handle.valid()){
+                        gfx::TextureDesc td;td.width=td.height=1;
+                        td.format=gfx::PixelFormat::RGBA32F;td.renderTarget=true;
+                        td.filter=gfx::Filter::Nearest;td.label="MACRO per-view autofocus history";
+                        handle=dev.createTexture(td);
+                    }
+                    const auto meterDepth=depthFor(set,1,1,true);
+                    meterIndex=1-mv.current;
+                    meterTime=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                    const double elapsed=meterTime-mv.time;
+                    meterUsedHistory=previousMacroFocusValid&&previousValid&&
+                        mv.orthographic==f.orthographic&&mv.depthNear==f.depthNear&&mv.depthFar==f.depthFar&&
+                        mv.spotPixels==spotPixels&&
+                        macro::macroFocusHistoryContinuous(elapsed);
+                    if(mv.history[0].valid()&&mv.history[1].valid()&&meterDepth.valid()&&meterDepth!=sceneDepth){
+                        MacroFocusU mu=u;
+                        mu.source[2]=meterUsedHistory?1.f:0.f;
+                        mu.focus[3]=macro::macroFocusResponseAlpha(elapsed,focusSettings.responseSeconds);
+                        gfx::RenderTargetPassDesc mp;
+                        mp.colorCount=1;mp.colors[0].texture=mv.history[meterIndex];
+                        mp.colors[0].clearColor[3]=0.f;mp.depth.texture=meterDepth;
+                        if(dev.beginRenderTargets(mp)){
+                            bool encoded=false;
+                            if(dev.setPipelineChecked(pipes_[kMacroFocusMeter])){
+                                dev.setViewport({0,0,1,1});dev.setVertexBuffer(triangle_);
+                                dev.setUniforms(0,&mu,sizeof mu);
+                                dev.setTexture(0,black_);dev.setTexture(1,sceneDepth);
+                                dev.setTexture(2,meterUsedHistory?mv.history[mv.current]:black_);
+                                dev.draw(3);encoded=dev.gpuHealthy();
+                            }
+                            dev.endPass();
+                            if(encoded&&dev.gpuHealthy()){
+                                meteredFocus=mv.history[meterIndex];meterView=&mv;
+                                ++stats_.passes;
+                            }
+                        }
+                    }
+                }
+                u.source[2]=meteredFocus.valid()?1.f:0.f;
+                gfx::RenderTargetPassDesc pass;
+                pass.colorCount=1;pass.colors[0].texture=destination.tex;
+                pass.colors[0].clearColor[3]=1.f;pass.depth.texture=scratch;
+                if(dev.beginRenderTargets(pass)){
+                    bool encoded=false;
+                    if(dev.setPipelineChecked(pipes_[kMacroFocus])){
+                        dev.setViewport({0,0,w,h});dev.setVertexBuffer(triangle_);
+                        dev.setUniforms(0,&u,sizeof u);
+                        dev.setTexture(0,src.tex);dev.setTexture(1,sceneDepth);
+                        dev.setTexture(2,meteredFocus.valid()?meteredFocus:black_);
+                        dev.draw(3);encoded=dev.gpuHealthy();
+                    }
+                    dev.endPass();
+                    if(encoded&&dev.gpuHealthy()){
+                        src=destination;++stats_.passes;++stats_.effects;
+                        stats_.macroFocusEncoded=true;stats_.macroFocusAutoDepth=plan.autofocus;
+                        if(meterView){
+                            meterView->current=meterIndex;meterView->valid=true;meterView->time=meterTime;
+                            meterView->orthographic=f.orthographic;meterView->depthNear=f.depthNear;meterView->depthFar=f.depthFar;
+                            meterView->spotPixels=spotPixels;stats_.macroFocusSpotPixels=spotPixels;
+                            stats_.macroFocusMeterEncoded=true;stats_.macroFocusHistoryUsed=meterUsedHistory;
+                        }
+                        stats_.macroFocusTier=plan.tier;
+                        stats_.macroFocusBokehMode=uint8_t(focusSettings.bokehMode);
+                        stats_.macroFocusBokehTapLimit=bokeh.tapLimit;
+                        stats_.macroFocusBokehBudget=uint8_t(focusSettings.bokehBudget);
+                        stats_.macroFocusBokehCompact=bokeh.compactSmallRadius;
+                        stats_.macroFocusBokehCeiling=bokehCeiling;
+                        stats_.macroFocusBokehTimingAdaptive=adaptBokeh;
+                        stats_.macroFocusBokehTimingUsed=bokehTimingUsed;
+                        stats_.macroFocusBokehTimingLimited=bokeh.tapLimit<bokehCeiling;
+                        stats_.macroFocusBokehGpuMs=bokehGpuMs;
+                        if(adaptBokeh)macroBokehViews_[viewId_]={bokehGovernor,true};
+                        else macroBokehViews_.erase(viewId_);
+                        stats_.macroFocusRadiusCapPixels=plan.radiusCapPixels;
+                        stats_.macroFocusReferenceRadiusPixels=plan.referenceRadiusPixels;
+                        stats_.macroFocusReferenceDistanceMetres=plan.focusDistance;
+                        stats_.macroFocusReferenceSharpRangeMetres=plan.referenceSharpRange;
+                    }
+                }
+            }
+        }
+    }
+
+    dev.setGpuPassLabel("post.bloom");
     // ---- bloom: prefilter -> dual-filter down chain -> up chain
     gfx::TextureHandle bloomTex;
     float bloomNorm = 1;
@@ -2692,6 +4531,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }
     }
 
+    dev.setGpuPassLabel("post.lens");
     // ---- 2026-11-22: lens flare ghosts, anamorphic streaks, halation. Each takes its own
     // bright pass of the current image and is added in the final composite (HDR: before
     // tone mapping), so lens dirt can modulate flare and bloom together.
@@ -2767,6 +4607,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }
     }
 
+    dev.setGpuPassLabel("post.tiltShift");
     // ---- tilt-shift: downsample + one separable gaussian (H, V)
     gfx::TextureHandle tiltTex;
     const PrismaEffect* tilt = find(PrismaType::TiltShift);
@@ -2778,9 +4619,12 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         const SimpleU downU = u;
         const float spread = (0.5f + 2.0f * tilt->get("blur")) * (plan.div == 2 ? 2.0f : 1.0f);   // same radius on screen
         put(u.px, 1.0f / float(a.w), 1.0f / float(a.h), flip, 0);
-        put(u.p0, spread, 0, 0, 0);
+        // A stretched five-tap kernel duplicates thin HDR highlights. Sample
+        // contiguous texel pairs in both axes at the requested standard deviation.
+        const float sigma = 1.7f * spread;
+        put(u.p0, 1, 0, sigma, 0);
         const SimpleU horizontalU = u;
-        put(u.p0, 0, spread, 0, 0);
+        put(u.p0, 0, 1, sigma, 0);
         const SimpleU verticalU = u;
 
         bool graphHandled = false;
@@ -2852,7 +4696,8 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }
     }
 
-    // ---- sun shafts: from the sun on screen, or (top-down RTS cameras rarely see the sun) from a point
+    dev.setGpuPassLabel("post.sunShafts");
+    // ---- sun shafts: from the sun on screen, or (top-down cameras rarely see the sun) from a point
     // just past the screen edge in the direction the sunlight comes from
     gfx::TextureHandle shaftTex;
     float shaftColor[3] = {0, 0, 0};
@@ -2877,7 +4722,9 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
                 }
             }
         }
-        const float vis = placed ? std::clamp(f.lighting.sunIntensity, 0.0f, 1.0f) * std::clamp(sd.y * 4.0f + 0.2f, 0.0f, 1.0f) : 0.0f;
+        // a sun far outside the frustum to the side fades out instead of streaking from the screen edge (#477)
+        const float vis = placed ? std::clamp(f.lighting.sunIntensity, 0.0f, 1.0f) * std::clamp(sd.y * 4.0f + 0.2f, 0.0f, 1.0f) *
+                                   shaftsOffscreenFade(c.x, c.y, c.w) : 0.0f;
         {
             if (vis > 0.01f) {
                 const ShaftsPlan plan = shaftsPlan(quality_);
@@ -2957,103 +4804,7 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }
     }
 
-    // Native-output temporal reconstruction happens after all render-scale
-    // HDR scene passes, including optional shutter blur / DoF / bloom inputs.
-    // This prevents later passes from accidentally shrinking output history.
-    float2 fallbackJitter{};
-    if (const auto it=temporalViews_.find(viewId_);
-        it!=temporalViews_.end() && it->second.jitterActive)
-        fallbackJitter=it->second.currentJitterUv;
-    bool temporalResolved=false;
-    const gfx::TextureHandle outputDepth = temporalRequested
-        ? depthFor(set,outW,outH,true) : gfx::TextureHandle{};
-    if (temporalRequested && src.tex.valid() && sceneDepth.valid() &&
-        outputDepth.valid() && program(kTemporalResolve).valid()) {
-        auto& history=temporalViews_[viewId_];
-        if (history.width != outW || history.height != outH ||
-            history.inputWidth != w || history.inputHeight != h) {
-            for (auto& handle : history.history) retireTarget(handle);
-            history.width=outW;history.height=outH;
-            history.inputWidth=w;history.inputHeight=h;
-            history.valid=false;history.current=0;
-        }
-        for (auto& handle : history.history) {
-            if (handle.valid()) continue;
-            gfx::TextureDesc desc{};
-            desc.width=outW;desc.height=outH;
-            desc.format=gfx::PixelFormat::RGBA16F;
-            desc.filter=gfx::Filter::Nearest;
-            desc.renderTarget=true;
-            desc.label="prisma temporal camera history";
-            handle=dev.createTexture(desc);
-        }
-        const int next=1-history.current;
-        const gfx::TextureHandle targetHistory=history.history[next];
-        const gfx::TextureHandle previousHistory=history.history[history.current];
-        if (targetHistory.valid() && previousHistory.valid()) {
-            TemporalUniforms uniforms{};
-            // Output-space history taps and input-space current neighborhood
-            // are distinct when temporal upscaling is enabled.
-            put(uniforms.px,1.0f/float(outW),1.0f/float(outH),flip,0);
-            put(uniforms.inputPx,1.0f/float(w),1.0f/float(h),
-                temporalEffect->get("reconstructionSharpness"),0);
-            const bool useHistory=history.valid && previousValid && velocity.tex.valid();
-            put(uniforms.p0,
-                dev.info().clipDepthZeroToOne?1.0f:0.0f,
-                useHistory?1.0f:0.0f,
-                temporalEffect->get("historyWeight"),
-                temporalEffect->get("reactiveStrength"));
-            put(uniforms.sun,
-                temporalEffect->get("depthThreshold"),
-                temporalEffect->get("motionScale"),
-                validReactive?1.0f:0.0f,
-                temporalEffect->get("historyConfidence"));
-            put(uniforms.jitter,
-                history.currentJitterUv.x, history.currentJitterUv.y,
-                history.previousJitterUv.x, history.previousJitterUv.y);
-            const mat4 inverseViewProj=f.viewProj.inverse();
-            std::memcpy(uniforms.inv0,inverseViewProj.m,sizeof inverseViewProj.m);
-            std::memcpy(uniforms.prev0,motionView.previousViewProj.m,
-                        sizeof motionView.previousViewProj.m);
-            gfx::PassDesc pass{};
-            pass.colorTarget=targetHistory;
-            pass.depthTarget=outputDepth;
-            pass.clearColor[0]=pass.clearColor[1]=pass.clearColor[2]=0;
-            pass.clearColor[3]=1;
-            dev.beginPass(pass);
-            dev.setViewport({0,0,outW,outH});
-            dev.setPipeline(pipes_[kTemporalResolve]);
-            dev.setVertexBuffer(triangle_);
-            dev.setUniforms(0,&uniforms,sizeof uniforms);
-            dev.setTexture(0,src.tex);
-            dev.setTexture(1,useHistory?previousHistory:black_);
-            dev.setTexture(2,velocity.tex.valid()?velocity.tex:black_);
-            dev.setTexture(3,sceneDepth);
-            dev.setTexture(4,validReactive?motionView.reactiveMask.texture:black_);
-            dev.draw(3);
-            dev.endPass();
-            ++stats_.passes;
-            history.current=next;
-            history.valid=true;
-            history.previousJitterUv=history.currentJitterUv;
-            src={targetHistory,outW,outH,gfx::PixelFormat::RGBA16F};
-            temporalResolved=true;
-            stats_.temporalResolved=true;
-            stats_.temporalUpscaled=outW>w || outH>h;
-            stats_.temporalJittered=history.jitterActive;
-            stats_.jitterPixelX=history.currentJitterUv.x*float(w);
-            stats_.jitterPixelY=history.currentJitterUv.y*float(h);
-        } else history.valid=false;
-    } else {
-        // Release camera-owned HDR history if its effect is off or the
-        // viewport switched to an unsupported quality/format.
-        auto it=temporalViews_.find(viewId_);
-        if (it!=temporalViews_.end()) {
-            for(auto& handle:it->second.history)retireTarget(handle);
-            temporalViews_.erase(it);
-        }
-    }
-
+    dev.setGpuPassLabel("post.upscaler");
     // ---- External temporal upscaler (dlss effect). Runs instead of the canonical
     // temporal resolve; on any failure the composite presents the jittered internal
     // image unjittered (graphFrame.zw) at the bilinear upscale, like the TAA fallback.
@@ -3128,6 +4879,25 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     motionView.objectVelocity={};
     motionView.reactiveMask={};
 
+    // The existing scene rasterizer has evaluated the whole scene at the
+    // requested integer extent. Resolve only HDR colour; keep full source
+    // depth for earlier depth consumers and never write a reduced depth.
+    if(rasterSceneReady&&rasterPlan.matches(uint32_t(w),uint32_t(h),uint32_t(outW),uint32_t(outH))){
+        stats_.macroRasterSamplesPerAxis=rasterPlan.samplesPerAxis;
+        if(hdrFrame_&&!temporalResolved&&!dlssResolved&&macroRasterCompatible()&&
+           src.tex.valid()&&src.w==w&&src.h==h&&program(kMacroBoxResolve).valid()){
+            const Target resolved=target(set,kMacroRasterColor,outW,outH);
+            const auto scratch=depthFor(set,outW,outH,true);
+            if(resolved.tex.valid()&&resolved.tex!=src.tex&&scratch.valid()){
+                ExtraU box{};
+                put(box.px,1.f/float(outW),1.f/float(outH),flip,0);
+                put(box.p0,float(outW),float(outH),float(rasterPlan.samplesPerAxis),0);
+                draw(set,resolved,pipes_[kMacroBoxResolve],&box,sizeof box,{{0,src.tex}});
+                if(dev.gpuHealthy()){src=resolved;stats_.macroRasterResolved=true;}
+            }
+        }
+    }
+    dev.setGpuPassLabel("post.composite");
     // ---- composite into the caller's pass (left open)
     CompositeU u{};
     const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -3170,7 +4940,8 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     put(u.gamma, 1, 1, 1, 0.5f);
     put(u.gain, 1, 1, 1, 0);
     put(u.grade0, 0, 1, 1, 8);
-    put(u.filt, hdrFrame_ ? 1.0f : 0.0f, f.lighting.tonemap ? 1.0f : 0.0f, 1, 1);
+    const bool liveToneMapping=liveTuning_.outputToneMapping(viewId_,f.lighting.tonemap);
+    put(u.filt, hdrFrame_ ? 1.0f : 0.0f, liveToneMapping ? 1.0f : 0.0f, 1, 1);
     for (auto* e : active) {
         switch (e->type) {
         case PrismaType::Pixelate: mask |= kPfPixelate; u.grade1[3] = std::max(1.0f, e->get("size")); break;
@@ -3611,6 +5382,8 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
     // resolve for this stable view, not a hypothetical prepared shader or a
     // result from another viewport. GPU completion/pixel validity is unknown.
     const bool compositeEncoded = pipe.valid();
+    effectReport.compositeEncoded=compositeEncoded;
+    effectReport.toneMappingEncoded=hdrFrame_&&compositeEncoded&&liveToneMapping;
     const auto optIn = [](const char* key) { return prismaOptIn(key); };
     for (const auto& authored : settings_.effects) {
         EffectExecution state{};
@@ -3781,7 +5554,17 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
                 state.pipelinePrepared = pipes_[kSsr].valid();
                 state.encoded = ssrEncoded;
                 if (!state.encoded) state.reason = authored.get("intensity") <= 0 ? "zero intensity" :
+                    stats_.rtReflections ? (stats_.rtHybrid ? "rayTracedReflections hybrid: SSR feeds the ray-traced composite"
+                                            : stats_.rtSsrFallback ? "rayTracedReflections full: SSR only where every ray missed"
+                                                                   : "rayTracedReflections full mode owns the reflections") :
                     (!state.pipelinePrepared ? "SSR pipeline unavailable" : "SSR depth/target unavailable");
+                break;
+            case PrismaType::RayTracedReflections:
+                state.pipelinePrepared = rtPass_ && rtPass_->ready() && pipes_[kRtComposite].valid();
+                state.encoded = stats_.rtReflections;
+                if (!state.encoded) state.reason = authored.get("intensity") <= 0 ? "zero intensity" :
+                    (stats_.rtReason.empty() ? std::string("ray-traced reflections did not run") : stats_.rtReason);
+                else if (!stats_.rtReason.empty()) { state.degraded = true; state.reason = stats_.rtReason; }
                 break;
             case PrismaType::LensFlare:
                 compositeBit(kPfFlare);
@@ -3856,6 +5639,31 @@ void Prisma::resolve(gfx::Device& dev, const gfx::PassDesc& out, const PostFrame
         }
         effectReport.effects.push_back(std::move(state));
     }
+    const bool exposureEncoded=std::any_of(effectReport.effects.begin(),effectReport.effects.end(),[](const auto& state){
+        return state.type==PrismaType::AutoExposure&&state.requested&&state.encoded&&!state.degraded;
+    });
+    bool hdrPassesAccepted=true;
+    for(const auto* effect:active){
+        if(effect->type==PrismaType::AutoExposure&&!hdrFrame_)continue;
+        const auto it=std::find_if(effectReport.effects.begin(),effectReport.effects.end(),[&](const auto& state){return state.type==effect->type;});
+        if(it==effectReport.effects.end()||!it->requested||!it->encoded||it->degraded)hdrPassesAccepted=false;
+    }
+    const bool hdrSwitchCompatible=liveTuning_.outputApplies(viewId_)&&
+        !std::getenv("AIVERSE_HDR")&&!std::getenv("AIVERSE_MACRO_SSAA")&&macroRasterRequested_<=1&&
+        dev.supports(gfx::PixelFormat::RGBA16F)&&w==outW&&h==outH&&
+        !skySettings_.enabled&&!fogSettings_.enabled&&underwater_.blend<=0.f&&
+        prismaLiveHdrCompatible(settings_,quality_);
+    const bool sceneFormatMatches=scene.tex.valid()&&scene.format==(hdrFrame_?gfx::PixelFormat::RGBA16F:gfx::PixelFormat::RGBA8);
+    liveTuning_.completeGraph(viewId_,settings_,graphCompositePrepared,graphKey,mask,effectReport.compositorPasses);
+    liveTuning_.completeHdr(viewId_,settings_.hdr,hdrFrame_,
+        hdrSwitchCompatible&&sceneReady_&&sceneFormatMatches&&compositeEncoded&&hdrPassesAccepted,w,h,quality_);
+    liveTuning_.completeOutput(viewId_,effectReport.hdr,compositeEncoded,liveToneMapping,exposureEncoded,manualSelected,manualEV);
+    liveTuning_.complete(viewId_,settings_,effectReport.hdr,[&](PrismaType type){
+        for(const auto& state:effectReport.effects)
+            if(state.type==type)return state.requested&&state.encoded&&!state.degraded;
+        return false;
+    });
+    collectLiveHdrReserve();
 }
 
 } // namespace aiverse::render

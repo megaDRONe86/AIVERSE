@@ -1,4 +1,5 @@
 #include "RoadView.h"
+#include "RoadBridgeAdapter.h"
 #include "RoadKit.h"
 #include "engine/render/FailedModelUpload.h"
 #include "engine/view/TriangleFacing.h"
@@ -612,7 +613,7 @@ private:
         }
         const auto worn = [&](float s) { return inTunnel(s) || wearAt(s) > 0.0f || narrowAt(s) < 0.999f; };
         markings(t, g, fs, s0, s1, worn);
-        pillars(t, g, fs, s0, s1);
+        pillars(ei, t, g, fs, s0, s1);
         portals(t, g, fs, s0, s1);
         propsOf(ei, t, g, fs, s0, s1, worn);
         shelters(t, g, fs);
@@ -1336,9 +1337,30 @@ private:
         }
     }
 
-    void pillars(const RoadTypeDef& t, const RoadEdgeGeom& g, int fs, float s0, float s1) {
+    void pillars(int ei, const RoadTypeDef& t, const RoadEdgeGeom& g, int fs, float s0, float s1) {
         Bare bare(bare_);
         const float cwl = f(t.carriageway(-fs)), cwr = f(t.carriageway(fs));
+        const RoadEdge& edge = N_.edges[size_t(ei)];
+        if (edge.bridge.hasScheme()) {
+            const float deckW = (f(t.halfWidth(-fs)) + f(t.halfWidth(fs))) * cm_;
+            for (auto& sp : g.spans) {
+                if (sp.tunnel) continue;
+                const float a = std::max(s0, f(sp.s0)), b = std::min(s1, f(sp.s1));
+                if (b - a < 0.5f) continue;
+                const Pt mid = sample(g, (a + b) * 0.5f);
+                const float deckH = std::max(2.6f, (mid.y - gnd(mid.c.x, mid.c.z)) * cm_);
+                emitRoadBridgeSpanGeometry(
+                    edge, a, b, cm_, cwl, cwr, deckW, deckH,
+                    [&](float s) {
+                        const Pt P = sample(g, s);
+                        return RoadBridgeSamplePt{P.c, P.t, P.n, P.y};
+                    },
+                    [&](int mat, float3 pa, float3 pb, float3 pc, float2 ua, float2 ub, float2 uc, float3 hint) {
+                        tri(mat, pa, pb, pc, ua, ub, uc, hint);
+                    });
+            }
+            return;
+        }
         for (auto& sp : g.spans) {
             if (sp.tunnel) continue;
             const float a = std::max(s0, f(sp.s0)), b = std::min(s1, f(sp.s1));
@@ -1962,40 +1984,57 @@ void RoadView::init(gfx::Device& dev, const Json& roadTypes, FileReader reader) 
     try { types_ = loadRoadTypes(roadTypes); }
     catch (const std::exception& e) { warnings_.push_back(e.what()); types_ = loadRoadTypes(Json()); }
     cellMeters_ = float(roadCellMeters(roadTypes).toDouble());
-    // Own all partially uploaded GPU kit textures even if addImage,
-    // material creation, or a later decal/atlas operation throws.
-    buildingKit_=std::make_unique<Model>();
+    // The kit textures and paint atlases are made by ensureKit() before the
+    // first road or ghost is built: maps without roads never generate them.
     materials_.clear();
-    std::vector<int> tex(kMatCount,-1);
-    for(int m=0;m<kMatCount;++m) {
-        Image img=roadkit::texture(m);
-        if(!img.rgba.empty()) {
-            tex[size_t(m)]=addImage(dev,*buildingKit_,std::move(img));
-            if(tex[size_t(m)]<0)
-                throw std::runtime_error("road View: GPU kit texture allocation failed");
-        }
-        Material mt=roadkit::material(m);
-        mt.baseTex=tex[size_t(m)];
-        materials_.push_back(mt);
-    }
-    images_=std::move(buildingKit_->images);
-    buildingKit_.reset();
-    for (auto& img : images_) img.borrowedTexture = false;   // owned here, released in shutdown
-    // road paint: decals (lines, zebras, arrows, text) from one generated atlas
     if (!decalBatch_.init(dev)) warnings_.push_back("road paint: decal pipeline: " + dev.lastError());
     paintTex_.init(dev);
-    // the paint atlas: the game's roads/markings.png, else the engine's (tools/roads/make_markings.py), else drawn here
-    std::string probe;
-    for (const char* path : {"roads/markings.png", "engine/roads/markings.png"})
-        if (platform::readContentFile(path, probe)) { paint_ = paintTex_.resolve(path, false, "", true); if (paint_.valid()) break; }
-    if (!paint_.valid()) paint_ = paintTex_.addGenerated("builtin:road-paint", 1024, 1024, roadkit::markingAtlas(256), false);
-    verge_ = paintTex_.addGenerated("builtin:road-verges", 256 * roadkit::kVergeSlots, 256, roadkit::vergeAtlas(256), false);
-    if(!paint_.valid() || !verge_.valid())
-        throw std::runtime_error("road View: GPU paint atlas allocation failed");
     if (hasNet_ && netJson_.isObject()) {   // reparse serialized type IDs
         try { net_ = parseRoadNetwork(netJson_, types_); }
         catch (const std::exception& e) { warnings_.push_back(e.what()); net_ = RoadNetwork{}; }
     }
+}
+
+void RoadView::ensureKit(gfx::Device& dev) {
+    // Runs on the published owner before a candidate copies the kit. New
+    // kit handles are not drawn by anything published, so no revision bump.
+    if(materials_.empty()) {
+        // A kit left by an earlier failed attempt never reached a draw.
+        if(buildingKit_)retirement_.retireModel(dev,buildingKit_);
+        // Own all partially uploaded GPU kit textures even if addImage or
+        // material creation throws; shutdown() releases them idle-gated.
+        buildingKit_=std::make_unique<Model>();
+        std::vector<Material> materials;
+        materials.reserve(kMatCount);
+        std::vector<int> tex(kMatCount,-1);
+        for(int m=0;m<kMatCount;++m) {
+            Image img=roadkit::texture(m);
+            if(!img.rgba.empty()) {
+                tex[size_t(m)]=addImage(dev,*buildingKit_,std::move(img));
+                if(tex[size_t(m)]<0)
+                    throw std::runtime_error("road View: GPU kit texture allocation failed");
+            }
+            Material mt=roadkit::material(m);
+            mt.baseTex=tex[size_t(m)];
+            materials.push_back(mt);
+        }
+        images_=std::move(buildingKit_->images);
+        buildingKit_.reset();
+        for (auto& img : images_) img.borrowedTexture = false;   // owned here, released in shutdown
+        materials_=std::move(materials);
+    }
+    // road paint: decals (lines, zebras, arrows, text) from one generated atlas
+    if (!paint_.valid()) {
+        // the paint atlas: the game's roads/markings.png, else the engine's (tools/roads/make_markings.py), else drawn here
+        std::string probe;
+        for (const char* path : {"roads/markings.png", "engine/roads/markings.png"})
+            if (platform::readContentFile(path, probe)) { paint_ = paintTex_.resolve(path, false, "", true); if (paint_.valid()) break; }
+        if (!paint_.valid()) paint_ = paintTex_.addGenerated("builtin:road-paint", 1024, 1024, roadkit::markingAtlas(256), false);
+    }
+    if (!verge_.valid())
+        verge_ = paintTex_.addGenerated("builtin:road-verges", 256 * roadkit::kVergeSlots, 256, roadkit::vergeAtlas(256), false);
+    if(!paint_.valid() || !verge_.valid())
+        throw std::runtime_error("road View: GPU paint atlas allocation failed");
 }
 
 void RoadView::inheritRuntimeStateForReload(const RoadView& old) {
@@ -2096,6 +2135,7 @@ void RoadView::shutdown(gfx::Device& dev) {
     if(!dev_)return;
     if(dev_!=&dev)throw std::logic_error("road View GPU owner mismatch");
     ++stateRevision_;
+    sunVsmBuildComplete_=false;sunVsmReceipt_.reset();
     release(dev);
     for (auto& p : propModels_) retirement_.retireModel(dev,p.model);
     propModels_.clear();
@@ -2289,6 +2329,7 @@ void RoadView::buildUnpublished(gfx::Device& dev,
     // models, materials, surface samples and decals must remain untouched.
     dirty_ = false;
     ghostDirty_ = true;
+    sunVsmBuildComplete_=true;
     if (net_.empty()) return;
     const float cm = cellMeters_;
     const RoadGround ground = [&](Vec2 p) { return Fixed::fromRaw(int64_t(std::llround(double(heightAt(f(p.x), f(p.y)) * cm) * 65536.0))); };
@@ -2297,7 +2338,7 @@ void RoadView::buildUnpublished(gfx::Device& dev,
     mesh.build();
     std::map<std::string, std::vector<roadkit::Tri>> shapes;
     for (auto& p : mesh.props) {
-        if (!p.model.empty()) { const int k = propModel(dev, p.model); if (k >= 0) props_.push_back({k, p.xf}); continue; }
+        if (!p.model.empty()) { const int k = propModel(dev, p.model); if (k >= 0) props_.push_back({k, p.xf}); else sunVsmBuildComplete_=false; continue; }
         const float3 at = p.xf.transformPoint({0, 0, 0});
         const int64_t cx = int64_t(std::floor(at.x / float(kChunk))), cz = int64_t(std::floor(at.z / float(kChunk)));
         addShapes(mesh.chunks[(cx << 32) ^ (cz & 0xffffffff)], p.shape, p.xf, 1.0f / cm, shapes);
@@ -2400,7 +2441,7 @@ void RoadView::buildUnpublished(gfx::Device& dev,
     for (auto& [key, a] : mesh.chunks) {
         if (a.empty()) continue;
         auto m = toModel("roads", a, images_, materials_);
-        if (!m) continue;
+        if (!m){sunVsmBuildComplete_=false;continue;}
         try {
             if (!uploadModel(dev,*m))
                 throw std::runtime_error("GPU Model upload returned false");
@@ -2410,6 +2451,7 @@ void RoadView::buildUnpublished(gfx::Device& dev,
             if(status==FailedModelUploadDisposition::OrphanedWithoutGpuProof)
                 warnings_.push_back("road chunk: GPU completion unavailable; partial Model quarantined");
             warnings_.push_back(std::string("road chunk: ")+e.what());
+            sunVsmBuildComplete_=false;
             if(strictStaging_)throw; // no partially published batch
         }
     }
@@ -2446,6 +2488,7 @@ void RoadView::buildUnpublished(gfx::Device& dev,
 
 struct RoadView::PreparedRebuild {
     gfx::Device* device=nullptr;
+    uint64_t sourceRevision=0;
     std::unique_ptr<RoadView> staged;
     size_t priorImageCount=0;
     bool replaceGeometry=false,replaceFilm=false,replacePuddles=false,replaceGhost=false;
@@ -2483,8 +2526,12 @@ std::shared_ptr<RoadView::PreparedRebuild> RoadView::prepareRebuild(
     if(dev_!=&dev)
         throw std::logic_error("RoadView prepare: GPU owner mismatch");
     if(!needsVisualPreparation() && !forceGround)return {};
+    // The road kit is needed only to build a network or a ghost; it stays
+    // with this owner, and the candidate borrows it like any older kit.
+    if(!net_.empty() || (ghost_.on && !ghost_.net.empty()))ensureKit(dev);
     auto candidate=std::make_shared<PreparedRebuild>();
     candidate->device=&dev;
+    candidate->sourceRevision=stateRevision_;
     candidate->priorImageCount=images_.size();
     // Full map topology requires resampling the road and wheel surface
     // even when the authored road network itself is unchanged.
@@ -2503,6 +2550,7 @@ std::shared_ptr<RoadView::PreparedRebuild> RoadView::prepareRebuild(
     staged.cellMeters_=cellMeters_;
     staged.net_=net_;
     staged.hasNet_=hasNet_;
+    staged.shift_=shift_;
     staged.ghost_=ghost_;
     staged.ghostDirty_=candidate->replaceGhost;
     staged.wet_=wet_;
@@ -2510,6 +2558,8 @@ std::shared_ptr<RoadView::PreparedRebuild> RoadView::prepareRebuild(
     staged.weatherSet_=weatherSet_;
     staged.mapWet_=mapWet_;
     staged.mapPuddles_=mapPuddles_;
+    // Borrow live immutable overlay texture refs; the candidate owns no cache.
+    staged.paint_=paint_;staged.verge_=verge_;
     staged.images_=images_;
     staged.materials_=materials_;
     staged.painted_=painted_;
@@ -2584,6 +2634,7 @@ void RoadView::commitRebuild(std::shared_ptr<PreparedRebuild> candidate) noexcep
     for(auto& p:propModels_)retirement_.retireModel(*dev_,p.model);
     propModels_.clear();
     chunks_.swap(staged.chunks_);
+    sunVsmBuildComplete_=staged.sunVsmBuildComplete_;
     props_.swap(staged.props_);
     propModels_.swap(staged.propModels_);
     images_.swap(staged.images_);
@@ -2744,6 +2795,7 @@ float RoadView::candidateSurfaceAt(const std::shared_ptr<PreparedRebuild>& c,
 }
 void RoadView::drawCandidate(const std::shared_ptr<PreparedRebuild>& c,Renderer3D& r) {
     if(!c){drawPrepared(r);return;}
+    if(r.wantsSunVsmCasterSources())r.rejectSunVsmCasterSource();
     if(c->committed || c->device!=dev_)throw std::logic_error("Road: stale candidate draw");
     auto& n=*c->staged;
     const auto exchange=[&]() noexcept {
@@ -2762,11 +2814,76 @@ void RoadView::drawCandidate(const std::shared_ptr<PreparedRebuild>& c,Renderer3
 void RoadView::draw(Renderer3D& r, const std::function<float(float, float)>& heightAt) {
     if (!dev_) return;
     if (dirty_) rebuild(*dev_, heightAt);
-    if (ghostDirty_) buildGhost(*dev_, heightAt);
+    if (ghostDirty_) {
+        if (ghost_.on && !ghost_.net.empty()) ensureKit(*dev_);
+        buildGhost(*dev_, heightAt);
+    }
     buildWeather(*dev_);
     drawPrepared(r);
 }
+bool RoadView::captureSunVsmSurface(SunVsmSurfaceReceipt& proof,const Renderer3D& r,
+        uint64_t expectedRevision,const PreparedRebuild* weatherCandidate)const{
+    const RoadView* weather=weatherCandidate?weatherCandidate->staged.get():nullptr;
+    if(weatherCandidate&&(!weather||weatherCandidate->replaceGeometry||
+       (weatherCandidate->replaceGhost&&weather->ghostModel_)))return false;
+    if(!dev_||!r.modelPacketDeviceMatches(*dev_)||!dev_->gpuHealthy()||
+       !sunVsmBuildComplete_||dirty_||ghost_.on||
+       (weatherCandidate&&weatherCandidate->replaceGhost?bool(weather->ghostModel_):bool(ghostModel_))||
+       !sunVsmFinitePoint(shift_)||
+       (active()&&chunks_.empty()&&props_.empty()))return false;
+    proof.renderer=&r;proof.device=dev_;proof.revision=expectedRevision;
+    proof.fence=dev_->gpuSubmissionFence();
+    if(!proof.fence)return false;
+    const auto overlay=[&](const SpriteMesh& mesh,const TextureRef& tex,size_t slot){
+        if(!mesh.vb.valid())return mesh.quads==0;
+        gfx::BufferInfo vb{};gfx::TextureInfo image{};
+        if(!mesh.quads||!tex.valid()||!dev_->bufferInfo(mesh.vb,vb)||
+           uint64_t(mesh.quads)*4*sizeof(SpriteVertex)>vb.logicalBytes||
+           !dev_->textureInfo(tex.tex,image)||image.sampleCount!=1)return false;
+        proof.overlays[slot]=mesh.vb.id;proof.overlays[slot+1]=mesh.quads;return true;
+    };
+    const auto& film=weatherCandidate&&weatherCandidate->replaceFilm?weather->filmMesh_:filmMesh_;
+    const auto& puddle=weatherCandidate&&weatherCandidate->replacePuddles?weather->puddleMesh_:puddleMesh_;
+    if(!overlay(decalMesh_,paint_,0)||!overlay(vergeMesh_,verge_,2)||
+       !overlay(film,verge_,4)||!overlay(puddle,verge_,6))return false;
+    proof.overlays[8]=paint_.tex.id;proof.overlays[9]=verge_.tex.id;
+    const mat4 shift=mat4::translate(shift_);
+    for(const auto& c:chunks_)if(!proof.add(c.model.get(),shift))return false;
+    for(const auto& p:props_){
+        if(p.model<0||size_t(p.model)>=propModels_.size()||
+           !proof.add(propModels_[size_t(p.model)].get(),shift*p.xf))return false;
+    }
+    return true;
+}
+bool RoadView::appendSunVsmBounds(SunVsmEnvelopeBuilder& envelope,const Renderer3D& r,
+        const std::shared_ptr<PreparedRebuild>& candidate)const{
+    sunVsmReceipt_.reset();
+    try{
+        const RoadView* source=this;
+        uint64_t expected=stateRevision_;
+        if(candidate){
+            if(candidate->device!=dev_||candidate->committed||!candidate->staged||
+               candidate->sourceRevision!=stateRevision_||
+               expected==std::numeric_limits<uint64_t>::max())return envelope.reject();
+            if(candidate->replaceGeometry)source=candidate->staged.get();
+            ++expected;
+        }
+        SunVsmSurfaceReceipt proof;
+        const auto* weather=candidate&&!candidate->replaceGeometry?candidate.get():nullptr;
+        if(!source->captureSunVsmSurface(proof,r,expected,weather)||!proof.append(envelope))return envelope.reject();
+        sunVsmReceipt_=std::move(proof);return true;
+    }catch(...){return envelope.reject();}
+}
 void RoadView::drawPrepared(Renderer3D& r) {
+    bool qualified=false;
+    auto receipt=std::exchange(sunVsmReceipt_,{});
+    if(r.wantsSunVsmCasterSources()){
+        try{
+            SunVsmSurfaceReceipt current;
+            qualified=receipt&&captureSunVsmSurface(current,r,stateRevision_)&&receipt->matches(current);
+        }catch(...){qualified=false;}
+        if(!qualified)r.rejectSunVsmCasterSource();
+    }
     const bool shifted = shift_.x != 0 || shift_.y != 0 || shift_.z != 0;   // floating-origin hosts (setWorldShift)
     const mat4 shift = mat4::translate(shift_);
     for (auto& c : chunks_) {
@@ -2788,7 +2905,7 @@ void RoadView::drawPrepared(Renderer3D& r) {
         const mat4 projection=shifted?r.viewProj()*shift:r.viewProj();
         const bool receivesShadows=r.shadowQuality()>=ShadowQuality::Medium;
         SpriteBatch* spriteBatch=&decalBatch_; // pipeline owner, stable until idle-safe shutdown
-        r.drawCustom([&r,spriteBatch,decal,verge,film,puddle,
+        auto colour=[&r,spriteBatch,decal,verge,film,puddle,
                       paint,vergeTexture,projection,receivesShadows](gfx::Device& d) {
             SpriteLighting lighting;
             lighting.bind=[&r]{r.bindLitFrame();};
@@ -2802,7 +2919,12 @@ void RoadView::drawPrepared(Renderer3D& r) {
                 spriteBatch->drawMesh(d,decal,paint.tex,projection,&lighting,true);
             if(puddle.vb.valid() && vergeTexture.valid())
                 spriteBatch->drawWater(d,puddle,vergeTexture.tex,projection,lighting);
-        });
+        };
+        // Overlay receives ordinary shadows. It never writes VSM pages.
+        if(!qualified||!r.queueSunVsmRoadOverlay(colour)){
+            if(qualified)r.rejectSunVsmCasterSource();
+            r.drawCustom(std::move(colour));
+        }
     }
     for (auto& p : props_) {
         ModelDraw d;

@@ -4,6 +4,63 @@ Status: DESIGN / staged implementation; created 2026-11-19.
 Owner / branch: VIVID agent, `feature/vivid-digital-humans`.
 Handoff log: [docs/agent-handoffs/vivid.md](agent-handoffs/vivid.md).
 
+## Layers and the Human Creator facade
+
+VIVID stays one engine subsystem (`engine/character/vivid`), split into four layers. A layer includes only its
+own or a lower one; `tools/layers/check_layers.py` checks it in CI from the file list in
+`tools/layers/subsystems.json`, so every new VIVID file has to be assigned to a layer there.
+
+| Layer | CMake | Contents | May include |
+|---|---|---|---|
+| core | `AIVERSE::vivid_core` (`aiverse_vivid`) | 52 face channels (`Face.h`), sparse morphs, shape binding | std only, nothing else from the repository |
+| asset | `AIVERSE::vivid_asset` | versioned data contract: `HumanDNA`, rig, materials, appearance, face shape, groom and its collisions, hair fringe, mouth, scalp skinning, presentation settings | core, engine render data (`Model`, `Json`, ShaderGraph) |
+| runtime | `AIVERSE::vivid_runtime` (INTERFACE over `vivid_gpu`, `vivid_mesh`, `vivid_actor`, `vivid_render`, `vivid_motionweave`, `vivid_asset`) | GPU/CPU actor streams, sparse-morph compute, `MorphBinding`, MotionWeave bridge, actor hair/mouth, idle face, preview animation settings, renderer quality | core, asset, engine render/gfx/animation |
+| authoring | `AIVERSE::vivid_authoring` (= `aiverse_vivid_human`) | procedural preview figure, Creator session and workbench, import, wardrobe, LOD build, MetaHuman adapter, sculpt picking, skin/morph LOD transfer, retirement of preview characters | everything below |
+
+A game that only plays VIVID characters links `AIVERSE::vivid_runtime`; Studio, `aiversemcp` and the tools link
+`AIVERSE::vivid_authoring`. `aiverse_vivid_human` keeps its name so existing links stay valid.
+
+**Human Creator facade.** Studio reaches the authoring layer through one seam on each side:
+- native: every `studio.human*` request goes from `StudioSession::dispatchImplCore` to
+  `StudioSession::dispatchHuman` in `apps/studio-native/StudioHumanCreator.cpp`, which owns the Creator state
+  (`StudioHumanCreatorState`: workbench, wardrobe cache, character build and MetaHuman jobs). `StudioSession.h/.cpp`
+  include no VIVID header. In `apps/studio-native` and `apps/editor/core` only the facade files listed in
+  `tools/layers/subsystems.json` may include authoring headers (tests are exempt);
+- web: panels call `invokeHuman` from `apps/studio-web/src/humanCreatorApi.ts` (`HUMAN_CREATOR_API_VERSION`), never a
+  bare `invoke('studio.human…')`; `tests/humanCreatorFacade.test.mjs` checks that and that every typed
+  `studio.human*` method has a native handler.
+
+The MCP `human_*` tools (`apps/editor/core/HumanCreatorOps.cpp`) and the runtime stay in the engine.
+
+**Human Creator plugin.** The catalog plugin [AIVERSE-SDK-HumanCreator](https://github.com/chromealex/AIVERSE-SDK-HumanCreator)
+(trusted, Studio `>=4.1.0 <5.0.0`) replaces `window.human_creator` and `window.human_appearance` through
+`studio.parts.replace`. It bundles these panels from an engine revision pinned in its `engine.lock.json` (SHA-256 per
+file, plus the facade files as a contract) and takes React, the UI kit, the bridge and `studio.components`
+(`NativeViewport`, `AssetReferencePicker`) from Studio. Disabling it restores the built-in windows. When you change the
+facade or these panels, re-lock and release the plugin (`AIVERSE_ROOT=<checkout> python3 tools/engine.py lock`).
+
+**GPU twin and numeric mode.** The layer split moves no algorithm. Sparse-morph evaluation keeps its GPU path
+(`GpuMorph`, Metal/Vulkan/GLES from one shader body) and CPU reference (`CpuActorStream`). VIVID is presentation in the
+float mode: it never feeds simulation state, so fixed point and `numeric_mode_debt` do not apply.
+
+## Museum gallery: full-body figure, idle performance, shared human_edit — 2026-11-29
+
+Branch `museum/vivid`, handoff [museum-vivid](handoffs/museum-vivid-2026-11-29.md).
+- `generateHumanFigure(dna, groom, material, outfit)` (HumanPreview.h): the procedural head, layered
+  eyes, facial morphs and groom on a semantic skeleton (`root > pelvis > spine_01..03 > neck_01 > head`,
+  `clavicle/upperarm/lowerarm/hand_l|r`, `thigh/calf/foot_l|r`, unrotated joints, rigid ellipsoid
+  body and clothing parts). `humanWalkPreviewClip` (MotionWeave `generateWalkCycle`, baked two-bone
+  IK stance) and `humanPreviewClip` (idle) drive it unchanged. Pipeline art, not a body scan.
+- Procedural eyes: iris and cornea are children of the eyeball, and `HumanRigBinding::compose` now
+  carries jaw/eye overlays to descendant nodes, so gaze visibly turns the iris (before, only the
+  sclera sphere rotated). Facial shapes: 12 targets (jaw, blinks that cover the eyeball, smile,
+  frown, inner brow up, brows down, eyes wide), deltas authored in world units of each part.
+- `HumanIdleFace.h`: deterministic blinks, saccades with fixations, an emotion/viseme cycle into
+  `FaceController`, and `humanBustIdleClip` (head turns, breathing) for busts.
+- `HumanCreatorWorkbench::buildPreview` returns the complete asset (rest channels baked, document
+  routes compiled); `applyHumanCreatorEdit` is the human_edit transaction shared by aiversemcp
+  (`apps/editor/core/HumanCreatorOps.cpp`) and native hosts (renderbench `VividHumans.h`).
+
 ## Generated walk preview on modular humans — 2026-11-23
 
 Creator can preview an external BVH walk with `--preview-bvh <path>`.
@@ -35,7 +92,7 @@ Cross-cutting render, animation and build changes must be small and coordinated 
 ## Ada groom/head binding correction — 2026-11-20
 
 The two unskinned Ada card nodes (hair, eyebrows) now attach to the mapped facial
-head through bind-preserving transforms. The working KINGSTON source and separate
+head through bind-preserving transforms. The working source and separate
 Ada-Groom-Bound package are corrected; brows retain46 morph targets, lashes remain
 in the skinned face. Companion preparation now performs this binding too.
 [Focused QA](qa/vivid-head-binding-2026-11-20.md) records exaggerated turn/tilt and
@@ -111,7 +168,7 @@ supplied official DNA Calibration reader. Real Ada.dna LOD0 imports into Creator
 as 9 meshes / 34625 layout vertices; one selected source morph is routable through
 VIVID CPU/GPU. See [adapter guide](../tools/vivid-dna-import/README.md). This is
 **partial compatibility**: no RigLogic behavior, skeleton/skin weights, texture
-maps or groom import yet. The SDK and sample remain external on KINGSTON.
+maps or groom import yet. The SDK and sample remain external.
 `--smoke --still` provides a frozen pose and snapped face channels for comparison.
 
 ## Integration visual checkpoint — 2026-11-20
@@ -2082,7 +2139,7 @@ strand groom (cards only), proprietary .dna (offline `tools/vivid-dna-import` on
 Surfaces: Studio Character Creator > Пресеты > "MetaHuman" (`studio.humanMetaHuman {guid}` applies roles and face
 meshes to the look); MCP `human_metahuman_check {path, save_look?}`.
 
-Verification (KINGSTON, Mac build, ctest `vivid_metahuman_adapter` PASS): synthetic fixture plus two real local
+Verification (Mac build, ctest `vivid_metahuman_adapter` PASS): synthetic fixture plus two real local
 MetaHuman exports (not vendored) via `AIVERSE_METAHUMAN_SAMPLES`: Ada (`VIVID-Look-Lab/content/Ada/model.gltf`):
 detected, score 5, head bone `head`, 2 face meshes, 10 material roles, 4 hidden, ARKit 51/52 (missing `tongueOut`),
 843 FACIAL joints, 271 corrective joints, 5 skins; Bruce (`Characters/Bruce-Full/model.gltf`): detected with >=40
@@ -2094,3 +2151,99 @@ ARKit channels (assertion). The original `bruce.glb` is Draco-compressed and is 
   Draco GLB: offline `tools/vivid-dna-import/decompress_draco.cjs` (the importer error points to it); the real
   `bruce.glb` decodes and is part of the adapter verification samples.
 
+
+## Museum MetaHuman shading round (museum/vivid3) — 2026-11-30
+
+Imported (MetaHuman) skin now uses `ShadingModel::Skin` with the universal subsurface block (`render::Subsurface`
+preset `skin`, volume mode, mean free path in metres from `skin.scatterMm` / melanin / haemoglobin); hair cards
+get Marschner R/TRT/TT + Kajiya-Kay lobes on the sun and the dominant point/grid light, blended card fringes
+(`HumanHairFringe.h`, `Material::coverageFringe`), attribute-atlas decoding and procedural lashes; eyes get a
+dome-shaped refraction depth, sclera vessels and occlusion, environment reflection and a corneal caustic; teeth a
+baked cavity occlusion (`HumanMouth.h`); the idle face natural blinks, micro-saccades, lid rest and mild additive
+moods. SHAs, tests actually run, flicker measurements and the gap list:
+[docs/handoffs/museum-vivid-shading-2026-11-30.md](handoffs/museum-vivid-shading-2026-11-30.md). Not run: Metal.
+
+## Museum MetaHumans through Studio's package step (museum/mh-full) — 2026-11-30
+The museum loaded metahuman-to-glb GLBs WITHOUT the companion `textures/` the exports keep outside the GLB
+(teeth colour/normal/mouth occlusion, face/body cavity, hair/brow/beard coverage atlases, lash coverage, cloth
+AO/detail): white mouths, solid card hair on Bo/Bruce (25 KB `_BC_baked` stand-ins), 1×1 lashes. Studio's Ada
+package had them through `tools/vivid-dna-import/prepare_full_character.cjs` + `bake_materials.cjs`.
+`package_metahuman.cjs` runs the same baker in source units (UE names kept); the museum fetches the maps pinned
+by SHA-256 (`tools/renderbench/museum_metahuman_maps.json`) and VividHumans reads the package's
+HumanImportManifest + appearance roles, skipping the runtime duplicates (cloth bake, card re-mask, fringe twins,
+ivory tint) for baked packages. Handoff [museum-mh-full](handoffs/museum-mh-full-2026-11-30.md).
+
+## Imported portrait controls · 2026-12-03
+
+See [Character Creator](vivid-creator.md). HumanAppearance v1 adds independent strand roles, age and manual gray lock, optional project hairstyle GUID, imported crease contrast, sclera detail and oral surfaces. Live preview and offline baking share the material graph. Existing projects remain readable. Updated profiles require a Studio build that understands the new fields. No new simulation owner or GPU material layout.
+
+## Creator 10.4 · imported identity
+
+HumanFaceShape applies 22 bind-frame controls and sculpt landmarks to the selected meshes and their LODs. HumanMaterials::applyHumanBody adds three independent depth bands to the pose copy. HumanLookPreset reads legacy appearance v1 and version 2 model-bound documents. Studio and human_look_* share validation. See [Creator](vivid-creator.md) for orientation and limits.
+
+## VIVID skin generator
+
+HumanAppearance.skinGen fields opt in to seeded pigment, flush, pore and freckle layers on imported skin materials. All look state lives in the existing appearance recipe. The material graph and CPU bake share UV operations and a bounded 192-node layered budget. Seed is an integer from 0 to 65535. Disabled recipes retain the original skin path. The shader and CPU noise implementations may differ numerically across hardware. See [Creator](vivid-creator.md).
+
+### VIVID Heads
+
+[Optional portrait library and setup](vivid-creator.md#базовые-головы-vivid).
+HumanFaceShape v1 accepts an optional identities map of up to eight nonnegative
+weights with sum at most one. The remainder belongs to the rest mesh. Apply to
+a pristine CPU model before sculpting. Named VIVID_ID_ morphs must exist on
+all selected meshes and independently authored LODs. Generated index-only
+LODs and fringe primitives share source vertices.
+
+### Dressed actors
+
+The optional [VividActors package](vivid-creator.md#персонаж-в-полный-рост) uses the
+same HumanFaceShape and appearance contracts. A root node parents the pelvis.
+One shared skin drives VividHead, VividBody, clothes and footwear. MotionWeave
+supplies the in-place preview clip. It does not change gameplay locomotion.
+The original eyeBlinkLeft/Right and mouthSmileLeft/Right retain indices 7–10.
+The revised actor library has 31 expression channels after the seven identities. The last two are cheekSquintLeft and cheekSquintRight. They lift the cheek and lower lid independently while preserving the eye, dental and tongue geometry.
+Studio blends expression changes over up to 415 ms of playback time. Lip motion starts first, followed by cheek lift at 35 ms and lid squint at 55 ms. Retargeting uses the current ARKit frame. Pausing holds that frame and choosing another expression while paused sets it immediately. The blend is local to the preview and resets on model replacement.
+The optional actor builder refines the hm08 cheek and lower eyelid regions with shared edge midpoints. The original 4,521 split head vertices remain first. Morph positions and normals carry the relief for mouthSmile, cheekSquint and eyeSquint on each side. A build-time check limits added displacement against posed triangles on all fourteen source identities. This leaves the underlying expressions and the static skin detail control separate. There is no extra per-frame texture upload. Run tests/vivid/facial_folds.py with the previous 38-target actor ZIP and the new ZIP to check compatibility.
+The speech preview interpolates FaceController visemes at four syllables per second.
+The optional actor teeth and tongue use the same attachment map for each identity
+and expression. Hair shares a zero accessor for expression deltas. The imported
+model adapter and fixed ARKit enum remain unchanged. The preview is a test loop,
+without audio alignment. See tests/vivid/REFERENCE.md for the local comparison.
+
+### VividActors portrait materials
+
+Use the [Creator workflow](vivid-creator.md) to apply the actor defaults to an existing look. The optional scalar `hair.diffuseDetail` in [0, 1] defaults to zero. Positive values select diffuse colour cards and scale the pigment with painted luminance. They disable root lookup from red, so root shading and ombré no longer have a spatial gradient. Packed attribute atlases take precedence. The eye UV adjustment is scoped to library heads and the Eyes material. Always evaluate identity edits on the pristine mesh.
+
+### VIVID actor and bust hairlines
+
+All five fitted hairstyles use 480 short root cards. Their fourth texture tile fades from transparent roots into a continuous core. The other three tiles supply longer locks. The recessed cap, roots and flyaways remain on the head joint while long actor locks retain the existing chains. Update the geometry and vivid-strands.png together. In the generator environment run `python3.12 -B tests/vivid/hair_geometry.py ARCHIVE.zip --atlas` on both packs. See tests/vivid/REFERENCE.md for the five-style Studio check.
+
+Studio enables HairCardLayout::FittedQuarterAtlas for the VividHead library. The two draws share the +6 hair profile mode. The mask and fringe use the same UV derivative to reduce coverage when a strip spans less than four pixels. The cap keeps its original coverage. The profile also varies reflection strength with diffuse atlas pigment. Authored card pairs default to their original layout. Custom UV layouts must retain that default. No asset update is required for the current four-tile library.
+
+### VIVID actor hair motion
+
+HumanGroomRuntime::stepAttached accepts contiguous equal-sized curves in animated model metres, bounded time and optional capsule contacts. Use one dedicated runtime per preview, pass fresh rest samples from the current pose each frame and rebind on generation or clip change. ActorHair maps eight bundles of six VividLock_ children to a private nodeWorld copy after body edits. It uses the existing Verlet constraints without gameplay ECS writes. In Studio long and waves have moving tips. Other styles and older assets retain the previous skin. The generator exports longitudinal glTF tangents for the existing hair lobes in GLSL and Metal. No new shader variant or simulation data is saved in a look.
+
+### Skin and lip surface detail
+
+The optional VIVID libraries share one procedural 4096² tangent normal map and one 2048² linear roughness map per group. The authored skin colour is retained. The native PBR factor multiplies roughness on mapped VividHead skin, including after appearance baking. Legacy unmapped skin retains its graph output. skin.complexion and skin.vividLips are optional normalised values with zero defaults. Only the VividHead Skin material uses the lip mask. The existing subsurface profile and two specular lobes respond to the new presets. This remains a real-time approximation with a shared pore pattern per group.
+
+### Library eyes and preset transfer
+
+Textured headRecipe presets use the editable eye graph. Shared VividHead eye UVs use a pupil-centred angular noise field, limbal band and a roughness strip at the lower rim driven by eyes.tearFilm. The existing eye shader supplies cornea refraction and reflected lights. Painted eyes and non-library materials retain their original path. New full-body libraries include VividEye_l and VividEye_r under head. humanPreviewClip adds conjugate rotations only with faceIdle enabled. The bind-space pivots are shared across identities. This is idle motion without a tracking target. The optional patient panel loads modelGuid and face from project presets, preserving blend weights during edits. No patient data is required by VIVID.
+
+### Portrait refinement
+
+VividHead materials Eyes and Brows support eyes.lidShadow and brows.fibreDetail in [0,1], both defaulting to zero. The first attenuates diffuse colour beneath a UV-space lid arch before optical highlights. The second uses coverage and texture brightness together so alpha-only and coloured brow cards both retain detail. Other imports keep their original look. Hair generation staggers roots, varies tip taper and overlaps locks at an off-centre part. Regenerate both libraries together. The existing texture layout and joint semantics remain unchanged.
+
+## VSM integration — Stage 44.5e1 (lighting integration branch)
+
+GpuMorphSharedAsset retains a conservative all-weights position interval derived from the exact immutable sparse CSR upload. GpuActorStream automatically fills the existing VSM vertex-stream certificate for final node-local morph-only output, with unique actor publication generation, matching model geometry revision and current successful submission fence/frame. No GPU readback, second deformation solver or change to ordinary attachment. Pre-skin streams, pooled geometry and unsupported source routes are not certified. Full scene VSM activation and native depth/colour parity remain pending; tests NOT RUN. See [stage handoff](agent-handoffs/virtual-sun-shadow-maps-stage-44-5e1.md).
+
+## VSM integration — Stage 44.5e2 (lighting integration branch)
+
+The immutable packed upload records its maximum nonzero-weight joint slot. A skinned actor certifies both the current morph stream and final model-space palette envelope only with the explicit current nodeWorld source. The whole morph interval is enclosed under each actual joint matrix with origin for zero weights and conservative shader rounding slack. No extra GPU buffer or skeletal evaluation. Ordinary attach survives refusal; unsupported slots, stale provenance, invalid pose or out-of-range bounds withhold the certificate. VSM uses the existing palette-only shader once, with exact stream and joint identity; legacy shader morphs are disabled for the override. Mixed rigid primitives retain their node-local bounds. Native tests NOT RUN; see stage handoff.
+
+## VSM integration — Stage 44.5e3 (lighting integration branch)
+
+Actor publication now retains a content revision for identical successful weights and normalization mode, independent from current frame/fence attachment checks. Exact bounded CPU snapshot (up to 256 KiB, larger assets retain per-dispatch invalidation); palette values remain part of the exact VSM roster. Real native renderer fixture consumes VIVID compute output and checks receiver routing and colour parity with ordinary shader deformation. Tests NOT RUN.

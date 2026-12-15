@@ -1,11 +1,25 @@
 <p align="center">
-  <img src="docs/images/aiverse-logo-original.png" alt="AIVERSE" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/aiverse-engine-dark.svg">
+    <img src="docs/images/aiverse-engine-light.svg" alt="AIVERSE ENGINE" width="480">
+  </picture>
+</p>
+
+<p align="center">
+  <img alt="Release 3.1.0" src="https://img.shields.io/badge/release-3.1.0-2ea44f">
+  <img alt="307 agent skills" src="https://img.shields.io/badge/agent%20skills-307-d97757">
+  <img alt="161 libraries" src="https://img.shields.io/badge/libraries-161-6a3de8">
+  <img alt="Deterministic" src="https://img.shields.io/badge/simulation-deterministic-111">
+</p>
+
+<p align="center">
+  <a href="https://chromealex.github.io/AIVERSE/en/"><img alt="Open the website" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20the%20website-chromealex.github.io%2FAIVERSE-2ea44f?style=for-the-badge"></a>
 </p>
 
 <h3 align="center">适用于任何类型游戏的引擎：由 AI 智能体用数据而不是代码来构建游戏</h3>
 
 <p align="center">
-  任意游戏类型 · 完整的 RTS 与 FPS 模块 · 88 个玩法库 · 确定性模拟 · 约 190 个 MCP 工具 · 6 个平台
+  任意游戏类型 · 完整的 RTS 与 FPS 模块 · 161 个玩法库 · 确定性模拟 · 约 190 个 MCP 工具 · 6 个平台
 </p>
 
 <p align="center">
@@ -31,28 +45,33 @@
   <a href="docs/zh-CN/overview.md">完整概览</a>
 </p>
 
----
-
-## 截图
-
-<p align="center">
-  <img src="docs/images/readme/sponza.jpg" alt="Sponza" width="860"><br>
-  <sub>Sponza：PBR、阴影、环境光遮蔽</sub>
-</p>
-
-<p align="center">
-  <img src="docs/images/readme/sponza-light-shafts.png" alt="Sponza light shafts" width="860"><br>
-  <sub>雾中光束：关 / 开</sub>
-</p>
-
-<p align="center">
-  <img src="docs/images/readme/city-roads.jpg" alt="City" width="860"><br>
-  <sub>由代理使用 <code>aiverse-roads</code> 和 <code>aiverse-city-blocks</code> 技能搭建的城市：样条道路、人行横道、街区</sub>
-</p>
+> **在其他项目中使用 AIVERSE？** 从空项目开始的智能体和开发者，请先阅读 [docs/agents/using-aiverse.md](docs/agents/using-aiverse.md)：第一条命令、适用的规则，以及如何按意图找到引擎现成的功能。
 
 ---
 
-## 简介
+## 📸 截图
+
+<p align="center">
+  <img src="docs/images/readme/museum-atrium.jpg" alt="AIVERSE museum atrium: GI, reflections, volumetric light and a tree" width="860">
+</p>
+
+<p align="center">
+  <img src="docs/images/readme/sponza-night.jpg" alt="Sponza at night: PBR materials, particles and light" width="420">
+  <img src="docs/images/readme/planets-coasts.jpg" alt="Spherical planet with generated coastlines" width="420">
+</p>
+
+<p align="center">
+  <img src="docs/images/readme/rts-fps-campaign.png" alt="Campaign encounter: RTS HUD and first-person view" width="420">
+  <img src="docs/images/readme/nereid-river.jpg" alt="River with reflections and fog" width="420">
+</p>
+
+<p align="center">
+  <img src="docs/images/readme/city-roads.jpg" alt="City built by an agent with the aiverse-roads and aiverse-city-blocks skills" width="860">
+</p>
+
+---
+
+## ✨ 简介
 
 **AIVERSE** 是一款从零编写的 C++20 引擎，只为一个目标：**任何类型**的游戏都应该可以通过**描述**来制作，
 而不是从头编程。
@@ -67,24 +86,24 @@
 
 ---
 
-## 为什么需要它
+## 💡 为什么需要它
 
 让游戏变难的不是画面，而是底层：移动、战斗、AI、网络、平衡、成长系统。通用引擎只给你渲染器，
 其余全部留给你自己。AIVERSE 直接提供这些机制本身，并让游戏可以由智能体来开发。
 
 | 问题 | AIVERSE 的解决方式 |
 |---|---|
-| **通用引擎不提供玩法。** Unity、Unreal 和 Godot 提供渲染和物理；而大规模寻路、带连招和格挡的战斗、敌方 AI、回合顺序、卡牌规则、经济系统——每个工作室都要花几个月自己写。 | 机制就是引擎的积木：完整的 RTS 和 FPS 模块，外加面向其他类型的 88 个确定性库。用数据配置；数据不够时，用 Lua 或项目自己的 C++ 扩展。 |
+| **通用引擎不提供玩法。** Unity、Unreal 和 Godot 提供渲染和物理；而大规模寻路、带连招和格挡的战斗、敌方 AI、回合顺序、卡牌规则、经济系统——每个工作室都要花几个月自己写。 | 机制就是引擎的积木：完整的 RTS 和 FPS 模块，外加面向其他类型的 161 个确定性库。用数据配置；数据不够时，用项目自己的 C++ 模块扩展；Lua 用于界面逻辑。 |
 | **传统引擎不适合 AI 智能体。** 二进制场景、一切都要通过 GUI、没有快速反馈——智能体只能盲目工作。 | 项目是可读的文本文件。约 190 个 MCP 工具覆盖地图、规则、地形、UI、特效、光照和构建。智能体能自行验证结果：机器人对战、带通过/失败检查的场景、平衡矩阵、会提示 “did you mean…” 的规则检查器、截图。 |
 | **多人游戏意味着无尽的不同步。** 一个 `float` 就足以让 iPhone 和 Android 上的对局分道扬镳。 | 模拟在所有平台上逐位一致：用定点数代替浮点、自有随机数生成器、校验和。CI 在每次推送时比对 Linux x64/ARM64、Windows 和 macOS 上的对局。网络上只传输指令；支持带回滚的锁步，以及带匹配和录像裁决的服务器。 |
 | **移动端 GPU 很弱，但游戏必须好看。** | 每个高开销功能——阴影、粒子、地形、后处理——都有画质等级并自动适配 GPU，从老旧的 Mali、Adreno 到 Apple Silicon。 |
 | **多平台发布本身就是一个项目。** 签名、图标、商店和广告 SDK。 | `aiversebuild` 一条命令生成 .app、Xcode 项目、Gradle/APK、Web 和 .exe。图标和启动画面自动生成。提供 App Store、Google Play、RuStore、Yandex Games、Steam、AdMob、AppLovin 等插件——构建中只包含游戏选用的那些。 |
-| **每款新游戏都从零开始。** | 30+ 个可玩模板、带验收清单的类型套件、303 个智能体技能。新游戏从一个能运行的游戏开始。 |
+| **每款新游戏都从零开始。** | 30+ 个可玩模板、带验收清单的类型套件、307 个智能体技能。新游戏从一个能运行的游戏开始。 |
 | **元游戏和 LiveOps 在每个项目里都要重写。** | `aiverse::meta`：商店、货币、任务、通行证、每日奖励、体力、公会、锦标赛、带保底的宝箱——用 JSON 配置。 |
 
 ---
 
-## 任意游戏类型
+## 🧭 任意游戏类型
 
 两种类型拥有完整的引擎模块，带编辑器、机器人和模板。其余类型由玩法库组合而成——每个库都是确定性的、
 经过测试，支持存档/恢复，并带有可校验的配置。
@@ -105,12 +124,12 @@
 | **竞速、载具** | `vehicle-controllers`：汽车（扭矩、挡位、牵引力、漂移）、坦克、气垫船、飞机、座位、损伤区域；比赛会话：发车格、倒计时、按顺序通过的检查点、圈数、名次、逆行、竞速机器人；任何项目都可用的地图 `race` 块、通用 HUD 和追尾镜头，2 个模板 |
 | **任何手机游戏** | `aiverse::meta` 和 LiveOps、新手教程、界面、商店和广告插件 |
 
-体育游戏、船只、进站和处罚仍在[路线图](docs/genre-mechanics-roadmap.md)中。完整的库列表：
+船只和进站仍在[路线图](docs/genre-mechanics-roadmap.md)中。体育规则已由 `sports-rules` 提供。完整的库列表：
 [`libraries/catalog.json`](libraries/catalog.json) 和[类型包](docs/mechanics-packages.md)。
 
 ---
 
-## 工作原理
+## ⚙️ 工作原理
 
 ```mermaid
 flowchart LR
@@ -137,13 +156,13 @@ flowchart LR
 }
 ```
 
-数据不够用时，还有三级扩展：JSON 中的**触发器** → **Lua**（带确定性数学和热重载的沙箱）→
-项目自己的**原生 C++ 模块**，可接入上述各个库。引擎本身保持不变：机制只以通用形式加入引擎，
+数据不够用时，还有两级扩展：JSON 中的**触发器** → 项目自己的**原生 C++ 模块**，可接入上述各个库。
+玩法逻辑用 C++ 编写；**Lua**（带确定性数学和热重载的沙箱）用于界面逻辑和实时预览。引擎本身保持不变：机制只以通用形式加入引擎，
 从不为某一款游戏做特例。
 
 ---
 
-## 从 Unity 迁移
+## 🔁 从 Unity 迁移
 
 把导入器指向一个 Unity 项目，即可得到 AIVERSE 项目。资源、场景和参数自动迁移；其余内容写入报告，由智能体通过 MCP 完成迁移。也可在编辑器中通过 **项目 → 导入引擎项目**，或使用 MCP `port_scan` / `port_import` / `port_report` / `port_resolve`。
 
@@ -156,7 +175,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 | 场景 | 地图 `maps/*.json`：对象摆放、相机、2D 或 3D 模式 |
 | 预制体、嵌套预制体和变体 | `rules.json` 中的对象类型；序列化字段（`hp`、`speed`、`damage`、`fireRate`……）变为数据块 |
 | ScriptableObject | 规则数据 |
-| C# 编写的 MonoBehaviour 逻辑 | 由智能体迁移：数据块 → Lua → 原生 C++ 模块 |
+| C# 编写的 MonoBehaviour 逻辑 | 由智能体迁移：数据块 → 原生 C++ 模块 |
 | 模型、纹理、材质、音频 | 原样复制；PBR 材质，glTF/FBX/OBJ 直接加载 |
 | 精灵和 Tilemap | 图集精灵和瓦片地图 |
 | ParticleSystem | `fx/*.json`，几乎支持全部模块 |
@@ -168,7 +187,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 
 ---
 
-## 现成模板
+## 🎮 现成模板
 
 每个模板都是带机器人的完整可玩游戏。在编辑器中打开即可开始修改。
 
@@ -186,7 +205,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 
 ---
 
-## 内部构成
+## 🧩 内部构成
 
 <table>
 <tr>
@@ -195,7 +214,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 **玩法**
 - 定点数 ECS 模拟、录像、用于回滚的快照
 - 类型模块：RTS（经济、建造、军队、AI）和 FPS（权威服务器、大世界）
-- 88 个库：移动、战斗、武器、感知、对话、回合、卡牌、解谜、流程、节奏、生产
+- 161 个库：移动、战斗、武器、感知、对话、回合、卡牌、解谜、流程、节奏、生产
 - 寻路：A\*、HPA\*、流场、导航网格、ORCA/RVO2
 - 带坡度和视线的地形、最大 2048² 的地图、球形星球
 - 触发器、Lua 5.4、原生 C++ 模块
@@ -220,7 +239,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 - Unity 风格的可停靠编辑器：场景、检视器、地形、特效、光照、UI、试玩和设备模拟器
 - `aiversemcp`——面向智能体的 MCP 服务器——地图 PHYSIS 配置、验证与 Undo/Redo
 - **“制作游戏”**向导
-- 303 个智能体技能和带验收清单的类型套件
+- 307 个智能体技能和带验收清单的类型套件
 - 从你自己的正版副本导入经典游戏资源
 
 </td>
@@ -240,7 +259,7 @@ python3 tools/importers/port/aiverse_port.py /path/to/UnityProject --out /path/t
 
 ---
 
-## 快速开始
+## 🚀 快速开始
 
 **1. 构建引擎**（macOS；需要 Xcode 和 CMake）：
 
@@ -285,7 +304,7 @@ claude mcp add aiverse -- /path/to/aiversemcp --engine /path/to/AIVERSE
 
 ---
 
-## 状态
+## 📊 状态
 
 引擎正在积极开发中。已验证：
 
@@ -300,7 +319,7 @@ claude mcp add aiverse -- /path/to/aiversemcp --engine /path/to/AIVERSE
 
 ---
 
-## 文档
+## 📚 文档
 
 参考文档为英文。概览、“制作游戏”向导、从 Unity 迁移和类型包也提供中文版。
 
@@ -311,15 +330,16 @@ claude mcp add aiverse -- /path/to/aiversemcp --engine /path/to/AIVERSE
 | [类型包](docs/mechanics-packages.md) · [库](docs/libraries.md) | 适用于任何类型的机制 |
 | [“制作游戏”向导](docs/zh-CN/game-wizard.md) | 想法加美术如何变成完整项目 |
 | [脚本](docs/scripting.md) · [C++ 模块](docs/native-modules.md) | 当数据不够用时 |
-| [地形](docs/terrain.md) · [星球](docs/planets.md) · [寻路](docs/pathfinding.md) | 世界与移动 |
+| [地形](docs/terrain.md) · [星球](docs/planets.md) · [寻路](docs/nav.md) | 世界与移动 |
 | [粒子](docs/particles.md) · [模型](docs/models.md) · [Shader Graph](docs/shader-graph.md) | 画面 |
 | [元游戏](docs/meta-game.md) · [LiveOps](docs/meta-liveops.md) · [插件](docs/plugins.md) | 变现与商店 |
 | [FPS](docs/fps.md) · [大世界](docs/large-worlds.md) | FPS 模块 |
-| [俯视角英雄](docs/topdown.md) · [驾驶](docs/driving.md) · [城市交通](docs/traffic.md) | 城市游戏：汽车、红绿灯、行人、公共服务、有工作的居民 |
+| [俯视角英雄](docs/direct-control.md) · [驾驶](docs/driving.md) · [城市交通](docs/traffic.md) | 城市游戏：汽车、红绿灯、行人、公共服务、有工作的居民 |
 | [AGENTS.md](AGENTS.md) | 修改引擎本身的智能体须遵守的规则 |
+| [Using AIVERSE](docs/agents/using-aiverse.md) | 在其他项目中使用引擎：第一步、规则、按意图搜索 |
 | [从 Unity 迁移](docs/zh-CN/engine-import.md) | 导入场景、预制体和资源，再由智能体迁移逻辑 |
 
-## 许可证
+## 📄 许可证
 
 [MIT](LICENSE)。第三方库位于 `third_party/`，各自附带许可证（包括 MIT、MIT-0、BSD、ISC、zlib、OFL、CC0 和 CC-BY）。
 仓库不包含商业游戏的原始资源：导入器从你自己的副本中读取它们。

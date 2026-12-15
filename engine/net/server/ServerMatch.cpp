@@ -46,6 +46,23 @@ void Server::Impl::startMatch(Room& r) {
         }
     }
     for (uint32_t id : r.spectators) { Member mb; mb.clientId = id; m->members.push_back(std::move(mb)); }
+    if(cfg.systemInputFactory&&cfg.systemInputType&&cfg.systemInputType!=kSetSeatController&&cfg.systemInputType!=kLiveEditCommand){
+        try{
+            m->systemInput=cfg.systemInputFactory({r.id,r.gameId,r.map,r.settings,m->seed,m->players});
+            if(m->systemInput){
+                auto slots=m->systemInput->systemOwnedSlots();
+                std::sort(slots.begin(),slots.end());
+                if(slots.size()>m->players.size()||std::adjacent_find(slots.begin(),slots.end())!=slots.end()||
+                    std::any_of(slots.begin(),slots.end(),[&](auto slot){
+                        return !slot||std::none_of(m->players.begin(),m->players.end(),[&](const auto& p){
+                            return p.slot==slot&&p.kind==SlotKind::Bot;
+                        });
+                    }))m->systemInput.reset();
+                else m->systemOwnedSlots=std::move(slots);
+            }
+        }catch(const std::exception& e){m->systemInput.reset();log("room #%u system input disabled: %s",r.id,e.what());}
+        catch(...){m->systemInput.reset();log("room #%u system input disabled",r.id);}
+    }
     r.match = std::move(m);
     r.phase = RoomPhase::InMatch;
     for (auto& mb : r.match->members) if (mb.clientId == r.hostId && mb.slot && mb.connected) host = &mb;
@@ -69,6 +86,12 @@ void Server::Impl::sendMatchStart(Room& r, Member& m, bool resumed) {
         ClockRateMsg cr; cr.tick = r.match->nominal(now, r.settings.tickRate); cr.rate = r.match->clockRate;
         send(*c, encode(cr, true));
     }
+    if (r.match->paused) {   // joining a paused match: stop at the same tick
+        MatchPauseMsg p;
+        p.paused = 1; p.tick = r.match->pauseAt; p.byClient = r.match->pausedBy; p.bySlot = r.match->pausedSlot;
+        p.byName = r.match->pausedName; p.orphaned = r.match->pauserGone ? 1 : 0;
+        send(*c, encode(p));
+    }
     m.sent = 0;
 }
 
@@ -84,11 +107,28 @@ void Server::Impl::confirmNextTick(Match& M) {
     }
     for (auto& c : M.carry) cmds.push_back(std::move(c));
     M.carry.clear();
+    // Client frames never admit this command type. The sole producer is
+    // configured in-process by the server owner; no network endpoint exists.
+    if(M.desync||M.concluding)M.systemInput.reset();
+    if(M.systemInput){
+        try{
+            if(auto cmd=M.systemInput->take(T)){
+                if(cmd->type!=cfg.systemInputType||cmd->player!=0||cmd->tick!=T||cmd->seq||
+                   cmd->units.size()!=1||!cmd->units.front().valid()||cmd->args.size()>32)
+                    M.systemInput.reset();
+                else cmds.push_back(std::move(*cmd));
+            }
+        }catch(...){M.systemInput.reset();}
+    }
     // Canonical order: by player, keeping each player's own order; seq becomes 1..n per player.
     std::stable_sort(cmds.begin(), cmds.end(), [](const Command& a, const Command& b) { return a.player < b.player; });
     std::map<uint8_t, uint32_t> seq;
     for (auto& c : cmds) { c.tick = T; c.seq = ++seq[c.player]; M.history.push_back(c); }
     ++M.confirmedNext;
+    if(M.systemInput){
+        try{if(!M.systemInput->observe(T,cmds))M.systemInput.reset();}
+        catch(...){M.systemInput.reset();}
+    }
 }
 
 void Server::Impl::matchUpdate(Room& r) {
@@ -110,11 +150,19 @@ void Server::Impl::matchUpdate(Room& r) {
                 if (Client* c = client(m.clientId); c && c->conn && !m.left && c->roomId == r.id) send(*c, out);
         }
     }
+    // MARKUP pause: the clock runs on to the stop tick, then stays there until the pausing client resumes.
+    if (M.paused && !M.frozen && M.nominal(now, s.tickRate) >= M.pauseAt) {
+        M.clockTick = M.pauseAt; M.clockMs = now; M.frozen = true;
+    }
     const uint32_t nominal = M.nominal(now, s.tickRate);
     const uint32_t horizon = nominal + s.inputDelay + s.rollbackWindow + 2; // nobody can legitimately be further ahead
 
     // ---- confirm ticks
-    while (M.confirmedNext <= horizon) {
+    // A reference simulation is real CPU work. Bound its catch-up burst per
+    // relay update without changing confirmed tick order or deadlines.
+    std::uint32_t systemSteps=0;
+    while (M.confirmedNext <= horizon && (!M.paused || M.confirmedNext < M.pauseAt)) {
+        if(M.systemInput&&systemSteps++>=8)break;
         const uint32_t T = M.confirmedNext;
         bool all = true;
         for (auto& m : M.members)
@@ -193,6 +241,8 @@ void Server::Impl::onInputFrame(Client& c, Room& r, ByteReader& rd) {
     std::vector<Command> ok;
     for (auto& cmd : f.commands) {
         if (ok.size() >= 64) break;   // flood guard: nobody issues more per tick
+        if (!cmd.player || cmd.type==kSetSeatController || cmd.type==kLiveEditCommand || (cfg.systemInputType && cmd.type==cfg.systemInputType)) continue; // server-owned only
+        if(std::binary_search(M.systemOwnedSlots.begin(),M.systemOwnedSlots.end(),cmd.player))continue;
         if (std::find(m->slots.begin(), m->slots.end(), cmd.player) == m->slots.end()) continue; // not theirs
         if (r.hosted && !filterHostedCommand(r, *m, cmd, ok.size())) continue;
         if (cmd.units.size() > 2000) cmd.units.resize(2000);
@@ -212,6 +262,15 @@ void Server::Impl::onChecksum(Client& c, Room& r, ByteReader& rd) {
     Member* m = member(r, c.id);
     ChecksumMsg k;
     if (!m || !m->slot || !decode(rd, k) || k.tick > r.match->confirmedNext) return;
+    if(r.match->systemInput){
+        try{
+            const auto expected=r.match->systemInput->checksumAt(k.tick);
+            if(expected&&*expected!=k.hash){
+                log("room #%u system input disabled: confirmed reference mismatch at tick %u",r.id,k.tick);
+                r.match->systemInput.reset();
+            }
+        }catch(...){r.match->systemInput.reset();}
+    }
     // A resuming player re-simulates from the start and re-sends old checksums: compare them with
     // what everyone agreed on back then (this is how a resumed game is proven to be in sync).
     if (auto it = r.match->agreed.find(k.tick); it != r.match->agreed.end()) {
@@ -245,11 +304,17 @@ void Server::Impl::memberResumed(Room& r, Client& c, uint64_t resumeSeed, uint32
     if (m->slot && !m->connected)
         r.match->carry.push_back(seatControllerCommand(m->slot, SeatController::Human));
     m->connected = true; m->synced = false;
+    if (r.match->paused && r.match->pausedBy == c.id && r.match->pauserGone) r.match->pauserGone = false;
     if (resumeSeed == r.match->seed && resumeTick <= r.match->confirmedNext && !r.match->concluding) {
         // The client still runs this match: continue from its last confirmed tick. Frames it already
         // sent stay; the ones lost with the old connection come again (duplicates are dropped).
         m->sent = resumeTick;
         log("room #%u: slot %u resumed at tick %u (server at %u)", r.id, m->slot, resumeTick, r.match->confirmedNext);
+        // The MARKUP pause may have started or ended while the link was down: send where it stands now.
+        MatchPauseMsg p;
+        p.paused = r.match->paused ? 1 : 0; p.tick = r.match->pauseAt; p.byClient = r.match->pausedBy; p.bySlot = r.match->pausedSlot;
+        p.byName = r.match->pausedName; p.orphaned = r.match->pauserGone ? 1 : 0;
+        send(c, encode(p));
     } else {
         // Restarted game: everything from the start, the client re-simulates.
         m->frames.clear();
@@ -261,9 +326,58 @@ void Server::Impl::memberResumed(Room& r, Client& c, uint64_t resumeSeed, uint32
     broadcastRoom(r);
 }
 
+void Server::Impl::broadcastPause(Room& r) {
+    const Match& M = *r.match;
+    MatchPauseMsg p;
+    p.paused = M.paused ? 1 : 0; p.tick = M.pauseAt; p.byClient = M.pausedBy; p.bySlot = M.pausedSlot;
+    p.byName = M.pausedName; p.orphaned = M.pauserGone ? 1 : 0;
+    const Bytes out = encode(p);
+    for (auto& m : r.match->members)
+        if (Client* c = client(m.clientId); c && c->conn && !m.left && c->roomId == r.id) send(*c, out);
+}
+
+void Server::Impl::onMarkupPause(Client& c, Room& r, bool on) {
+    Match& M = *r.match;
+    Member* m = member(r, c.id);
+    if (!m || !m->slot || m->left || M.concluding) return;   // players only; spectators never pause
+    const RoomSettings& s = r.settings;
+    if (on) {
+        if (M.paused && !M.pauserGone) return;   // one pause at a time: the first MARKUP owns it
+        if (M.paused) {   // orphaned: this player's MARKUP takes the pause over, the match stays where it is
+            M.pauserGone = false; M.pausedBy = c.id; M.pausedSlot = m->slot; M.pausedName.clear();
+            for (auto& p : M.players) if (p.slot == m->slot) M.pausedName = p.name.substr(0, 64);
+            log("room #%u: slot %u took over the MARKUP pause at tick %u", r.id, m->slot, M.pauseAt);
+            broadcastPause(r);
+            return;
+        }
+        // Past every client's reach: nobody has simulated (or predicted) beyond this tick yet.
+        const uint32_t horizon = M.nominal(now, s.tickRate) + s.inputDelay + s.rollbackWindow + 2;
+        M.paused = true; M.frozen = false; M.pauserGone = false;
+        M.pauseAt = std::max(horizon, M.confirmedNext);
+        M.pausedBy = c.id; M.pausedSlot = m->slot;
+        M.pausedName.clear();
+        for (auto& p : M.players) if (p.slot == m->slot) M.pausedName = p.name.substr(0, 64);
+        log("room #%u: slot %u paused the match for MARKUP at tick %u", r.id, m->slot, M.pauseAt);
+    } else {
+        if (!M.paused) return;
+        // Only the client that paused; any player once it is gone.
+        if (c.id != M.pausedBy && !M.pauserGone) return;
+        const uint32_t at = M.frozen ? M.clockTick : M.nominal(now, s.tickRate);
+        M.clockTick = at; M.clockMs = now; M.frozen = false; M.paused = false;
+        M.pausedBy = c.id; M.pausedSlot = m->slot; M.pausedName.clear();   // the resume message names who resumed
+        for (auto& p : M.players) if (p.slot == m->slot) M.pausedName = p.name.substr(0, 64);
+        log("room #%u: slot %u resumed the match at tick %u", r.id, m->slot, at);
+    }
+    broadcastPause(r);
+}
+
 void Server::Impl::memberDropped(Room& r, uint32_t clientId, bool left) {
     Member* m = member(r, clientId);
     if (!m || m->left) return;
+    if (r.match->paused && r.match->pausedBy == clientId && !r.match->pauserGone) {
+        r.match->pauserGone = true;   // any remaining player may resume now
+        broadcastPause(r);
+    }
     if (m->slot && m->connected)
         r.match->carry.push_back(seatControllerCommand(m->slot, SeatController::Empty));
     if (left) m->left = true; else m->connected = false;

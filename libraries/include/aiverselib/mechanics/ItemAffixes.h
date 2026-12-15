@@ -1,6 +1,6 @@
 #pragma once
 #include "engine/mechanics/Namespace.h"
-// item-affixes: Diablo/Path of Exile style item generation and modification as data.
+// item-affixes: item generation and modification as data.
 // - Affix pools: prefix/suffix, exclusive groups, tiers, weights, item-level gates, slot masks, value ranges (integers).
 // - rollItem: seeded generation of an item instance (rarity = number of prefixes/suffixes); the same seed and data always
 //   give the same item. rerollValues / rerollAffix / addAffix / removeAffix are crafting operations with their own seeds.
@@ -10,7 +10,7 @@
 //   existing aura emits the reaction (damage multiplier, consumed auras) - Genshin-style, data-driven.
 // - migrateItem: versioned item migration (renamed or removed affixes, value rescale) for content updates.
 // Record kinds 205 (ItemInstance) and 206 (AuraState).
-#include "PolicyCommon.h"
+#include "engine/mechanics/PolicyCommon.h"
 namespace aiverse::lib::mechanics {
 struct AffixDef {int64_t id=0,group=0,stat=0;bool prefix=true;int32_t tier=1;uint32_t weight=100,minItemLevel=1,slotMask=~0u;int64_t minValue=1,maxValue=1;};
 struct ItemBaseDef {int64_t id=0;uint32_t slotMask=1;int32_t maxPrefixes=3,maxSuffixes=3;std::vector<uint8_t> socketColors;   // allowed colours for each socket slot (0 = any)

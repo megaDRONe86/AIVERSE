@@ -16,6 +16,71 @@ function sample(map,u,v,c=0,decode=false,repeat=true) {
   const n=map.data[(y*map.width+x)*4+c]/255;
   return decode?linear(n):n;
 }
+function bakeEyePixels(atlas,p,w,h) {
+ const output=Buffer.alloc(w*h*4);
+   const radiusOuter=(p.iris_radius_in+p.iris_radius_out)*.5;
+   // Normalize the usable iris annulus. The companion may supply a packed
+   // colour mask or a low-contrast grayscale height chart with a bright pedestal.
+   const histogram=new Uint32Array(256);
+   let count=0;
+   for(let ay=0;ay<atlas.height;ay+=2)for(let ax=0;ax<atlas.width;ax+=2) {
+    const radius=Math.hypot((ax+.5)/atlas.width-.5,(ay+.5)/atlas.height-.5);
+    if(radius>.16&&radius<.42){histogram[atlas.data[(ay*atlas.width+ax)*4]]++;count++;}
+   }
+   function percentile(fraction) {
+    let n=0;
+    for(let i=0;i<255;i++){n+=histogram[i];if(n>=count*fraction)return i/255;}
+    return 1;
+   }
+   const lo=percentile(.04),hi=percentile(.96);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++) {
+    const u=(x+.5)/w,v=(y+.5)/h,k=(y*w+x)*4;
+    const du=u-p.eye_pole_uv[0],dv=v-p.eye_pole_uv[1],radius=Math.hypot(du,dv);
+    // Fit the authored atlas' entire iris inside the limbus. Its B channel
+    // is a radial mask, not an all-over darkening amount for the iris.
+    const au=.5+du*.46/radiusOuter,av=.5+dv*.46/radiusOuter;
+    const fibers=sample(atlas,au,av,0,false,false),crypt=sample(atlas,au,av,1,false,false);
+    const relief=hi-lo>.08?clamp((fibers-lo)/(hi-lo)):fibers;
+    const fibril=.13+1.25*relief;
+    const limbus=smooth(radiusOuter*.83,radiusOuter,radius)*.8;
+    const iris=smooth(p.iris_radius_in,p.iris_radius_out,radius);
+    const pupilRadius=(p.pupil_radius_in+p.pupil_radius_out)*.5;
+    const pupil=1-smooth(pupilRadius-.003,pupilRadius+.003,radius);
+    const collar=Math.exp(-Math.pow((radius/radiusOuter-.34)/.12,2));
+    const angle=Math.atan2(dv,du);
+    // Restrained branching vascularity away from the limbus; never a white disc.
+    const vein=Math.pow(Math.max(0,Math.sin(angle*37+Math.sin(radius*160)*.65)),24)*smooth(radiusOuter*1.1,radiusOuter*2.3,radius)*.11;
+    for(let c=0;c<3;c++) {
+     const detail=p.iris_color[c]*fibril*(.76+.32*crypt+collar*(crypt-.4)*.7);
+     const edge=smooth(radiusOuter*1.04,radiusOuter*2.7,radius);
+     const sclera=p.sclera_color[c]*mix(.41,.34,edge)*(1-vein)+p.vein_color[c]*vein;
+     const base=mix(mix(detail,p.iris_dark[c]*.35,limbus),sclera,iris);
+     output[k+c]=Math.round(clamp(srgb(mix(base,.0015,pupil)))*255);
+    } output[k+3]=255;
+   }
+ return output;
+}
+// Largest coverage image the renderer still builds alpha-test coverage mips for (AlphaCoverageMips.h: 4 Mpx).
+const MAX_COVERAGE_SIZE=2048;
+// Box-downscale an RGBA8 coverage image to fit `limit`, then scale alpha so the fraction of texels at or above
+// the 0.5 alpha-test threshold equals the source's (thin strands would otherwise average below the cutoff).
+async function coverageDownscale(sharp,pixels,w,h,limit) {
+ const k=Math.ceil(Math.max(w,h)/limit),W=Math.max(1,Math.floor(w/k)),H=Math.max(1,Math.floor(h/k));
+ const data=Buffer.alloc(W*H*4);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(let c=0;c<4;c++){
+  let sum=0;for(let dy=0;dy<k;dy++)for(let dx=0;dx<k;dx++)sum+=pixels[((y*k+dy)*w+(x*k+dx))*4+c];
+  data[(y*W+x)*4+c]=Math.round(sum/(k*k));
+ }
+ const coverage=(buf)=>{let n=0;for(let i=3;i<buf.length;i+=4)n+=buf[i]>=128;return n/(buf.length/4);};
+ const before=coverage(pixels);
+ // Smallest alpha gain whose coverage reaches the source's (binary search on the histogram).
+ const hist=new Array(256).fill(0);for(let i=3;i<data.length;i+=4)hist[data[i]]++;
+ const covered=(g)=>{let n=0;for(let a=1;a<256;a++)if(Math.min(255,Math.round(a*g))>=128)n+=hist[a];return n/(W*H);};
+ let lo=1,hi=1;
+ if(covered(1)<before){hi=2;while(covered(hi)<before&&hi<128)hi*=2;for(let i=0;i<24;i++){const m=(lo+hi)/2;if(covered(m)<before)lo=m;else hi=m;}}
+ if(hi!==1)for(let i=3;i<data.length;i+=4)data[i]=Math.min(255,Math.round(data[i]*hi));
+ return {data,width:W,height:H,before,after:coverage(data),gain:hi};
+}
 async function bakeMaterials(doc,mapping,directory,sharp) {
  const report=[];
  const hairMaterials=new Set();
@@ -44,7 +109,11 @@ async function bakeMaterials(doc,mapping,directory,sharp) {
    for(const key of bindings) {
     if(!t[key])continue;
     const raw=await read(t[key]);
-    const tex=await texture(material.getName()+'_'+key,raw.data,raw.width,raw.height);
+    let pixels=raw.data;
+    // The companion teeth colour map carries alpha 0 everywhere: opaque material, but hosts that read
+    // the colour alpha (coverage, fringe arming) must not see invisible teeth.
+    if(key==='basecolor'){pixels=Buffer.from(raw.data);for(let k=3;k<pixels.length;k+=4)pixels[k]=255;}
+    const tex=await texture(material.getName()+'_'+key,pixels,raw.width,raw.height);
     if(key==='basecolor')material.setBaseColorTexture(tex).setBaseColorFactor([1,1,1,1]);
     else if(key==='normal')material.setNormalTexture(tex);
     else material.setOcclusionTexture(tex).setOcclusionStrength(1);
@@ -105,29 +174,76 @@ async function bakeMaterials(doc,mapping,directory,sharp) {
       .gamma().resize(dw,dh,{kernel:'lanczos3'}).raw().toBuffer();
     detail={data:filtered,width:dw,height:dh};
    }
-   const channel={r:0,g:1,b:2,a:3}[p.mask_channel||'r'];
+   const CH={r:0,g:1,b:2,a:3};
+   const channel=CH[p.mask_channel||'r'];
    if(channel===undefined)throw Error('Unknown mask channel');
+   const aoChannel=CH[p.ao_channel||'r'];
+   if(aoChannel===undefined)throw Error('Unknown AO channel');
+   // Optional UE layer stack (MetaHuman clothing master: material B by Masks.B, material C by AO.A):
+   // each layer is a flat colour composited over the A blend by one channel of a named source map.
+   const layers=[];
+   for(const l of p.layers||[]) {
+    const map=await read(t[l.texture]),lc=CH[l.channel];
+    if(!map||lc===undefined||!Array.isArray(l.color)||l.color.length<3)throw Error('Cloth layer needs a source map, channel and colour');
+    layers.push({map,channel:lc,color:l.color.slice(0,3)});
+   }
+   // Per-colour weights at (u,v): [A colour 1, A colour 2, layer 0, layer 1, ...], summing to 1.
+   const weights=(u,v)=>{
+    const m=sample(mask,u,v,channel),alpha=layers.map(l=>sample(l.map,u,v,l.channel));
+    const out=[1-m,m,...alpha];
+    for(let i=0;i<alpha.length;i++){for(let j=0;j<2+i;j++)out[j]*=1-alpha[i];}
+    return out;
+   };
+   const colors=[p.diffuse_color_1.slice(0,3),p.diffuse_color_2.slice(0,3),...layers.map(l=>l.color)];
+   // Opt-in: keep the exported look. The glTF colour map's island padding is smeared (spikes at UV
+   // borders), but its interior colours are right: take each colour as the median of the texels the
+   // source masks assign to it alone (AO divided out), then rebuild the map from the clean source masks.
+   const calibration=[];
+   const gltfColor=material.getBaseColorTexture()?.getImage();
+   if(p.calibrate_colors_from_gltf&&gltfColor) {
+    const g=await sharp(Buffer.from(gltfColor)).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+    const gw=g.info.width,gh=g.info.height,bins=colors.map(()=>[[],[],[]]);
+    for(let y=0;y<gh;y++)for(let x=0;x<gw;x++) {
+     const u=(x+.5)/gw,v=(y+.5)/gh,wt=weights(u,v),i=wt.findIndex(q=>q>=.95);
+     if(i<0)continue;
+     const shade=ao?mix(1,sample(ao,u,v,aoChannel),p.ao_amount):1;
+     if(shade<.2)continue;
+     for(let c=0;c<3;c++)bins[i][c].push(linear(g.data[(y*gw+x)*4+c]/255)/shade);
+    }
+    const minimum=Math.max(8,Math.floor(gw*gh/4096));   // a colour with fewer texels keeps its authored value
+    bins.forEach((b,i)=>{
+     if(b[0].length<minimum){calibration.push({color:i,texels:b[0].length,kept:'authored'});return;}
+     colors[i]=b.map(values=>{values.sort((a1,a2)=>a1-a2);return clamp(values[values.length>>1]);});
+     calibration.push({color:i,texels:b[0].length,linear:colors[i].map(q=>+q.toFixed(4))});
+    });
+   }
    for(let y=0;y<h;y++)for(let x=0;x<w;x++) {
     const u=(x+.5)/w,v=(y+.5)/h,k=(y*w+x)*4;
-    const factor=sample(mask,u,v,channel);
+    const wt=weights(u,v);
     for(let c=0;c<3;c++) {
-     let value=mix(p.diffuse_color_1[c],p.diffuse_color_2[c],factor);
+     let value=0;
+     for(let i=0;i<wt.length;i++)value+=wt[i]*colors[i][c];
      if(detail)value*=mix(1,2*sample(detail,u*p.detail_tiling,v*p.detail_tiling,c,true),p.detail_strength);
      if(macro) {
       const m=sample(macro,u*p.macro_tiling,v*p.macro_tiling,c,true);
       const overlay=value<=.5?2*value*m:1-2*(1-value)*(1-m);
       value=mix(value,overlay,p.macro_strength);
      }
-     if(ao)value*=mix(1,sample(ao,u,v),p.ao_amount);
+     if(ao)value*=mix(1,sample(ao,u,v,aoChannel),p.ao_amount);
      output[k+c]=Math.round(clamp(srgb(clamp(value)))*255);
     }
     output[k+3]=255;
    }
    material.setBaseColorFactor([1,1,1,1]).setMetallicFactor(p.metallic||0)
     .setRoughnessFactor(p.roughness).setMetallicRoughnessTexture(null);
-   mode='cloth mask + authored colours + available detail/macro/AO';
-  } else if(spec.kind==='hair'||/eyelashes/.test(material.getName())) {
-   const source=spec.kind==='hair'?await read(t.alpha_r||t.alpha):await read(t.alpha||t.basecolor);
+   mode='cloth mask + '+(calibration.length?'exported-interior':'authored')+' colours'+(layers.length?' + '+layers.length+' layer(s)':'')+' + available detail/macro/AO';
+   if(calibration.length)report.push({material:material.getName(),mode:'cloth colour calibration from glTF interior texels',calibration});
+  } else if(spec.kind==='hair'||spec.face_slot==='eyelashes'||/eyelashes/.test(material.getName())) {
+   // UE 5.7 companion specs name the coverage atlas by stem (params.alpha_stem, textures/<stem>.png) and
+   // flag the GLB colour map as a low-resolution stand-in (ignore_gltf_map); 5.6 specs list textures.
+   const stem=typeof p.alpha_stem==='string'&&/^[\w.-]+$/.test(p.alpha_stem)?'textures/'+p.alpha_stem+'.png':null;
+   const named=x=>typeof x==='string'&&/\.png$/i.test(x)?x:null;   // bare UE names are not files
+   const source=spec.kind==='hair'?await read(named(t.alpha_r)||named(t.alpha)||stem):await read(named(t.alpha)||named(t.basecolor)||stem);
    if(!source)throw Error('Coverage texture missing: '+material.getName());
    w=source.width;h=source.height;output=Buffer.alloc(w*h*4);
    // Some exported coverage PNGs carry white RGB and the actual mask in A.
@@ -153,33 +269,18 @@ async function bakeMaterials(doc,mapping,directory,sharp) {
     .setAlphaMode('BLEND').setDoubleSided(true).setMetallicFactor(0).setRoughnessFactor(p.roughness);
    if(spec.kind==='hair')hairMaterials.add(material);
    mode='source coverage channel -> alpha; smooth blended fringe';
+   // Alpha-tested coverage must survive mipmapping: renderers build coverage-preserving mips only up to
+   // 2048^2 (AlphaCoverageMips.h); a UE 5.7 4096^2 thin-strand atlas would fall back to box mips and
+   // vanish within three levels. Downscale such atlases to 2048 keeping the alpha-test coverage.
+   if(Math.max(w,h)>MAX_COVERAGE_SIZE) {
+    const small=await coverageDownscale(sharp,output,w,h,MAX_COVERAGE_SIZE);
+    mode+='; coverage-preserving downscale '+w+'x'+h+' -> '+small.width+'x'+small.height+' (alpha-test coverage '+small.before.toFixed(4)+' -> '+small.after.toFixed(4)+')';
+    output=small.data;w=small.width;h=small.height;
+   }
   } else if(p.eye_pole_uv) {
    const atlas=await read(t.basecolor);if(!atlas)throw Error('Missing iris atlas');
-   w=h=2048;output=Buffer.alloc(w*h*4);
+   w=h=2048;output=bakeEyePixels(atlas,p,w,h);
    const radiusOuter=(p.iris_radius_in+p.iris_radius_out)*.5;
-   for(let y=0;y<h;y++)for(let x=0;x<w;x++) {
-    const u=(x+.5)/w,v=(y+.5)/h,k=(y*w+x)*4;
-    const du=u-p.eye_pole_uv[0],dv=v-p.eye_pole_uv[1],radius=Math.hypot(du,dv);
-    // Fit the authored atlas' entire iris inside the limbus. Its B channel
-    // is a radial mask, not an all-over darkening amount for the iris.
-    const au=.5+du*.46/radiusOuter,av=.5+dv*.46/radiusOuter;
-    const fibers=sample(atlas,au,av,0,false,false),crypt=sample(atlas,au,av,1,false,false);
-    const fibril=.30+1.15*Math.pow(clamp(fibers),.8);
-    const limbus=smooth(radiusOuter*.83,radiusOuter,radius)*.8;
-    const iris=smooth(p.iris_radius_in,p.iris_radius_out,radius);
-    const pupilRadius=(p.pupil_radius_in+p.pupil_radius_out)*.5;
-    const pupil=1-smooth(pupilRadius-.003,pupilRadius+.003,radius);
-    const collar=Math.exp(-Math.pow((radius/radiusOuter-.34)/.12,2));
-    const angle=Math.atan2(dv,du);
-    // Restrained branching vascularity away from the limbus; never a white disc.
-    const vein=Math.pow(Math.max(0,Math.sin(angle*37+Math.sin(radius*160)*.65)),24)*smooth(radiusOuter*1.1,radiusOuter*2.3,radius)*.11;
-    for(let c=0;c<3;c++) {
-     const detail=p.iris_color[c]*fibril*(1+collar*(crypt-.3)*.7);
-     const sclera=p.sclera_color[c]*.43*(1-vein)+p.vein_color[c]*vein;
-     const base=mix(mix(detail,p.iris_dark[c]*.35,limbus),sclera,iris);
-     output[k+c]=Math.round(clamp(srgb(mix(base,.0015,pupil)))*255);
-    } output[k+3]=255;
-   }
    material.setBaseColorFactor([1,1,1,1]).setRoughnessFactor(.6).setMetallicFactor(0);
    material.setExtras({...material.getExtras(),aiverseEye:{version:1,optics:[...p.eye_pole_uv,radiusOuter,.012],ior:1.376,tearFilm:.7}});
    mode='authored iris fibers/crypts, radial limbus, sclera vascularity; layered native cornea with portable PBR fallback';
@@ -205,6 +306,12 @@ async function bakeMaterials(doc,mapping,directory,sharp) {
    if(!core) {
     core=outer.clone().setName(outer.getName()+'__coverage_core')
       .setAlphaMode('MASK').setAlphaCutoff(.5);
+    // The core gets its OWN copy of the coverage image. Renderers build alpha-test coverage-preserving
+    // mips only for images used solely by MASK materials (Renderer3D: an image shared with the BLEND fringe
+    // keeps box-filtered mips). Thin-strand atlases (UE 5.7 4096^2 cards: ~8 % hair, 1 % brows) lose all
+    // >= 0.5 texels within 2-3 box mips, so a shared image made Bo / Bruce bald beyond arm's length.
+    const tex=outer.getBaseColorTexture();
+    if(tex)core.setBaseColorTexture(tex.clone().setName((tex.getName()||outer.getName())+'__coverage_core'));
     cores.set(outer,core);
    }
    mesh.addPrimitive(primitive.clone().setMaterial(core));
@@ -212,4 +319,18 @@ async function bakeMaterials(doc,mapping,directory,sharp) {
  }
  return report;
 }
-module.exports={bakeMaterials,linear,srgb,sample};
+// The package and Studio share the same names for the source and its coverage core.
+function appearanceRole(spec) {
+ const slot=spec.face_slot;
+ if(slot==='teeth')return 'teeth';
+ if(['tongue','gums','gingiva'].includes(slot))return 'oral';
+ if(slot==='eyelashes')return 'lashes';
+ if(spec.kind==='hair'){
+  if(/brow/i.test(spec.material_name))return 'brows';
+  if(/beard|moustache|mustache|goatee|sideburn/i.test(spec.material_name))return 'beard';
+  return 'hair';
+ }
+ if(spec.kind==='skin'||spec.kind==='cloth')return spec.kind;
+ return spec.params?.eye_pole_uv?'eyes':null;
+}
+module.exports={appearanceRole,bakeEyePixels,bakeMaterials,linear,srgb,sample,coverageDownscale,MAX_COVERAGE_SIZE};

@@ -148,7 +148,7 @@ struct VoiceState {
 };
 
 // The ear: position and orientation in the world. `hearing` scales every sound's distances (an
-// RTS raises it when the camera zooms out, so the whole visible battlefield stays audible).
+// The unit view raises it when the camera zooms out, so the whole visible battlefield stays audible).
 struct ListenerPose {
     float pos[3] = {0, 0, 0};
     float forward[3] = {0, 0, -1};
@@ -197,6 +197,11 @@ public:
     size_t groupCount() const;
     const std::vector<std::string>& warnings() const;
     bool hasMusic(std::string_view name) const;
+    // LivePatch (Debug hosts, main thread): replace the clips (variations) of one loaded sound. Voices already
+    // playing keep their old clip (shared ownership); the next play() uses the new ones. `previous` receives the
+    // replaced list for rollback. False (nothing changed) for an unknown sound, an empty list or a null clip.
+    using ClipList = std::vector<std::shared_ptr<const Clip>>;
+    bool replaceSoundClips(SoundId id, ClipList clips, ClipList* previous = nullptr);
 
     // ---- playback
     VoiceId play(SoundId id, const PlayParams& p = {});
