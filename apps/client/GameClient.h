@@ -431,6 +431,7 @@ private:
     static Vec3 simPoint(float3 g);   // planets: picked sim-space point -> command point (1/256 units)
     GameCore& mod() { return *static_cast<GameCore*>(&sim_->module()); }
     bool groundAt(float sx, float sy, float3& out) const;
+    bool panPointAt(float sx, float sy, float3& out) const;   // camera drag anchor: plane at the camera target height
     Entity pick(float sx, float sy) const;
     void selectBox(float x0, float y0, float x1, float y1, bool add);
     void selectSameType(Entity e);
