@@ -12,6 +12,20 @@ import type { StudioPluginRuntimeInfo } from './types.ts';
  * This module has no browser or bridge dependency: pluginHost.ts supplies them.
  */
 export type PluginInfo = StudioPluginRuntimeInfo['plugins'][number];
+// The native loader owns compatibility. Numeric 1 is the contract of undeclared packages.
+export function pluginApiVersions(plugin: Pick<PluginInfo, 'minApiVersion' | 'engineApiVersion'>) {
+  const {minApiVersion, engineApiVersion} = plugin;
+  if (minApiVersion !== undefined && !engineApiVersion) throw new Error('Missing host API version.');
+  return {apiVersion: minApiVersion === undefined ? 1 as const : engineApiVersion!, engineApiVersion};
+}
+
+export function checkedPluginScript(plugin: PluginInfo, source: {version: string; revision?: string; script: string}) {
+  if (source.version !== plugin.version || (source.revision !== undefined && source.revision !== plugin.revision) ||
+      (plugin.minApiVersion !== undefined && !source.revision))
+    throw new Error('The plugin changed during startup. Reload it in Plugin Manager.');
+  return source.script;
+}
+
 export interface PluginModule {
   activate?: (studio: unknown) => unknown;
   deactivate?: () => unknown;
@@ -24,7 +38,7 @@ export type PluginState =
 
 export interface RuntimeHost {
   list(): Promise<StudioPluginRuntimeInfo>;
-  module(id: string): Promise<{ version: string; script: string; style: string }>;
+  module(id: string): Promise<{ version: string; revision?: string; script: string; style: string }>;
   /** Evaluates module text: in the page for trusted plugins, in an isolated frame for sandboxed ones. */
   load(script: string, plugin: PluginInfo): Promise<PluginModule>;
   /** The `studio` object for one plugin; `track` keeps what it returns for disposal. */
@@ -42,7 +56,7 @@ const STARTS_KEY = 'aiverse.plugins.starting';
 const SKIP_KEY = 'aiverse.plugins.skipped';
 export const SAFE_MODE_KEY = 'aiverse.plugins.safeMode';
 
-interface Running { version: string; module: PluginModule; disposables: (Disposable | (() => void))[] }
+interface Running { version: string; revision: string; module: PluginModule; disposables: (Disposable | (() => void))[] }
 
 export function createPluginRuntime(host: RuntimeHost) {
   const running = new Map<string, Running>();
@@ -100,11 +114,11 @@ export function createPluginRuntime(host: RuntimeHost) {
       return;
     }
     const disposables: (Disposable | (() => void))[] = [];
-    const entry: Running = { version: plugin.version, module: {}, disposables };
+    const entry: Running = { version: plugin.version, revision: plugin.revision ?? '', module: {}, disposables };
     const stamp = beginStart(key);
     try {
       const source = await host.module(plugin.id);
-      const module = await host.load(source.script, plugin);
+      const module = await host.load(checkedPluginScript(plugin, source), plugin);
       if (typeof module.activate !== 'function') throw new Error('The module does not export activate(studio).');
       entry.module = module;
       running.set(plugin.id, entry);
@@ -139,7 +153,7 @@ export function createPluginRuntime(host: RuntimeHost) {
     const wanted = new Map(info.plugins.map(p => [p.id, p]));
     for (const id of [...running.keys()]) {
       const p = wanted.get(id);
-      if (safeMode || !p || !p.ready || p.version !== running.get(id)!.version || force.includes(id)) await stop(id);
+      if (safeMode || !p || !p.ready || p.version !== running.get(id)!.version || (p.revision ?? '') !== running.get(id)!.revision || force.includes(id)) await stop(id);
     }
     for (const id of [...states.keys()]) if (!wanted.has(id)) states.delete(id);
     for (const p of info.plugins) {

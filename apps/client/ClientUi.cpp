@@ -10,7 +10,10 @@
 #include <cstdio>
 
 #include "GameClient.h"
+#include "engine/platform/SystemSpeech.h"
 #include "engine/ui/UiLua.h"
+#include "engine/ui/UiScreenReader.h"
+#include "engine/ui/UiLanguage.h"
 #include "ClientMinimap.h"
 #include "engine/render/Renderer3D.h"
 #include "engine/view/ModelPreview.h"
@@ -79,6 +82,7 @@ private:
 
 void GameClient::initUi() {
     if (!ui_.init(*dev_, "fonts/ui.ttf")) { error_ = "ui: init failed"; return; }
+    setupScreenReader();
     {   // game.json "ui": {"blend": "linear"}: translucent UI blends in linear light (before any image loads)
         std::string err;
         if (ui::parseUiBlend(manifest_, &err) == ui::UiBlend::Linear) ui_.setLinearBlending(true);
@@ -90,7 +94,7 @@ void GameClient::initUi() {
     ui_.setDynamicTexture("portrait", {}, portraitSize_, portraitSize_, true);
     initLua();   // before any document: <script> and onclick="..." need the plugin
     spine_.init(*dev_, ui_, manifest_);   // game.json "spine" views (<img src="#spine:NAME"/>)
-    ui_.setKeyboardLanguage(loc_.language());
+    ui::applyUiLanguage(ui_, loc_, pickerFonts());   // fallback fonts ("@font"), right-to-left, keyboard layout
     // UI images the build packed into texture atlases are no longer plain files.
     auto atlasImages = std::make_shared<atlas::ImageSource>([](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, atlas::decodeImageFile);
     if (!atlasImages->manifest().empty())
@@ -120,6 +124,9 @@ void GameClient::initUi() {
     c.Bind("sfx", &sfxVolume_);          // sound effects (every bus but music), percent
     c.Bind("musicOn", &musicOn_);        // music on / off (1 / 0), keeps the volume
     c.Bind("sfxOn", &sfxOn_);
+    c.Bind("screenReader", &screenReader_);
+    c.Bind("screenReaderVoice", &screenReaderVoice_);   // 1 = the OS voice, 0 = the game's VOCE voice
+    c.Bind("screenReaderHover", &screenReaderHover_);   // screen reader on / off (VOCE S5); Ctrl+Alt+R does the same
     c.Bind("netAddress", &netAddress_);
     c.Bind("netName", &netName_);
     c.Bind("chatInput", &chatInput_);
@@ -293,7 +300,7 @@ void GameClient::setScreen(Screen s) {
         // the simulation's variables at the end (game.set_var): how a game's scripts hand details of the ending to its
         // screens (e.g. "retry" chosen on an in-match result panel); integers stay integers
         Json vars = Json::object();
-        for (const auto& [name, v] : mod().state(*sim_).trig.vars) {
+        for (const auto& [name, v] : game::triggerState(sim_->world()).vars) {
             const double d = v.toDouble();
             if (d == double(int64_t(d))) vars.set(name, Json::number(int64_t(d))); else vars.set(name, Json::number(d, 6));
         }
@@ -319,7 +326,7 @@ const SceneObject* GameClient::shortcutUnit(int type, bool idleWorker) {
         if (!object.selectable(rules_) || !world.alive(object.entity)) continue;
         const auto* owner = world.tryGet<Owner>(object.entity);
         const auto* unit = world.tryGet<Unit>(object.entity);
-        if (!owner || owner->player != human_ || !unit || unit->hp.raw <= 0 || (unit->flags & kUnitInHand)) continue;
+        if (!owner || owner->player != human_ || !unit || unit->hp <= Real{} || (unit->flags & kUnitInHand)) continue;
         if (type >= 0 && unit->type != type) continue;
         if (idleWorker) {
             const auto* orders = world.tryGet<Orders>(object.entity);
@@ -337,7 +344,7 @@ bool GameClient::visibleSelectionUnit(Entity e) {
     const auto* unit = world.tryGet<Unit>(e);
     const auto* owner = world.tryGet<Owner>(e);
     const auto* tr = world.tryGet<Transform>(e);
-    return unit && owner && tr && rules_.types[unit->type].selectable && unit->hp.raw > 0 && !(unit->flags & kUnitInHand) &&
+    return unit && owner && tr && rules_.types[unit->type].selectable && unit->hp > Real{} && !(unit->flags & kUnitInHand) &&
            (spectator_ || owner->player == human_ || mod().isVisible(*sim_, human_, tr->pos));
 }
 
@@ -401,7 +408,7 @@ void GameClient::buildSelectionData(UiState& state) {
         if (t.armorType < rules_.armorTypes.size()) row.armorType = rules_.armorTypes[t.armorType];
         if (!t.weapons.empty()) {
             const auto& weapon = t.weapons.front();
-            row.attackMin = row.attackMax = float(mod().currentWeaponDamage(*sim_, e).value_or(Fixed{}).toDouble());
+            row.attackMin = row.attackMax = float(mod().currentWeaponDamage(*sim_, e).value_or(Real{}).toDouble());
             if (weapon.damageType < rules_.damageTypes.size()) row.damageType = rules_.damageTypes[weapon.damageType];
         }
         row.invulnerable = t.invulnerable || (mod().statusFlags(*sim_, e) & kStInvulnerable);
@@ -533,7 +540,7 @@ void GameClient::updateUi() {
         if (planet()) minimap_->updatePlanet(*dev_, *view_, *scene_, rules_, !spectator_);
         else {
         const bool haveQuad = groundAt(0, 0, q[0]) && groundAt(W, 0, q[1]) && groundAt(W, H, q[2]) && groundAt(0, H, q[3]);
-        minimap_->update(*dev_, gs, rules_, *scene_, spectator_ ? nullptr : &gs.vision[human_], q, haveQuad, &view_->overlays().minimapMarks());
+        minimap_->update(*dev_, gs, rules_, *scene_, spectator_ ? nullptr : &game::sideOf<game::SideVision>(sim_->world(), human_).cells, q, haveQuad, &view_->overlays().minimapMarks());
         }
         const float side = s.touch ? 150.0f : 190.0f;
         const int imageWidth = std::max(1, minimap_->width()), imageHeight = std::max(1, minimap_->height());
@@ -564,7 +571,22 @@ void GameClient::updateUi() {
             boundFxQuality_ = fxQuality_;
         }
     }
+    if (screenReader_ != boundScreenReader_) setScreenReader(screenReader_ != 0, true);   // pause menu row
+    if (screenReaderVoice_ != boundScreenReaderVoice_ || screenReaderHover_ != boundScreenReaderHover_) {   // main menu
+        auto rs = ui_.screenReader().settings();
+        rs.systemVoice = screenReaderVoice_ != 0;
+        rs.hover = screenReaderHover_ != 0;
+        ui_.screenReader().setSettings(rs);
+        boundScreenReaderVoice_ = screenReaderVoice_;
+        boundScreenReaderHover_ = screenReaderHover_;
+        if (!rs.systemVoice) platform::systemSpeechStop();
+        saveScreenReader();
+    }
     ui_.update();
+    {   // localization fit check (AIVERSE_UI_TEXT_REPORT, used by i18n_fit_check)
+        static long uiFrames = 0;
+        ui::writeUiTextReport(ui_, loc_.language() + (loc_.pseudo() ? "-qps" : ""), ++uiFrames);
+    }
 }
 
 void GameClient::beginBuildPlacement(uint16_t type) {
@@ -585,7 +607,7 @@ void GameClient::beginBuildPlacement(uint16_t type) {
 
 void GameClient::buildTopBar(UiState& s) {
     auto& gs = mod().state(*sim_);
-    const auto& eco = gs.players[spectator_ ? 1 : human_];
+    const auto& eco = sideEconomy(sim_->world(), spectator_ ? 1 : human_);
     for (size_t r = 0; r < rules_.resources.size(); ++r) {
         const auto& rd = rules_.resources[r];
         UiItem it;
@@ -593,21 +615,21 @@ void GameClient::buildTopBar(UiState& s) {
         if (rd.kind == ResourceKind::Capacity) {
             it.warn = eco.capUsed[r] > eco.capProvided[r];
         } else {
-            if ((rd.kind == ResourceKind::Flow || rd.capped) && eco.cap[r].raw > 0) it.sub = fmt("/%lld", (long long)eco.cap[r].toInt());
+            if ((rd.kind == ResourceKind::Flow || rd.capped) && eco.cap[r] > Real{}) it.sub = fmt("/%lld", (long long)eco.cap[r].toInt());
             if (rd.kind == ResourceKind::Flow) it.sub += " " + tr("hud.per_second", Args().str("value", fmt("%+.1f", eco.income[r].toDouble())));
         }
         s.top.push_back(it);
     }
-    if (const Arsenal* ar = mod().arsenal(); ar && ar->active() && !spectator_) {   // weapon in hand and its ammo (rules "arsenal")
-        const ArsenalHand* h = mod().arsenal()->hand(*sim_, human_);
+    if (const ArsenalRules* ar = arsenalRules(sim_->world()); ar && !spectator_) {   // weapon in hand and its ammo (rules "arsenal")
+        const ArsenalHand* h = arsenalHand(*sim_, human_);
         if (h && size_t(h->current) < h->ammo.size()) {
             const int32_t n = h->ammo[size_t(h->current)];
-            const std::string name = tr(ar->rules().weapons[size_t(h->current)].name);
+            const std::string name = tr(ar->weapons[size_t(h->current)].name);
             s.top.push_back({n < 0 ? name : fmt("%s: %d", name.c_str(), int(n)), "", "", n == 0});
         }
     }
     commerceTop(s.top);   // the day, the debt, the deals at the door (rules "commerce", ClientCommerce.cpp)
-    if (eco.supplyCap.raw > 0 || eco.supplyUsed.raw > 0)
+    if (eco.supplyCap > Real{} || eco.supplyUsed > Real{})
         s.top.push_back({tr("hud.supply", Args().num("used", eco.supplyUsed.toInt()).num("cap", eco.supplyCap.toInt())), "", "", eco.supplyUsed >= eco.supplyCap});
     if (rules_.resources.empty()) {
         for (auto& p : sim_->players()) {
@@ -631,9 +653,8 @@ void GameClient::buildTopBar(UiState& s) {
         s.top.push_back({tr("hud.time_left", Args().str("time", clockText(left))), "", "", left < 30});
     }
     if (uint32_t wt = mod().ticksUntilWave(*sim_)) s.top.push_back({tr("hud.wave_in", Args().num("count", wt / sim_->tickRate() + 1)), "", "", false});
-    if (gs.regionCount > 0 && !spectator_) {
-        int owned = 0;
-        for (auto o : gs.regionOwner) if (o == human_) ++owned;
+    if (!gs.regions.empty() && !spectator_) {
+        const int owned = game::regionsOwned(sim_->world(), human_);
         s.top.push_back({tr("hud.regions", Args().num("count", owned)), "", "", false});
         UiAction a;
         a.label = tr("hud.claim"); a.active = mode_ == Mode::Claim;
@@ -724,7 +745,7 @@ void GameClient::layoutCommandCard(UiState& state) {
 }
 
 void GameClient::buildCommandCard(UiState& s) {
-    if (!spectator_) for (const auto& panel : game::scriptHud(manifest_, mod().state(*sim_), rules_, human_, loc_)) {
+    if (!spectator_) for (const auto& panel : game::scriptHud(manifest_, game::triggerState(std::as_const(sim_->world())), rules_, human_, loc_)) {
         UiSection sec{panel.title, "list", {}};
         for (const auto& item : panel.items) {
             UiAction a; a.label = item.label; a.tip = item.description; a.enabled = item.enabled; a.image=item.image.rfind("ui/",0)==0?item.image.substr(3):item.image; a.frame=item.frameSprite.empty()?"none":"image("+item.frameSprite+" fill)"; a.hotkey=item.badge; a.cost=item.status; a.progress=item.progress;
@@ -788,7 +809,7 @@ void GameClient::buildCommandCard(UiState& s) {
     auto costText = [&](uint16_t type) {
         std::string c;
         for (auto& x : rules_.types[type].cost) c += (c.empty() ? "" : "  ") + std::to_string(x.value.toInt()) + " " + rules_.resources[x.res].name;
-        if (rules_.types[type].supplyUsed.raw > 0) c += (c.empty() ? "" : "  ") + tr("card.supply_cost", Args().num("count", rules_.types[type].supplyUsed.toInt()));
+        if (rules_.types[type].supplyUsed > Real{}) c += (c.empty() ? "" : "  ") + tr("card.supply_cost", Args().num("count", rules_.types[type].supplyUsed.toInt()));
         return c;
     };
     auto reqText = [&](const std::vector<Requirement>& req) {
@@ -815,7 +836,7 @@ void GameClient::buildCommandCard(UiState& s) {
     std::vector<uint16_t> buildable;
     for (Entity e : selection_) {
         const UnitType& t = rules_.types[w.get<Unit>(e).type];
-        if (t.speed.raw > 0) anyMobile = true;
+        if (t.speed > Real{}) anyMobile = true;
         if (!t.weapons.empty()) anyWeapon = true;
         for (uint16_t b : t.builds) if (std::find(buildable.begin(), buildable.end(), b) == buildable.end()) buildable.push_back(b);
     }
@@ -831,12 +852,12 @@ void GameClient::buildCommandCard(UiState& s) {
         add("card.stop", "S", false, simple(kCmdStop, selection_));
         if (anyMobile) add("card.hold", "H", false, simple(kCmdHold, selection_));
         if (anyMobile) add("card.patrol", "P", mode_ == Mode::Patrol, [this] { mode_ = Mode::Patrol; });
-        if (const FieldOps* fo = mod().fieldOps(); anyMobile && fo) {   // field operations (rules repair / reclaim / selfDestruct)
+        if (const FieldOpsRules* fo = fieldOpsRules(sim_->world()); anyMobile && fo) {   // field operations (rules repair / reclaim / selfDestruct)
             if (!buildable.empty()) {
                 add("card.repair", "R", mode_ == Mode::Repair, [this] { mode_ = Mode::Repair; });
                 add("card.reclaim", "E", mode_ == Mode::Reclaim, [this] { mode_ = Mode::Reclaim; });
             }
-            if (fo->selfDestructEnabled()) add("card.self_destruct", "", false, simple(kCmdSelfDestruct, selection_));
+            if (fo->selfDestructOn) add("card.self_destruct", "", false, simple(kCmdSelfDestruct, selection_));
         }
         pushSection(s, sec);
     }
@@ -875,7 +896,7 @@ void GameClient::buildCommandCard(UiState& s) {
                 sec.actions.push_back(a);
                 continue;
             }
-            if (ab.energyCost.raw > 0) a.cost = tr("card.energy_cost", Args().num("count", ab.energyCost.toInt()));
+            if (ab.energyCost > Real{}) a.cost = tr("card.energy_cost", Args().num("count", ab.energyCost.toInt()));
             a.enabled = mod().canCast(*sim_, e0, int(i));
             a.active = mode_ == Mode::Ability && abilityIndex_ == int(i);
             const bool instant = ab.target == TargetKind::None || ab.target == TargetKind::Self;
@@ -915,7 +936,7 @@ void GameClient::buildCommandCard(UiState& s) {
             bindCardKey(a, rules_.types[p].hotkey);
             sec.actions.push_back(a);
         }
-        const auto& eco = mod().state(*sim_).players[human_];
+        const auto& eco = sideEconomy(sim_->world(), human_);
         for (uint16_t k : t0.researches) {
             const TechDef& tech = rules_.techs[k];
             if (eco.researched[k]) continue;
@@ -970,7 +991,7 @@ void GameClient::buildCommandCard(UiState& s) {
         addSpecial("card.reinforce", simple(kCmdReinforce, selection_));
     }
     if (auto* h = w.tryGet<Hero>(e0)) s.selInfo.push_back(tr("card.hero", Args().num("level", h->level).num("xp", h->xp.toInt())));
-    if (t0.maxEnergy.raw > 0) s.selInfo.push_back(tr("card.energy", Args().num("energy", w.get<Unit>(e0).energy.toInt()).num("max", t0.maxEnergy.toInt())));
+    if (t0.maxEnergy > Real{}) s.selInfo.push_back(tr("card.energy", Args().num("energy", w.get<Unit>(e0).energy.toInt()).num("max", t0.maxEnergy.toInt())));
     if (w.has<Construction>(e0)) addSpecial("card.cancel_build", simple(kCmdCancelTrain, {e0}));
     if (!special.actions.empty()) pushSection(s, special);
     buildToolCard(s);
@@ -983,7 +1004,7 @@ void GameClient::buildOverlays(UiState& s) {
         s.boxStyle = fmt("left: %.0fpx; top: %.0fpx; width: %.0fpx; height: %.0fpx;", x0 * k, y0 * k,
                          std::abs(mouseX_ - downX_) * k, std::abs(mouseY_ - downY_) * k);
     }
-    for(const auto& counter:game::worldCounters(mod().state(*sim_).trig.vars,manifest_["worldCounters"])) {
+    for(const auto& counter:game::worldCounters(game::triggerState(sim_->world()).vars,manifest_["worldCounters"])) {
         render::float2 point;
         const float w=float(platform::windowWidth()),h=float(platform::windowHeight());
         if(!cam_.worldToScreen(counter.position,w,h,point)||point.x<0||point.y<0||point.x>=w||point.y>=h)continue;

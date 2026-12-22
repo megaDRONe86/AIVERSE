@@ -3,7 +3,7 @@
 #include "engine/physis/PhysisIntegration.h"
 #include "engine/platform/Platform.h"
 #include "engine/world/TerraWeaveCavernsGraphSolvers.h"
-#include "engine/physics/TerraWeaveCavernsNativeCheckpoint.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsNativeCheckpoint.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -64,14 +64,14 @@ std::optional<Vec3> position(const World& world,Entity e){
     const auto* p=world.tryGetConst<ActorPosition>(e);
     return p?std::optional<Vec3>{p->value}:std::nullopt;
 }
-struct DemoModule final:GameModule {
+struct DemoModule final {
     std::shared_ptr<const game::Surface> surface;
     Entity actor{};
     std::function<void(Simulation&)> motor;
     Scenario scenario;
     DemoModule(std::shared_ptr<const game::Surface> s,Scenario mode):surface(std::move(s)),scenario(mode){}
-    std::string name()const override{return "native-caverns-chamber";}
-    void setup(Simulation& sim,const Json&,const Json& map)override{
+    std::string name()const {return "native-caverns-chamber";}
+    void setup(Simulation& sim,const Json&,const Json& map) {
         physis::InstallOptions physisOptions;
         physisOptions.climate.width=1;physisOptions.climate.height=1;
         physisOptions.enableGravityFields=true;physis::install(sim,physisOptions);
@@ -97,15 +97,15 @@ struct DemoModule final:GameModule {
         CaveGraphSolverSettings solver;solver.cellCm=25;solver.regionMarginCells=2;
         registerCaveSharedGraphSolvers(*router,solver);
         require(bool(installPlanetCavesInNativeSimulation(sim,map[kPlanetCaveMapKey],surface,router,
-            position,"demo.motor",1,demand())),"install cave authority");
+            position,"demo.motor",1,demand(),{},SystemAccess{}.read<ActorPosition>())),"install cave authority");
         if(portal)require(requestCavePlanetCrossing(sim.world(),actor,regionId,mouthId,true,sim.tick()),"request portal entry");
         else require(assignCavePlanetMotorGoal(sim.world(),actor,surface,regionId,frame.toSimulation(localGoal),
             agentFor(scenario),"astar",3),"assign chamber route");
     }
-    void applyCommand(Simulation&,const Command&)override{}
-    void hashState(Simulation&,Hasher&)override{}
-    int result(Simulation&)override{return 0;}
-    bool serializeState(Simulation&,Archive& archive)override{return archive.ok();}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    int result(Simulation&) {return 0;}
+    bool serializeState(Simulation&,Archive& archive) {return archive.ok();}
 };
 struct Demo {
     gfx::Device* device=nullptr;
@@ -290,7 +290,7 @@ struct Demo {
         }),"bind native restore proof");
         // A deeply immersed swimmer must deliberately steer vertically;
         // neutral buoyancy would otherwise rise toward the water surface.
-        swimConfig.buoyancy=Fixed{};
+        swimConfig.buoyancy=Real{};
         module->motor=[this](Simulation& s){
             CavePlanetMotorDispatchInput input;input.capabilities.ground=false;
             input.capabilities.flight=scenario!=Scenario::Swim;input.capabilities.swim=scenario==Scenario::Swim;
@@ -307,18 +307,18 @@ struct Demo {
                 input.crossing.velocity=fxNormalize(delta)*fxMin(1_fx,delta.length()/s.dt());
                 if(journey==Journey::Enter)input.crossingGoal=CavePlanetCrossingGoal{
                     frame->toSimulation(portalGoal),agentFor(scenario),"astar",3,8192};
-                input.crossingCoverage=[this](const World& w,Entity actor,uint64_t region,Vec3 a,Vec3 b,Fixed extent){
+                input.crossingCoverage=[this](const World& w,Entity actor,uint64_t region,Vec3 a,Vec3 b,Real extent){
                     if(actor!=module->actor||region!=regionId||!exclusive||
-                       !host->runtime().regionReady(w,region)||extent<=Fixed{})return false;
+                       !host->runtime().regionReady(w,region)||extent<=Real{})return false;
                     try{
                         const auto from=frame->fromSimulation(a),to=frame->fromSimulation(b);
-                        const auto cap=Fixed::fromRatio(8,1);
+                        const auto cap=Real::fromRatio(8,1);
                         for(const auto p:{from,to})if(fxAbs(p.x)+extent>=cap||
                             fxAbs(p.y)+extent>=cap||fxAbs(p.z)+extent>=cap)return false;
                         // Complete swept envelope against finest terrain
                         // leaves, not a camera-dependent residency flag.
-                        const auto lo=[](Fixed x){return floorDiv(x.raw*100,Fixed::kOne);};
-                        const auto hi=[&](Fixed x){return -lo(-x);};
+                        const auto lo=[](Real x){return floorDiv(q16(x)*100,kQ16One);};
+                        const auto hi=[&](Real x){return -lo(-x);};
                         const SurfaceRectCm rect{lo(fxMin(from.x,to.x)-extent),lo(fxMin(from.z,to.z)-extent),
                             hi(fxMax(from.x,to.x)+extent)+1,hi(fxMax(from.z,to.z)+extent)+1};
                         const auto needed=view.planets().selectCaveSurfaceSlots(*frame,rect);
@@ -328,7 +328,7 @@ struct Demo {
             }
             // The demo's existing flight controller requests velocity; the
             // engine owns collision, route cap and authoritative dispatch.
-            input.flight=[](const CavePlanetMotorIntent& intent,Vec3,Fixed){return std::optional<Vec3>{intent.simulationDirection*1_fx};};
+            input.flight=[](const CavePlanetMotorIntent& intent,Vec3,Real){return std::optional<Vec3>{intent.simulationDirection*1_fx};};
             input.position=position;
             input.publishPosition=[](World& w,Entity actor,const physics::CharacterState& state){
                 Vec3 p;if(!physics::physisVec3(state.position,p))return false;
@@ -356,7 +356,7 @@ struct Demo {
         if(restoreCompleted){
             if(!replayCompared&&sim->tick()==replayTargetTick){
                 const auto current=position(sim->world(),module->actor);
-                require(current&&(*current-replayTargetPosition).length()<=Fixed::fromRatio(3,100)&&
+                require(current&&(*current-replayTargetPosition).length()<=Real::fromRatio(3,100)&&
                     sim->world().get<ActorPosition>(module->actor).journey==replayTargetJourney,
                     "native replay position/journey mismatch");
                 replayCompared=true;
@@ -433,7 +433,7 @@ struct Demo {
                     auto& actor=sim->world().get<ActorPosition>(module->actor);
                     const auto* travel=sim->world().tryGetConst<CavePlanetTravel>(module->actor);
                     require(actual&&travel,"missing journey state");
-                    const auto at=[&](Vec3 goal){return (*actual-frame->toSimulation(goal)).length()<Fixed::fromRatio(35,100);};
+                    const auto at=[&](Vec3 goal){return (*actual-frame->toSimulation(goal)).length()<Real::fromRatio(35,100);};
                     if(scenario==Scenario::Portal){
                         if(actor.journey==Journey::Enter&&travel->occupiedRegion==regionId&&!travel->pendingRegion){
                             actor.journey=Journey::Explore;

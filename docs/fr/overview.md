@@ -75,7 +75,7 @@ Studio va dans `Builds/android/<Name>`. Le packager supprime lui-même les ancie
 
 La même chose existe dans l’éditeur : le menu **Build**. Les projets iOS et Android générés sont autonomes (les sources du
 moteur et le contenu y sont copiés) et peuvent être transmis. Pour iOS sur un appareil : ouvrez le projet dans Xcode et
-choisissez une équipe sous Signing (ou `--team <TeamID>`, ou `"appleTeamId"` dans game.json).
+choisissez une équipe sous Signing (ou `--team <TeamID>`, ou `"appleTeamId"` dans game.json). Avec une équipe, `--install` construit l'app signée pour l'appareil, l'installe et la lance sur l'iPhone connecté ou appairé en Wi-Fi (`xcrun devicectl`).
 
 Identifiant, nom, version, orientation et icône (`icon.png`, 1024×1024 ; générée si absente) sont dans `game.json`.
 
@@ -239,27 +239,6 @@ et stocke des informations de l’éditeur :
   - macOS (Finder / Terminal): `open -a AiverseStudioHTML5 "My Game.aiverse"`.
   - Windows (PowerShell): `.\AiverseStudio.exe --project "My Game.aiverse"`.
 
-<details>
-<summary>Associations de fichiers de l’ancien éditeur ImGui</summary>
-
-- **Double clic.** Au démarrage, l’éditeur associe `.aiverse` à lui-même (par utilisateur, sans droits d’administrateur) s’il
-  n’y a pas d’association ou si elle pointe vers une autre instance de l’éditeur ; il ne remplace pas un autre programme que
-  vous avez choisi. À la main : « Projet → Faire de l’éditeur l’application par défaut pour .aiverse » ; l’état s’affiche en
-  bas à gauche du hub. Désactiver : `AIVERSE_FILE_ASSOC=off`.
-  - **macOS :** le type `com.aiverse.project` est déclaré dans l’Info.plist d’`AiverseEditor.app`
-    (`platform/macos/EditorInfo.plist.in` ; l’icône de document `rtsproj.icns` est dessinée par `aiverse_projicon` à partir
-    du logo de l’éditeur `apps/editor/branding/icon_1024.png`) ; l’éditeur enregistre le bundle dans LaunchServices
-    (`lsregister -f`) et devient le gestionnaire par défaut. Un double clic et `open -a AiverseEditor x.aiverse` ouvrent le
-    projet dans l’éditeur en cours (si la carte n’est pas enregistrée, il demande s’il faut l’enregistrer).
-  - **Windows :** `HKCU\Software\Classes\.aiverse` (+ `.rtsproj`) → `AIVERSE.Project` (icône `%USERPROFILE%\.aiverse\icons\rtsproj.ico`,
-    commande `"<aiverse_editor.exe>" "%1"`). Si Windows a déjà un autre programme choisi pour `.aiverse`, le hub suggère
-    « Ouvrir avec → Toujours ».
-  - **Linux :** le type `application/x-aiverse-project` (`~/.local/share/mime/packages/aiverse-project.xml`),
-    `~/.local/share/applications/aiverse-editor.desktop` (`Exec=<éditeur> %f`), icônes dans `~/.local/share/icons/hicolor`,
-    application par défaut dans `~/.config/mimeapps.list` ; `update-mime-database`, `update-desktop-database`, `xdg-mime`
-    sont appelés s’ils sont installés.
-
-</details>
 
 ## Créer un jeu (assistant)
 
@@ -618,7 +597,7 @@ compilez Google Play et RuStore séparément : `--plugins googleplay,admob` et `
 
 ### Versions
 
-`.github/workflows/release.yml` : un tag `v1.2.3` (ou un lancement manuel avec le dossier de jeu de votre choix) compile toutes
+`.github/workflows/game-release.yml` : un tag `v1.2.3` (ou un lancement manuel avec le dossier de jeu de votre choix) compile toutes
 les plateformes avec `aiversebuild` et publie une GitHub Release :
 
 | Plateforme | Résultat | Signature (secrets du dépôt) |

@@ -25,7 +25,7 @@ uint32_t scaleAlpha(uint32_t c, float k) {
     const float a = float(c >> 24) * std::clamp(k, 0.0f, 1.0f);
     return (c & 0x00ffffffu) | (uint32_t(a + 0.5f) << 24);
 }
-GameCore* moduleOf(Simulation* sim) { return sim ? dynamic_cast<GameCore*>(&sim->module()) : nullptr; }
+GameCore* moduleOf(Simulation* sim) { return sim ? sim->module().getIf<GameCore>() : nullptr; }
 ImU32 imCol(float4 c) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w)); }
 } // namespace
 
@@ -683,7 +683,7 @@ bool GameOverlays::resolveTo(const OverlayDef& d, const Inst& in, float3& out) c
                 const Order& ord = od->queue.front();
                 if (ord.target.valid()) if (auto* tt = w->tryGet<Transform>(ord.target)) { out = toF(tt->pos); return true; }
                 out = toF(ord.point);
-                return ord.point.x.raw != 0 || ord.point.z.raw != 0;
+                return ord.point.x != Real{} || ord.point.z != Real{};
             }
         return false;
     }

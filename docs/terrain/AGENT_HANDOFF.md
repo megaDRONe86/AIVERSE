@@ -716,7 +716,7 @@ ctest --test-dir build/terraweave-editor-test --output-on-failure \
 Linux/GCC, fix any API or CMake linkage issues; verify a real editor
 can generate, Undo, save and reload with a scene screenshot.
 Then connect opt-in runtime forest preview using the already-present
-`ArborForestAdapter` and reuse `engine/world/AsyncChunkStream.h`
+`ArborForestAdapter` and reuse `engine/mechanics/world/AsyncChunkStream.h`
 rather than introducing a duplicate chunk job scheduler. For each
 later phase update this handoff including exact tests and commits.
 
@@ -4507,3 +4507,42 @@ private `std::map` cell buckets: they build a SPATIUM `lib::algorithms::SortedCe
 cells) and per-bucket (128) budgets, the canopy keeps its 2048-crown saturation rule (first crowns in
 entry order) and the shore index takes the maximum shield. Parity against verbatim legacy copies:
 `tests/libraries/spatium_migrations.cpp` (CTest `spatium_migrations`). See the SPATIUM stage 42 handoff.
+
+## 5.0 seasonal cover verification
+
+Verify the PHYSIS external snow and ice writer across a native save/load and the next tick.
+Compare Metal readbacks of one map before snow, after snow, after ice and after thaw.
+NEREID water rise is derived by the host. A native fixture does not establish web demo acceptance.
+
+### 2026-12-16 · Elevated lake and flood margin
+
+The native fixture now uses sceneFromSim and an elevated heightfield with a curved bank.
+Check the default ice height after full and staged terrain builds, a raised ice sheet,
+partial bank coverage and exact restoration on thaw and recession. The existing
+mapWaterLayout traversal extends only the visual fringe when the shared edge is wet.
+No new solver, persistent data or gameplay mask. See
+`docs/agent-handoffs/terrain-season-metal.md` for the tested revision and results.
+
+## 2026-12-17 ECS adapter compatibility
+
+Code `342d3fa1c99d545cf6a1dc0745af3216df392abd` on `codex/ecs-runtime-strict`.
+TerraWeaveForestScene, TerraWeaveHorizonScene and WorldScene retrieve typed shared staging data
+from AsyncChunkStream. Earthworks and Caverns sources satisfy the nav::Source concept directly.
+WorldScene and source adapter syntax checks and the cave shadow owner test passed on Mac.
+Four focused async cases passed. No platform GPU or full terrain gate run. Recompile consumers
+together and verify streamed rendering in the merged build. See docs/agent-handoffs/ecs-runtime-strict.md.
+
+### 2026-12-17 · Ground cover and seasonal bindings in Terrain
+
+Ground cover is a visual GameView setting. Its Studio form uses the existing
+Workspace operation, separately from the PHYSIS and NEREID seasonal fields.
+See `docs/handoff/studio-html5/terrain-cover-50.md` for the tested commit,
+readback, history and UI checks and remaining native host verification.
+
+### 2026-12-17 · E7.8 native Caverns position access
+
+84a787827223af4fcaf937a41d7f10082a46dfa4 forwards positionAccess through
+TerraWeaveCavernsPlanetNativeHost.h. PlanetCavernsDemo.cpp declares the
+ActorPosition read for repath and intent. CPU discovery, snapshot restore
+and planet authority passed. The full collision executable, physical demo
+and merged Mac gate remain for integration. See docs/agent-handoffs/ecs-view-strict.md.

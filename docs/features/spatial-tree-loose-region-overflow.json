@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "id": "spatial-tree-loose-region-overflow",
+  "owner": "ecs",
+  "changed_paths": [
+    "engine/spatial/SpatialTree.h",
+    "tests/libraries/spatium_trees_lists.cpp"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": false,
+    "runtime": false
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "SpatialTree::region() in engine/spatial/SpatialTree.h computes the distances to the int64 limits in uint64.",
+      "evidence": [
+        "docs/agent-handoffs/spatial-tree-loose-region-overflow-initial.md"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Same unsigned-distance form the function already used for pad; no new helper.",
+      "evidence": [
+        "docs/agent-handoffs/spatial-tree-loose-region-overflow-initial.md"
+      ]
+    },
+    "native_api": {
+      "status": "not_applicable",
+      "note": "No API signature changes.",
+      "evidence": []
+    },
+    "skill": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new skill surface.",
+      "evidence": []
+    },
+    "mcp": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new mcp surface.",
+      "evidence": []
+    },
+    "studio": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new studio surface.",
+      "evidence": []
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new inspector surface.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "not_applicable",
+      "note": "No on-disk contract changes.",
+      "evidence": []
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new graphs surface.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "not_applicable",
+      "note": "Same arithmetic, unsigned instead of signed.",
+      "evidence": []
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Windows MSVC and Linux x64 GCC at cce5bab9e3. Only the listed targets are claimed. Four other Windows tests failed. No new sanitizer run.",
+      "evidence": [
+        "docs/evidence/host-builds-619.json"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "No new dependency.",
+      "evidence": [
+        "docs/agent-handoffs/spatial-tree-loose-region-overflow-initial.md"
+      ]
+    },
+    "headless": {
+      "status": "not_applicable",
+      "note": "Header-only spatial structure; no headless runner change.",
+      "evidence": []
+    },
+    "examples": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new examples surface.",
+      "evidence": []
+    },
+    "tests": {
+      "status": "pass",
+      "note": "spatium_trees_lists passed on both hosts. The original handoff records the clang-cl UBSan reproduction at the integer limits.",
+      "evidence": [
+        "docs/agent-handoffs/spatial-tree-loose-region-overflow-initial.md",
+        "docs/evidence/host-builds-619.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Source revision, changed paths and verification limits are recorded.",
+      "evidence": [
+        "docs/agent-handoffs/spatial-tree-loose-region-overflow-initial.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "A code comment at the changed lines states why the distances are unsigned.",
+      "evidence": [
+        "docs/agent-handoffs/spatial-tree-loose-region-overflow-initial.md"
+      ]
+    },
+    "publishing": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new publishing surface.",
+      "evidence": []
+    }
+  },
+  "integrations": {
+    "skills": [],
+    "mcp_tools": [],
+    "studio_panels": [],
+    "studio_methods": []
+  },
+  "test_reports": [
+    "docs/evidence/host-builds-619.json"
+  ]
+}

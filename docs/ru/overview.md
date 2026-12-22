@@ -77,7 +77,7 @@ Gradle-проект для Android Studio кладётся в `Builds/android/<N
 
 То же самое доступно в редакторе: меню **Сборка**. Сгенерированные проекты iOS и Android самодостаточны
 (в них скопированы исходники движка и контент), их можно отдавать дальше. Для iOS на устройство:
-откройте проект в Xcode и выберите команду в Signing (или `--team <TeamID>`, или `"appleTeamId"` в game.json).
+откройте проект в Xcode и выберите команду в Signing (или `--team <TeamID>`, или `"appleTeamId"` в game.json). С командой `--install` собирает подписанное приложение для устройства, ставит его на подключённый или сопряжённый по Wi-Fi iPhone и запускает (`xcrun devicectl`).
 
 Идентификатор, название, версия, ориентация и иконка (`icon.png`, 1024×1024; если нет — генерируется) — в `game.json`.
 
@@ -259,22 +259,6 @@ python3 tools/importers/ta/import.py --source "~/Games/TotalA" --out ~/AiverseGa
     Если Studio уже открыта, другой проект запускается в отдельном экземпляре. Текущий проект и его правки остаются доступны.
   - Windows (PowerShell): `.\AiverseStudio.exe --project "My Game.aiverse"`.
 
-<details>
-<summary>Файловые ассоциации старого редактора ImGui</summary>
-
-- **Двойной клик.** Редактор при запуске сам связывает `.aiverse` с собой (для пользователя, без прав
-  администратора), если связи нет или она ведёт к другому экземпляру редактора; выбранную вами другую
-  программу не перебивает. Вручную: «Проект → Сделать редактор программой по умолчанию для .aiverse»;
-  состояние — внизу слева в хабе. Отключить: `AIVERSE_FILE_ASSOC=off`.
-  - **Windows:** `HKCU\Software\Classes\.aiverse` (+ `.rtsproj`) → `AIVERSE.Project` (иконка
-    `%USERPROFILE%\.aiverse\icons\rtsproj.ico`, команда `"<aiverse_editor.exe>" "%1"`). Если в
-    Windows для `.aiverse` уже выбрана другая программа, хаб подскажет «Открыть с помощью → Всегда».
-  - **Linux:** тип `application/x-aiverse-project` (`~/.local/share/mime/packages/aiverse-project.xml`),
-    `~/.local/share/applications/aiverse-editor.desktop` (`Exec=<редактор> %f`), иконки в
-    `~/.local/share/icons/hicolor`, программа по умолчанию в `~/.config/mimeapps.list`;
-    `update-mime-database`, `update-desktop-database`, `xdg-mime` вызываются, если установлены.
-
-</details>
 
 ## Сделать игру (мастер)
 
@@ -633,8 +617,10 @@ HTML; для Google Play и RuStore собирайте отдельно: `--plug
 
 ### Релизы
 
-`.github/workflows/release.yml`: тег `v1.2.3` (или ручной запуск с выбором папки игры) собирает все
-платформы через `aiversebuild` и публикует GitHub Release:
+`.github/workflows/game-release.yml` выпускает игру: скопируйте его в репозиторий игры, там тег `v1.2.3` (или ручной
+запуск с выбором папки игры) собирает все платформы через `aiversebuild` и публикует GitHub Release (в репозитории
+движка он запускается только вручную; тег движка запускает `release.yml`, который выпускает движок для Windows,
+macOS universal и Linux и пример игры для Android, симулятора iOS и веба):
 
 | Платформа | Что выходит | Подпись (секреты репозитория) |
 |---|---|---|
@@ -651,7 +637,7 @@ HTML; для Google Play и RuStore собирайте отдельно: `--plug
 
 Готовые редактор и инструменты публикуются в ветке
 **`builds`**: `<platform>/AIVERSE-<version>-<commit>-<platform>.zip` (сейчас `windows` x86_64 и `macos`
-arm64; `linux` x86_64 — когда интегратор опубликует). Внутри — папка `AIVERSE/` с исходниками движка на
+universal arm64 + x86_64 с 4.1.0; `linux` x86_64 — когда интегратор опубликует). Внутри — папка `AIVERSE/` с исходниками движка на
 этом коммите (шаблоны `templates/`, `engine/assets`, `docs/` — их читает MCP-сервер) и `AIVERSE/bin/` с
 программами. Собирает `tools/release/package_engine.py`, публикует `tools/release/publish_builds.py`
 ; Linux-пакет может быть без редактора — только `aiversemcp` и `aiverse_headless`.

@@ -1,3 +1,4 @@
+import {useReferenceDrag} from '../ui/useReferenceDrag';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Layers, RefreshCw, Save, Search, ShieldAlert } from 'lucide-react';
 import { invoke, nativeConnected, onNativeEvent } from '../bridge';
@@ -9,6 +10,7 @@ import { StudioLoader } from '../ui';
 import { editablePatch, editMaterialDraft, materialFields, materialNames, materialSwatchColor, isMacroField, visibleMacroFields, materialWithMacroInheritance } from './materialSchema';
 import type { MaterialData, MaterialKey, MaterialLibrary, MaterialPatch } from './materialSchema';
 import { revealProjectAsset } from '../assetNavigation';
+import { registerUiAction } from '../uiAutomation';
 import './MaterialsPanel.css';
 
 import SpectraDockViewport from './SpectraDockViewport';
@@ -33,6 +35,7 @@ export default function MaterialsPanel({documentEpoch,projectPath,previewMateria
  const [nonce,setNonce]=useState(0);
  const [materialMode,setMaterialMode]=useState<'properties'|'texture'|'dependencies'|'quick'>(textureOnly?'texture':'properties');
  const connected=nativeConnected();
+ const dragMaterial=useReferenceDrag('materials',projectPath);
  const names=useMemo(()=>materialNames(library),[library]);
  const selected:MaterialData=library.library[name]??{};
  const changes=Object.keys(draft).length;
@@ -86,6 +89,23 @@ export default function MaterialsPanel({documentEpoch,projectPath,previewMateria
    if(requestedPreview.current===next){requestedPreview.current=null;setError(String(e));}
   });
  };
+ // MCP material_preview (validated by the Studio host, delivered through editor_ui).
+ const live=useRef({library,name,changes,loading});
+ live.current={library,name,changes,loading};
+ useEffect(()=>{
+  if(textureOnly)return;
+  return registerUiAction('material_preview',async args=>{
+   for(let i=0;i<100&&live.current.loading;i++)await new Promise(wait=>window.setTimeout(wait,50));
+   const target=typeof args.material==='string'?args.material:live.current.name;
+   if(!target)throw Error('No material selected');
+   if(!Object.hasOwn(live.current.library.library,target))throw Error('Unknown material '+target);
+   if(live.current.changes>0&&target!==live.current.name)throw Error('Save or discard the material draft first');
+   setQuery('');setMaterialMode('properties');setName(target);setPending(null);setError('');
+   requestedPreview.current=target;
+   await invoke('studio.materialPreview',{name:target});
+   return {material:target,previewing:true};
+  });
+ },[textureOnly]);
  const switchTo=(next:string)=>{
   if(next===name)return;
   if(changes>0){setPending(next);setMessage('Open '+next+'? Save or discard the changes to '+name+', or keep editing.');return;}
@@ -133,7 +153,9 @@ export default function MaterialsPanel({documentEpoch,projectPath,previewMateria
   const open=(path:string|null)=>{
    if(!path)return;
    requestedFile.current={project:projectPath,path};
-   const match=Object.entries(library.files??{}).find(([,file])=>file===path);
+   const match=path.startsWith('name:')
+    ? Object.hasOwn(library.library,path.slice(5))?[path.slice(5)]:undefined
+    : Object.entries(library.files??{}).find(([,file])=>file===path);
    if(match){
     requestedFile.current=null;
     if(localStorage.getItem(key)===path)localStorage.removeItem(key);
@@ -267,8 +289,10 @@ export default function MaterialsPanel({documentEpoch,projectPath,previewMateria
     {loading?<p className="materials-empty"><StudioLoader size={30} label="Loading…"/></p>:
      names.length===0?<p className="materials-empty">{connected && projectPath ? 'Choose New material to create the first material.' : 'No library materials.'}</p>:
      names.filter(n=>n.toLowerCase().includes(query.toLowerCase())).map(n=>
-      <button key={n} type="button" aria-pressed={name===n}
-       className={'materials-list-item'+(n===name?' active':'')} onClick={()=>switchTo(n)}>
+      <button key={n} type="button" aria-pressed={name===n} draggable={!connected}
+       onPointerDown={event=>dragMaterial(event,{source:'application/x-aiverse-material',value:n,select:()=>switchTo(n)})}
+       onDragStart={event=>{event.dataTransfer.setData('application/x-aiverse-material',n);event.dataTransfer.effectAllowed='copy'}}
+       className={'materials-list-item'+(n===name?' active':'')} onClick={event=>{if(!connected||!event.detail)switchTo(n)}}>
        <span className="material-chip" style={{background:materialSwatchColor(library.library[n])}}/>
        <span title={n}>{n}</span>
       </button>)

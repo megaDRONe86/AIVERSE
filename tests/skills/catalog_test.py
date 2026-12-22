@@ -1,5 +1,7 @@
 """Routing should select responsibilities/dependencies, not unrelated recipes."""
 import copy
+import json
+import sys
 import importlib.util
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
@@ -99,4 +101,67 @@ for query,owner in expected.items():
 assert [i['id'] for i in m.match_intents('first-person camera')]==['first-person-camera']
 assert m.match_intents('unrecognized-xyz-123')==[]
 assert m.match_intents('ao')[0]['id']=='ambient-occlusion' and not m.match_intents('aorta')
+# Gameplay wordings (#443): Russian and English, one word or a sentence.
+gameplay={'сохранение игры':'aiverse-save-migrations','save game':'aiverse-save-migrations','инвентарь':'aiverse-inventory',
+    'монетка даёт золото':'aiverse-loot-tables','boss with two stages, rage at half health':'aiverse-boss-encounters',
+    'weekly leaderboard':'meta-social','боты обходят сбоку':'aiverse-bots-configure','квест на поиск артефакта':'aiverse-quest-journal',
+    'топот при ходьбе и саундтрек':'aiverse-audio','магазин скинов за донат':'meta-economy','behavior tree':'aiverse-behavior'}
+for query,owner in gameplay.items():
+    top=[e['id'] for _,e in m.search(entries,query)[:3]]
+    assert owner in top,(query,top)
+# A planet's flora and fauna, as game developers ask for it, finds GENESIS.
+for query in ('планета с флорой и фауной','procedural planet with flora and fauna','сгенерировать животных и растения для планеты',
+              'генерация животных','life on an exoplanet'):
+    assert 'aiverse-genesis-world' in [e['id'] for _,e in m.search(entries,query)[:3]],query
+# Walking words alone are not the first-person camera.
+for query in ('анимация ходьбы для зомби','NPCs walk around the village','add a walkable bridge for units','ботинки для героя'):
+    assert 'first-person-camera' not in [i['id'] for i in m.match_intents(query)] and 'bots-ai-opponents' not in [i['id'] for i in m.match_intents(query)],query
+# Ties: more matched words rank first.
+rows,count,named=m.search(entries,'loot tables',details=True)
+assert count==2 and rows[0][1]>=rows[-1][1]
 print('Skill intent glossary passed')
+
+# plan from free text needs an intent or half of the request's words (#443): a stray alias is not a plan.
+import subprocess as _sp
+def _plan(q):
+    return json.loads(_sp.run([sys.executable,str(ROOT/'tools/skills/catalog.py'),'plan',q,'--json'],capture_output=True,text=True).stdout)
+assert 'error' in _plan('add a weather radar satellite network')
+assert 'aiverse-inventory' in _plan('добавь инвентарь')['result']['requested']
+print('Skill plan threshold passed')
+
+# skill_list (#443): one short "id: first clause" line per skill, so a model can choose from the whole catalog.
+assert m.short_summary('Telegraphed area attacks, statuses and boss phases; mobs')=='Telegraphed area attacks, statuses and boss phases'
+assert m.short_summary('Deterministic bot policies: melee spacing, shooter aim; squads').startswith('Deterministic bot policies: melee')
+assert len(m.short_summary('x'*300))==110
+_short=json.loads(_sp.run([sys.executable,str(ROOT/'tools/skills/catalog.py'),'list','--short','--json'],capture_output=True,text=True).stdout)['result']
+assert len(_short)==len(entries) and all(isinstance(x,str) and x.split(': ',1)[0] in entries for x in _short)
+assert sum(len(x) for x in _short)<40000,sum(len(x) for x in _short)
+print('Skill short list passed')
+
+# #443 corpus v2 misses (word for word from the reporter): the expected skill comes back from skill_intent, and
+# requests about an outside service (stock exchange, Discord bot) get no intent.
+_v2={'чтобы когда зайду завтра всё моё было на месте, инвентарь, деньги, где стоял':'aiverse-save-migrations',
+     'looks good so far but when i close it everything resets. can u make inventory and position stick for next time':'aiverse-save-migrations',
+     'хочу чтоб игроки могли прикольно одеться или раскрасить ствол, за накопленные монетки или карту':'meta-economy',
+     'i want people to dress up their guy and paint their gun, paid with coins they earned or just a card':'meta-economy',
+     'town feels empty. add villagers who hand out jobs, a list of active tasks on screen and loot when i finish each':'aiverse-quest-journal'}
+for query,skill in _v2.items():
+    assert skill in [s for i in m.match_intents(query) for s in i['skills']],(query,[i['id'] for i in m.match_intents(query)])
+for query in ('цены в игровом магазине пусть меняются по реальным котировкам акций с биржи','дискорд-бот, который постит результаты матчей нашего клана к нам на сервер'):
+    assert m.match_intents(query)==[],query
+assert [i['id'] for i in m.match_intents('магазин скинов за донат')]==['economy-shop']
+print('Skill intent corpus v2 passed')
+
+# #443: a presentation timeline cannot supply the simulated weather fields.
+for query in ('want rain and snow and wind rolling through, changing things in the world over time',
+              'хочу дождь, снег и ветер, которые меняют мир',
+              'weather should affect the world', 'пусть погода влияет на мир',
+              'weather changes the world', 'погода меняет мир',
+              'simulate rain and snow', 'симуляция дождя и снега',
+              'мир с дождём, снегом и ветром'):
+    assert 'aiverse-physis' in [s for i in m.match_intents(query) for s in i['skills']],query
+    assert m.search(entries,query)[0][1]['id']=='aiverse-physis',query
+    assert _plan(query)['result']['requested']==['aiverse-physis'],query
+for query in ('rain and snow particles', 'анимация ветра на деревьях', 'add a weather radar satellite network'):
+    assert 'weather-simulation' not in [i['id'] for i in m.match_intents(query)],query
+print('Weather simulation routing passed')

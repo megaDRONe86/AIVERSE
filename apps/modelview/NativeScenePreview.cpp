@@ -15,15 +15,15 @@ namespace {
 // The preview uses a genuine GameModule/Simulation for canonical SceneOwner
 // and SceneState, NOT an imitation World in the presentation renderer.
 // No genre gameplay systems or network state are installed by this opt-in tool.
-class ScenePreviewModule final : public GameModule {
+class ScenePreviewModule final {
 public:
-    std::string name() const override {return "MotionWeave Scene Preview";}
-    void setup(Simulation& simulation,const Json&,const Json&) override {
+    std::string name() const {return "MotionWeave Scene Preview";}
+    void setup(Simulation& simulation,const Json&,const Json&) {
         scene::registerScenePersistence(simulation);
     }
-    void applyCommand(Simulation&,const Command&) override {}
-    void hashState(Simulation&,Hasher&) override {}
-    int result(Simulation&) override {return 0;}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    int result(Simulation&) {return 0;}
 };
 
 bool relativeAsset(const std::string& key) {
@@ -228,9 +228,9 @@ bool NativeScenePreview::init(
             // too. LocalTransform belongs only to Simulation::world().
             try {
                 LocalTransform local;
-                local.position.x=Fixed::fromInt(obj.properties.getInt("x",0));
-                local.position.y=Fixed::fromInt(obj.properties.getInt("y",0));
-                local.position.z=Fixed::fromInt(obj.properties.getInt("z",0));
+                local.position.x=Real::fromInt(obj.properties.getInt("x",0));
+                local.position.y=Real::fromInt(obj.properties.getInt("y",0));
+                local.position.z=Real::fromInt(obj.properties.getInt("z",0));
                 world.add<LocalTransform>(entity,local);
                 return true;
             }catch(const std::exception& ex) {

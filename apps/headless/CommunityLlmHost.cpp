@@ -83,7 +83,7 @@ int live(const std::string& rules,const std::string& map,const std::string& spoo
     const std::string& output,std::uint32_t ticks){
     const SimConfig cfg{29,20,2,true};
     auto sim=make(rules,map,cfg);
-    const auto& placed=static_cast<const g::GameCore&>(sim->module()).mapPlaced();
+    const auto& placed=g::mapPlaced(sim->world());
     if(placed.size()<5)throw std::invalid_argument("Expected Gather Lab map");
     std::array<Entity,3> workers{placed[2],placed[3],placed[4]};
     std::sort(workers.begin(),workers.end(),[](Entity a,Entity b){return a.packed()<b.packed();});
@@ -106,7 +106,7 @@ int live(const std::string& rules,const std::string& map,const std::string& spoo
             [&](const World& w,Entity actor,const AiLlmRequest& req){
                 const auto* person=w.tryGetConst<society::Person>(actor);
                 const auto* target=w.tryGetConst<society::Person>(listener);
-                auto& game=static_cast<g::GameCore&>(sim->module());
+                auto& game=sim->module().as<g::GameCore>();
                 if(actor!=speaker||!person||person->sampledTick!=sim->tick()-1||
                    !communityWorker(game,*sim,base,actor))return false;
                 if(req.purpose==AiLlmPurpose::Strategy)return communityStrategyMatches(w,base,actor,req);

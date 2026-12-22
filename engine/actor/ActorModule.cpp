@@ -1,27 +1,28 @@
+#include "engine/data/ProjectKeys.h"
 #include "ActorModule.h"
-#include "engine/world/RegionResidencyConfig.h"
-#include "engine/world/LocomotionMap.h"
+#include "engine/mechanics/world/RegionResidencyConfig.h"
+#include "engine/mechanics/LocomotionMap.h"
 #include "engine/mechanics/EcsWeaponLaunchSystems.h"
 #include <algorithm>
 #include <set>
 #include "engine/core/FixedMath.h"
 #include "engine/mechanics/EcsTimedMechanics.h"
-#include "engine/world/OrientedBox.h"
+#include "engine/mechanics/world/OrientedBox.h"
 #include <stdexcept>
 
 namespace aiverse::actor {
 namespace {
 int64_t integer(const Json& j,const char* key,int64_t fallback,int64_t lo,int64_t hi) {
-    if(j.has(key)&&(!j[key].isNumber()||j[key].fx().raw%Fixed::kOne))throw JsonError(std::string("actor.")+key+": expected integer");
+    if(j.has(key)&&(!j[key].isNumber()||q16(j[key].fx())%kQ16One))throw JsonError(std::string("actor.")+key+": expected integer");
     auto v=j.getInt(key,fallback);if(v<lo||v>hi)throw JsonError(std::string("actor.")+key+": outside supported range");return v;
 }
-Fixed number(const Json& j,const char* key,Fixed fallback,Fixed lo,Fixed hi) {
+Real number(const Json& j,const char* key,Real fallback,Real lo,Real hi) {
     if(j.has(key)&&!j[key].isNumber())throw JsonError(std::string("actor.")+key+": expected number");
     auto v=j.getFx(key,fallback);if(v<lo||v>hi)throw JsonError(std::string("actor.")+key+": outside supported range");return v;
 }
 Vec3 vector(const Json& j) {
     if(!j.isArray()||j.size()!=3)throw JsonError("actor: expected three coordinates");
-    Vec3 v;Fixed* p[]={&v.x,&v.y,&v.z};
+    Vec3 v;Real* p[]={&v.x,&v.y,&v.z};
     for(int i=0;i<3;++i){if(!j[size_t(i)].isNumber())throw JsonError("actor: non-numeric coordinate");*p[i]=j[size_t(i)].fx();if(fxAbs(*p[i])>100000_fx)throw JsonError("actor: coordinate exceeds 100 km");}return v;
 }
 void lastStandingIo(Archive& a,LastStandingRun& r) {
@@ -57,20 +58,14 @@ void io(Archive& a,State& s) {
     }
     lastStandingIo(a,s.lastStanding);
 }
-// Moves a block written under its legacy name to the current one; both names at once is an error.
-void legacyKey(Json& o,const char* legacy,const char* key,const std::string& where){
-    if(!o.has(legacy))return;
-    if(o.has(key))throw JsonError(where+legacy+" and "+where+key+": keep one of them");
-    o.set(key,o[legacy]);o.erase(legacy);
-}
 Config readConfig(const Json& root) {
     if(!root["actor"].isObject())throw JsonError("rules.actor: expected object");
     // Capability blocks that are not specific to this host may sit at the top level of the rules (shared names,
     // docs/no-genre-split-audit.md G6); the legacy place rules.actor.<key> still loads. One place per block.
     Json j=root["actor"];
     Json top=root;
-    // "royale" is the legacy name of the lastStanding block, in either place.
-    legacyKey(top,"royale","lastStanding","rules.");legacyKey(j,"royale","lastStanding","rules.actor.");
+    project_keys::upgradeStanding(top);
+    project_keys::upgradeStanding(j);
     for(const char* key:{"lastStanding","gear","crate","vehicleTypes","bots","weapons","weapon","locomotion"}){
         if(!top.has(key))continue;
         if(j.has(key))throw JsonError(std::string("rules.")+key+" and rules.actor."+key+": keep one of them");
@@ -85,8 +80,7 @@ Config readConfig(const Json& root) {
     c.inputTimeout=uint32_t(integer(j,"inputTimeout",15,1,120));
     c.interestRadius=number(j,"interestRadius",250_fx,10_fx,10000_fx);
     c.worldLimit=number(j,"worldLimit",100000_fx,10_fx,100000_fx);
-    c.mode=j.getStr("mode","deathmatch");
-    if(c.mode=="battleRoyale")c.mode="lastStanding";   // legacy name of the mode
+    c.mode=project_keys::actorMode(j);
     if(c.mode!="deathmatch"&&c.mode!="elimination"&&c.mode!="lastStanding"&&c.mode!="bomb")throw JsonError("actor.mode: unknown mode");
     c.friendlyFire=j.getBool("friendlyFire",false);
     c.roundTicks=uint32_t(integer(j,"roundTicks",7200,1,10000000));
@@ -102,14 +96,14 @@ Config readConfig(const Json& root) {
         c.locomotion=modes;
     }
     const auto& m=j["motor"];
-    c.motor.radius=number(m,"radius",c.motor.radius,Fixed::fromRatio(1,10),2_fx);
+    c.motor.radius=number(m,"radius",c.motor.radius,Real::fromRatio(1,10),2_fx);
     c.motor.height=number(m,"height",c.motor.height,c.motor.radius*2,4_fx);
     c.motor.crouchHeight=number(m,"crouchHeight",c.motor.crouchHeight,c.motor.radius*2,c.motor.height);
     c.motor.speed=number(m,"speed",5_fx,1_fx,30_fx);
     c.motor.sprintSpeed=number(m,"sprintSpeed",8_fx,c.motor.speed,50_fx);
     c.motor.gravity=number(m,"gravity",20_fx,1_fx,100_fx);
-    c.motor.jumpSpeed=number(m,"jumpSpeed",6_fx,Fixed{},30_fx);
-    c.motor.stepHeight=number(m,"stepHeight",c.motor.stepHeight,Fixed{},1_fx);
+    c.motor.jumpSpeed=number(m,"jumpSpeed",6_fx,Real{},30_fx);
+    c.motor.stepHeight=number(m,"stepHeight",c.motor.stepHeight,Real{},1_fx);
     auto weapon=[&](const Json& w) {
         if(!w.isNull()&&!w.isObject())throw JsonError("actor.weapon: expected object");
         WeaponConfig v;
@@ -120,21 +114,21 @@ Config readConfig(const Json& root) {
         v.reloadTicks=uint32_t(integer(w,"reloadTicks",120,1,100000));
         v.switchTicks=uint32_t(integer(w,"switchTicks",15,1,1000));
         v.range=number(w,"range",300_fx,1_fx,10000_fx);
-        v.spread=number(w,"spread",Fixed{},Fixed{},Fixed::fromRatio(1,20));
-        v.hipSpread=number(w,"hipSpread",Fixed{},Fixed{},Fixed::fromRatio(1,20));
-        v.moveSpread=number(w,"moveSpread",Fixed{},Fixed{},Fixed::fromRatio(1,20));
-        v.recoil=number(w,"recoil",Fixed{},Fixed{},Fixed::fromRatio(1,50));
-        v.bulletSpeed=number(w,"bulletSpeed",Fixed{},Fixed{},2000_fx);
-        v.bulletGravity=number(w,"bulletGravity",10_fx,Fixed{},100_fx);
+        v.spread=number(w,"spread",Real{},Real{},Real::fromRatio(1,20));
+        v.hipSpread=number(w,"hipSpread",Real{},Real{},Real::fromRatio(1,20));
+        v.moveSpread=number(w,"moveSpread",Real{},Real{},Real::fromRatio(1,20));
+        v.recoil=number(w,"recoil",Real{},Real{},Real::fromRatio(1,50));
+        v.bulletSpeed=number(w,"bulletSpeed",Real{},Real{},2000_fx);
+        v.bulletGravity=number(w,"bulletGravity",10_fx,Real{},100_fx);
         if(w.has("flight")){
             v.flight=projectile::parseProjectileFlight(w["flight"],"actor.weapon.flight");
             if(v.flight.arc)throw JsonError("actor.weapon.flight arc requires a target-aim host; use gravity/verticalSpeed for direction-only fire");
-            if(v.bulletSpeed<=Fixed{})throw JsonError("actor.weapon.flight requires bulletSpeed > 0");
+            if(v.bulletSpeed<=Real{})throw JsonError("actor.weapon.flight requires bulletSpeed > 0");
             if(!w["flight"].has("gravity"))v.flight.gravity=v.bulletGravity;
         }
-        v.penetration=number(w,"penetration",Fixed{},Fixed{},10_fx);
+        v.penetration=number(w,"penetration",Real{},Real{},10_fx);
         v.headMultiplier=number(w,"headMultiplier",2_fx,1_fx,5_fx);
-        v.limbMultiplier=number(w,"limbMultiplier",Fixed::fromRatio(3,4),Fixed::fromRatio(1,10),1_fx);
+        v.limbMultiplier=number(w,"limbMultiplier",Real::fromRatio(3,4),Real::fromRatio(1,10),1_fx);
         v.price=int32_t(integer(w,"price",600,0,16000));
         v.pellets=uint32_t(integer(w,"pellets",1,1,16));
         v.automatic=w.getBool("automatic",true);
@@ -149,7 +143,7 @@ Config readConfig(const Json& root) {
     const auto& z=j["zone"];
     if(z.has("center"))c.zoneCenter=vector(z["center"]);
     c.zoneRadius=number(z,"radius",2000_fx,1_fx,100000_fx);
-    c.zoneEndRadius=number(z,"endRadius",10_fx,Fixed{},c.zoneRadius);
+    c.zoneEndRadius=number(z,"endRadius",10_fx,Real{},c.zoneRadius);
     c.zoneStart=uint32_t(integer(z,"startTick",1800,0,10000000));
     c.zoneDuration=uint32_t(integer(z,"durationTicks",7200,1,10000000));
     c.zoneDamage=int32_t(integer(z,"damagePerSecond",5,1,100));
@@ -198,11 +192,11 @@ Config readConfig(const Json& root) {
     if(j.has("vehicleCollisions")){
         const auto& v=j["vehicleCollisions"];
         if(!c.vehicleTypes)throw JsonError("actor.vehicleCollisions: requires vehicleTypes");
-        if(v.type()==Json::Type::Bool){if(v.boolean())c.vehicleCollisions=Fixed::fromRatio(2,10);}
+        if(v.type()==Json::Type::Bool){if(v.boolean())c.vehicleCollisions=Real::fromRatio(2,10);}
         else if(v.isObject()){
             for(const auto& [key,value]:v.members()){(void)value;if(key!="restitution")throw JsonError("actor.vehicleCollisions: unknown key '"+key+"'");}
-            auto r=v.getFx("restitution",Fixed::fromRatio(2,10));
-            if(r<Fixed{}||r>1_fx)throw JsonError("actor.vehicleCollisions.restitution: 0..1");
+            auto r=v.getFx("restitution",Real::fromRatio(2,10));
+            if(r<Real{}||r>1_fx)throw JsonError("actor.vehicleCollisions.restitution: 0..1");
             c.vehicleCollisions=r;
         }else throw JsonError("actor.vehicleCollisions: expected true/false or {\"restitution\": 0..1}");
     }
@@ -216,9 +210,9 @@ Config readConfig(const Json& root) {
     mel.bufferTicks=uint32_t(integer(melee,"bufferTicks",c.tickRate*2/15,0,3600));
     mel.parryTicks=uint32_t(integer(melee,"parryTicks",c.tickRate*2/15,0,3600));
     mel.staggerTicks=uint32_t(integer(melee,"staggerTicks",c.tickRate/2,0,3600));
-    mel.range=number(melee,"range",2_fx,Fixed::fromRatio(1,2),10_fx);
-    mel.radius=number(melee,"radius",Fixed::fromRatio(3,10),Fixed{},2_fx);
-    mel.guardTurns=number(melee,"guardTurns",Fixed::fromRatio(1,8),Fixed{},Fixed::fromRatio(1,4));
+    mel.range=number(melee,"range",2_fx,Real::fromRatio(1,2),10_fx);
+    mel.radius=number(melee,"radius",Real::fromRatio(3,10),Real{},2_fx);
+    mel.guardTurns=number(melee,"guardTurns",Real::fromRatio(1,8),Real{},Real::fromRatio(1,4));
     mel.lockRange=number(melee,"lockRange",8_fx,mel.range,100_fx);
     return c;
 }
@@ -356,7 +350,7 @@ void ActorHost::setup(Simulation& sim,const Json& rules,const Json& map) {
         if(b.has("yaw")){   // rotated box: {"id","center","half","yaw" (turns)} -> 12 exact triangles
             auto id=integer(b,"id",0,1,kBuildingColliderBase-1);(void)id;
             if(!b["yaw"].isNumber())throw JsonError("actor.collider.yaw: expected turns");
-            auto half=vector(b["half"]);if(half.x<=Fixed{}||half.y<=Fixed{}||half.z<=Fixed{}||half.x>2048_fx||half.z>2048_fx)throw JsonError("actor.collider.half: expected positive half sizes up to 2048");
+            auto half=vector(b["half"]);if(half.x<=Real{}||half.y<=Real{}||half.z<=Real{}||half.x>2048_fx||half.z>2048_fx)throw JsonError("actor.collider.half: expected positive half sizes up to 2048");
             for(const auto& t:world::orientedBoxTriangles(vector(b["center"]),half,b["yaw"].fx()))
                 if(!collision_.addTriangle(rotated++,t))throw JsonError("actor.collider: invalid rotated box");
             continue;
@@ -375,7 +369,7 @@ void ActorHost::setup(Simulation& sim,const Json& rules,const Json& map) {
         a.pos=vector(spawns[i]);
         if(fxAbs(a.pos.x)>config_.worldLimit||fxAbs(a.pos.y)>config_.worldLimit||fxAbs(a.pos.z)>config_.worldLimit)throw JsonError("actor.spawn: outside world limit");
         equipInitial(a);
-        auto b=actorBounds(a,config_.motor);b.min.y+=Fixed::fromRatio(1,1000);
+        auto b=actorBounds(a,config_.motor);b.min.y+=Real::fromRatio(1,1000);
         if(collision_.blocked(b))throw JsonError("actor.spawn: intersects collision");
         characters.push_back(a);spawns_.push_back(a.pos);bots_.push_back(map["players"][i].getBool("bot",false));
     }
@@ -437,23 +431,41 @@ void ActorHost::setup(Simulation& sim,const Json& rules,const Json& map) {
     // Destination admission has already completed in readyToStep. Commit
     // authorized region moves ahead of every movement/projectile system.
     if(sim.world().resourceConst<world::RegionMoveRequests>())
-        sim.addSystem("actor.regionMoves",[this](Simulation& s){
-            applyRegionMoves(s);
+        sim.addSystem(SystemAccess::named("actor.regionMoves")
+            .read<world::RegionStableIdentity, world::RegionDormant, vehicles::VehicleOccupant>()
+            .write<CharacterBody, Vehicle, vehicles::VehicleDrive>()
+            .readResource<CharacterIndex, world::RegionEntityLedger>()
+            .writeResource<world::RegionMoveRequests, world::RegionDirtyQueue>(),[](Simulation& s){
+            host(s).applyRegionMoves(s);
         });
     // Stage order: programmed projectiles, ordinary projectiles (bullets, grenades, smoke), then the
     // match / lastStanding / character tick. Immediate hits of the projectile stages precede everything else.
-    sim.addSystem("actor.projectilePrograms",[this](Simulation& s) {
-        if(state(s).winner)return;
-        tickProjectilePrograms(s);
+    // Both simulation stages may resolve a character event through the same mutable
+    // CharacterRef and create or retire entities. Keep their event order explicit.
+    SystemAccess actorAccess;
+    actorAccess.write<CharacterId, CharacterBody, CharacterHealth, CharacterWeapons,
+                      CharacterInventory, CharacterControl, CharacterAction, CharacterMelee>()
+        .write<Projectile, Vehicle, Loot, lib::systems::GearLoadout>()
+        .readResource<CharacterIndex>()
+        .writeResource<State, world::RegionDirtyQueue>().changesStructure().hasOrderedEffects();
+    sim.addSystem(SystemAccess::named("actor.projectilePrograms").include(actorAccess),[](Simulation& s) {
+        ActorHost& actor=host(s);
+        if(actor.state(s).winner)return;
+        actor.tickProjectilePrograms(s);
     });
-    sim.addSystem("actor.ordinaryProjectiles",[this](Simulation& s) {
-        if(state(s).winner || !config_.systems.enabled)return;
-        tickOrdinaryProjectiles(s);
+    sim.addSystem(SystemAccess::named("actor.ordinaryProjectiles").include(actorAccess),[](Simulation& s) {
+        ActorHost& actor=host(s);
+        if(actor.state(s).winner || !actor.config_.systems.enabled)return;
+        actor.tickOrdinaryProjectiles(s);
     });
-    sim.addSystem("actor",[this](Simulation& s){tick(s);});
+    sim.addSystem(SystemAccess::named("actor").include(actorAccess)
+        .write<BotMemory, LocomotionBody, vehicles::VehicleDrive, vehicles::VehicleOccupant>()
+        .read<world::RegionStableIdentity, world::RegionDormantAnchor>()
+        .readResource<world::RegionEntityLedger>()
+        .writeResource<world::SimulationLodDiagnostics, vehicles::RaceState>(),[](Simulation& s){host(s).tick(s);});
     if(sim.world().resourceConst<world::RegionEntityLedger>())
-        sim.addSystem("actor.regionOwnership",[this](Simulation& s){
-            synchronizeRegionOwnership(s);
+        sim.addSystem(regionOwnershipAccess(),[](Simulation& s){
+            host(s).synchronizeRegionOwnership(s);
         });
 }
 void ActorHost::applyCommand(Simulation& sim,const Command& c) {
@@ -475,20 +487,20 @@ void ActorHost::shoot(Simulation& sim,CharacterRef p) {
         for(const auto& a:it->characters)rewind->push_back(HitPose::of(a));
         break;
     }
-    auto eye=p.pos+Vec3{{},stanceHeight(p,config_.motor)-Fixed::fromRatio(1,10),{}};
+    auto eye=p.pos+Vec3{{},stanceHeight(p,config_.motor)-Real::fromRatio(1,10),{}};
     const auto& weapon=config_.weapons[p.weaponIndex];
     lib::mechanics::commitAcceptedShot(p.ammo,p.nextFire,sim.tick(),weapon.interval,&p.shots);
     for(uint32_t pellet=0;pellet<weapon.pellets;++pellet) {
         auto yaw=p.yaw,pitch=p.pitch;
         if(config_.systems.enabled) {
-            Fixed spread=weapon.hipSpread*((p.aiming)?Fixed::fromRatio(1,4):1_fx);
+            Real spread=weapon.hipSpread*((p.aiming)?Real::fromRatio(1,4):1_fx);
             if(p.velocity.xz().lengthSq()>1_fx)spread+=weapon.moveSpread;
             if(p.attachments[p.weaponIndex]&1)spread=spread/2;
             if(weapon.pellets>1)spread+=weapon.spread;
             yaw+=(sim.rng().unit()*2-1_fx)*spread;pitch+=(sim.rng().unit()*2-1_fx)*spread+p.recoil;
         }else if(weapon.pellets>1) {yaw+=weapon.spread*int32_t(int(pellet%3)-1);pitch+=weapon.spread*int32_t(int(pellet/3)-1);}
-        pitch=fxClamp(pitch,-Fixed::fromRatio(24,100),Fixed::fromRatio(24,100));
-        if((config_.systems.enabled||weapon.flight.enabled)&&weapon.bulletSpeed>Fixed{}) {
+        pitch=fxClamp(pitch,-Real::fromRatio(24,100),Real::fromRatio(24,100));
+        if((config_.systems.enabled||weapon.flight.enabled)&&weapon.bulletSpeed>Real{}) {
             if(sim.world().countExisting<Projectile>()<kMaxProjectiles){
                 Projectile shot{ s.nextObject++,sim.tick()+config_.tickRate*20,p.slot,0,eye,direction(yaw,pitch)*weapon.bulletSpeed,weapon.damage,weapon.range,p.weaponIndex,weapon.penetration };
                 if(weapon.flight.enabled){
@@ -501,7 +513,7 @@ void ActorHost::shoot(Simulation& sim,CharacterRef p) {
             }
         }else traceShot(sim,p.slot,eye,direction(yaw,pitch)*weapon.range,weapon.damage,weapon,rewind?&*rewind:nullptr);
     }
-    if(config_.systems.enabled)p.recoil=fxMin(Fixed::fromRatio(1,20),p.recoil+weapon.recoil*((p.attachments[p.weaponIndex]&2)?Fixed::fromRatio(3,4):1_fx));
+    if(config_.systems.enabled)p.recoil=fxMin(Real::fromRatio(1,20),p.recoil+weapon.recoil*((p.attachments[p.weaponIndex]&2)?Real::fromRatio(3,4):1_fx));
 }
 // ---------------------------------------------------------------- tick
 void ActorHost::tick(Simulation& sim) {
@@ -534,13 +546,13 @@ void ActorHost::tick(Simulation& sim) {
         else if(footBot) {
             std::vector<Vec3> clouds;
             if(config_.systems.enabled)for(const Entity e:projectileEntities(sim)){const auto& cloud=*view.tryGetConst<Projectile>(e);if(cloud.kind==4)clouds.push_back(cloud.pos);}
-            uint8_t target=0;Vec3 targetPos{};Fixed nearest=config_.weapons[a.weaponIndex].range*config_.weapons[a.weaponIndex].range;
+            uint8_t target=0;Vec3 targetPos{};Real nearest=config_.weapons[a.weaponIndex].range*config_.weapons[a.weaponIndex].range;
             for(size_t k=1;k<=count;++k){
                 const auto candidate=character(sim,uint8_t(k));
                 if(candidate.health>0&&!candidate.downed&&candidate.team!=a.team) {
                     auto distance=(candidate.pos-a.pos).lengthSq();if(distance<nearest){
                         auto eye=a.pos+Vec3{{},1_fx,{}};auto delta=candidate.pos+Vec3{{},1_fx,{}}-eye;bool visible=!collision_.cast(eye,delta).hit;
-                        for(const auto& cloud:clouds){auto radius=config_.systems.smokeRadius;Fixed fraction;Vec3 normal;if(world::intersect(eye,delta,{cloud-Vec3{radius,radius,radius},cloud+Vec3{radius,radius,radius}},fraction,normal))visible=false;}
+                        for(const auto& cloud:clouds){auto radius=config_.systems.smokeRadius;Real fraction;Vec3 normal;if(world::intersect(eye,delta,{cloud-Vec3{radius,radius,radius},cloud+Vec3{radius,radius,radius}},fraction,normal))visible=false;}
                         if(visible){nearest=distance;target=candidate.slot;targetPos=candidate.pos;}
                     }
                 }
@@ -548,7 +560,7 @@ void ActorHost::tick(Simulation& sim) {
             a.input={};a.lastInputTick=sim.tick();a.input.viewTick=sim.tick();
             if(target) {
                 auto delta=targetPos-a.pos;
-                auto yaw=fxAtan2Turns(delta.x,delta.z);if(yaw<Fixed{})yaw+=1_fx;
+                auto yaw=fxAtan2Turns(delta.x,delta.z);if(yaw<Real{})yaw+=1_fx;
                 a.input.yaw=yaw;a.input.pitch=fxAtan2Turns(delta.y,delta.xz().length());
                 a.input.forward=nearest>100_fx?700:0;a.input.right=((sim.tick()/90+a.slot)%2)?350:-350;
                 a.input.buttons=a.ammo?((config_.weapons[a.weaponIndex].automatic||(!a.fireHeld&&sim.tick()>=a.nextFire))?Fire:0u):Reload;
@@ -591,7 +603,7 @@ void ActorHost::tick(Simulation& sim) {
         a.fireHeld=trigger;
         if(a.pos.y< -100_fx){a.health=0;a.respawnAt=sim.tick()+config_.respawnTicks;}
         if(config_.mode=="lastStanding"&&!config_.lastStanding&&sim.tick()>=config_.zoneStart&&sim.tick()%config_.tickRate==0) {
-            auto t=Fixed::fromRatio(std::min(sim.tick()-config_.zoneStart,config_.zoneDuration),config_.zoneDuration);
+            auto t=Real::fromRatio(std::min(sim.tick()-config_.zoneStart,config_.zoneDuration),config_.zoneDuration);
             auto radius=config_.zoneRadius+(config_.zoneEndRadius-config_.zoneRadius)*t;
             if((a.pos-config_.zoneCenter).xz().lengthSq()>radius*radius)a.health=std::max(0,a.health-config_.zoneDamage);
         }

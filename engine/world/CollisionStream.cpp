@@ -1,4 +1,4 @@
-#include "CollisionStream.h"
+#include "engine/mechanics/world/CollisionStream.h"
 #include <algorithm>
 
 namespace aiverse::world {
@@ -59,7 +59,7 @@ CollisionStream::CollisionStream(const Json& manifest,AssetReader reader,
         }
         auto result=std::make_shared<Prepared>();result->collision=readChunkCollision(Json::parse(bytes),assets_.cellSize);
         // Conservative allowance for shape/index nodes plus CPU data; no GPU allocation here.
-        size_t cost=sizeof(Prepared)+result->collision.terrain.heights.capacity()*sizeof(Fixed);
+        size_t cost=sizeof(Prepared)+result->collision.terrain.heights.capacity()*sizeof(Real);
         const auto origin=assets_.origin(cell);
         auto account=[&](Bounds b){b.min+=origin;b.max+=origin;auto lo=target_.cell(b.min),hi=target_.cell(b.max);
             int64_t nx=int64_t(hi.x)-lo.x+1,ny=int64_t(hi.y)-lo.y+1,nz=int64_t(hi.z)-lo.z+1;
@@ -83,7 +83,7 @@ void CollisionStream::retire(Cell cell){
     if(hadPublished && revision_!=UINT64_MAX)++revision_;
 }
 bool CollisionStream::publish(Cell cell,const AsyncChunkStream::Payload& payload) {
-    const auto& collision=static_cast<const Prepared&>(*payload).collision;
+    const auto& collision=payload.get<Prepared>()->collision;
     if(!seams(cell,collision.terrain,terrain_))throw JsonError("world.terrain: neighbor resolution or edge heights differ");
     auto offset=assets_.origin(cell);auto id=assets_.chunks.at(cell).idBase;auto& ids=ids_[cell];ids.reserve(collision.boxes.size()+collision.triangles.size());
     for(auto box:collision.boxes){++id;box.min+=offset;box.max+=offset;if(target_.colliders().contains(id)||!target_.add({id,box})){retire(cell);return false;}ids.push_back(id);}

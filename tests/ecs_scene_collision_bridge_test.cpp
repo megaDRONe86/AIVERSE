@@ -41,8 +41,8 @@ static Json makeCollisionManifest(std::string path,std::string contents) {
     return doc;
 }
 static wd::Bounds gameplayRegion() {
-    return {{Fixed::fromInt(-1),Fixed::fromInt(-1),Fixed::fromInt(-1)},
-            {Fixed::fromInt(8),Fixed::fromInt(8),Fixed::fromInt(8)}};
+    return {{Real::fromInt(-1),Real::fromInt(-1),Real::fromInt(-1)},
+            {Real::fromInt(8),Real::fromInt(8),Real::fromInt(8)}};
 }
 static void testRealSceneBridge() {
     const std::string box=R"({"boxes":[
@@ -182,18 +182,18 @@ static void testRealSceneBridge() {
     AIVERSE_TEST_CHECK(collision.residentSceneResources()==0);
     AIVERSE_TEST_CHECK(ids.activeCount()==0);
 }
-struct CollisionModule final : GameModule {
+struct CollisionModule final {
     const sc::SceneCollisionNamespaces& ids;
     explicit CollisionModule(const sc::SceneCollisionNamespaces& input):ids(input){}
-    std::string name()const override{return "collision-layout-persistence";}
-    void setup(Simulation& sim,const Json&,const Json&)override {
+    std::string name()const{return "collision-layout-persistence";}
+    void setup(Simulation& sim,const Json&,const Json&) {
         sc::registerCollisionNamespacePersistence(sim);
         AIVERSE_TEST_CHECK(sc::bindCollisionNamespaces(sim.world(),ids));
     }
-    void applyCommand(Simulation&,const Command&) override {}
-    void hashState(Simulation&,Hasher&) override {}
-    bool serializeState(Simulation&,Archive&) override{return true;}
-    int result(Simulation&)override{return 0;}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    bool serializeState(Simulation&,Archive&){return true;}
+    int result(Simulation&){return 0;}
 };
 static void testNativeSaveLayoutIdentity() {
     sc::SceneCollisionNamespaces ids;

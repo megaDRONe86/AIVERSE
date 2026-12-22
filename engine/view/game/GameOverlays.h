@@ -16,14 +16,13 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 #include <utility>
 #include "../../render/Renderer3D.h"
 #include "../../render/NativePresentationRetirement.h"
 #include "../../render/TextureCache.h"
 #include "../../sim/Simulation.h"
-#include "../../game/MapGrid.h"
+#include "engine/nav/MapGrid.h"
 #include "GameOverlayData.h"
 #include "ViewCanvas.h"
 
@@ -160,7 +159,7 @@ private:
         uint8_t owner = 0, player = 0;
         uint16_t type = kNoType, kind = 0;
         bool critical = false;
-        std::vector<std::pair<uint16_t, Fixed>> bounty;
+        std::vector<std::pair<uint16_t, Real>> bounty;
         float jx = 0, jz = 0;
     };
     struct DefState { double since = -1, lastTrue = -1; bool on = false; };
@@ -231,7 +230,8 @@ private:
     std::vector<Base> bases_;
     uint32_t lastTick_ = ~0u;
     std::vector<Popup> popups_;
-    std::unordered_map<uint64_t, std::pair<float, int16_t>> carry_;   // entity -> last carried amount (resource popups)
+    // Resource identity comes from the gather event. Only its last visible amount survives.
+    render::detail::MotionFrame<uint64_t, float> carry_;
     std::vector<Inst> insts_;
     std::vector<render::float3> pathPts_, tmpPts_;
     std::string text_;

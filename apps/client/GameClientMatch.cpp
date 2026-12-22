@@ -8,11 +8,12 @@
 #include <fstream>
 #include <string>
 #include <vector>
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
 #include "engine/livepatch/NativeParity.h"
 #include "engine/pack/Sha256.h"
 #endif
 #include "GameClient.h"
+#include "ClientPulse.h"
 #include "StartPlayers.h"
 #include "RegionSettings.h"
 #include "engine/data/JsonCompose.h"
@@ -76,7 +77,7 @@ bool GameClient::writeMatchFile(const std::string& slot, bool replay) {
         timeline.commands = sim_->executedCommands();
     } else {
         file.simulation = sim_->serialize();
-        for (const auto& bot : bots_) file.bots.emplace_back(bot.player(),bot.saveState());
+        for (const auto& bot : bots_) file.bots.emplace_back(bot.player(),bot.saveState(*sim_));
     }
     if (!MatchFiles::write(std::filesystem::path(saveDir())/"matches",slot,replay,file,error_)) return false;
     platform::syncUserData();
@@ -84,7 +85,7 @@ bool GameClient::writeMatchFile(const std::string& slot, bool replay) {
     error_.clear();
     return true;
 }
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
 
 std::optional<markup::ReproPoint> GameClient::markupReproPoint() {
     // Local authority only, like replay slots: never a network/city/playback session.
@@ -112,6 +113,19 @@ bool GameClient::openMatchFile(const std::string& slot, bool replay) {
     if (netMatch_ || city_) { error_ = "Leave the network match first"; return false; }
     MatchFile file;
     if (!MatchFiles::read(std::filesystem::path(saveDir())/"matches",slot,replay,file,error_)) return false;
+    return startMatchFile(file, replay);
+}
+
+// GPU-TWIN: exempt — local diagnostic launch and MatchFiles I/O.
+bool GameClient::autostartPulseReplay(const std::filesystem::path& path, size_t map) {
+    if (netMatch_ || city_ || sim_ || map >= maps_.size()) return false;
+    MatchFile file;
+    if (!MatchFiles::readLocalReplay(path, std::getenv("AIVERSE_PULSE_REPLAY_SHA256"), file, error_) ||
+        !file.replay.playableHere(&error_)) return false;
+    return startMatchFile(file, true, map);
+}
+
+bool GameClient::startMatchFile(MatchFile& file, bool replay, std::optional<size_t> expectedMap) {
     if (file.nativeReplay) {
         describeNetMaps();
         const auto recorded = std::filesystem::path(file.map).lexically_normal().generic_string();
@@ -125,12 +139,44 @@ bool GameClient::openMatchFile(const std::string& slot, bool replay) {
     }
     auto map = std::find_if(maps_.begin(),maps_.end(),[&](const auto& m){ return m.file == file.map; });
     if (map == maps_.end()) { error_ = "Saved map is unavailable"; return false; }
+    if (expectedMap && *expectedMap != size_t(map-maps_.begin())) return false;
     if (replay && (file.replay.module != "game" || file.replay.tickRate == 0 || file.replay.tickRate > 1000 ||
         file.replay.seed != file.seed || file.replay.dataHash != file.contentHash)) {
         error_ = "Incompatible replay setup";
         return false;
     }
     return startMatch(size_t(map-maps_.begin()),Json(),&file,replay);
+}
+
+void GameClient::clearMatchView() {
+    viewScripts_.clear();
+    scriptUiReset();
+    canvas_.clear();
+    groundCanvas_.clear();
+}
+
+void GameClient::startMatchView(const Json& rules, const Json& map, uint8_t slot) {
+    scriptUiReset();
+    canvas_.clear();
+    groundCanvas_.clear();
+    if (std::getenv("AIVERSE_SCRIPT_LOG"))   // view scripts' log lines too ("[view]" / "[view error]")
+        viewScripts_.onLog = [](const ScriptLogEntry& e) {
+            std::printf("[view%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };
+    if (viewScripts_.load(*sim_, rules, map, slot)) viewScripts_.attach(*sim_);
+    view_->lights().configure(manifest_["lighting"], map["lighting"], map["lights"]); // day/night, map lights
+    sunVsmSettings_ = render::parseSunVsmSettings(manifest_["lighting"], map["lighting"]);
+    sunVsmLastStatus_.clear();
+    ++sunVsmWorldEpoch_;sunVsmViewRevision_=sunVsmRigidWorldRevision_=0;
+    const auto cascade = render::parseSunShadowCascadeSettings(manifest_["lighting"], map["lighting"]);
+    // Game view submission includes camera/visibility-cropped and custom
+    // caster sources. Authoring is NOT a completeness certificate.
+    if(sunVsmSettings_.enabled())std::fprintf(stderr,"[lighting] requested VSM %s (%d jobs); checking native source owners\n",
+        render::sunVsmModeName(sunVsmSettings_.mode),sunVsmSettings_.pageJobs);
+    r3d_->setSunShadowCascadeRefresh(cascade.refresh);
+    if (!r3d_->setSunShadowCascade(cascade.radius, cascade.size)) {
+        r3d_->setSunShadowCascade(0.0f, cascade.size);
+        std::fprintf(stderr, "[lighting] sun shadow cascade unavailable; using near shadow map\n");
+    }
 }
 
 bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile* file, bool playback, std::optional<uint8_t> localSeat) {
@@ -199,7 +245,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         if (!file) cityPrepare(rules, map);
         Hasher content;
         content.str(rules.dump()); content.str(map.dump());
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
         // LivePatch Stage 36: a relaunch restores into the rebuilt build, whose carried-over commit may change rules
         // (a module's config); the save-state load below still checks the World it restores.
         const bool relaunchRestore = livePatchRelaunchRestoring_;
@@ -212,7 +258,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         // Validate the effective seats after authored overrides and before
         // publishing the new Simulation, including saved bots and spectate.
         if (!playback && !ComputerPlayer::builtinAvailable()) {
-            auto* core=dynamic_cast<GameCore*>(&candidate->module());
+            auto* core=candidate->module().getIf<GameCore>();
             if(core && !core->systems() && !core->rules().scriptedAI && !core->aiKind()){
                 if(game::localMatchNeedsBuiltinComputer(candidate->players(), map, human,
                     setup.getBool("spectator"), file!=nullptr, file&&!file->bots.empty(),
@@ -229,8 +275,11 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
             ai.firstAttackArmy = difficulty == 0 ? 12 : difficulty == 1 ? 8 : 6;
             for (const auto& [seat,bytes] : file->bots) {
                 if (!candidate->player(seat)) throw std::runtime_error("Unknown saved bot seat");
+                if (std::any_of(restoredBots.begin(), restoredBots.end(),
+                                [seat](const auto& bot) { return bot.player() == seat; }))
+                    throw std::runtime_error("Duplicate saved bot seat");
                 restoredBots.emplace_back(seat,cfg.seed,ai);
-                if (!restoredBots.back().loadState(bytes) || restoredBots.back().player()!=seat)
+                if (!restoredBots.back().loadState(*candidate,bytes))
                     throw std::runtime_error("Invalid saved bot state");
             }
         }
@@ -285,25 +334,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
             worldScene_ = std::make_unique<world::WorldScene>(sw, platform::makeContentReader(platform::contentRoot()), view_->textureCache());
             worldRadius_ = int(std::clamp<int64_t>(sw.getInt("viewRadius", 2), 0, 4));
         }
-        scriptUiReset();
-        if (std::getenv("AIVERSE_SCRIPT_LOG"))   // view scripts' log lines too ("[view]" / "[view error]")
-            viewScripts_.onLog = [](const ScriptLogEntry& e) {
-                std::printf("[view%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };
-        if (viewScripts_.load(*sim_, rules, map, uint8_t(spectator_ ? 0 : human_))) viewScripts_.attach(*sim_);
-        view_->lights().configure(manifest_["lighting"], map["lighting"], map["lights"]); // day/night, map lights
-        sunVsmSettings_ = render::parseSunVsmSettings(manifest_["lighting"], map["lighting"]);
-        sunVsmLastStatus_.clear();
-        ++sunVsmWorldEpoch_;sunVsmViewRevision_=sunVsmRigidWorldRevision_=0;
-        const auto cascade = render::parseSunShadowCascadeSettings(manifest_["lighting"], map["lighting"]);
-        // Game view submission includes camera/visibility-cropped and custom
-        // caster sources. Authoring is NOT a completeness certificate.
-        if(sunVsmSettings_.enabled())std::fprintf(stderr,"[lighting] requested VSM %s (%d jobs); checking native source owners\n",
-            render::sunVsmModeName(sunVsmSettings_.mode),sunVsmSettings_.pageJobs);
-        r3d_->setSunShadowCascadeRefresh(cascade.refresh);
-        if (!r3d_->setSunShadowCascade(cascade.radius, cascade.size)) {
-            r3d_->setSunShadowCascade(0.0f, cascade.size);
-            std::fprintf(stderr, "[lighting] sun shadow cascade unavailable; using near shadow map\n");
-        }
+        startMatchView(rules, map, uint8_t(spectator_ ? 0 : human_));
         if (auto pe = game::configurePlayerColors(manifest_["playerColors"]); !pe.empty()) std::fprintf(stderr, "%s\n", pe.c_str());
         configurePrisma(map);
         natureStart(map);
@@ -324,6 +355,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         return false;
     }
     mapIndex_ = idx;
+    if (pulse_) pulse_->mapIdentity = pulse::identity(text);
     if (!file) for (auto& p : sim_->players()) {
         const auto& authored = map["players"][size_t(p.slot - 1)];
         if (authored.has("controller") ? p.controller != SeatController::Computer : (p.slot == human_ && !spectator_)) continue;
@@ -343,6 +375,9 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         else view_->setWorld(vm);
         view_->setTerrainMaterial(vm["terrainMaterial"], mod().state(*sim_).grid.w, mod().state(*sim_).grid.h);
         view_->setTerrainDetail(vm);
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
+        livePatchTerrainMap_=vm;livePatchTerrain_.reset();   // terrain edits on pause start from this map
+#endif
     }
     view_->buildTerrain(*dev_, mod().state(*sim_).grid);
     if (std::getenv("AIVERSE_SCRIPT_LOG") && mod().scripts())   // testing (screenshots, captures): script log lines on stdout
@@ -353,7 +388,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         std::vector<ComputerPlayer> ffBots = bots_;   // the human slot is played by a bot too while fast-forwarding
         if (!spectator_) ffBots.emplace_back(human_, sim_->config().seed, AIConfig{});
         for (uint32_t i = 0; i < ticks && sim_->result() == 0; ++i) { for (auto& b : ffBots) b.update(*sim_); sim_->step(); }
-        bots_.assign(ffBots.begin(), ffBots.begin() + long(bots_.size()));
+        if (!spectator_) ffBots.back().release(*sim_);
     }
     sceneFromSim(*sim_, *scene_, 0, spectator_ ? 0 : human_);
     view_->applyEntityLooks(*scene_);

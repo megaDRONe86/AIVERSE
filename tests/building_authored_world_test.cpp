@@ -1,5 +1,7 @@
+#include "tests/RuntimeAccess.h"
 #include "engine/buildings/BuildingAgentNavigation.h"
 #include "engine/core/FixedMath.h"
+#include "engine/core/SaveFormat.h"
 #include <iostream>
 #include <fstream>
 #include <iterator>
@@ -8,26 +10,26 @@ using namespace aiverse;
 using namespace aiverse::building;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string(__FILE__)+":"+std::to_string(__LINE__)+": " #x);}while(false)
 
-class AuthoredModule final:public GameModule{
+class AuthoredModule final {
 public:
     explicit AuthoredModule(Json resource):doc(std::move(resource)){}
-    std::string name()const override{return "authored-bim-world-test";}
+    std::string name()const {return "authored-bim-world-test";}
     static world::Bounds bodyBounds(const Transform& t){
-        const auto r=Fixed::fromRatio(1,10);
+        const auto r=Real::fromRatio(1,10);
         // Existing motor's transform represents standing surface; keep a
         // small contact skin so fixed-point ride rounding never penetrates it.
-        const auto skin=Fixed::fromRatio(5,1000);
+        const auto skin=Real::fromRatio(5,1000);
         return {{t.pos.x-r,t.pos.y+skin,t.pos.z-r},
-                {t.pos.x+r,t.pos.y+skin+Fixed::fromRatio(3,10),t.pos.z+r}};
+                {t.pos.x+r,t.pos.y+skin+Real::fromRatio(3,10),t.pos.z+r}};
     }
-    void setup(Simulation& sim,const Json&,const Json&)override{
+    void setup(Simulation& sim,const Json&,const Json&) {
         CHECK(namespaces.define("instances/buildings/imported",1)&&namespaces.seal());
         runtime=BuildingWorldRuntime::install(sim,spatial,namespaces,0x6b4d,
             BuildingWorldRuntime::commonOwnerPolicy());
         CHECK(runtime);
         const auto& motion=doc["motion"];
         const auto& xz=motion["platformXZMm"];
-        const auto mm=[](int64_t n){return Fixed::fromRatio(n,1000);};
+        const auto mm=[](int64_t n){return Real::fromRatio(n,1000);};
         const Vec3 p{mm((xz[0].integer()+xz[2].integer())/2),
                      mm(motion["floors"][size_t(0)]["platformYmm"].integer()+
                         motion["floorThicknessMm"].integer()+5),
@@ -49,17 +51,17 @@ public:
         const world::Bounds envelope{{-10_fx,-10_fx,-10_fx},{10_fx,20_fx,10_fx}};
         const world::Bounds lower{{30_fx,0_fx,30_fx},{34_fx,1_fx,34_fx}};
         const world::Bounds upper{{30_fx,3_fx,30_fx},{34_fx,4_fx,34_fx}};
-        const world::Bounds wall{{32_fx,1_fx,30_fx},{Fixed::fromRatio(65,2),3_fx,32_fx}};
+        const world::Bounds wall{{32_fx,1_fx,30_fx},{Real::fromRatio(65,2),3_fx,32_fx}};
         // Synthetic south-facing lift: explicit walkable landing slabs
         // outside the door, in the same anchor-relative Y-up frame.
-        const world::Bounds nearLower{{Fixed::fromRatio(1,2),Fixed::fromRatio(4,5),0_fx},{2_fx,1_fx,2_fx}};
-        const world::Bounds nearUpper{{Fixed::fromRatio(1,2),Fixed::fromRatio(19,5),0_fx},{2_fx,4_fx,2_fx}};
+        const world::Bounds nearLower{{Real::fromRatio(1,2),Real::fromRatio(4,5),0_fx},{2_fx,1_fx,2_fx}};
+        const world::Bounds nearUpper{{Real::fromRatio(1,2),Real::fromRatio(19,5),0_fx},{2_fx,4_fx,2_fx}};
         std::vector<world::Bounds> statics{upper,wall,lower,nearUpper,nearLower};
         CHECK(runtime->defineAuthored(std::move(d),std::move(statics),doc,17,envelope,
                                     [](uint32_t,uint32_t){return false;}));
         nav::Config navConfig;
         navConfig.width=72;navConfig.depth=76;navConfig.originX=-2_fx;navConfig.originZ=-4_fx;
-        navConfig.cell=Fixed::fromRatio(1,2);navConfig.tile=8;navConfig.maxSpans=256;
+        navConfig.cell=Real::fromRatio(1,2);navConfig.tile=8;navConfig.maxSpans=256;
         CHECK(!runtime->configureAuthoredNavigation(1,navigation,navConfig,{wall,wall}));
         CHECK(runtime->configureAuthoredNavigation(1,navigation,navConfig,{lower,upper,nearLower,nearUpper}));
         navigation.setRefreshTelemetryEnabled(true);
@@ -72,7 +74,7 @@ public:
             if(riders.size()!=1||!riders.contains(actor.packed())||
                w.colliderGeneration(actorCollider)!=actorGeneration)return false;
             auto b=w.colliders().at(actorCollider).bounds;
-            const auto dy=Fixed::fromRatio(delta,1000);b.min.y+=dy;b.max.y+=dy;
+            const auto dy=Real::fromRatio(delta,1000);b.min.y+=dy;b.max.y+=dy;
             updates.push_back({actorCollider,actorGeneration,b,authoredPassengerRigidGroup(actor)});
             return true;
         };
@@ -83,10 +85,10 @@ public:
             [](Entity,const Transform& t)->std::optional<world::Bounds>{return bodyBounds(t);},
             admit,admit,stage,refresh));
     }
-    void applyCommand(Simulation&,const Command&)override{}
-    void hashState(Simulation& sim,Hasher& h)override{h.v3(sim.world().get<Transform>(actor).pos);}
-    int result(Simulation&)override{return 0;}
-    bool serializeState(Simulation& sim,Archive& ar)override{
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation& sim,Hasher& h) {h.v3(sim.world().get<Transform>(actor).pos);}
+    int result(Simulation&) {return 0;}
+    bool serializeState(Simulation& sim,Archive& ar) {
         auto& t=sim.world().get<Transform>(actor);ar(t.pos,t.prevPos,t.yaw);return ar.ok();
     }
     void rebuildActor(Simulation& sim,uint32_t id){
@@ -104,7 +106,7 @@ public:
 };
 int main(int argc,char** argv){
     try{
-        CHECK(argc==3);
+        CHECK(argc>=3&&argc<=5);
         std::ifstream reference(argv[2],std::ios::binary);
         CHECK(reference);
         const std::string glb{std::istreambuf_iterator<char>(reference),std::istreambuf_iterator<char>()};
@@ -123,14 +125,14 @@ int main(int argc,char** argv){
         CHECK(rt.agentPath(1,lowerStart,lowerGoal,path,navRevision));
         CHECK(path.size()>=2&&navRevision==game->navigation.revision());
         CHECK(!rt.agentPath(1,lowerStart,upperGoal,path,navRevision)); // no fictitious vertical portal
-        const Vec3 wallPoint{Fixed::fromRatio(129,4),1_fx,31_fx};
-        CHECK(!game->navigation.locate(wallPoint,Fixed::fromRatio(1,20)));
+        const Vec3 wallPoint{Real::fromRatio(129,4),1_fx,31_fx};
+        CHECK(!game->navigation.locate(wallPoint,Real::fromRatio(1,20)));
         CHECK(!rt.route(1,"lower","upper").reachable);
-        const auto x=Fixed::fromRatio(5,4);
-        const Vec3 entry{ x,1_fx,Fixed::fromRatio(3,4) };
-        const Vec3 exit{ x,4_fx,Fixed::fromRatio(3,4) };
-        const Vec3 start{ x,1_fx,Fixed::fromRatio(7,4) };
-        const Vec3 goal{ x,4_fx,Fixed::fromRatio(7,4) };
+        const auto x=Real::fromRatio(5,4);
+        const Vec3 entry{ x,1_fx,Real::fromRatio(3,4) };
+        const Vec3 exit{ x,4_fx,Real::fromRatio(3,4) };
+        const Vec3 start{ x,1_fx,Real::fromRatio(7,4) };
+        const Vec3 goal{ x,4_fx,Real::fromRatio(7,4) };
         BuildingWorldRuntime::AuthoredTripPlan tripPlan;
         CHECK(rt.planAuthoredTrip(1,0,1,start,entry,exit,goal,tripPlan));
         CHECK(tripPlan.walkToLanding.size()>=2&&tripPlan.walkFromLanding.size()>=2&&
@@ -199,7 +201,9 @@ int main(int argc,char** argv){
         CHECK(!rt.unload(1)&&!rt.retireActor(game->actor));
         CHECK(rt.authoredTripPhase(1,game->actor)==Phase::Ride);
         // Dispatch requests destination on its own fixed-tick barrier.
+        aiverse::runtime_test::traceAccess(sim);
         for(int i=0;i<21;++i)sim.step();
+        aiverse::runtime_test::checkAccess(sim, {"building.world"});
         CHECK(rt.ready());
         const auto refresh=game->navigation.lastRefreshTelemetry();
         CHECK(refresh&&refresh->rebuiltTiles<game->navigation.tileCount());
@@ -214,7 +218,36 @@ int main(int argc,char** argv){
         const auto movingDiagnostic=diagnostics(1)["authoredLift"];
         CHECK(movingDiagnostic.getBool("available")&&movingDiagnostic.getStr("phase")=="traveling");
         CHECK(movingDiagnostic.getInt("passengerCount")==1&&movingDiagnostic.getInt("queuedTrips")==1);
-        const auto moving=sim.serialize();CHECK(!moving.empty());
+        const auto moving=sim.serialize();
+        CHECK(moving.starts_with("AVS5")&&moving.find("building.lift.cabin")!=std::string::npos);
+        CHECK(sim.world().countExisting<BuildingLiftCabin>()==1);
+        const auto cabinEntity=sim.world().readPool<BuildingLiftCabin>()->entityAt(0);
+        const auto inTransit=game->checkpoint(sim);
+        const auto tick=sim.tick();
+        const auto generation=game->actorGeneration;
+        const auto rejectOldMatch=[&](const std::string& bytes){
+            CHECK(bytes.starts_with("RTSV"));
+            std::string error;
+            CHECK(!sim.deserialize(bytes,&error)&&error==kLegacySaveError);
+            CHECK(error.find("4.x")!=std::string::npos&&error.find("original game version")!=std::string::npos);
+            CHECK(rt.ready()&&sim.tick()==tick&&game->actorGeneration==generation);
+            CHECK(rt.authoredTripCount(1)==1&&rt.authoredActorRiding(1,game->actor));
+            CHECK(sim.world().has<BuildingLiftCabin>(cabinEntity)&&game->checkpoint(sim)==inTransit);
+            CHECK(sim.serialize()==moving);
+        };
+        // Same layout as the live save. Generation alone must stop the load.
+        auto oldHeader=moving;
+        oldHeader.replace(0,4,"RTSV");
+        rejectOldMatch(oldHeader);
+        if(argc>=4){
+            std::ifstream previous(argv[3],std::ios::binary);
+            CHECK(previous);
+            const std::string bytes{std::istreambuf_iterator<char>(previous),std::istreambuf_iterator<char>()};
+            CHECK(bytes.find("building.lift.passenger")!=std::string::npos);
+            CHECK(bytes.find("building.lift.cabin")==std::string::npos);
+            rejectOldMatch(bytes);
+            std::cout<<"PASS occupied pre-cabin RTSV rejected without changing the live trip\n";
+        }
         for(int i=0;i<7;++i)sim.step();
         CHECK(rt.ready());const auto expected=game->checkpoint(sim);
         CHECK(sim.deserialize(moving));CHECK(!rt.ready());
@@ -223,10 +256,27 @@ int main(int argc,char** argv){
               !recoveringDiagnostic.has("nodes"));
         game->rebuildActor(sim,42);
         CHECK(rt.reconcile()&&rt.ready());
+        CHECK(sim.world().countExisting<BuildingLiftCabin>()==1&&sim.world().has<BuildingLiftCabin>(cabinEntity));
+        CHECK(rt.authoredActorRiding(1,game->actor)&&game->checkpoint(sim)==inTransit);
         CHECK(rt.authoredTripCount(1)==0); // transient requests are intentionally discarded
         CHECK(game->navigation.built()&&!game->navigation.dirty());
         for(int i=0;i<7;++i)sim.step();
         CHECK(rt.ready()&&game->checkpoint(sim)==expected);
+        if(argc==5){
+            // A development build can share AVS5 yet lack the cabin schema.
+            // The archive reader must roll back before the next valid load.
+            std::ifstream previous(argv[4],std::ios::binary);
+            CHECK(previous);
+            const std::string bytes{std::istreambuf_iterator<char>(previous),std::istreambuf_iterator<char>()};
+            CHECK(bytes.starts_with("AVS5")&&bytes.find("building.lift.cabin")==std::string::npos);
+            CHECK(bytes.find("building.lift.passenger")!=std::string::npos);
+            const auto before=sim.serialize();
+            std::string error;
+            CHECK(!sim.deserialize(bytes,&error)&&error.find("schema count differs")!=std::string::npos);
+            CHECK(sim.serialize()==before&&sim.world().has<BuildingLiftCabin>(cabinEntity));
+            CHECK(game->checkpoint(sim)==expected);
+            std::cout<<"PASS incomplete AVS5 schema rejected with transactional rollback\n";
+        }
         CHECK(sim.deserialize(vacant));game->rebuildActor(sim,43);
         CHECK(rt.reconcile()&&rt.ready());
         CHECK(!sim.world().has<BuildingLiftPassenger>(game->actor)||
@@ -239,14 +289,14 @@ int main(int argc,char** argv){
         const auto& xz=game->doc["motion"]["platformXZMm"];
         // A 2 mm tangential mismatch must not turn a horizontal threshold
         // traversal into a diagonal crossing or an unverified snap.
-        const Vec3 cabin{Fixed::fromRatio(5,4)+Fixed::fromRatio(2,1000),start.y,
-            Fixed::fromRatio(xz[1].integer()+xz[3].integer(),2000)};
+        const Vec3 cabin{Real::fromRatio(5,4)+Real::fromRatio(2,1000),start.y,
+            Real::fromRatio(xz[1].integer()+xz[3].integer(),2000)};
         BuildingAgentMotor motor;
         motor.stop=[](Simulation&,Entity){};
         motor.move=[&](Simulation& current,Entity actor,Vec3 target,BuildingAgentMoveKind){
             auto& t=current.world().get<Transform>(actor);
             const auto delta=target-t.pos;
-            const auto stride=Fixed::fromRatio(1,10);
+            const auto stride=Real::fromRatio(1,10);
             const bool reached=delta.length()<=stride;
             const auto next=reached?target:t.pos+fxNormalize(delta)*stride;
             // Swept volume, not a waypoint teleport. Ignore only the
@@ -300,6 +350,7 @@ int main(int argc,char** argv){
         sim.world().get<Transform>(game->actor).pos={-50_fx,0_fx,-50_fx};
         game->rebuildActor(sim,44);
         CHECK(rt.unload(1)&&game->namespaces.activeCount()==0&&!game->navigation.built());
+        CHECK(!sim.world().alive(cabinEntity)&&!sim.world().countExisting<BuildingLiftCabin>());
         CHECK(rt.shutdown());CHECK(diagnostics(1).isNull());game->spatial.remove(44);
         CHECK(game->spatial.colliders().empty());
         std::cout<<"PASS authored world occupied save, restore, deterministic resume, unload\n";return 0;

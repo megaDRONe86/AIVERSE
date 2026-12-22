@@ -4,6 +4,7 @@
 // macOS-only native preview: AIVERSE gfx::Device + Renderer3D over a CAMetalLayer.
 // No ImGui, no CPU texture readback, no dependency on UI component hierarchy.
 #pragma once
+#include "apps/studio-native/StudioHierarchyFrame.h"
 #include "engine/physis/PhysisSceneGeometry.h"
 #include <future>
 #include "apps/editor/core/RouteOps.h"
@@ -35,6 +36,7 @@
 #include "apps/studio-native/StudioPlanetProcessOverlays.h"
 #include "apps/studio-native/StudioPlanetForestOverlays.h"
 #include "apps/studio-native/StudioForestCameraFocus.h"
+#include "apps/editor/core/MapCollabPresence.h"
 #include "apps/studio-native/StudioPlanetForestTextures.h"
 #include "apps/studio-native/StudioPlanetRegionEditing.h"
 #include "apps/studio-native/StudioPlanetGravityEditing.h"
@@ -344,6 +346,12 @@ public:
     std::string shaderPreviewError() const;
     std::string lightingStatus() const { return sunVsmPreviewStatus_.empty()?lightingStatus_:lightingStatus_+" · VSM: "+sunVsmPreviewStatus_; }
     // Preview wind for every rigged model (<model>.wind.json) + debug view.
+    void setHierarchyFrame(std::shared_ptr<const StudioHierarchyFrame> frame) {
+        if(hierarchyFrame_==frame)return;
+        hierarchyFrame_=std::move(frame);
+        sceneCacheValid_=false;
+        lastFrameSignature_=0;
+    }
     void setWindPreview(const StudioWindState& state) { wind_ = state; }
     Json windStats() const;
     bool facialReady() const noexcept{return facialReady_;}
@@ -394,6 +402,15 @@ public:
         focusBounds_=bounds;
     }
     bool hasSceneCamera() const { return cameraInitialized_; }
+    // Collaborative session (docs/collab.md, C5): other participants' selections and cameras drawn in their colours.
+    void setCollabMarks(std::vector<editor::CollabPeerMark> marks) { collabMarks_ = std::move(marks); lastFrameSignature_ = 0; }
+    // Programmatic camera move to a participant's view ("follow"); animated like the axis views.
+    void lookFromCollab(const editor::CollabOrbit& o) {
+        startTween({o.target[0], o.target[1], o.target[2]}, std::clamp(o.distance, 0.5f, 5000.0f), o.yaw,
+                   std::clamp(o.pitch, -1.5707963f, 1.5707963f));
+        cameraInitialized_ = true;
+    }
+    render::float3 cameraEye() const { return camera_.eye(); }
     CameraState cameraState() const { return {camera_.yaw, camera_.pitch, camera_.distance, camera_.ortho, camera_.target, camera_.fovY}; }
     void setPlanetOrbitCamera(const CameraState& state){
         tween_.active=false;camera_.target=state.target;camera_.distance=state.distance;
@@ -432,7 +449,7 @@ public:
     void setRegionBorders(char letter) {
         if(regionBorderLetter_!=letter){regionBorderLetter_=letter;regionBordersDirty_=true;}
     }
-    struct FieldOutline { Vec3 center; Fixed radius; physis::DebugColor color; };
+    struct FieldOutline { Vec3 center; Real radius; physis::DebugColor color; };
     using FieldOutlines = std::vector<FieldOutline>;
     void setFieldOutlines(std::shared_ptr<const FieldOutlines> outlines) { fieldOutlines_=std::move(outlines); }
     using HeatmapTiles = std::vector<physis::SceneDiagnosticTile>;
@@ -536,7 +553,7 @@ public:
     uint32_t drawCalls() const { return renderer_.drawCalls(); }
     // Project extension gizmos (editor/extensions.lua scene_gizmos): world-space lines, circles (screen px), points.
     struct OverlayShape { int kind = 0; render::float3 a{}, b{}; float radius = 8, thickness = 2; uint8_t r = 90, g = 180, bl = 255; std::string text; };   // kind: 1 line, 2 circle, 3 point, 4 label
-    void setOverlayShapes(std::vector<OverlayShape> shapes) { overlayShapes_ = std::move(shapes); }
+    void setOverlayShapes(std::vector<OverlayShape> shapes);
     void setPlanetSceneBody(std::string project,std::string path,std::string body){
         planetBodyProject_=std::move(project);planetBodyPath_=std::move(path);planetBodyOverride_=std::move(body);
         forestSelection_=Json{};forestDragPreview_=Json{};clearTransformPreview();
@@ -842,7 +859,7 @@ private:
     void releasePreviewModel(render::Model& model);
     void clearDocumentModels();
     void syncDocumentModels(const editor::MapDoc& doc, const std::string& projectPath,
-                            const Json& rules, const std::vector<StudioDocumentProxy>& proxies);
+                            const Json& rules, const std::vector<StudioDocumentProxy>& proxies, bool includeHierarchy=false);
     StudioWindState wind_;
     size_t riggedInstances_ = 0, riggedParts_ = 0;
     std::map<const render::Model*, std::optional<render::wind::ModelWindRigView>> windRigs_;
@@ -851,6 +868,7 @@ private:
     render::PostFx antialiasing_;
     bool spectraDockHdr_=false;
     render::Camera camera_;
+    std::vector<editor::CollabPeerMark> collabMarks_;
     std::optional<render::Camera> lensCamera_;
     std::optional<render::Camera> pendingSceneLens_;
     std::optional<std::pair<render::float3,float>> pendingSceneFocus_;
@@ -957,6 +975,7 @@ private:
     SceneCacheKey sceneKey_;
     bool sceneCacheValid_ = false;
     std::chrono::steady_clock::time_point nextFileCheck_{};
+    std::shared_ptr<const StudioHierarchyFrame> hierarchyFrame_;
     std::vector<StudioDocumentProxy> proxies_;
     std::vector<ProxyDraw> proxyDraws_;
     std::vector<render::PointLight> activeLights_;

@@ -19,7 +19,7 @@
 #include "engine/buildings/BuildingModuleTypes.h"
 #include "engine/sim/CommonComponents.h"
 #include "engine/sim/Simulation.h"
-#include "engine/systems/BuildingFeatureGenerator.h"
+#include "engine/toolkit/BuildingFeatureGenerator.h"
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -118,11 +118,11 @@ namespace moduleSandboxDetail {
 // Marker on sandbox obstruction bodies; lives in the World so snapshot
 // restore and replay see exactly the same bodies.
 struct Blocker {uint32_t index=0;};
-class Module final:public GameModule{
+class Module final {
 public:
     explicit Module(const BuildingModuleSandboxOptions& o):options_(o){}
-    std::string name()const override{return "building-module-sandbox";}
-    void setup(Simulation& sim,const Json&,const Json&)override{
+    std::string name()const {return "building-module-sandbox";}
+    void setup(Simulation& sim,const Json&,const Json&) {
         std::string error;
         if(!namespaces.define("instances/buildings/module-sandbox",1)||!namespaces.seal())
             throw std::runtime_error("Sandbox namespace setup failed");
@@ -140,7 +140,7 @@ public:
         // so it never obstructs motion. Reach is granted by the sandbox
         // policy below (a game supplies its own interaction-range guard).
         operatorEntity=ecs.create();
-        const Vec3 away{Fixed::fromInt(-500),0_fx,Fixed::fromInt(-500)};
+        const Vec3 away{Real::fromInt(-500),0_fx,Real::fromInt(-500)};
         ecs.add<Transform>(operatorEntity,Transform{away,away,{}});
         ecs.add<Owner>(operatorEntity,Owner{1});
         BuildingWorldRuntime::Definition d;
@@ -155,8 +155,8 @@ public:
         if(!runtime->define(std::move(d),generator,styleId,options_.recipe,&error))
             throw std::runtime_error("Building definition rejected: "+error);
     }
-    void applyCommand(Simulation&,const Command&)override{}
-    void hashState(Simulation& sim,Hasher& h)override{
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation& sim,Hasher& h) {
         const auto& t=sim.world().get<Transform>(operatorEntity);
         h.v3(t.pos);
         sim.world().eachExistingConst<Blocker>([&](Entity e,const Blocker& b){
@@ -164,8 +164,8 @@ public:
             if(const auto* bt=sim.world().tryGetConst<Transform>(e))h.v3(bt->pos);
         });
     }
-    int result(Simulation&)override{return 0;}
-    bool serializeState(Simulation& sim,Archive& a)override{
+    int result(Simulation&) {return 0;}
+    bool serializeState(Simulation& sim,Archive& a) {
         // Operator identity only; building state is in the registered
         // persistent ECS resources. Blocker bodies are not saved.
         if(!sim.world().alive(operatorEntity))return false;
@@ -183,7 +183,7 @@ public:
     Entity operatorEntity{};
 };
 inline world::Bounds shrink(world::Bounds b){
-    const Fixed e=Fixed::fromRatio(1,50);
+    const Real e=Real::fromRatio(1,50);
     b.min.x+=e;b.min.y+=e;b.min.z+=e;b.max.x-=e;b.max.y-=e;b.max.z-=e;
     return b;
 }
@@ -228,7 +228,7 @@ inline void drive(Run& r,const BuildingModuleSandboxOptions& o,uint32_t tick,
                               (pose->bounds.min.z+pose->bounds.max.z)/2};
             const Entity e=sim.world().create();
             sim.world().add<Transform>(e,Transform{centre,centre,{}});
-            const Vec3 half{Fixed::fromRatio(1,5),Fixed::fromRatio(1,5),Fixed::fromRatio(1,5)};
+            const Vec3 half{Real::fromRatio(1,5),Real::fromRatio(1,5),Real::fromRatio(1,5)};
             sim.world().add<BuildingPhysicalExtent>(e,BuildingPhysicalExtent{half,true,{}});
             sim.world().add<Blocker>(e,Blocker{uint32_t(i)});
         }
@@ -256,7 +256,7 @@ inline BuildingModuleSample sample(Run& r,uint32_t tick){
             // The regional mesh covers the footprint only: route from the
             // threshold cell inside the wall opening (0.25 m past the facade
             // plane; outside is 1 m before it, inside 0.9 m after it).
-            const Fixed f=Fixed::fromRatio(25,38);
+            const Real f=Real::fromRatio(25,38);
             const Vec3 threshold=entrance.outside+(entrance.inside-entrance.outside)*f;
             std::vector<Vec3> path;uint64_t revision=0;
             navigable=game.runtime->agentPath(1,threshold,entrance.inside,path,revision)?1:0;

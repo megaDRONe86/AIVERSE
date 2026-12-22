@@ -4,8 +4,8 @@
 #include "engine/game/Native.h"
 #include "engine/game/Components.h"
 #include "engine/data/JsonCompose.h"
-#include "engine/world/RegionLifecycleRuntime.h"
-#include "engine/world/VehicleRegionTransfer.h"
+#include "engine/mechanics/world/RegionLifecycleRuntime.h"
+#include "engine/mechanics/world/VehicleRegionTransfer.h"
 #include "engine/actor/ActorComponents.h"
 #include <aiverselib/mechanics/InteractionPersistence.h>
 #include "tests/AlwaysCheck.h"
@@ -34,9 +34,9 @@ void io(Archive& archive,RegionWork& state) {
 struct Links { std::vector<Entity> targets; };
 void io(Archive& archive,Links& links) { archive(links.targets); }
 
-class Native final:public g::NativeModule {
-public:
-    void setup(g::GameCore&,Simulation& sim,g::NativeState& state,const Json&)const override {
+struct Native {
+    static aiverse::SystemAccess tickAccess() { return g::nativeOpsAccess(g::NativeOps::None).write<RegionWork>(); }
+    static void setup(g::GameCore&,Simulation& sim,g::NativeState& state,const Json&) {
         w::RegionDormancyController controller;
         if(!controller.registerComponent<RegionWork>("fixture.region_work",1))
             throw std::logic_error("region work codec registration");
@@ -58,6 +58,7 @@ public:
         paused.operator()<lib::mechanics::BreakableInstance>("fixture.breakable");
         sim.registerPersistentComponent<lib::mechanics::BreakableInstance>("fixture.breakable",1);
         sim.registerPersistentComponent<actor::LocomotionBody>("fixture.motor",1);
+        guarded.admissionAccess.readResource<g::NativeStore>();
         guarded.mayPark=[](const Simulation& sim,w::Cell,std::span<const Entity> group){
             auto resolve=[&](int64_t slot){
                 const auto& values=sim.world().resourceConst<g::NativeStore>()->modules.at(0).values;
@@ -97,7 +98,7 @@ public:
         state.values["cell_y"]=region.y;
         state.values["cell_z"]=region.z;
     }
-    void tick(g::GameCore&,Simulation& sim,g::NativeState&)const override {
+    static void tick(g::GameCore&,Simulation& sim,g::NativeState&) {
         // The lifecycle barrier runs first. Parked work is absent from this query.
         sim.world().each<RegionWork>([&](Entity,RegionWork& work){
             AIVERSE_TEST_CHECK(work.tick==sim.tick());
@@ -105,8 +106,8 @@ public:
             work.tick=sim.tick()+1;
         });
     }
-    void command(g::GameCore&,Simulation& sim,g::NativeState& state,
-                 const Command& cmd)const override {
+    static void command(g::GameCore&,Simulation& sim,g::NativeState& state,
+                 const Command& cmd) {
         if(cmd.player!=1 || (cmd.param!=1 && cmd.param!=2) ||
            !cmd.units.empty())return;
         const w::Cell region{
@@ -120,7 +121,7 @@ public:
     }
 };
 std::unique_ptr<g::NativeModule> factory(){
-    return std::make_unique<Native>();
+    return g::NativeModule::bind<Native>();
 }
 }
 
@@ -347,7 +348,7 @@ static void mixedRegionSaveAndWake() {
         const w::Cell next{current.x+1,current.y,current.z};
         AIVERSE_TEST_CHECK(w::RegionEcsBridge::transferGroup(world,*world.resource<w::RegionEntityLedger>(),
                                                              members,current,next));
-        for(Entity e:members)world.get<Transform>(e).pos.x+=Fixed::fromInt(32);
+        for(Entity e:members)world.get<Transform>(e).pos.x+=Real::fromInt(32);
         if(i==0)AIVERSE_TEST_CHECK(w::RegionLifecycleRuntime::cancel(*game,current));
         current=next;
         AIVERSE_TEST_CHECK(w::RegionLifecycleRuntime::request(*game,current,false));

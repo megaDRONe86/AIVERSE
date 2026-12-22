@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <memory>
+#include <utility>
 #include <vector>
 #include "engine/core/Fixed.h"
 #include "engine/nav/GraphSearch.h"
@@ -31,35 +31,14 @@ namespace aiverse::nav {
 inline constexpr uint32_t kCompositeNone = 0xffffffffu;
 
 // Cost of a length in 1/256 world units, rounded up (at least 1).
-inline uint32_t compositeCost(Fixed len) { return uint32_t(std::max<int64_t>(1, (len.raw + 255) >> 8)); }
-inline Fixed compositeLength(const std::vector<Vec2>& pts) {
-    Fixed s{};
+inline uint32_t compositeCost(Real len) { return uint32_t(std::max<int64_t>(1, (q16(len) + 255) >> 8)); }
+inline Real compositeLength(const std::vector<Vec2>& pts) {
+    Real s{};
     for (size_t i = 1; i < pts.size(); ++i) s = s + (pts[i] - pts[i - 1]).length();
     return s;
 }
 
 struct CompositeLeg { std::vector<Vec2> points; uint32_t cost = 0; };   // points from a to b inclusive
-
-// One part of the map with its own algorithm.
-class CompositeRegion {
-public:
-    virtual ~CompositeRegion() = default;
-    virtual const char* algorithm() const = 0;
-    // Path a -> b inside the region (budget: the algorithm's visit limit). cost: the algorithm's own cost in 1/256
-    // world units (0: use the length).
-    virtual bool leg(Vec2 a, Vec2 b, uint32_t budget, CompositeLeg& out) const = 0;
-};
-// Any algorithm as a callback.
-class CompositeFnRegion final : public CompositeRegion {
-public:
-    using Fn = std::function<bool(Vec2, Vec2, uint32_t, CompositeLeg&)>;
-    CompositeFnRegion(const char* name, Fn fn) : name_(name), fn_(std::move(fn)) {}
-    const char* algorithm() const override { return name_; }
-    bool leg(Vec2 a, Vec2 b, uint32_t budget, CompositeLeg& out) const override { return fn_(a, b, budget, out); }
-private:
-    const char* name_;
-    Fn fn_;
-};
 
 struct CompositeTransition { uint32_t regionA = 0, regionB = 0; Vec2 a, b; uint32_t cost = 0; };   // a in A <-> b in B
 struct CompositeLink {
@@ -95,7 +74,7 @@ class CompositeLegCache {
 public:
     struct Entry { bool ok = false; CompositeLeg leg; };
     using Key = std::array<int64_t, 5>;
-    static Key key(uint32_t region, Vec2 a, Vec2 b) { return {int64_t(region), a.x.raw, a.y.raw, b.x.raw, b.y.raw}; }
+    static Key key(uint32_t region, Vec2 a, Vec2 b) { return {int64_t(region), q16(a.x), q16(a.y), q16(b.x), q16(b.y)}; }
     const Entry* find(const Key& k) const { auto it = map_.find(k); return it == map_.end() ? nullptr : &it->second; }
     const Entry& put(const Key& k, Entry e) { return map_[k] = std::move(e); }
     void markDirty(uint32_t region) {
@@ -113,22 +92,24 @@ class CompositePlanner {
 public:
     using RegionOf = std::function<uint32_t(Vec2)>;   // kCompositeNone: outside every region
     CompositePlanner() = default;
-    // Regions are not owned (keep them alive; own() stores one in the planner).
-    void build(std::vector<const CompositeRegion*> regions, RegionOf regionOf, std::vector<CompositeTransition> transitions = {},
-               std::vector<CompositeLink> links = {}) {
-        regions_ = std::move(regions); regionOf_ = std::move(regionOf);
+    // A selector indexes algorithm data. Regions may share a selector.
+    using SolveLeg = std::function<bool(uint32_t, Vec2, Vec2, uint32_t, CompositeLeg&)>;
+    void build(std::vector<uint32_t> selectors, RegionOf regionOf, SolveLeg solve,
+               std::vector<CompositeTransition> transitions = {}, std::vector<CompositeLink> links = {}) {
+        regions_ = std::move(selectors); regionOf_ = std::move(regionOf); solve_ = std::move(solve);
         transitions_ = std::move(transitions); links_ = std::move(links);
         own_.clear();   // an external cache (useCache) belongs to its owner
     }
-    const CompositeRegion* own(std::unique_ptr<CompositeRegion> r) { owned_.push_back(std::move(r)); return owned_.back().get(); }
-    void setRegion(uint32_t i, const CompositeRegion* r) { if (i < regions_.size()) { regions_[i] = r; markDirty(i); } }
+    void setRegion(uint32_t i, uint32_t selector) {
+        if (i < regions_.size()) { regions_[i] = selector; markDirty(i); }
+    }
     void setTransitions(std::vector<CompositeTransition> t) { transitions_ = std::move(t); }
     void setLinks(std::vector<CompositeLink> l) { links_ = std::move(l); }
     void setLinkEnabled(uint32_t i, bool on) { if (i < links_.size()) links_[i].enabled = on; }
     void markDirty(uint32_t region) { cache().markDirty(region); }
     void useCache(CompositeLegCache* external) { external_ = external; }   // null: the planner's own cache
     size_t regionCount() const { return regions_.size(); }
-    const CompositeRegion* region(uint32_t i) const { return i < regions_.size() ? regions_[i] : nullptr; }
+    uint32_t region(uint32_t i) const { return i < regions_.size() ? regions_[i] : kCompositeNone; }
     const std::vector<CompositeTransition>& transitions() const { return transitions_; }
     const std::vector<CompositeLink>& links() const { return links_; }
     size_t cachedLegs() const { return cache().size(); }
@@ -151,7 +132,7 @@ public:
                 }
             for (const auto& [to, c] : cross[n]) out.push_back({to, c});
         }
-        uint32_t base(uint32_t a, uint32_t b) const { return uint32_t((nodes[a].p - nodes[b].p).length().raw >> 8); }
+        uint32_t base(uint32_t a, uint32_t b) const { return uint32_t(q16((nodes[a].p - nodes[b].p).length()) >> 8); }
         std::vector<Node> nodes;
         std::vector<std::vector<uint32_t>> byRegion;
         std::vector<std::vector<std::pair<uint32_t, uint32_t>>> cross;   // crossing edges (to, cost), both ways
@@ -172,7 +153,7 @@ public:
         std::map<std::array<int64_t, 3>, uint32_t> ids;
         auto node = [&](uint32_t r, Vec2 p) {
             if (r >= regions_.size()) return kCompositeNone;
-            const std::array<int64_t, 3> k{int64_t(r), p.x.raw, p.y.raw};
+            const std::array<int64_t, 3> k{int64_t(r), q16(p.x), q16(p.y)};
             auto it = ids.find(k);
             if (it != ids.end()) return it->second;
             const uint32_t id = uint32_t(g.nodes.size());
@@ -261,7 +242,7 @@ private:
     CompositeLegCache& cache() const { return external_ ? *external_ : own_; }
     // canonical order: a leg is computed once from the smaller point
     static bool legReversed(const Node& a, const Node& b) {
-        return std::array<int64_t, 2>{a.p.x.raw, a.p.y.raw} > std::array<int64_t, 2>{b.p.x.raw, b.p.y.raw};
+        return std::array<int64_t, 2>{q16(a.p.x), q16(a.p.y)} > std::array<int64_t, 2>{q16(b.p.x), q16(b.p.y)};
     }
     const CompositeLeg* legPath(const Node& a, const Node& b, const CompositeQuery& q) const {
         const bool rev = legReversed(a, b);
@@ -270,8 +251,9 @@ private:
         if (const auto* e = cache().find(key)) return e->ok ? &e->leg : nullptr;
         CompositeLegCache::Entry e;
         ++legSearches;
-        const CompositeRegion* r = regions_[a.region];
-        if (r && r->leg(p0, p1, q.legBudget, e.leg) && e.leg.points.size() >= 2) {
+        const auto selector = regions_[a.region];
+        if (selector != kCompositeNone && solve_ && solve_(selector, p0, p1, q.legBudget, e.leg) &&
+            e.leg.points.size() >= 2) {
             e.ok = true;
             e.leg.points.front() = p0; e.leg.points.back() = p1;
             e.leg.cost = std::max(e.leg.cost, compositeCost(compositeLength(e.leg.points)));
@@ -301,8 +283,8 @@ private:
         }
         p.points = std::move(out);
     }
-    std::vector<const CompositeRegion*> regions_;
-    std::vector<std::unique_ptr<CompositeRegion>> owned_;
+    std::vector<uint32_t> regions_;
+    SolveLeg solve_;
     RegionOf regionOf_;
     std::vector<CompositeTransition> transitions_;
     std::vector<CompositeLink> links_;

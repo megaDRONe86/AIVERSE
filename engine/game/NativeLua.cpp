@@ -4,6 +4,7 @@
 #include "Script.h"
 #include "ScriptInternal.h"
 #include <array>
+#include <utility>
 #include <iostream>
 #include <set>
 
@@ -94,8 +95,8 @@ int arraysNewIndex(lua_State* L, Vm& vm) {
 int twinResourceName(lua_State* L, Vm& vm) {
     int64_t i;
     if (!argInt(L, vm, 1, i, "twin.resource_name")) return -1;
-    if (!vm.module) return fail(vm, "twin.resource_name: only inside a hook");
-    const auto& list = vm.module->rules().resources;
+    if (!vm.sim) return fail(vm, "twin.resource_name: only inside a hook");
+    const auto& list = gameRules(vm.sim->world())->resources;
     if (i < 0 || i >= int64_t(list.size())) lua_pushnil(L);
     else lua_pushlstring(L, list[std::size_t(i)].id.data(), list[std::size_t(i)].id.size());
     return 1;
@@ -103,8 +104,8 @@ int twinResourceName(lua_State* L, Vm& vm) {
 int twinTypeName(lua_State* L, Vm& vm) {
     int64_t i;
     if (!argInt(L, vm, 1, i, "twin.type_name")) return -1;
-    if (!vm.module) return fail(vm, "twin.type_name: only inside a hook");
-    const auto& list = vm.module->rules().types;
+    if (!vm.sim) return fail(vm, "twin.type_name: only inside a hook");
+    const auto& list = gameRules(vm.sim->world())->types;
     if (i < 0 || i >= int64_t(list.size())) lua_pushnil(L);
     else lua_pushlstring(L, list[std::size_t(i)].id.data(), list[std::size_t(i)].id.size());
     return 1;
@@ -115,14 +116,16 @@ int frozenGlobal(lua_State* L, Vm& vm) {
 }
 
 // Hook functions in the order of Fn.
-enum Fn : int { kTick, kCommand, kScriptCommand, kFilterCommand, kUnitSpeed, kAllowSend, kDamage, kUnitDied, kAssault,
-                kAllowDefeat, kGarrison, kUpgrade, kFnCount };
+enum Fn : int { kTick, kCommand, kScriptCommand, kFilterCommand, kFnCount };
 struct FnInfo { const char* name; uint32_t hook; };   // hook 0: always called by the engine
 constexpr std::array<FnInfo, kFnCount> kFns{{
-    {"tick", 0}, {"command", 0}, {"script_command", 0}, {"filter_command", kNativeHookCommand},
-    {"unit_speed", kHookSpeed}, {"allow_send", kHookSend}, {"damage", kHookDamage}, {"unit_died", kHookDeath},
-    {"assault", kHookAssault}, {"allow_defeat", kHookDefeat}, {"garrison_growth", kNativeHookGarrison},
-    {"upgrade_order", kNativeHookUpgrade}}};
+    {"tick", 0}, {"command", 0}, {"script_command", 0}, {"filter_command", kNativeHookCommand}}};
+// Hooks retired in 5.0 (ECS-only E4.2): the rules are data that tick writes, events that tick reads.
+constexpr std::array<std::pair<const char*, const char*>, 8> kRetiredFns{{
+    {"unit_speed", "write SpeedModifier"}, {"allow_send", "write SendGate"}, {"damage", "write DamageTaken"},
+    {"unit_died", "read died / removed events in tick"}, {"assault", "read assault events in tick"},
+    {"allow_defeat", "write DefeatGuard"}, {"garrison_growth", "write GarrisonGrowthMod"},
+    {"upgrade_order", "write UpgradeModifier"}}};
 
 void pushCommand(lua_State* L, const Command& c) {
     lua_createtable(L, 0, 12);
@@ -150,15 +153,11 @@ void pushCommand(lua_State* L, const Command& c) {
     }
     lua_setfield(L, -2, "args");
 }
-// Fixed result: fx or integer; false when the value is neither.
-bool readFx(lua_State* L, int idx, Fixed& out) {
-    if (Fixed* f = testFx(L, idx)) { out = *f; return true; }
-    if (lua_isinteger(L, idx)) { out = Fixed::fromInt(int64_t(lua_tointeger(L, idx))); return true; }
-    return false;
-}
 bool truthy(lua_State* L, int idx, bool nilDefault) { return lua_isnil(L, idx) ? nilDefault : lua_toboolean(L, idx) != 0; }
 
-class LuaTwin final : public NativeModule {
+} // namespace
+
+class LuaTwin final {
 public:
     LuaTwin(std::shared_ptr<NativeModule> base, std::string id) : base_(std::move(base)), id_(std::move(id)) {}
 
@@ -218,6 +217,12 @@ public:
         lua_setfield(L, -2, "random");
         lua_pop(L, 1);
         if (!ran) return fail("top level: " + error);
+        for (const auto& [name, instead] : kRetiredFns) {
+            lua_getglobal(L, name);
+            const bool definedRetired = lua_type(L, -1) == LUA_TFUNCTION;
+            lua_pop(L, 1);
+            if (definedRetired) return fail(std::string(name) + ": this hook is gone since 5.0: " + instead);
+        }
         const uint32_t declared = base_->hooks();
         for (int i = 0; i < kFnCount; ++i) {
             lua_getglobal(L, kFns[std::size_t(i)].name);
@@ -246,152 +251,30 @@ public:
     const NativeModule& base() const { return *base_; }
     LuaTwinStatus status() const { return {true, errors_, lastError_}; }
 
-    // ---- delegated to the C++ module: configuration, edit fields, inspection, presentation
-    void setup(GameCore& g, Simulation& s, NativeState& st, const Json& config) const override { base_->setup(g, s, st, config); }
-    void inspectComponents(World& w, Entity e, Json& c, Json& sc) const override { base_->inspectComponents(w, e, c, sc); }
-    bool inspectWriteback(const std::string& c, const std::string& f, const Json& v, const Json& cur, Json& out) const override {
-        return base_->inspectWriteback(c, f, v, cur, out);
-    }
-    void liveEditFields(std::vector<LiveEditDecl>& out) const override { base_->liveEditFields(out); }
-    bool liveEditWrite(GameCore& g, Simulation& s, NativeState& st, Entity e, const std::string& c, const std::string& f,
-                       std::span<const int64_t> v) const override {
-        return base_->liveEditWrite(g, s, st, e, c, f, v);
-    }
-    bool liveEditRead(const Simulation& s, const NativeState& st, Entity e, const std::string& c, const std::string& f,
-                      std::vector<int64_t>& out) const override {
-        return base_->liveEditRead(s, st, e, c, f, out);
-    }
-    bool liveConfigSupported() const override { return base_->liveConfigSupported(); }
-    bool liveConfig(GameCore& g, Simulation& s, NativeState& st, const Json& prev, const Json& next, bool migrate) const override {
-        return base_->liveConfig(g, s, st, prev, next, migrate);
-    }
-    bool adoptState(GameCore& g, Simulation& s, NativeState& st) const override { return base_->adoptState(g, s, st); }
-    uint32_t hooks() const override { return base_->hooks(); }
-    void sceneBodies(GameCore& g, Simulation& s, const NativeState& st, std::vector<Body>& out) const override {
-        base_->sceneBodies(g, s, st, out);
-    }
-    Json viewSnapshot(GameCore& g, Simulation& s, uint8_t viewer) const override { return base_->viewSnapshot(g, s, viewer); }
-
     // ---- logic: the twin's function when defined, otherwise the C++ hook
-    void tick(GameCore& g, Simulation& s, NativeState& st) const override {
+    void tick(GameCore& g, Simulation& s, NativeState& st) const {
         if (!defined(kTick)) return base_->tick(g, s, st);
         Scope c(*this, g, s, &st, false, kTick);
         c.run(1, 0);
     }
-    void command(GameCore& g, Simulation& s, NativeState& st, const Command& cmd) const override {
+    void command(GameCore& g, Simulation& s, NativeState& st, const Command& cmd) const {
         if (!defined(kCommand)) return base_->command(g, s, st, cmd);
         Scope c(*this, g, s, &st, false, kCommand);
         pushCommand(vm_.L, cmd);
         c.run(2, 0);
     }
-    bool scriptCommand(GameCore& g, Simulation& s, NativeState& st, const ScriptCommandDef& def, const Command& cmd) const override {
+    bool scriptCommand(GameCore& g, Simulation& s, NativeState& st, const ScriptCommandDef& def, const Command& cmd) const {
         if (!defined(kScriptCommand)) return base_->scriptCommand(g, s, st, def, cmd);
         Scope c(*this, g, s, &st, false, kScriptCommand);
         lua_pushlstring(vm_.L, def.id.data(), def.id.size());
         pushCommand(vm_.L, cmd);
         return c.run(3, 1) && truthy(vm_.L, -1, false);
     }
-    bool filterCommand(GameCore& g, Simulation& s, NativeState& st, Command& cmd) const override {
+    bool filterCommand(GameCore& g, Simulation& s, NativeState& st, Command& cmd) const {
         if (!defined(kFilterCommand)) return base_->filterCommand(g, s, st, cmd);
         Scope c(*this, g, s, &st, false, kFilterCommand);
         pushCommand(vm_.L, cmd);
         return !c.run(2, 1) || truthy(vm_.L, -1, true);
-    }
-    void unitSpeed(GameCore& g, Simulation& s, const NativeState& st, Entity e, Fixed& add, Fixed& mul) const override {
-        if (!defined(kUnitSpeed)) return base_->unitSpeed(g, s, st, e, add, mul);
-        Scope c(*this, g, s, const_cast<NativeState*>(&st), true, kUnitSpeed);
-        pushEntity(vm_.L, e);
-        pushFx(vm_.L, add);
-        pushFx(vm_.L, mul);
-        if (!c.run(4, 2)) return;
-        Fixed a = add, m = mul;
-        if (!readFx(vm_.L, -2, a) || !readFx(vm_.L, -1, m)) return c.error("must return add, mul (fx or integers)");
-        add = a;
-        mul = m;
-    }
-    bool allowSend(GameCore& g, Simulation& s, const NativeState& st, Entity from, Entity to) const override {
-        if (!defined(kAllowSend)) return base_->allowSend(g, s, st, from, to);
-        Scope c(*this, g, s, const_cast<NativeState*>(&st), true, kAllowSend);
-        pushEntity(vm_.L, from);
-        pushEntity(vm_.L, to);
-        return !c.run(3, 1) || truthy(vm_.L, -1, true);
-    }
-    bool damage(GameCore& g, Simulation& s, NativeState& st, Entity target, Entity source, Fixed& dmg) const override {
-        if (!defined(kDamage)) return base_->damage(g, s, st, target, source, dmg);
-        Scope c(*this, g, s, &st, false, kDamage);
-        pushEntity(vm_.L, target);
-        pushEntity(vm_.L, source);
-        pushFx(vm_.L, dmg);
-        if (!c.run(4, 2)) return false;
-        if (!lua_isnil(vm_.L, -1)) {
-            Fixed d;
-            if (!readFx(vm_.L, -1, d)) { c.error("second result must be the damage (fx or integer)"); return false; }
-            dmg = d;
-        }
-        return truthy(vm_.L, -2, false);
-    }
-    void unitDied(GameCore& g, Simulation& s, NativeState& st, Entity e, uint8_t owner, Vec3 pos, bool silent) const override {
-        if (!defined(kUnitDied)) return base_->unitDied(g, s, st, e, owner, pos, silent);
-        Scope c(*this, g, s, &st, false, kUnitDied);
-        pushEntity(vm_.L, e);
-        lua_pushinteger(vm_.L, owner);
-        pushFx(vm_.L, pos.x);
-        pushFx(vm_.L, pos.y);
-        pushFx(vm_.L, pos.z);
-        lua_pushboolean(vm_.L, silent);
-        c.run(7, 0);
-    }
-    void assault(GameCore& g, Simulation& s, NativeState& st, Entity structure, uint8_t attacker, uint8_t defender,
-                 int attackerLost, int defenderLost) const override {
-        if (!defined(kAssault)) return base_->assault(g, s, st, structure, attacker, defender, attackerLost, defenderLost);
-        Scope c(*this, g, s, &st, false, kAssault);
-        pushEntity(vm_.L, structure);
-        lua_pushinteger(vm_.L, attacker);
-        lua_pushinteger(vm_.L, defender);
-        lua_pushinteger(vm_.L, attackerLost);
-        lua_pushinteger(vm_.L, defenderLost);
-        c.run(6, 0);
-    }
-    bool allowDefeat(GameCore& g, Simulation& s, const NativeState& st, uint8_t player) const override {
-        if (!defined(kAllowDefeat)) return base_->allowDefeat(g, s, st, player);
-        Scope c(*this, g, s, const_cast<NativeState*>(&st), true, kAllowDefeat);
-        lua_pushinteger(vm_.L, player);
-        return !c.run(2, 1) || truthy(vm_.L, -1, true);
-    }
-    void garrisonGrowth(GameCore& g, Simulation& s, NativeState& st, Entity e, uint8_t owner, Fixed& rate, int& cap) const override {
-        if (!defined(kGarrison)) return base_->garrisonGrowth(g, s, st, e, owner, rate, cap);
-        Scope c(*this, g, s, &st, false, kGarrison);
-        pushEntity(vm_.L, e);
-        lua_pushinteger(vm_.L, owner);
-        pushFx(vm_.L, rate);
-        lua_pushinteger(vm_.L, cap);
-        if (!c.run(5, 2)) return;
-        Fixed r;
-        if (!readFx(vm_.L, -2, r) || !lua_isinteger(vm_.L, -1)) return c.error("must return rate (fx), cap (integer)");
-        rate = r;
-        cap = int(lua_tointeger(vm_.L, -1));
-    }
-    bool upgradeOrder(GameCore& g, Simulation& s, NativeState& st, Entity e, uint8_t player, uint16_t& type, Fixed& cost,
-                      Fixed& time) const override {
-        if (!defined(kUpgrade)) return base_->upgradeOrder(g, s, st, e, player, type, cost, time);
-        Scope c(*this, g, s, &st, false, kUpgrade);
-        pushEntity(vm_.L, e);
-        lua_pushinteger(vm_.L, player);
-        lua_pushinteger(vm_.L, type);
-        pushFx(vm_.L, cost);
-        pushFx(vm_.L, time);
-        if (!c.run(6, 4)) return true;
-        if (!lua_isnil(vm_.L, -3)) {
-            if (!lua_isinteger(vm_.L, -3) || lua_tointeger(vm_.L, -3) < 0 || lua_tointeger(vm_.L, -3) > 65535) {
-                c.error("type must be an integer type index");
-                return true;
-            }
-            type = uint16_t(lua_tointeger(vm_.L, -3));
-        }
-        Fixed v;
-        if (!lua_isnil(vm_.L, -2)) { if (!readFx(vm_.L, -2, v)) { c.error("cost must be fx"); return true; } cost = v; }
-        if (!lua_isnil(vm_.L, -1)) { if (!readFx(vm_.L, -1, v)) { c.error("time must be fx"); return true; } time = v; }
-        return truthy(vm_.L, -4, true);
     }
 
 private:
@@ -452,26 +335,34 @@ private:
     mutable std::string lastError_;
     mutable std::set<std::string> logged_;
 };
-} // namespace
 
 std::shared_ptr<NativeModule> makeLuaTwin(std::shared_ptr<NativeModule> base, const std::string& id,
                                           const std::string& source, std::string* why) {
     if (!base) { if (why) *why = "lua:" + id + ": no C++ module to shadow"; return nullptr; }
-    if (const auto* twin = dynamic_cast<const LuaTwin*>(base.get())) {
-        (void)twin;
+    if (base->typed()) {
+        if (why) *why = "lua:" + id + ": legacy twins require NativeState, this system owns typed ECS state";
+        return nullptr;
+    }
+    if (base->lua) {
         if (why) *why = "lua:" + id + ": a twin cannot shadow another twin";
         return nullptr;
     }
+    auto module = std::make_shared<NativeModule>(*base);
     auto twin = std::make_shared<LuaTwin>(std::move(base), id);
     if (!twin->load(source, why)) return nullptr;
-    return twin;
+    module->lua = twin;
+    module->tick = [twin](auto&... args) { twin->tick(args...); };
+    module->command = [twin](auto&... args) { twin->command(args...); };
+    module->scriptCommand = [twin](auto&... args) { return twin->scriptCommand(args...); };
+    module->filterCommand = [twin](auto&... args) { return twin->filterCommand(args...); };
+    return module;
 }
 LuaTwinStatus luaTwinStatus(const NativeModule& instance) {
-    if (const auto* t = dynamic_cast<const LuaTwin*>(&instance)) return t->status();
+    if (instance.lua) return instance.lua->status();
     return {};
 }
 const NativeModule& luaTwinBase(const NativeModule& instance) {
-    if (const auto* t = dynamic_cast<const LuaTwin*>(&instance)) return t->base();
+    if (instance.lua) return instance.lua->base();
     return instance;
 }
 } // namespace aiverse::game

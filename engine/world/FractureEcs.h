@@ -14,8 +14,8 @@
 #include <vector>
 
 namespace aiverse::fracture {
-inline constexpr std::size_t kMaxMembers=4096;
-inline constexpr std::size_t kMaxBonds=16384;
+inline constexpr std::size_t kMaxMembers=16384;
+inline constexpr std::size_t kMaxBonds=65536;
 inline constexpr std::int64_t kMaxBondStrength=1000000000;
 
 // Attached to any scene member/entity; enabled topology is an opt-in capability.
@@ -213,7 +213,9 @@ inline void registerPersistence(Simulation& sim){
 }
 inline void install(Simulation& sim,std::string name="fracture.support"){
     registerPersistence(sim);
-    sim.addSystem(std::move(name),[cache=SupportCache{}](Simulation& s) mutable {
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .read<Bond>()
+        .write<Member, Collapse>().stage("fracture"),[cache=SupportCache{}](Simulation& s) mutable {
         (void)advance(s.world(),s.tick(),cache);
     });
 }

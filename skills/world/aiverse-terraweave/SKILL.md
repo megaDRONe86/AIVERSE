@@ -1511,7 +1511,7 @@ Verification: exact standalone pressure kernel, sparse track lattice and retaine
 
 ### Stage 20I5A — native contact loads, snow materials and grass burial
 
-Opt-in single-authority `engine/physics/PhysisSnowBox3D.h` reads real touching Box3D manifolds after the existing Scene step and before collider replacement. It uses `totalNormalImpulse` across substeps, projects the ground-to-body normal onto local up, quantizes impulse once and combines points into canonical snow bins. Explicit live ground-owner filter, scene and climate/contact tick guards, awake dynamic sources, sensor and unsupported normal rejection. Native handles stay outside ECS. The host supplies per-source effective contact area; integer allocation distributes it once across occupied bins by load with capacity bounds and reports actual versus requested area. No measured pressure footprint, no cached sleeping impulse, no inferred gait or automatic native installation. Planar and expected-body planetary site resolvers use existing PHYSIS columns; motor proxies can submit an explicitly supplied normal load only from their actual grounded state. Record quantized samples for replay; do not treat float physics as deterministic lockstep. Publish through existing persistent SnowLoadContact slots before compaction.
+Opt-in single-authority `engine/world/PhysisSnowBox3D.h` reads real touching Box3D manifolds after the existing Scene step and before collider replacement. It uses `totalNormalImpulse` across substeps, projects the ground-to-body normal onto local up, quantizes impulse once and combines points into canonical snow bins. Explicit live ground-owner filter, scene and climate/contact tick guards, awake dynamic sources, sensor and unsupported normal rejection. Native handles stay outside ECS. The host supplies per-source effective contact area; integer allocation distributes it once across occupied bins by load with capacity bounds and reports actual versus requested area. No measured pressure footprint, no cached sleeping impulse, no inferred gait or automatic native installation. Planar and expected-body planetary site resolvers use existing PHYSIS columns; motor proxies can submit an explicitly supplied normal load only from their actual grounded state. Record quantized samples for replay; do not treat float physics as deterministic lockstep. Publish through existing persistent SnowLoadContact slots before compaction.
 
 The planar native SnowTerrainBinding now enables snow optics and grass burial using the same immutable height offset. TerrainPatch retains optional centimetre depths at its existing physical vertices; classify each original triangle into six buckets (0..5 cm), emit it once into a bounded material group. Compatible active normal-mapped opaque MACRO materials use shared `applySnowDepthCoating` on a copy of the authored profile; no invented SWE or new shader. Ordinary opaque PBR can use an explicitly approximate untextured factor proxy, unsupported graph/transparent/slab/team materials remain unchanged. Dry restores the authored material, and uniform flat quads remain indexed. Native frame/auto driver accepts an optional authored material provider. Grass samples the same frozen snow offset, keeps roots at original substrate, omits conservatively fully buried blades/heads at existing LODs, preserves fire/wind and authoritative coverage, dirties only intersecting patches. Partial burial relies on terrain occlusion; no plant mortality/canopy snow or new fine tessellation. Existing PHYSIS SWE and planetary water/bulk owners unchanged.
 
@@ -2782,3 +2782,32 @@ Exact isolated TerraWeave headers and fixture verified by Git blob hashes: GCC/C
 TerraWeave FoliageExclusionMask now indexes road, water and footprint candidates through BudgetedPointBuckets, retaining existing exact predicates and 64m cells. Per-category 4,000,000 posting caps and 256 postings per influence; oversized and over-budget shapes fall back globally. Bounds use a one-centimetre conservative margin at supported coordinates. Legacy zero-length polygon edges intentionally remain global (the unchanged old boundary predicate can accept any point); fixing that authoring behavior is a separate task. No geometry semantics change intended.
 ForestScene resident queries use existing patch maps, recruited local queries use existing recruitedByChunk_ and restore identity order; large recruited queries retain the original full identity-order scan. Exact distance/rectangle, identity ties, lifecycle filtering and output budget unchanged; no second ECS authority or persisted index.
 Standalone checked-in test ran against exact changed mask/spatial headers, with minimal extracted RectCm and kWorldLimitCm dependency in place of full TerraWeave.h: GCC/Clang, Clang ASan/UBSan and GCC -mlong-double-64 PASS (52350 mask comparisons, 4000 ordered cell queries). Native ForestScene regression added, NOT RUN; full platform/checkout gates pending. No timing or memory improvement claimed. Spatial package 0.14.0.
+
+## Seasonal cover for map terrain
+
+Use `terrain.cover` in game.json. In amount mode its `field` gives snow on land and
+`ice.field` gives ice on water. In threshold mode the fields stay fixed and PHYSIS
+supplies surface levels. A value of zero in a threshold field means never covered.
+
+```json
+{"terrain":{"cover":{"field":"snow_line","level":"physis",
+  "ice":{"field":"ice_edge","level":"physis"}},"water":{"floodMax":0.45}}}
+```
+
+Define both fields on the map. For a scripted calendar set map `physis.snowIce`
+to `external` and use one simulation writer calling `physis::writeSnowIce`.
+Leave wetness to PHYSIS. Do not combine external authority with the snowpack model.
+The PHYSIS surface survives load. Recompute the visual rise from saved state via
+`lib::nereid::setMapWaterRise` on each tick, including after load. The rise does
+not change baked navigation. See the Season cover section of `docs/game-format.md`.
+Run `physis_integration` for saves and `season_cover_frame` for native readback.
+
+In Studio open Terrain → Seasonal cover. Select shared fields, choose Field amount
+or PHYSIS threshold per layer and apply. The limit prepares the bank for flooding.
+The simulation supplies the actual rise. To automate this, read `terrain_season_get`
+first. Use only its shared field IDs, then call `terrain_season_set` with e.g.
+`{"snowField":"snow_line","iceField":"ice_edge","snowMode":"physis","iceMode":"physis","snowLift":0.15,"floodMax":0.45}`.
+Send `{"iceMode":"amount"}` to override a threshold inherited from rules, or
+`{"iceField":""}` to turn ice off. Omitted settings stay unchanged. Verify with a
+second read, history undo/redo and reopening the project. Paint field values with
+`field_paint` and persist those map edits separately with `map_save`.

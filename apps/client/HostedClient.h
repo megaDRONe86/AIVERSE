@@ -15,11 +15,12 @@
 #include "engine/gfx/Gfx.h"
 #include "engine/render/RenderDeviceLifetime.h"
 #include "engine/platform/Platform.h"
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
 #include "engine/markup/MarkupUiCoverage.h"
 #endif
 
-namespace aiverse { class Simulation; class Json; }
+namespace aiverse { class Simulation; class Json; struct Command; }
+namespace aiverse::graph_telemetry { class History; }
 namespace aiverse::client { class GameClient; }
 namespace aiverse::compute { class ComputeRuntime; }
 namespace aiverse::render { enum class PrismaQuality; }
@@ -78,6 +79,13 @@ public:
     Json prismaFrameReports() const;
     void setPostQuality(render::PrismaQuality quality);
     bool inMatch() const;
+    // Agent tools of the editor host (Studio MCP): the local player slot, player-like commands on a
+    // controllable local match, and presentation-only reads of the match's shared owners.
+    uint8_t humanSlot() const;
+    bool submitCommand(const Command& command);
+    Json animationGraphSnapshot(uint64_t entityKey,uint64_t epoch,graph_telemetry::History* history) const;
+    Json animationGraphProfile(uint64_t entityKey,uint64_t epoch,const std::string& action);
+    Json particleStats() const;
     // Forward editor-authored cave SDF into the SAME GameClient used by Play.
     // Visual only; game collision and navigation are separate owners.
     bool updateCavernsVisual(const Json& authored);
@@ -86,7 +94,8 @@ public:
     std::string errorText() const;
     bool canControl() const;
     bool canDebug() const;
-#if !defined(NDEBUG)
+    bool uiReadsScreen() const; // keep linear UI compositing readable after a temporary capture
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     // Debug-only redraw through the existing serialized-state checked presentation path.
     bool canRefreshMarkupPresentation();
     bool refreshMarkupPresentation(std::uint64_t epoch,int w,int h,float pointsW,float pointsH,bool touch,const platform::Insets& safe);
@@ -104,7 +113,7 @@ public:
 
 private:
     friend class aiverse::studio::StudioGameSurface;
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     bool studioObjectPatchLocked() const noexcept;
     bool studioObjectPatchBarrier();
     bool withStudioObjectPatch(const std::function<bool()>& operation);

@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "id": "xr-inspectors",
+  "owner": "xr",
+  "changed_paths": [
+    "docs/evidence/xr-5-runtime-repeat.json",
+    "docs/evidence/xr-5-runtime-repeat.log.txt",
+    "docs/evidence/xr-5-site.json",
+    "docs/evidence/xr-5-site.log.txt",
+    "docs/evidence/xr-5-combined.json",
+    "docs/evidence/xr-5-combined.log.txt",
+    "docs/evidence/xr-5-ray-webview.png",
+    "docs/evidence/xr-5-ray-webview.json",
+    "docs/evidence/xr-5-ray-webview.log.txt",
+    "docs/handoff/studio-html5/xr-5-ray.md",
+    "apps/editor/core/XrOps.cpp",
+    "docs/agents/feature-policy.json",
+    "docs/agents/xr.md",
+    "engine/xr/XrTools.h",
+    "tests/xr/xr_tools_tests.cpp",
+    "docs/agent-handoffs/xr-5-native.md",
+    "docs/evidence/xr-5-native.json",
+    "docs/evidence/xr-5-native.log.txt",
+    "apps/studio-native/tests/StudioSessionTests.cpp",
+    "apps/studio-native/tests/StudioXrContract.h",
+    "docs/evidence/xr-5-attached.json",
+    "docs/evidence/xr-5-attached.log.txt"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": false,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "Read-only Studio extension rows for XrRig, XrGrabbable, XrHeld, XrTeleporter, XrWorldPanel and ArAttached.",
+      "evidence": [
+        "engine/xr/XrTools.h",
+        "apps/editor/core/XrOps.cpp",
+        "docs/evidence/xr-5-attached.json"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Read-only presentation of ECS components through the existing inspector extension API; no second inspector.",
+      "evidence": [
+        "apps/editor/core/XrOps.cpp"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "xr::xrInspectorFields(component), xr::xrInspect(component) overloads.",
+      "evidence": [
+        "engine/xr/XrTools.h"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "skills/ui/aiverse-xr/SKILL.md (X10a).",
+      "evidence": [
+        "skills/ui/aiverse-xr/SKILL.md"
+      ]
+    },
+    "mcp": {
+      "status": "not_applicable",
+      "note": "Inspector rows are read through the existing world inspect ops; no new op.",
+      "evidence": []
+    },
+    "studio": {
+      "status": "not_run",
+      "note": "Six native ECS component readers passed. Mac Runtime WKWebView displayed replayed responses and the exact large anchor ID. A live hosted XR session is pending.",
+      "evidence": [
+        "docs/evidence/xr-5-runtime-repeat.json",
+        "docs/evidence/xr-5-ray-webview.json",
+        "docs/evidence/xr-5-ray-webview.png",
+        "apps/editor/core/XrOps.cpp",
+        "docs/evidence/xr-5-native.json",
+        "docs/agent-handoffs/xr-5-native.md",
+        "docs/evidence/xr-5-attached.json"
+      ]
+    },
+    "inspector": {
+      "status": "pass",
+      "note": "StudioRuntimeInspect reads all six registered component pools including ArAttached and reflects live removal.",
+      "evidence": [
+        "docs/evidence/xr-5-attached.json",
+        "docs/agent-handoffs/xr-5-native.md",
+        "apps/studio-native/tests/StudioXrContract.h"
+      ]
+    },
+    "persistence": {
+      "status": "not_applicable",
+      "note": "Display only; components persist through XrRigPersistence (X3-X6).",
+      "evidence": []
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "No graph involved.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "not_run",
+      "note": "No runtime inspector performance measurement.",
+      "evidence": []
+    },
+    "platforms": {
+      "status": "not_run",
+      "note": "Native macOS StudioSession passed. Windows not run.",
+      "evidence": []
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "Engine core ECS, Fixed, InputFlow headers; physics only through the templated bridge.",
+      "evidence": [
+        "engine/xr/XrTools.h"
+      ]
+    },
+    "headless": {
+      "status": "pass",
+      "note": "Unit test without editor.",
+      "evidence": [
+        "tests/xr/xr_tools_tests.cpp"
+      ]
+    },
+    "examples": {
+      "status": "not_applicable",
+      "note": "Inspector rows need no example scene.",
+      "evidence": []
+    },
+    "tests": {
+      "status": "pass",
+      "note": "xr_tools PASS (inspector rows: every listed field present with its kind) in Fixed and float modes; XrOps.cpp syntax-checked. X10f arm64 runs in both numeric modes, three MCP calls and the WebView fixture passed.",
+      "evidence": [
+        "docs/evidence/xr-5-runtime-repeat.json",
+        "docs/evidence/xr-5-site.json",
+        "docs/evidence/xr-5-combined.json",
+        "docs/evidence/xr-5-ray-webview.json",
+        "tests/xr/xr_tools_tests.cpp",
+        "docs/evidence/xr-inspectors-x10c-linux.json",
+        "docs/evidence/xr-5-native.json",
+        "docs/agent-handoffs/xr-5-native.md",
+        "docs/evidence/xr-5-attached.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "X10d and X10e native acceptance and hardware follow-up.",
+      "evidence": [
+        "docs/agents/xr.md",
+        "docs/evidence/xr-5-native.json",
+        "docs/agent-handoffs/xr-5-native.md",
+        "docs/evidence/xr-5-attached.json"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "docs/agents/xr.md X10c.",
+      "evidence": [
+        "docs/agents/xr.md"
+      ]
+    },
+    "publishing": {
+      "status": "not_applicable",
+      "note": "Editor inspector rows; no Studio capture possible without a built Studio (follow-up on Mac).",
+      "evidence": []
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-input",
+      "aiverse-xr"
+    ],
+    "mcp_tools": [],
+    "studio_panels": [
+      "runtime"
+    ],
+    "studio_methods": [
+      "studio.gameInspect"
+    ]
+  },
+  "test_reports": [
+    "docs/evidence/xr-5-runtime-repeat.json",
+    "docs/evidence/xr-5-site.json"
+  ]
+}

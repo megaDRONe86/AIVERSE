@@ -1,3 +1,4 @@
+#include "engine/game/NativeSystem.h"
 #include "GatherModule.h"
 #include "CommunityStory.h"
 #include "CommunityReports.h"
@@ -27,15 +28,15 @@ bool authorized(const World& world,Entity actor,Entity slot,Entity object,std::u
         std::any_of(agents.begin(),agents.end(),[&](const auto& a){return a.actor==actor;})&&
         std::any_of(slots.begin(),slots.end(),[&](const auto& s){return s.object==object;});
 }
-class GatherLab final:public g::NativeModule {
-public:
-    Json viewSnapshot(g::GameCore& game,Simulation& sim,std::uint8_t viewer)const override{
+struct GatherLab {
+    static Json viewSnapshot(g::GameCore& game,Simulation& sim,std::uint8_t viewer){
         return communityPresentation(game,sim,viewer);
     }
-    void inspectComponents(World& world,Entity e,Json& components,Json& schemas)const override{
+    static void inspectComponents(World& world,Entity e,Json& components,Json& schemas){
         community_inspect::append(static_cast<const World&>(world),e,components,schemas);
     }
-    void setup(g::GameCore& game,Simulation& sim,g::NativeState&,const Json& config)const override {
+    static void setup(Simulation& sim, const Json& config) {
+        auto& game = sim.module().as<g::GameCore>();
         using namespace ai_data;
         keys(config,"gatherLab",{"planning","actors","nodes","base","community"});
         if(game.systems()||!game.rules().scriptedAI||game.state(sim).grid.surf)
@@ -78,9 +79,9 @@ public:
         }
         auto& world=sim.world();const World& read=world;
         const auto placed=[&](std::uint32_t index){
-            if(index>=game.mapPlaced().size()||!read.alive(game.mapPlaced()[index]))
+            if(index>=g::mapPlaced(read).size()||!read.alive(g::mapPlaced(read)[index]))
                 fail("gatherLab","invalid placed entity");
-            return game.mapPlaced()[index];
+            return g::mapPlaced(read)[index];
         };
         const auto base=placed(field(config,"gatherLab","base",0,65535));
         const auto resource=game.rules().findResource("ore");
@@ -106,7 +107,7 @@ public:
                    [&](const auto& d){return d.id==definition;}))fail(p,"ineligible or duplicate actor");
             const auto* unit=read.tryGetConst<g::Unit>(e);
             if(std::none_of(game.rules().types[unit->type].gathers.begin(),game.rules().types[unit->type].gathers.end(),
-                [&](const auto& def){return def.res==resource&&def.carry.raw>0;}))fail(p,"missing ore gather capability");
+                [&](const auto& def){return def.res==resource&&def.carry > Real{};}))fail(p,"missing ore gather capability");
             agents.push_back({e,definition});
         }
         for(std::size_t i=0;i<nodeRows.size();++i){
@@ -270,7 +271,7 @@ public:
                         if(community.llmStrategyTicks)cancelCommunityStrategyRequest(current,a.actor);
                         if(community.enabled){
                             if(a.definition==communityCreativeDefinition)cancelCommunityCreativeTrip(current,a.actor);
-                            if(cargo->amount.raw==0){
+                            if(cargo->amount == Real{}){
                                 finishCommunityTrial(game,current,base,a.actor,ordinal,deposits,false);
                                 recordCommunityOutcome(game,current,base,a.actor,ordinal,*p,deposits,false);
                             }else cancelCommunityTrial(current,a.actor);
@@ -289,7 +290,7 @@ public:
                         continue;
                     }
                 }
-                if(!aiGameOrderIdle(read,a.actor)||cargo->amount.raw>0||tick<p->retryAt)continue;
+                if(!aiGameOrderIdle(read,a.actor)||cargo->amount > Real{}||tick<p->retryAt)continue;
                 if(community.enabled&&communityDialoguePending(game,current,base,agents,a.actor)){
                     if(community.llmReplyTicks&&communityDialogueLlmPending(read,a.actor)){
                         participant->revision=p->revision;participant->sampleTick=tick;
@@ -318,7 +319,7 @@ public:
                         const bool reachable=grid.findPath(tr->pos,target->pos,type.pathLayer,path,2048,
                             g::MapGrid::clearanceFor(type.radius));
                         // Actual owner path, not a second solver or Euclidean reachability.
-                        Fixed distance{};auto previous=tr->pos;
+                        Real distance{};auto previous=tr->pos;
                         for(const auto& point:path){distance+=(point-previous).xz().length();previous=point;}
                         return AiQueryCandidate{static_cast<std::uint64_t>(desc->capacityKey),desc->tags,
                             static_cast<std::int32_t>(std::clamp<std::int64_t>(distance.floorInt(),0,1000000)),0,
@@ -352,7 +353,27 @@ public:
             if(!society::advance(current.world(),current.tick()))throw std::runtime_error("Community SOCIETY stage failed");
             relayCommunityReports(game,current,base,agents);
         });
-        installAiAuthoredRuntime(sim,std::move(authored),false,[agents,base,community,questDefs,narrative,creativeDefinition,&game](Simulation& current){
+        SystemAccess observation;
+        if(community.enabled){
+            observation.read<Owner,Transform,g::Unit,g::Mobile,g::Needs,g::Orders,GatherProgress>()
+                .read<AiBudgetParticipant,AiPersonalityComponent,AiMemoryComponent,AiEvolutionTrialComponent>()
+                .read<AiBlackboardComponent,AiBlackboardRefComponent,society::Person,society::DisclosureScope,society::Contact>()
+                .read<PlayerInfo>().readResource<PlayerRoster>()
+                .write<CommunityStory,AiEmergentStoryComponent,AiDialogueComponent,AiOrganizationComponent>()
+                .write<AiDispatchComponent,AiIntelligenceComponent,AiEvolutionComponent>()
+                .writeResource<AiSharedBudget>();
+            if(community.llmReplyTicks)
+                observation.write<CommunityLlmDialogueState,AiLlmBridgeComponent>();
+            else if(!(creativeDefinition&&community.llmStrategyTicks))
+                observation.read<AiLlmBridgeComponent>();
+            if(creativeDefinition){
+                observation.read<AiPlanningInputComponent>().write<AiCreativityComponent>();
+                if(community.llmStrategyTicks)
+                    observation.read<CommunityCreativeTrip>().write<AiLlmBridgeComponent,CommunityLlmStrategy>();
+            }
+        }
+        installAiAuthoredRuntime(sim,std::move(authored),false,std::move(observation),
+            [agents,base,community,questDefs,narrative,creativeDefinition,&game](Simulation& current){
             if(community.enabled){
                 prepareCommunity(game,current,base,agents,community);
                 assessCommunityIntelligence(game,current,base,agents);
@@ -419,4 +440,4 @@ public:
     }
 };
 }
-std::unique_ptr<aiverse::game::NativeModule> createAiGatherLab(){return std::make_unique<GatherLab>();}
+std::unique_ptr<aiverse::game::NativeModule> createAiGatherLab(){return g::NativeSystem::installer<GatherLab>();}

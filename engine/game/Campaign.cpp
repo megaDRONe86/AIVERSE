@@ -1,4 +1,5 @@
 // Campaign trigger actions (objective, dialog, camera, endMission) and mission-to-mission carry. See Campaign.h.
+#include "engine/game/MapZone.h"
 #include "Campaign.h"
 #include "Internal.h"
 #include <algorithm>
@@ -30,7 +31,7 @@ void GameCore::campaignAction(Simulation& sim, const TrigAction& a, const std::v
         break;
     case TrigAction::Camera: {
         Vec3 p = a.hasAt ? a.at : at;
-        if (a.area >= 0) { const TrigArea& ar = triggers_.areas[size_t(a.area)]; p = {ar.x + ar.w / 2, Fixed{}, ar.z + ar.h / 2}; }
+        if (a.area >= 0) { const TrigArea& ar = mapZone(sim.world(), size_t(a.area)).bounds; p = {ar.x + ar.w / 2, Real{}, ar.z + ar.h / 2}; }
         int64_t ms = (a.duration * 1000).floorInt();
         sim.emit({kEvCamera, who, kNullEntity, kNullEntity, std::min<int64_t>(ms, 0x7FFFFFFF) | (a.flag ? (int64_t(1) << 31) : 0), p});
         break;
@@ -51,22 +52,21 @@ void GameCore::campaignAction(Simulation& sim, const TrigAction& a, const std::v
 // ================================================================= carry between missions
 
 Json collectCarry(Simulation& sim, const Json& spec, uint8_t player) {
-    auto* mod = dynamic_cast<GameCore*>(&sim.module());
+    auto* mod = sim.module().getIf<GameCore>();
     Json out = Json::object();
     if (!mod) return out;
     const Rules& R = mod->rules();
-    GameState& gs = mod->state(sim);
     Json res = Json::object();
     for (auto& rj : spec["resources"].items()) {
         int ri = R.findResource(rj.str());
-        if (ri >= 0 && player < gs.players.size()) res.set(rj.str(), Json::number(gs.players[player].stock[size_t(ri)]));
+        if (ri >= 0 && player < sideEconomySlots(sim.world())) res.set(rj.str(), Json::number(sideEconomy(sim.world(), player).stock[size_t(ri)]));
     }
     out.set("resources", res);
     Json units = Json::array();
     const int64_t max = spec.getInt("max", 64);
     World& w = sim.world();
     w.each<Unit, Owner>([&](Entity e, Unit& u, Owner& o) {
-        if (o.player != player || u.hp.raw <= 0 || int64_t(units.size()) >= max) return;
+        if (o.player != player || u.hp <= Real{} || int64_t(units.size()) >= max) return;
         const UnitType& t = R.types[u.type];
         if (t.structure) return;
         bool keep = false;
@@ -88,15 +88,15 @@ void applyCarry(Json& map, const Json& carry, uint8_t player) {
     if (player == 0 || map["players"].size() < player) return;
     Json& pl = map.member("players").at(player - 1);
     Json start = pl["start"];
-    Fixed sx = start.isArray() ? start[size_t(0)].fx() : Fixed::fromInt(4), sz = start.isArray() ? start[size_t(1)].fx() : Fixed::fromInt(4);
+    Real sx = start.isArray() ? start[size_t(0)].fx() : Real::fromInt(4), sz = start.isArray() ? start[size_t(1)].fx() : Real::fromInt(4);
     int k = 0;
     for (auto& uj : carry["units"].items()) {
         Json e = Json::object();
         e.set("type", uj["type"]);
         e.set("owner", Json::number(int64_t(player)));
         Json pos = Json::array();
-        pos.push(Json::number(sx + Fixed::fromInt(2 + k % 4)));
-        pos.push(Json::number(sz + Fixed::fromInt(k / 4)));
+        pos.push(Json::number(sx + Real::fromInt(2 + k % 4)));
+        pos.push(Json::number(sz + Real::fromInt(k / 4)));
         e.set("pos", pos);
         map.member("entities").push(e);
         ++k;
@@ -104,13 +104,12 @@ void applyCarry(Json& map, const Json& carry, uint8_t player) {
 }
 
 void restoreCarry(Simulation& sim, const Json& carry, uint8_t player) {
-    auto* mod = dynamic_cast<GameCore*>(&sim.module());
+    auto* mod = sim.module().getIf<GameCore>();
     if (!mod) return;
     World& w = sim.world();
-    GameState& gs = mod->state(sim);
     for (auto& [id, v] : carry["resources"].members()) {   // on top of the mission's own starting stock
         int ri = mod->rules().findResource(id);
-        if (ri >= 0 && player < gs.players.size()) gs.players[player].stock[size_t(ri)] += v.fx();
+        if (ri >= 0 && player < sideEconomySlots(w)) sideEconomy(w, player).stock[size_t(ri)] += v.fx();
     }
     // carried units were appended last, in order: match them by type among the player's units, newest first
     std::vector<Entity> mine;
@@ -136,7 +135,7 @@ void restoreCarry(Simulation& sim, const Json& carry, uint8_t player) {
 
 MissionOutcome missionOutcome(Simulation& sim, const Json& mission, uint8_t player) {
     MissionOutcome o;
-    auto* mod = dynamic_cast<GameCore*>(&sim.module());
+    auto* mod = sim.module().getIf<GameCore>();
     if (!mod) return o;
     const MechState& m = mod->state(sim).mech;
     const int res = sim.result();

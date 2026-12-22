@@ -15,6 +15,12 @@ Issue #341. Stage 11. The goal is to migrate first-party spatial-query implement
 | `engine/spatial/GpuQueryTypes.h` | Conservative presentation AABB/frustum oracle | Shared conservative CPU predicate; shader code unchanged. Isolated formula parity passes. |
 | `engine/view/game/GameTerrainRender.cpp`, `GamePlanetRender.cpp`, `GameView.cpp` | Existing View visibility callers | Consume shared predicates via the existing Frustum interface; scene-level parity unverified. |
 
+The View side planes use `viewPlaneRejects` for both boxes and spheres with the caller's floating-point settings.
+View and SPATIUM select the same box corner with `planeSupportPoint`. SPATIUM keeps strict evaluation
+for exact and conservative boxes and for spheres. On ARM64, a fused multiply-add can change the sign
+at a plane boundary. The two suites verify each consumer against its original reference.
+The regression in `tests/view/frustum.cpp` compares the original and shared predicates without a tolerance.
+
 ## Stage 12 — ordered GameCore buckets
 
 GameCore SpatialHash delegates reset, insertion and query traversal to `engine/spatial/DenseBuckets.h`. Inherited fields retain the explicit archive contract (`cell,w,h,buckets,used`); no new state is serialized. Planar negative-coordinate truncation after Fixed flooring, clipped radius window, row-major order, insertion order, repeated IDs and sparse threshold are preserved for valid legacy inputs. Extreme integer arithmetic is widened/saturated; invalid grid dimensions are rejected instead of undefined behavior. Spherical bucket topology remains owned by Surface; shared backend visits the returned ordered bucket IDs. MechCrowd uses common cell/window and rectangle traversal helpers; its flat-array fine grid, contact math and ECS order are unchanged. Existing movement returns through the spherical path before MechCrowd. Isolated ordered parity passed; native adapter, save/load, movement/replay and performance checks remain pending.
@@ -49,17 +55,45 @@ Geometry and STRATA CPU final visibility use shared exact eight-corner homogeneo
 
 ## Stage 20 — STRATA diagnostic Morton prefilter
 
-Explicit dispatchSpatialDiagnostic composes existing Morton build and Wide BVH query, followed by checked GPU candidate mask and a separate STRATA selector variant. Mask invalidity retains all; encoded refusal publishes no filtered receipt. Certified conservative source bounds, matching legacy frustum, complete valid resident metadata and exclusive caller buffer leases are prerequisites. Stateless frustum passes only; production indirect commands not exposed. Full STRATA/RHI/physical device acceptance remains outstanding; no default scene integration or measured routing. Generic CPU mask and direct software GLES reset/mark parity pass; native Metal and Vulkan compile fixtures authored but not executed.
+Explicit dispatchSpatialDiagnostic composes existing Morton build and Wide BVH query, followed by checked GPU candidate mask and a separate STRATA selector variant. Mask invalidity retains all; encoded refusal publishes no filtered receipt. Certified conservative source bounds, matching legacy frustum, complete valid resident metadata and exclusive caller buffer leases are prerequisites. Stateless frustum passes only; production indirect commands not exposed. Full STRATA/RHI/physical device acceptance remains outstanding; no default scene integration or measured routing. Generic CPU mask and direct software GLES reset/mark parity pass; see the physical diagnostic measurements below for the snapshot route.
 
 ## Stage 21 — persistent STRATA diagnostic snapshots
 
 The existing explicit spatial diagnostic route accepts owner-certified snapshot epochs and retained build/inverse handles. Rebuild, FullRefit, DirtyRefit and Reuse select the existing SPATIUM GPU kernels; the frustum query and candidate mask run for every submission. One outstanding fence at a time (including partial refusal and transient calls); no implicit wait or multi-flight ring. Explicit invalidation and observed device failure clear retained validity. Exact standalone policy test passes; six-step native Metal sequence authored but not executed. Bounds/dirty producers and measured runtime selection remain owner integration work, not production activation.
 
+### Physical selection measurements for stages 20 and 21 (#545, 2026-12-16)
+
+The [STRATA benchmark](agents/strata.md#diagnostic-spatium-selection-on-physical-gpus-2026-12-16-545)
+compares plain selection, full snapshot rebuild and stable snapshot reuse.
+It exercises the Morton build, Wide BVH query and candidate mask through
+the snapshot owner. At 256 and 1,024 single-cluster instances plain selection
+won every CPU comparison on Mac Metal and Android Vulkan. Only one Vulkan
+case reduced GPU time with reuse. Keep the filter diagnostic. Dirty refits,
+the separate stateless entry point and production draws remain unmeasured.
+[Results and limitations](agent-handoffs/strata-spatial-prefilter-initial.md).
+
+## Native scene acceptance (issue #490, 2026-12-13)
+
+The scene acceptance left pending by stages 11-18 now runs natively in CTest:
+
+- `evolve_forest_demo_acceptance` (physics builds; `tools/evolve-demo-acceptance.py` over
+  `aiverse_evolve_forest_demo --acceptance`): the EVOLVE forest scene with PHYSIS climate grid, wind zones and drifting
+  storms, a NEREID lake and TerraWeave forest ecology. Rollback replay (saveState/loadState checksum), disk save/load
+  roundtrip and resumed-vs-uninterrupted continuation are checksum-identical, and at every 128th tick the migrated
+  indices equal their unindexed references on the live state: `evolve::SpatialIndex` vs the extent scan, PHYSIS
+  `FieldSpatialIndex` vs `windAt` / `gravityAt` / `stormsAt`, NEREID `WaterQueryIndex` vs `sampleWater`. This closes
+  EVOLVE replay, PHYSIS rollback and NEREID save/replay.
+- ForestScene: `terraweave_forest_scene` (native ForestScene with the migrated resident nearest / recruited queries)
+  and `terraweave_streaming` pass; with `physis_field_runtime`, `physis_spatial_index` and `ecs_nereid_query_index_test`.
+  Evidence: Linux, Release, physics on. Renderer frames of ForestScene are not part of this check.
+- STRATA spatial prefilter: stays diagnostic. STRATA itself has no production draw route yet (docs/agents/strata.md),
+  and STRATA owns future routing decisions using the stage 20–21 measurements above.
+
 ## Next migration batches (discovered candidates)
 
 | Area | Candidate paths | Required preservation before replacing |
 |---|---|---|
-| GameCore dense grid (source migrated, native acceptance pending) | `engine/game/MapGrid.h`, `MapGrid.cpp`, `MechCrowd.cpp`, `GameState.h` | Candidate broad phase, row-major bucket order then insertion order, sparse bucket order, fixed-point radius expansion. Preserve callback ordering and duplicates where legacy requires them. |
+| GameCore dense grid (source migrated, native acceptance pending) | `engine/nav/MapGrid.h`, `MapGrid.cpp`, `MechCrowd.cpp`, `GameState.h` | Candidate broad phase, row-major bucket order then insertion order, sparse bucket order, fixed-point radius expansion. Preserve callback ordering and duplicates where legacy requires them. |
 | Spherical world (shared traversal migrated, topology retained) | Surface bucket traversal / bucketsAround | Preserve spherical topology, seams and conservative candidate coverage; do not treat as a planar grid. |
 | World collision (shared broad phase migrated) | `engine/world/SpatialWorld.cpp`, `TriangleCollision.cpp` | Separate broad phase from narrow phase, preserve contact and ray hit order, tie breaks and deterministic replay. |
 | Box3D dynamics | `engine/physics/Scene.h`, `World.h`, vendor Box3D | Review query adapters and native broad-phase ownership; keep the physics solver's internal acceleration as a backend rather than introduce duplicate rigid-body authority. |

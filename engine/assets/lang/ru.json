@@ -1,6 +1,44 @@
 // Строки движка и клиента (меню, HUD, панель команд). Ключи — см. engine/i18n/README.md.
 // Игра может переопределить любую строку в своём lang/ru.json.
 {
+  "markup.trace.title": "История поля",
+  "markup.trace.unobserved": "Значение изменилось вне отслеживаемого вызова. Источник неизвестен.",
+  "markup.trace.expired": "Предыдущая запись удалена (№{id}).",
+  "markup.trace.delivery": "Такт {tick}   {system} обработала событие [{index}]",
+  "markup.trace.handler": "Такт {tick}   Обработчик [{index}], вызов №{id}",
+  "markup.trace.missingEvent": "Источник события неизвестен.",
+  "markup.trace.system": "Такт {tick}   Система {system}",
+  "markup.trace.inputs": "Входные данные этой системы не отслеживались.",
+  "markup.trace.event": "Такт {tick}   Событие {type} [{index}]",
+  "markup.trace.missingProducer": "Отправитель события неизвестен.",
+  "markup.trace.command": "Такт {tick}   Команда {type}, слот {slot}, номер {seq}",
+  "markup.trace.submitter": "Кто поставил команду в очередь, неизвестно.",
+  "markup.trace.previous": "Предыдущее значение на такте {tick} (№{id}).",
+  "markup.trace.missingPrevious": "Предыдущее значение удалено.",
+  "markup.trace.range": "Такты {start}–{end}   {state}",
+  "markup.trace.gaps": "Удалено записей {evicted}, пропущено связей {gaps}",
+  "markup.trace.change": "Такт {tick}   Изменение №{id}",
+  "markup.trace.before": "Было   {value}",
+  "markup.trace.after": "Стало   {value}",
+  "markup.trace.empty": "За сохранённый интервал значение не менялось.",
+  "markup.trace.save": "Чтобы сохранить историю, отметьте этот объект и выберите Include repro.",
+  "markup.trace.watch": "Записывается {property} объекта {entity}",
+  "markup.trace.stop": "Остановить запись",
+  "markup.trace.pick": "Взять последнюю отметку",
+  "markup.trace.missingPick": "Сначала отметьте один видимый объект.",
+  "markup.trace.projection": "объект по проекции",
+  "markup.trace.pixel": "объект в пикселе",
+  "markup.trace.arm": "Выберите поле, продолжите игру и снова поставьте на паузу в течение {limit} тактов.",
+  "markup.trace.armed": "Поле выбрано. Для записи изменений продолжите игру.",
+  "markup.trace.unreadable": "Не удалось прочитать это поле у объекта.",
+  "markup.trace.noFields": "В симуляции нет доступных для чтения полей.",
+  "markup.trace.stale": "Выбранный объект устарел. Отметьте существующий объект.",
+  "markup.trace.recording": "идёт запись",
+  "markup.trace.stopped": "запись остановлена",
+  "markup.trace.tickLimit": "достигнут предел тактов",
+  "markup.trace.unavailable": "объект или поле недоступны",
+  "markup.trace.readerFailed": "ошибка чтения поля",
+  "markup.trace.depthLimit": "достигнут предел вложенности обработчиков",
   "actor.royale.waiting": "Зона начнётся через {time}",
   "actor.royale.wait": "Фаза {phase}: зона сузится через {time}",
   "actor.royale.shrink": "Фаза {phase}: зона сужается ({time})",
@@ -118,6 +156,11 @@
 
   "matchfiles": {"finished": "Конец повтора", "save": "Сохранить в новый слот", "load": "Загрузить матч", "record": "Сохранить повтор", "watch": "Смотреть повтор", "play": "Продолжить", "pause": "Пауза"},
   "menu": {
+    "accessibility": "Доступность",
+    "reader_voice": "Голос диктора:",
+    "voice_system": "системный",
+    "voice_engine": "игры",
+    "reader_hover": "Читать под курсором:",
     "difficulty": "Сложность",
     "easy": "Лёгкая",
     "normal": "Обычная",
@@ -140,6 +183,7 @@
     "region_claimed": "Регион присоединён",
     "defeated": "Вы проиграли"
   },
+  "clip": {"recording": "Идёт запись клипа", "saved": "Клип сохранён: {name}", "failed": "Клип не записан: {reason}", "replay": "Повтор сохранён: {name}"},
 
   "hud": {
     "idle_worker": "Свободный рабочий",
@@ -243,6 +287,8 @@
     "sound": "Звук:",
     "music": "Музыка:",
     "off": "выкл",
+    "on": "вкл",
+    "screen_reader": "Экранный диктор:",
     "particles": "Частицы:",
     "materials": "Текстуры земли:",
     "low": "низк.",
@@ -330,7 +376,10 @@
     "markup": {
       "paused": "{name} открыл MARKUP: игра на паузе у всех",
       "paused_orphaned": "{name} вышел из MARKUP-паузы: продолжить игру может любой игрок",
-      "resumed": "{name} продолжил игру"
+      "resumed": "{name} продолжил игру",
+      "patch_applied": "{name} изменил игру в MARKUP",
+      "patch_refused": "Правку {name} из MARKUP не удалось применить: игра разойдётся",
+      "patch_unsent": "Не удалось отправить правку MARKUP другим игрокам"
     },
     "player": {
       "back": "{name} вернулся в игру",

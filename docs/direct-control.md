@@ -8,14 +8,14 @@ Sample: `templates/topdown_arena` ("Scrapyard Arena").
 
 ## How it works
 
-- **Heroes.** rules `topDown.heroes` lists unit types; the first own unit of such a type (placed by the map or the
+- **Heroes.** rules `directControl.heroes` lists unit types; the first own unit of such a type (placed by the map or the
   faction start, or trained later) becomes the player's hero. It carries `kUnitPossessed`: RTS orders, the
   computer player's army code and automatic target acquisition ignore it. `respawn` (seconds) brings a dead hero
   back where it first stood.
 - **Input = commands.** One wire format for every hero game, the battle server and the load test
   (`engine/net/HeroInput.h`): `kCmdDirectControl` = `net::kCmdHeroInput` (0xF100) and `kCmdDirectControlAbility` =
   `net::kCmdHeroAbility` (0xF101). `kCmdDirectControl` carries `direct_control::pack(Input)`: move angle in binary turns (0 = +z, 16384 = +x),
-  magnitude per mille, aim angle, aim / fire bits. The sim re-quantizes every command to `topDown.input`
+  magnitude per mille, aim angle, aim / fire bits. The sim re-quantizes every command to `directControl.input`
   (`sectors`, `magnitudeSteps`, `deadzone`; Drone Fall: 45 sectors, step 1, dead zone 0.05), so all peers see the
   same integers. Input is **sticky**: clients send on change only. Under rollback netplay (`engine/net/Rollback.h`)
   the "no commands" prediction for a remote player therefore keeps his hero moving with its last input (dead
@@ -65,10 +65,10 @@ Sample: `templates/topdown_arena` ("Scrapyard Arena").
   the hero and its squad (in their ring slots) move there, `kEvGroupTeleport` fires per unit at the departure
   (value 2) and the arrival (value 0), and `cooldown` starts (per player, kept across hero replacement). State,
   HP and statuses stay; there is no invulnerability. Losing focus cancels the preview.
-- **Bots.** `ComputerPlayer` steers its hero with the same commands (`DirectControl::botCommand`): walk (path around walls) to
+- **Bots.** `ComputerPlayer` steers its hero with the same commands (`directControlBotCommand`): walk (path around walls) to
   the nearest hostile, preferring armed ones, stop inside 85% of the weapon range so auto-fire works, give ground
   to armed foes closer than 35%.
-- **Raid bots and other AI** never give a hero move / attack orders (it ignores them): `DirectControl::steerCommand(goal,
+- **Raid bots and other AI** never give a hero move / attack orders (it ignores them): `directControlSteerCommand(sim, host, player, goal,
   stand)` walks the hero there with the stick (straight when walkable, else the next path waypoint; stops inside
   `stand` so channels work) and kites: foes whose single hit is at least 5% of the hero's health (Drone Fall
   guardians' clubs), or, below 60% health, a swarm of 6+, push it away once they are within their weapon range
@@ -83,6 +83,9 @@ Sample: `templates/topdown_arena` ("Scrapyard Arena").
   fields in `RtsSave`. Games without the block keep their checksums and save layout; so do top-down games that use
   none of squad / escape / hold / windups / free fire (`rules.extended`: only then is the extra pilot state — held
   button, windup, escape cooldown, squad — hashed and saved). Planets are not supported.
+- **ECS layout.** The parsed rules are the `DirectControlConfig` world resource, set only when the game has the block
+  (`directControlRules(world)` is null otherwise); per-player state is the `DirectControlPilot` side component; all logic
+  is free functions over the simulation (`setupDirectControl`, `tickDirectControl`, `directControlHeroOf`, ...), no object.
 - **Outcome.** `GameCore` freezes the match outcome at the end of the first tick with a result (`MatchOutcome`
   world resource, not hashed or saved): `result()` keeps returning it and `outcomeBlob()` (result, tick, per player
   slot / team / alive / units / structures / team score) never changes again. Hosted battle clients report that blob.
@@ -100,7 +103,7 @@ Sample: `templates/topdown_arena` ("Scrapyard Arena").
 - **Local visual prediction** (render only). Input reaches the sim after the input delay plus the interpolation lag;
   the client draws the local hero where the input already in flight takes it (sim position + integral of the
   stick's velocity over that lead), clamped by walls, eased. Nothing feeds the sim, so peers never diverge.
-  game.json `topDown.prediction`: `false` or `{"enabled", "maxLead": 0.3, "maxOffset": 3, "easeHalfLifeMs": 35,
+  game.json `directControl.prediction`: `false` or `{"enabled", "maxLead": 0.3, "maxOffset": 3, "easeHalfLifeMs": 35,
   "correctionHalfLifeMs": 50}`.
 
 Weapons with ammo, free fire along the aim, pickups and money (GTA2 style): rules `arsenal`, docs/arsenal.md.
@@ -109,7 +112,7 @@ Vehicles the hero drives: rules `driving`, docs/driving.md.
 ## rules.json
 
 ```json
-"topDown": {
+"directControl": {
   "heroes": ["drone"], "respawn": 8,
   "move": {"accel": 36, "decel": 54, "turnRate": 720, "collideUnits": true},
   "input": {"sectors": 45, "magnitudeSteps": 1, "deadzone": 0.05},
@@ -152,7 +155,7 @@ The map can change these per map (map `rules`, docs/game-format.md § Per-map ru
 ## game.json (client)
 
 ```json
-"topDown": {
+"directControl": {
   "touchControls": "auto",            // auto: on touch devices; always; never
   "mouseAim": "hold",                 // hold: aim at the cursor while LMB is held (Drone Fall); always; off
   "joystick": {"mode": "floating", "radius": 64, "deadzone": 0.12, "area": [0, 0.3, 0.5, 1], "center": [0.14, 0.78]},
@@ -175,7 +178,7 @@ The map can change these per map (map `rules`, docs/game-format.md § Per-map ru
 **Aim assist** (`aimAssist`, absent = off; `true` = touch + pad). Client side only: the aim of an assisted source
 (touch aim stick, pad stick, mouse) bends to the target least off it inside `cone` degrees (nearer ones win ties; the
 locked target stays inside `cone * stickiness`), and the sim receives an ordinary aim angle. Targets are
-`DirectControl::aimCandidates` — the manual-aim rules of the sim (hostile, visible, hittable layer, line of fire) within
+`directControlAimCandidates` — the manual-aim rules of the sim (hostile, visible, hittable layer, line of fire) within
 `range` (0: rules `aim.range`, else the weapon range). `tapFire`: a touch on the aim stick shorter than `tapTime` that
 barely moves it shoots at the nearest target for `tapFireTime` seconds. The locked target gets a marker
 (`DirectControls::drawLock`). Tests: `topdown_aim_assist_bends_touch_aim_and_taps_fire`,
@@ -198,10 +201,37 @@ sticks and keys stay screen-relative). `"projection": "ortho"` draws orthographi
 (`"perspective"` forces perspective; absent: whatever the game's camera has). Test:
 `topdown_camera_fov_far_yaw_ortho_and_map_override`.
 
-**Presets.** `topDown.camera` and the map's block may start from a preset: `{"preset": "follow-speed", "margin": 4}`
+**Action buttons** (`buttons[].action`). A touch button can stand for a project InputFlow action instead of an
+ability: `{"action": "TaigaSwat", "id": "swat", "icon": "ui/icons/swat.png", "color": [1, .8, .5], "shown": false,
+"anchor": [1, 1], "offset": [-150, -90], "radius": 30}`. A tap (or the press of a `hold` button) sends the native
+module commands that `moduleActions` bind to that action, exactly as its key does; `"action": "TopDownFire"` with
+`"mode": "hold"` holds fire while the finger stays (a hero that reads fire as run sprints). Keys keep their own
+bindings in `input/actions.json`, so an action button has no `key`. `icon` is a content image drawn inside the
+button, `color` the inner disc (default the ability blue). Contextual buttons: `"shown": false` starts hidden and a
+view script shows / hides a button by its `id` (default: its `action`) with `view.control_button(id, shown)`, e.g.
+from a native module's view snapshot; a hidden button is not drawn and takes no touches, and hiding a held button
+releases it. Presentation only. Tests: `direct_control_action_buttons_show_hide_and_hold`,
+`view_control_button_requests`.
+
+**Third-person view.** A hero steered like a character (forward / turn) with the camera behind it does not use
+`directControl.camera`: the main view comes from an ECS camera entity with a Shoulder rig and `CameraShoulderComponent`
+(game.json `"lens": {"screen": true}` + `cameras.json`, see [camera-behaviors.md](camera-behaviors.md#ecs-screen-camera)).
+Such games set `directControl.stick` to `"screen"`: the sim then gets the stick in screen axes (as if the camera yaw were 0;
+up = `moveAngle` 32768) and a native module reads it as forward / turn and moves the hero itself.
+
+**Keys for native modules** (`directControl.moduleActions`). A game whose actions a native module implements (interact,
+build, open a journal) binds them as project InputFlow actions in `input/actions.json` (context
+`Units.DirectControl`, trigger `pressed`) and maps each to a module command:
+`"moduleActions": [{"action": "TaigaInteract", "command": 32768, "param": 1}]`. When the action triggers (and no UI
+widget or text field has the input) the client sends `Command{type = command, param}` for the player;
+`NativeModule::command` receives it on its tick like any other command, so it is recorded, replayed and identical on
+every peer. `command` must be in the module range 32768..65535 (other entries are ignored) and match the module's
+`rules.json` `command`. Test: `direct_control_module_actions_parse_and_reject_out_of_range`.
+
+: `{"preset": "follow-speed", "margin": 4}`
 (list: [camera-behaviors.md](camera-behaviors.md)).
 
-**Per-map camera.** A map's top-level `"camera"` block overrides `topDown.camera` key by key for that map
+**Per-map camera.** A map's top-level `"camera"` block overrides `directControl.camera` key by key for that map
 (`pitch`, `yaw`, `distance`, `minDistance`, `maxDistance`, `fov`, `projection`, `smoothing`, look-ahead, bounds...):
 
 ```json
@@ -226,7 +256,7 @@ wheel / pinch zoom stays inside min / max. `AIVERSE_TOUCH_CONTROLS=1` draws the 
   "missile", "phase": "release", "dir": [1, 0], "distance": 0.5}`, `{"command": "topdown_ability", "escape": true,
   "at": [x, z]}`. Lua `game.command(p, {type = "topdown",
   angle = 16384, magnitude = 1000, aim = true, aim_angle = 0})`.
-- `rules_schema` / `rules_lint` read the loader, so the `topDown` keys are listed and typos reported.
+- `rules_schema` / `rules_lint` read the loader, so the `directControl` keys are listed and typos reported.
 - Tests: `aiverse_tests topdown_`.
 
 ## Not done (Drone Fall gaps)
@@ -234,4 +264,4 @@ wheel / pinch zoom stays inside min / max. `AIVERSE_TOUCH_CONTROLS=1` draws the 
 Platform gamepad polling (pads feed `DirectControlFrameInput` only), an aim-drag indicator drawn in the world (on screen a
 knob off the button shows the drag), escape preview effects beyond the move marker (Drone Fall's grayscale camera / telegraph
 circle: game view work), squad members walking as one rigid group (they path to their slots individually),
-planets. Escape per mode / map: map `rules` (`{"topDown": {"escape": null}}` on a PvP map).
+planets. Escape per mode / map: map `rules` (`{"directControl": {"escape": null}}` on a PvP map).

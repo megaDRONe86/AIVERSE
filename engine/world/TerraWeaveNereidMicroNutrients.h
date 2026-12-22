@@ -50,18 +50,18 @@ inline ForestMicroWaterSampler makeNereidMicroWaterSampler(
         if(px<=-edge || px>=edge || pz<=-edge || pz>=edge)
             return {};
         const auto sample=water.sample({
-            Fixed::fromRatio(px,100),
-            Fixed::fromRatio(terrain.sampleHeightCm(px,pz),100),
-            Fixed::fromRatio(pz,100)});
+            Real::fromRatio(px,100),
+            Real::fromRatio(terrain.sampleHeightCm(px,pz),100),
+            Real::fromRatio(pz,100)});
         if(!sample.found || !sample.submerged ||
            !sample.body.valid())
             return {};
         const uint64_t key=sample.body.packed()+1ull;
         if(expectedBody && key!=expectedBody)return {};
-        const auto quantize=[](Fixed speed)->int32_t{
-            const int64_t cap=100ll*Fixed::kOne;
+        const auto quantize=[](Real speed)->int32_t{
+            const int64_t cap=100ll*kQ16One;
             return int32_t(
-                std::clamp<int64_t>(speed.raw,-cap,cap)*100/Fixed::kOne);
+                std::clamp<int64_t>(q16(speed),-cap,cap)*100/kQ16One);
         };
         return {key,true,quantize(sample.flow.x),
                           quantize(sample.flow.z)};
@@ -81,14 +81,14 @@ inline std::optional<ForestMicroKey> nearestNereidMicroCell(
     // A malformed authored mouth can carry an arbitrary Fixed raw value.
     // Validate in raw units BEFORE multiplying by 100 (centimetres).
     constexpr int64_t mouthLimitRaw=
-        (kWorldLimitCm-10000)*Fixed::kOne/100;
-    if(mouth.x.raw<=-mouthLimitRaw ||
-       mouth.x.raw>=mouthLimitRaw ||
-       mouth.z.raw<=-mouthLimitRaw ||
-       mouth.z.raw>=mouthLimitRaw)
+        (kWorldLimitCm-10000)*kQ16One/100;
+    if(q16(mouth.x)<=-mouthLimitRaw ||
+       q16(mouth.x)>=mouthLimitRaw ||
+       q16(mouth.z)<=-mouthLimitRaw ||
+       q16(mouth.z)>=mouthLimitRaw)
         return std::nullopt;
-    const int64_t mx=mouth.x.raw*100/Fixed::kOne;
-    const int64_t mz=mouth.z.raw*100/Fixed::kOne;
+    const int64_t mx=q16(mouth.x)*100/kQ16One;
+    const int64_t mz=q16(mouth.z)*100/kQ16One;
     const int64_t cellCm=ForestDeadwoodResource::kMicroWaterCellCm;
     const int64_t centerX=detail::floorDiv(mx,cellCm);
     const int64_t centerZ=detail::floorDiv(mz,cellCm);
@@ -201,6 +201,7 @@ inline uint64_t claimForestLegacyNereidWaterEcs(
         });
     if(!transferred)return 0;
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     staged.setResource<ForestDeadwoodResource>(std::move(next));
     ecs=std::move(staged);
     return transferred;
@@ -231,6 +232,7 @@ inline uint64_t exportForestNereidMicroOutletEcs(
     const uint64_t exported=exportForestMicroDissolvedNutrients(
         next,key,maximumUnits,commandId);
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     staged.setResource<ForestDeadwoodResource>(std::move(next));
     ecs=std::move(staged);
     return exported;
@@ -280,6 +282,7 @@ inline ForestMicroOutcome advanceForestMicroNutrientsEcs(
         next,completedTick,soilAt,waterAt,settings,links);
     if(!result.due)return result;
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     staged.setResource<ForestDeadwoodResource>(std::move(next));
     ecs=std::move(staged);
     return result;
@@ -294,7 +297,10 @@ inline void addTerraWeaveForestMicroNutrientSystem(
     validateEcsAuthorityConfig(cfg);
     validateForestMicroSettings(settings);
     validateForestNereidMicroJunctionSettings(junctionSettings);
-    sim.addSystem(std::move(name),
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .readResource<TerraWeaveAuthorityResource, ForestEcologyResource>()
+        .writeResource<ForestDeadwoodResource>().hasOrderedEffects()
+        .include(lib::nereid::waterQueryAccess()),
         [cfg=std::move(cfg),settings,weather=std::move(weather),
          junctionSettings,onChange=std::move(onChange)]
         (Simulation& current) {

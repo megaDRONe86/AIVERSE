@@ -65,12 +65,12 @@ inline bool applyClimate(World& world){
         if(!air||!ground)return false;
         // PHYSIS quantities are Fixed (Q47.16). Integer permille
         // conversion is safe for signed and negative temperatures.
-        const auto permille=[](Fixed value){
+        const auto permille=[](Real value){
             // Saturate before multiplying: corrupt/extreme Fixed raw input
             // must never produce undefined signed overflow.
-            constexpr int64_t bound=1000*Fixed::kOne;
-            const int64_t raw=std::clamp(value.raw,-bound,bound);
-            return (raw*1000)/Fixed::kOne;
+            constexpr int64_t bound=1000*kQ16One;
+            const int64_t raw=std::clamp(q16(value),-bound,bound);
+            return (raw*1000)/kQ16One;
         };
         const I rain=std::clamp(permille(air->rain),I(0),I(1000));
         const I wet=std::clamp(permille(ground->wetness),I(0),I(1000));
@@ -97,7 +97,9 @@ inline void registerClimatePersistence(Simulation& sim){
     sim.registerPersistentComponent<ClimateLink>("evolve.climate_link",1);
 }
 inline void installClimateBridge(Simulation& sim){
-    sim.addSystem("evolve.physis_climate",[](Simulation& s){
+    sim.addSystem(SystemAccess::named("evolve.physis_climate")
+        .read<ClimateLink, Region, physis::Atmosphere, physis::Surface>()
+        .write<Pressure>().stage("evolve.climate"), [](Simulation& s){
         (void)applyClimate(s.world());
     });
 }

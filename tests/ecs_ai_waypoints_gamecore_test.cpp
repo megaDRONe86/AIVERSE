@@ -15,11 +15,12 @@ static std::unique_ptr<Simulation> make(const Json& rules,const Json& map,bool c
     auto sim=std::make_unique<Simulation>(SimConfig{29,20,0,true},
                                          std::make_unique<g::GameCore>(std::move(defs)));
     sim->setup(rules,map);
+    AIVERSE_TEST_CHECK(!sim->world().resourceConst<g::NativeStore>());
     if(cow) sim->world().enableCowSnapshots(true);
     return sim;
 }
 static Entity actor(const Simulation& sim,std::size_t n){
-    return static_cast<const g::GameCore&>(sim.module()).mapPlaced().at(n+1);
+    return g::mapPlaced(sim.world()).at(n+1);
 }
 static void checkFinished(const Simulation& sim,bool collective=false){
     const auto& w=sim.world();
@@ -34,14 +35,14 @@ static void checkFinished(const Simulation& sim,bool collective=false){
         if(i<3)AIVERSE_TEST_CHECK(input&&input->facts==3);
         else AIVERSE_TEST_CHECK(!input&&w.tryGetConst<lib::AiLearnedInputComponent>(e));
         const auto lane=collective&&i<3?2-i:i;
-        const Vec3 goal{Fixed::fromRatio(61,2),Fixed{},Fixed::fromRatio(11+12*static_cast<int>(lane),2)};
+        const Vec3 goal{Real::fromRatio(61,2),Real{},Real::fromRatio(11+12*static_cast<int>(lane),2)};
         if(collective&&i<3){
             const auto plan=lib::readAiGroupPlan(sim,e);
             AIVERSE_TEST_CHECK(plan&&plan->assignments.size()==3&&plan->leader==actor(sim,2).packed());
             AIVERSE_TEST_CHECK(plan->assignments[lane].member==e.packed());
             AIVERSE_TEST_CHECK(w.tryGetConst<lib::AiDecisionLodComponent>(e));
         }
-        AIVERSE_TEST_CHECK(tr&&(tr->pos-goal).xz().length()<=Fixed::fromRatio(3,4));
+        AIVERSE_TEST_CHECK(tr&&(tr->pos-goal).xz().length()<=Real::fromRatio(3,4));
         const auto diag=lib::inspectAiRuntime(sim,e);
         AIVERSE_TEST_CHECK(diag.getBool("available"));
         const auto* memory=w.tryGetConst<lib::AiMemoryComponent>(e);

@@ -3,14 +3,15 @@
 // overrides, clip mapping and procedural animation presets. Problems become warnings with the
 // type id, never errors: a broken model must not stop a game from starting.
 #include "GameView.h"
+#include "ModelLodOverride.h"
 #include "Game2DView.h"
-#include "engine/view/ModelPoseRetarget.h"
+#include "engine/animation/ModelPoseRetarget.h"
 #include "engine/view/ModelPublicationEpoch.h"
 #include "GameModelStreaming.h"
 #include "engine/view/AppearanceAuthoringService.h"
 #include "engine/render/MacroResidentNormalBake.h"
 #include "engine/view/AppearanceChoiceAuthoring.h"
-#include "engine/render/graph/TextureGraphGpuOwner.h"
+#include "engine/view/TextureGraphGpuOwner.h"
 
 #include <algorithm>
 #include <chrono>
@@ -195,7 +196,7 @@ void GameView::buildLook(gfx::Device& dev, const UnitType& t, TypeLook& L) {
     L.air = t.layer & kLayerAir;
     // a flyer gets a shadow blob to read its height by; a prop that only uses the air layer to stay out of the way
     // (it never moves: a stop marker, a support) gets none - it showed as a black ring on the ground
-    L.flyer = L.air && t.speed.raw > 0;
+    L.flyer = L.air && t.speed > Real{};
     L.scale = num(v["scale"], 1);
     const Json& c = v["color"];
     L.tint = c.size() >= 3 ? float4{srgb(num(c[0], 1)), srgb(num(c[1], 1)), srgb(num(c[2], 1)), 1} : float4{1, 1, 1, 1};
@@ -318,7 +319,7 @@ void GameView::buildLook(gfx::Device& dev, const UnitType& t, TypeLook& L) {
         for (const auto& lj : v["lod"].items()) {
             ModelChoice lc;
             if (!loadChoice(dev, t, v, lj.getStr("model"), lc)) continue;
-            lc.lodDistance = num(lj["distance"], 30);
+            lc.lodDistance = num(lj["distance"], 30) * modelLodOverride(1.f);
             const Model& base = *L.models[0].model;
             for (const auto& c0 : base.clips) lc.clipMap.push_back(lc.model->findClip(c0.name));
             // Every game uses the same name-based authoring helper;
@@ -558,7 +559,8 @@ void GameView::trimTypes(const std::vector<bool>& keep, bool compact) {
     // Models are released below: MotionWeaveSourceBridge::sync would
     // otherwise snapshot the player of a retired Model on the next frame.
     std::vector<uint64_t> sourceIds;
-    for (const auto& [id,animation] : anims_) {
+    for (const auto& [id,handle] : anims_) {
+        const auto& animation = anims_.at(handle);
         (void)id;
         if (animation.type<keep.size() && !keep[animation.type] &&
             animation.genericViewId!=0)
@@ -567,7 +569,8 @@ void GameView::trimTypes(const std::vector<bool>& keep, bool compact) {
     if (genericView_ && !sourceIds.empty())
         genericView_->forgetSources(sourceIds);
     for (auto it=anims_.begin();it!=anims_.end();) {
-        if (it->second.type>=keep.size() || !keep[it->second.type]) it=anims_.erase(it); else ++it;
+        const auto& state = anims_.at(it->second);
+        if (state.type>=keep.size() || !keep[state.type]) it=anims_.erase(it); else ++it;
     }
     // Large projects can keep hundreds of model assets. A hash set makes
     // reclamation linear instead of repeatedly scanning the entire keep list.
@@ -599,20 +602,7 @@ void GameView::rememberReloadPlayback(uint64_t key,const EntityAnim& state) noex
     // source/graph transaction. Allocation failure falls back to restart
     // rather than interrupting committed GPU/publication cleanup.
     try {
-    constexpr size_t kMaxPending=8192;
-    constexpr uint64_t kMaxAgeFrames=120;
-    if(reloadPlayback_.size()>=kMaxPending &&
-       !reloadPlayback_.contains(key)) {
-        // Preserve a strict memory bound across repeated source imports
-        // when some deleted entities never return to consume their state.
-        for(auto it=reloadPlayback_.begin();it!=reloadPlayback_.end();) {
-            if(frame_>=it->second.capturedFrame &&
-               frame_-it->second.capturedFrame>kMaxAgeFrames)
-                it=reloadPlayback_.erase(it);
-            else ++it;
-        }
-        if(reloadPlayback_.size()>=kMaxPending)return;
-    }
+    if (!appearanceHistory_.acceptsReload(key, frame_)) return;
     ReloadPlayback snapshot;
     snapshot.type=state.type;
     snapshot.choice=state.choice;
@@ -648,7 +638,7 @@ void GameView::rememberReloadPlayback(uint64_t key,const EntityAnim& state) noex
     snapshot.speed=state.speed;
     snapshot.lastPos=state.lastPos;
     snapshot.dead=state.dead;
-    reloadPlayback_.insert_or_assign(key,std::move(snapshot));
+    appearanceHistory_.put(key, std::move(snapshot));
     }catch(...) {
         // Graph/Model source invalidation remains safe with no snapshot.
     }
@@ -739,7 +729,8 @@ size_t GameView::reloadModelSources(const std::vector<std::string>& sources) {
             }
             // Destroy selective ECS pose sources BEFORE the model GPU buffers.
             std::vector<uint64_t> sourceIds;
-            for(const auto& [id,animation]:anims_) {
+            for(const auto& [id,handle]:anims_) {
+                const auto& animation = anims_.at(handle);
                 (void)id;
                 if(animation.type<typeAffected.size() &&
                    typeAffected[animation.type] &&
@@ -750,18 +741,16 @@ size_t GameView::reloadModelSources(const std::vector<std::string>& sources) {
             if(genericView_ && !sourceIds.empty())
                 genericView_->forgetSourcesForReimport(sourceIds);
             for(auto it=anims_.begin();it!=anims_.end();) {
-                if(it->second.type<typeAffected.size() &&
-                   typeAffected[it->second.type]) {
-                    rememberReloadPlayback(it->first,it->second);
+                const auto& state = anims_.at(it->second);
+                if(state.type<typeAffected.size() &&
+                   typeAffected[state.type]) {
+                    rememberReloadPlayback(it->first,state);
                     it=anims_.erase(it);
                 } else ++it;
             }
-            for(auto it=streamingChoices_.begin();it!=streamingChoices_.end();) {
-                if(it->second.first<typeAffected.size() &&
-                   typeAffected[it->second.first])
-                    it=streamingChoices_.erase(it);
-                else ++it;
-            }
+            appearanceHistory_.forgetChoices([&](uint16_t type) {
+                return type < typeAffected.size() && typeAffected[type];
+            });
             // Ghost previews are transient and may reference any choice.
             ghostAnim_=EntityAnim{};
             for(const auto* model:stale)animationCache_.erase(model);
@@ -773,7 +762,7 @@ size_t GameView::reloadModelSources(const std::vector<std::string>& sources) {
     // Rebind only previously resident appearances. Unloaded editor types
     // continue to load on demand from fresh sources.
     for(const auto type:rebuild)loadType(type);
-    if(invalidated)entityMaterials_.clear();   // per-object materials rebuild for the new models
+    if(invalidated)bindings_.clear<EntityMaterials>();   // per-object materials rebuild for the new models
     return invalidated;
 }
 
@@ -999,7 +988,7 @@ bool GameView::reloadAppearanceTypes(const std::set<size_t>& types,
         return false;
     }
     if(staged.empty()||stageOnly)return true;   // stageOnly: staged models and images are retired unpublished
-    entityMaterials_.clear();   // per-object materials rebuild against the published looks
+    bindings_.clear<EntityMaterials>();   // per-object materials rebuild against the published looks
     try {
         // Check all cache keys and prepare shared GPU cache map nodes
         // BEFORE the first live Model image vector is modified. This
@@ -1041,7 +1030,8 @@ bool GameView::reloadAppearanceTypes(const std::set<size_t>& types,
         if(!preserveAnimation.contains(index))
             affected.insert(index);
     std::vector<uint64_t> graphSources;
-    for(const auto& [entity,state]:anims_) {
+    for(const auto& [entity,handle]:anims_) {
+        const auto& state = anims_.at(handle);
         (void)entity;
         if(affected.contains(state.type) && state.genericViewId!=0)
             graphSources.push_back(state.genericViewId);
@@ -1049,15 +1039,13 @@ bool GameView::reloadAppearanceTypes(const std::set<size_t>& types,
     if(genericView_ && !graphSources.empty())
         genericView_->forgetSourcesForReimport(graphSources);
     for(auto it=anims_.begin();it!=anims_.end();) {
-        if(affected.contains(it->second.type)) {
-            rememberReloadPlayback(it->first,it->second);
+        const auto& state = anims_.at(it->second);
+        if(affected.contains(state.type)) {
+            rememberReloadPlayback(it->first,state);
             it=anims_.erase(it);
         } else ++it;
     }
-    for(auto it=streamingChoices_.begin();it!=streamingChoices_.end();) {
-        if(affected.contains(it->second.first))it=streamingChoices_.erase(it);
-        else ++it;
-    }
+    appearanceHistory_.forgetChoices([&](uint16_t type) { return affected.contains(type); });
     if(affected.contains(ghostAnim_.type))ghostAnim_=EntityAnim{};
     for(auto& [index,look]:staged)
         looks_[index]=std::move(look);
@@ -1145,7 +1133,7 @@ bool GameView::applyGraphMaterial(size_t type,size_t choice,const view::LiveAppe
     }
 }
 
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
 std::optional<GameView::ScalarPbrState> GameView::scalarPbrState(
         size_t type,size_t choice,size_t material) const {
     if(activeStagedModels_||cameraPreparedCapture_)return {};
@@ -1341,7 +1329,7 @@ bool GameView::collectAutomaticGraphImages(){
 void GameView::requestDetail(uint16_t type, bool detailed) {
     if(!rules_ || type>=requestedModels_.size() || modelMutationBlocked())return;
     const auto& t=rules_->types[type];const auto coarse=t.view["streaming"].getStr("coarseModel");
-    if(coarse.empty() || t.speed.raw!=0)return;
+    if(coarse.empty() || t.speed != Real{})return;
 #ifndef __EMSCRIPTEN__
     if(resources_.preparation().active())return; // never replace an in-flight publication
 #endif
@@ -1363,7 +1351,8 @@ void GameView::loadType(uint16_t type) {
         // their MotionWeave sources now (with portable playback) so the
         // bridge never snapshots a player of a released Model.
         std::vector<uint64_t> sourceIds;
-        for(const auto& [id,animation]:anims_) {
+        for(const auto& [id,handle]:anims_) {
+            const auto& animation = anims_.at(handle);
             (void)id;
             if(animation.type==type && animation.genericViewId!=0)
                 sourceIds.push_back(animation.genericViewId);
@@ -1372,8 +1361,9 @@ void GameView::loadType(uint16_t type) {
             genericView_->forgetSourcesForReimport(sourceIds);
     }
     if(replacing)for(auto it=anims_.begin();it!=anims_.end();) {
-        if(it->second.type==type) {
-            rememberReloadPlayback(it->first,it->second);
+        const auto& state = anims_.at(it->second);
+        if(state.type==type) {
+            rememberReloadPlayback(it->first,state);
             it=anims_.erase(it);
         } else ++it;
     }

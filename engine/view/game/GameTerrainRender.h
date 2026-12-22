@@ -31,9 +31,13 @@
 #include "../../render/SunShadowTerrainSource.h"
 #include <cstddef>
 #include "../../game/GameData.h"
-#include "../../game/MapGrid.h"
+#include "engine/nav/MapGrid.h"
 #include "GameTerrainDetail.h"
 #include "GameWaterNereid.h"
+#include "FieldSceneLayer.h"
+#include "SeasonSurface.h"
+#include <algorithm>
+#include <cmath>
 
 namespace aiverse::game {
 
@@ -42,6 +46,7 @@ struct TerrainLook {
     // (render/StochasticTileSampling.h) so sediment/gravel/sand maps show no tile period.
     struct Layer { std::string id, texture, normal; float scale = 4; render::float3 tint{1, 1, 1}; bool stochastic = false; };
     std::vector<Layer> layers;                 // <= 4 splat layers
+    Json groundCover;                          // terrain.groundCover (GameGroundCover.h), parsed by the view
     int cellLayer[8] = {0, 0, 0, 0, 0, 0, 0, 0}; // per cell kind (CellKind) -> layer index
     bool hasColor[8] = {};
     render::float3 color[8];                    // per cell kind: vertex colour override (all tiers)
@@ -73,6 +78,29 @@ struct TerrainLook {
     float pbrRoughness = 0.85f;
     bool render = true; // explicit authored/external ground disables only this legacy visual surface
     bool materials() const { return !layers.empty(); }
+    // Season cover (terrain.cover, docs/game-format.md § Season cover): snow on land cells, ice on water cells.
+    // Snow tints and lifts the surface by `lift` x depth; ice raises water cells to `iceTop` as a flat frozen
+    // surface. Read only: nothing here writes PHYSIS, the fields, the map or the checksum.
+    struct Cover {
+        std::string field, iceField;                                   // grid field ids ("" = none)
+        render::float3 color{0.92f, 0.94f, 0.97f}, iceColor{0.63f, 0.75f, 0.80f};
+        float lift = 0.15f, slope = 0.7f, specular = 0.08f, iceSpecular = 0.55f;
+        float iceTop = 0; bool iceTopSet = false;                      // world height; default: water level + 0.034
+        // "level": "physis" (threshold mode): how much snow / ice there is comes from PHYSIS (Surface.snowpack,
+        // Surface.ice of the cell under each map cell); the field holds a static per-cell threshold
+        // t = value / max x range, and the drawn amount is smoothstep(band[0], band[1], level - t) - the snow
+        // line of a deposition model, the freeze point of a shore. Without it the field value is the amount.
+        bool physis = false, icePhysis = false;
+        float range = 1, iceRange = 1;
+        float band[2] = {0.0f, 0.25f}, iceBand[2] = {-0.06f, 0.06f};
+        // "models": the mean PHYSIS snowpack at which models wear a full snow coat (render::Lighting::snowCoat,
+        // the coat grows linearly from no snow); 0 = models stay bare. Needs "level": "physis".
+        float models = 0;
+        bool on() const { return !field.empty() || !iceField.empty(); }
+    } cover;
+    // terrain.water.floodMax: highest NEREID map water rise (metres, lib::nereid::MapWaterLevel) the banks are
+    // prepared for; the drawn water surfaces span the bank cells below level + floodMax.
+    float waterLevelMax = 0;
 };
 
 // Cell kinds, in the classic colour order.
@@ -85,6 +113,12 @@ LegacyWaterLayout mapWaterLayout(const MapGrid& grid, const TerrainLook& look,
                                  const std::function<float(int,int)>& cornerAt);
 
 void applyTerrainLook(TerrainLook& look,const Json& settings);
+// Season cover bytes per map cell (terrain.cover; tex3.a): bits 0..6 amount, bit 7 water cell (ice). Empty when off.
+// Threshold mode ("level": "physis"): byte 1..127 = the threshold minus the cell's deviation from the PHYSIS
+// mean, over 2 x range (the shader compares it with the mean), 0 = never covered.
+std::vector<uint8_t> composeSeasonCover(const TerrainLook::Cover& cover, const MapGrid& g,
+                                        const std::vector<GridFieldDef>& defs, const std::vector<FieldSceneLayer>& fields,
+                                        const SeasonSurface& surface = {});
 // Map key "terrainMaterial" (rows of '0'..'3', other chars = by cell kind) -> per cell layer (255 = by kind).
 std::vector<uint8_t> parseMaterialRows(const Json& rows, int w, int h);
 
@@ -222,7 +256,28 @@ public:
     const terrain::DetailSurface* detail() const { return detailOn_ ? &detail_ : nullptr; }
     // Fog of war look + processed field from GameFog (fade, blur); null = raw vision, default look.
     void setFog(const std::vector<uint8_t>* field, const FogLook& look, bool changed) { fogField_ = field; fogLook_ = look; fogFieldChanged_ = fogFieldChanged_ || changed; }
+    // Season cover of this frame (terrain.cover): the grid field layers and PHYSIS snow/ice of the scene; the
+    // per-cell bytes (tex3.a) are recomposed only when a field's version or the PHYSIS pattern (deviation from
+    // its mean) changes - an even season only moves the shader's level. No-op without terrain.cover.
+    void setSeasonCover(const MapGrid& g, const std::vector<GridFieldDef>* defs, const std::vector<FieldSceneLayer>& fields,
+                        const SeasonSurface& surface);
+    // NEREID map water rise (lib::nereid::MapWaterLevel), metres, clamped to terrain.water.floodMax.
+    void setWaterLift(float metres) {
+        waterLift_ = std::isfinite(metres) ? std::clamp(metres, -look_.waterLevelMax, look_.waterLevelMax) : 0.0f;
+    }
+    float waterLift() const { return waterLift_; }
+    // Per-cell season cover byte (bits 0..6 amount, bit 7 water/ice); empty without terrain.cover.
+    const std::vector<uint8_t>& seasonCover() const { return coverPx_; }
     const TerrainLook& look() const { return look_; }
+    // Snow coat for models (terrain.cover "models"): mean PHYSIS snowpack / models, 0..1; 0 without the key.
+    float modelSnowCoat() const {
+        const auto& C = look_.cover;
+        if (!C.physis || !(C.models > 0)) return 0.0f;
+        const float k = coverLevel_[0] / C.models;
+        return std::isfinite(k) ? std::clamp(k, 0.0f, 1.0f) : 0.0f;
+    }
+    // Map key terrainMaterial: per cell 0..3 = layer index, 255 = by cell kind (empty: no rows).
+    const std::vector<uint8_t>& materialLayer() const { return materialLayer_; }
     const render::HeightField& heightField() const { return heightField_; }   // valid after draw() on the trace tier
 
     struct Stats { int chunks = 0, drawn = 0, lodMax = 0, detailK = 0; uint64_t triangles = 0; double buildMs = 0; int rebuilt = 0; size_t geometryBytes = 0; };
@@ -315,7 +370,8 @@ private:
     int kindOf(const MapGrid& g, size_t i, bool flatDig) const;
     render::float3 cellColor(const MapGrid& g, int x, int y, bool flatDig) const;
     void updateCellTextures(gfx::Device& dev, const MapGrid& g, bool flatDig);
-    void updateDynamic(gfx::Device& dev, const MapGrid& g, bool all);
+    void updateDynamic(gfx::Device& dev, const MapGrid& g, bool all,
+                       const std::vector<uint8_t>& cover);
     void updateVision(gfx::Device& dev, const std::vector<uint8_t>& vision);
     // 16-bit height map of the drawn surface for traced terrain shadows (Renderer3D::setHeightField);
     // rebuilt (throttled) after geometry changes, only while the trace tier is active
@@ -360,6 +416,10 @@ private:
     std::vector<uint8_t> cellPx_, dynPx_, splatPx_, visionPx_;
     const std::vector<uint8_t>* fogField_ = nullptr;
     FogLook fogLook_;
+    std::vector<uint8_t> coverPx_;              // season cover per cell (terrain.cover), read by the dynamic texture
+    uint64_t coverSignature_ = 0;               // field versions the cover was composed from
+    float waterLift_ = 0, waterTop_ = 0;        // NEREID map water rise; lowest legacy water level (ice default)
+    float coverLevel_[2] = {0, 0};              // threshold cover levels: PHYSIS means (snow, ice)
     bool fogFieldChanged_ = true;
     int texW_ = 0, texH_ = 0, dynRow_ = 0;
     bool visionInit_ = false;

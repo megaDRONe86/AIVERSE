@@ -1,3 +1,4 @@
+#include "engine/data/ProjectKeys.h"
 #include "UnitBattle.h"
 #include "engine/data/JsonCompose.h"
 #include <algorithm>
@@ -39,9 +40,14 @@ public:
         std::string err;
         if (!game::applyTilesToMap(map, read, &err)) throw std::runtime_error("map: " + err);
         Json rules = readComposedJson(dir + "/" + manifest.getStr("rules", "rules.json"), fileReader());
-        if (!o.rulesPatch.empty()) merge(rules, Json::parse(o.rulesPatch));
+        project_keys::upgradeControl(rules);
+        if (!o.rulesPatch.empty()) {
+            auto patch = Json::parse(o.rulesPatch);
+            project_keys::upgradeControl(patch);
+            merge(rules, patch);
+        }
         if (!game::embedScripts(rules, map, read, &err)) throw std::runtime_error("scripts: " + err);
-        if (!rules["topDown"].isObject()) throw std::runtime_error(dir + ": rules have no \"topDown\" block (no heroes to steer)");
+        if (!rules["directControl"].isObject()) throw std::runtime_error(dir + ": rules have no \"directControl\" block (no heroes to steer)");
         map_ = map.dump(-1);
         rules_ = rules.dump(-1);
         id_ = manifest.getStr("id", "rts");
@@ -56,16 +62,16 @@ public:
     }
     std::vector<uint8_t> resultBlob(Simulation& sim) override { return mod(sim).outcomeBlob(sim); }
     void bot(Simulation& sim, uint8_t slot, BotThumbs& t, uint64_t now, std::vector<Command>& out) override {
-        game::DirectControl* td = mod(sim).directControl();
-        if (!td || !td->active()) return;
+        const game::DirectControlRules* td = game::directControlRules(sim.world());
+        if (!td) return;
         if (now >= t.nextInput) {   // the computer pilot (ComputerPlayer's hero steering) sends kCmdDirectControl on change only
             t.nextInput = now + opt_.steerEveryMs;
             Command c;
-            if (td->botCommand(sim, slot, c)) out.push_back(c);
+            if (game::directControlBotCommand(sim, mod(sim), slot, c)) out.push_back(c);
         }
         if (opt_.abilityEveryMs && now >= t.nextAbility) {
             t.nextAbility = now + opt_.abilityEveryMs / 2 + t.rng.below(opt_.abilityEveryMs);
-            const Entity h = td->heroOf(sim, slot);
+            const Entity h = game::directControlHeroOf(sim, slot);
             if (!h.valid()) return;
             const auto& abilities = mod(sim).rules().types[sim.world().get<game::Unit>(h).type].abilities;
             if (abilities.empty()) return;
@@ -75,26 +81,26 @@ public:
         }
     }
     void heroPositions(Simulation& sim, std::map<uint64_t, std::pair<float, float>>& out) override {
-        game::DirectControl* td = mod(sim).directControl();
-        if (!td || !td->active()) return;
+        const game::DirectControlRules* td = game::directControlRules(sim.world());
+        if (!td) return;
         World& w = sim.world();
         auto put = [&](uint64_t id, Entity e) {
             const Vec3 p = w.get<Transform>(e).pos;
             out[id] = {float(p.x.toDouble()), float(p.z.toDouble())};
         };
         for (auto& p : sim.players()) {
-            if (Entity h = td->heroOf(sim, p.slot); h.valid()) put(p.slot, h);
-            for (Entity m : td->squadOf(sim, p.slot)) put(uint64_t(1) << 63 | m.packed(), m);
+            if (Entity h = game::directControlHeroOf(sim, p.slot); h.valid()) put(p.slot, h);
+            for (Entity m : game::directControlSquadOf(sim, p.slot)) put(uint64_t(1) << 63 | m.packed(), m);
         }
     }
     void corrupt(Simulation& sim, uint8_t slot) override {
-        game::DirectControl* td = mod(sim).directControl();
-        Entity h = td ? td->heroOf(sim, slot) : kNullEntity;
-        if (h.valid()) sim.world().get<game::Unit>(h).hp -= Fixed::fromInt(1);
+        const game::DirectControlRules* td = game::directControlRules(sim.world());
+        Entity h = td ? game::directControlHeroOf(sim, slot) : kNullEntity;
+        if (h.valid()) sim.world().get<game::Unit>(h).hp -= Real::fromInt(1);
     }
 
 private:
-    static GameCore& mod(Simulation& sim) { return *static_cast<GameCore*>(&sim.module()); }
+    static GameCore& mod(Simulation& sim) { return sim.module().as<GameCore>(); }
     UnitBattleOptions opt_;
     std::string map_, rules_, id_;
 };

@@ -56,12 +56,12 @@ inline ShorePatchClimate sampleShorePatchClimate(
             throw std::out_of_range("TerraWeave ecology sample outside world");
         const int32_t heightCm=soil.sampleHeightCm(x,z);
         const Vec3 sampleAt{
-            Fixed::fromRatio(x,100),
-            Fixed::fromRatio(heightCm,100),
-            Fixed::fromRatio(z,100)};
+            Real::fromRatio(x,100),
+            Real::fromRatio(heightCm,100),
+            Real::fromRatio(z,100)};
         const auto resolved=water.sample(sampleAt);
         if(!resolved.found || !resolved.submerged)continue;
-        const int64_t surface=resolved.surfaceY.raw*100/Fixed::kOne;
+        const int64_t surface=q16(resolved.surfaceY)*100/kQ16One;
         const int64_t depth=surface-heightCm;
         if(depth>=2){
             ++flooded;
@@ -150,6 +150,7 @@ inline ShoreEcologyEcsReport advanceShoreEcologyEcs(
     // exposure/seed-bank record (or vice versa). The move is a single
     // authoritative structural barrier after all validation passes.
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     // Only generated bank ECS cells are ecology-owned. Manually authored
     // bank armour/litter/shield values remain owned by their own game logic.
     // The same recovery soil-cover state also persists for drying patches,
@@ -186,7 +187,12 @@ inline void addTerraWeaveShoreEcologySystem(
         EcologyClimateOverride extra={}) {
     validateEcsAuthorityConfig(config);
     validateShoreRecoverySettings(recovery);
-    sim.addSystem(std::move(name),
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .read<AutoShorelineBankComponent, BankEarthVertexComponent>()
+        .write<lib::nereid::WaterBankSurfaceCoverComponent>()
+        .readResource<ForestDeadwoodResource>()
+        .writeResource<TerraWeaveAuthorityResource, ShoreRecoveryResource>().changesStructure()
+        .include(lib::nereid::waterQueryAccess()),
         [config=std::move(config),recovery,extra=std::move(extra)]
         (Simulation& current){
             (void)advanceShoreEcologyEcs(

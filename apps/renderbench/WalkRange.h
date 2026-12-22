@@ -39,9 +39,9 @@ namespace aiverse::bench {
 
 namespace range_detail {
 namespace lg = aiverse::lib::mechanics;
-inline Fixed fx(float v) { return Fixed::fromRaw(int64_t(std::llround(double(v) * double(Fixed::kOne)))); }
+inline Real fx(float v) { return fromQ16(int64_t(std::llround(double(v) * double(kQ16One)))); }
 inline Vec3 fx3(render::float3 v) { return {fx(v.x), fx(v.y), fx(v.z)}; }
-inline float fl(Fixed v) { return float(v.toDouble()); }
+inline float fl(Real v) { return float(v.toDouble()); }
 inline render::float3 fl3(Vec3 v) { return {fl(v.x), fl(v.y), fl(v.z)}; }
 inline render::mat4 basis(render::float3 x, render::float3 y, render::float3 z, render::float3 p) {
     render::mat4 m;
@@ -56,27 +56,27 @@ inline render::quat euler(render::float3 degrees) {
                               render::quat::axisAngle({0, 0, 1}, degrees.z * k));
 }
 
-struct TargetSpec { Vec3 base; Fixed width, height, thickness; uint32_t resetTicks; };
+struct TargetSpec { Vec3 base; Real width, height, thickness; uint32_t resetTicks; };
 struct RangeSpec {
     std::vector<TargetSpec> targets;
-    Vec3 stand{}; Fixed pickupRadius = Fixed::fromRatio(16, 10);
+    Vec3 stand{}; Real pickupRadius = Real::fromRatio(16, 10);
     Vec2 zoneMin{}, zoneMax{};
     int32_t magazine = 10, reserve = 60; uint32_t reloadTicks = 99, fireInterval = 10;
 };
 struct RangeIds { Entity shooter = kNullEntity; std::vector<Entity> targets; };
 
-class RangeModule final : public GameModule {
+class RangeModule final {
 public:
     explicit RangeModule(RangeSpec spec) : spec_(std::move(spec)) {}
-    std::string name() const override { return "museum-range"; }
-    void setup(Simulation& sim, const Json&, const Json&) override {
+    std::string name() const { return "museum-range"; }
+    void setup(Simulation& sim, const Json&, const Json&) {
         World& w = sim.world();
         lg::addReactiveRangeSystems(sim, "range");
         RangeIds ids;
         for (const auto& t : spec_.targets) {
             lg::ReactiveTargetComponent c;
             c.base = t.base; c.width = t.width; c.height = t.height; c.thickness = t.thickness;
-            c.bullHeight = t.height * Fixed::fromRatio(45, 70);    // ring centre at the painted bull
+            c.bullHeight = t.height * Real::fromRatio(45, 70);    // ring centre at the painted bull
             c.ringWidth = t.width / 10;
             c.resetTicks = t.resetTicks;
             const Entity e = w.create();
@@ -97,13 +97,13 @@ public:
         w.add<lg::WeaponParametersComponent>(ids.shooter, params);
         w.setResource<RangeIds>(ids);
     }
-    void applyCommand(Simulation&, const Command&) override {}
-    void hashState(Simulation& sim, Hasher& h) override {
+    void applyCommand(Simulation&, const Command&) {}
+    void hashState(Simulation& sim, Hasher& h) {
         sim.world().eachExistingConst<lg::ReactiveTargetComponent>([&](Entity e, const lg::ReactiveTargetComponent& t) {
             h.u64(e.packed()); h.fx(t.pitch); h.fx(t.yaw); h.u32(uint32_t(t.phase));
         });
     }
-    int result(Simulation&) override { return 0; }
+    int result(Simulation&) { return 0; }
 private:
     RangeSpec spec_;
 };

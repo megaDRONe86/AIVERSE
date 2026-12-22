@@ -91,12 +91,10 @@ without dispatching captured input to gameplay. Holding keyboard camera
 movement while clicking an unrelated HUD panel therefore retains the
 keyboard Action; text/modal capture still suppresses gameplay keys.
 
-The RTS `GameClient` keeps a historical `keys_` array solely for custom
-fallbacks such as project-owned top-down/possession controls. That array now
-ignores KeyDown captured by RmlUi, text fields and how-to modals, and clears
-all bits when gameplay keyboard input is disabled for a presentation frame.
-Semantic InputFlow Actions remain the preferred path; never feed
-`keys_` directly into deterministic ECS simulation.
+The Units client keeps key history for the overlay. Text and modal capture
+clear its highlights. The controller reads the InputFlow state for movement,
+look and interactions. Omitting an action in a complete project asset
+leaves it unbound, including after a focus change.
 
 The focused `enhanced_units_input_tests.cpp` scenario is authored but not
 executed. Validate real editor-hosted focus and text input in the later
@@ -353,6 +351,13 @@ Open **Logic → Input Actions** (window ID `input`) for any native project. The
 
 Capture temporarily suppresses global editor shortcuts (e.g. F5) and cancels when the window is no longer the selected dock tab. The editor's own viewport/tool shortcuts and the hosted game's legacy input routing are not yet fully converted; do not claim complete input capture arbitration until the RTS/hosted client stage is validated.
 
+In the HTML5 Studio **Input** panel, each context reports shared controls while you edit.
+This works for inactive contexts such as `XR.UI` too. InputFlow checks a temporary active
+copy of just that context. The first three pairs are shown with their mapping IDs.
+Choose the other hand to distinguish two XR controls with the same code. **Check conflicts**
+compares active contexts together. **Revert** reloads your last saved asset. **Save**
+writes the draft without activating disabled contexts.
+
 ## RTS client integration
 
 The generic RTS client uses `apps/client/ClientInputRouting.h` for `AttackMove`, `Patrol`, `Repair`, `Reclaim`, `Stop`, `Hold` and `FocusCamera`. Each action resolves from `Units.Gameplay` Mapping Context; optional project `input/actions.json` overrides the complete default shortcut set, as in FPS. RmlUi/Modal capture runs first and semantic shortcuts cannot pass through captured UI. Scripted command hotkeys retain first refusal, followed by semantic Actions -> existing `issue(Command)` calls. Numeric control groups and client pointer gestures remain backward-compatible.
@@ -395,7 +400,7 @@ In the editor's direct RTS play-test, the Game window uses the same semantic `Ca
 
 ### RTS pointer Actions and camera zoom
 
-Default `Units.Pointer` context provides `Select` (left click), `Command` (right click) and `CameraZoom` (mouse wheel Y). The generic RTS client now evaluates these through the normalized input adapter after RmlUi pointer ownership has been decided; its zoom uses the semantic Axis1D value. Drag selection, smart orders, touch ownership, garrison gestures and authored scripts remain their existing high-level handlers. The pointer context has non-consuming bindings so shared RTS mechanics can coexist with the new Actions.
+Default `Units.Pointer` context provides `Select` (left click), `Command` (right click) and `CameraZoom` (mouse wheel Y). The generic RTS client now evaluates these through the normalized input adapter after RmlUi pointer ownership has been decided; its zoom uses the semantic Axis1D value. Drag selection, smart orders, touch ownership, garrison gestures and authored scripts remain their existing high-level handlers. CameraDragHold and CameraDrag follow the three original pointer bindings. The pointer context has non-consuming bindings so shared RTS mechanics can coexist with the new Actions.
 
 ### Hidden Game tabs cannot capture input
 
@@ -423,7 +428,13 @@ Action-level modifiers run before the final action value determines lifecycle. F
 
 ## Top-down shared Action scheme
 
-RTS sample includes an optional `RTS.DirectControl` mapping context (disabled for ordinary RTS) with `DirectControlMove` Axis2D, `DirectControlFire`, `DirectControlAim`, `DirectControlEnter`, `DirectControlWeaponNext`, `DirectControlWeaponPrev`, `DirectControlWeapon1` through `DirectControlWeapon9`. The client activates it only while controlling a top-down hero. Movement/fire/aim and weapon/enter Actions are evaluated through Enhanced Input, with old key fallback when a custom project schema intentionally omits the DirectControl context. Configured game-specific ability buttons and HUD touch sticks remain the specialized `DirectControls` layer.
+The optional `Units.DirectControl` context activates when the player controls a hero.
+Published action identifiers such as `TopDownMove` and `TopDownEnter` remain stable
+for existing assets. The game and rules block is `directControl`.
+`DirectControlInteract` opens a prompt and `DirectControlChoice1` through
+`DirectControlChoice9` select options. They are appended after the existing
+camera bindings. An open prompt gets first use of its numbered choices.
+The rendered HUD still owns its on-screen button hit tests.
 
 ### Editor/FPS rebinding collision policies
 
@@ -445,7 +456,7 @@ shows Vibration, Gamepad, Phone and strength.
 
 ### RTS camera gesture Actions
 
-Default `Units.Gestures` context maps touch slot-zero relative drag to `CameraTouchDrag` Axis2D, two-finger centroid motion to `CameraTouchPan` Axis2D and two-finger pinch to `CameraPinch` Axis1D. The RTS client now uses these semantic values for camera pan/zoom while preserving terrain-ground projection and existing touch-selection behavior. Scale the values through authored Action modifiers rather than rebuilding the device gesture algorithm. Projects with older complete custom input assets retain the previous raw-delta fallback.
+Default `Units.Gestures` context maps touch slot-zero relative drag to `CameraTouchDrag` Axis2D, two-finger centroid motion to `CameraTouchPan` Axis2D and two-finger pinch to `CameraPinch` Axis1D. The RTS client now uses these semantic values for camera pan/zoom while preserving terrain-ground projection and existing touch-selection behavior. Scale the values through authored Action modifiers rather than rebuilding the device gesture algorithm. A complete custom asset must supply the gestures it uses.
 
 ### RTS Select/Command mouse rebinding
 
@@ -469,7 +480,7 @@ Touch gesture control code 6 (deviceIndex 0) is a signed relative rotation in ra
 
 ## Planet and possessed-unit Actions
 
-The default RTS preset now includes two additional optional contexts: `Units.Planet` with `PlanetRotate`, `PlanetPitch`, `PlanetNextBody`, and `Units.Possession` with `PossessedMove`, `PossessedFire`, `PossessedWalk`. The engine activates each only in its corresponding client mode. Planet view uses common camera pan/zoom/touch gesture Actions—including pinch, two-finger pan and twist—while keeping orbital projection/planet selection client-owned. Possession uses an Axis2D camera-relative direction and mouse-held fire/walk Actions, still issuing the original deterministic simulation Commands. Old custom full input assets lacking these actions retain their original control fallbacks.
+The default RTS preset now includes two additional optional contexts: `Units.Planet` with `PlanetRotate`, `PlanetPitch`, `PlanetNextBody`, and `Units.Possession` with `PossessedMove`, `PossessedFire`, `PossessedWalk`. The engine activates each only in its corresponding client mode. Planet view uses common camera pan/zoom/touch gesture Actions—including pinch, two-finger pan and twist—while keeping orbital projection/planet selection client-owned. Possession uses an Axis2D camera-relative direction and mouse-held fire/walk Actions, still issuing the original deterministic simulation Commands. The appended PossessedCrouch and PossessedLook bindings follow the same capture and cancellation rules. Custom assets must define the actions they use.
 
 ### Chord condition evaluation
 
@@ -519,6 +530,64 @@ voice.canceled();                         // user aborted: a pending voice pulse
   (`name`, `amount` = number slot, `slots`). Focus loss or another owner cancels. Not yet: Android/iOS/Windows
   recognizers and a push-to-talk key preset.
 
+## XR controllers and hands (Stage 69, 4.2.0)
+
+Headset controllers and tracked hands are ordinary InputFlow controls. `engine/platform/input/XrInput.h` (exported
+from `InputFlowCore.h`) adds `Device::XrButton` and `Device::XrAxis` with canonical codes and `deviceIndex` = hand
+(0 left, 1 right). An XR host (OpenXR, WebXR or the simulator) samples devices once per frame and calls
+`XrInput::submit(frame)` before `InputFlow::update()`.
+
+```cpp
+namespace ei = aiverse::lib::gameplay::inputflow;
+context.bind("GrabRight", ei::xrButton(ei::XrButton::Grab, ei::XrHand::Right));
+context.bind("Move", ei::xrAxis(ei::XrAxis::ThumbstickY, ei::XrHand::Left), {ei::Modifier::deadZone(0.15f), ei::Modifier::swapXY()});
+ei::XrInput xr(input);              // options: gesture thresholds, handsDriveControllerControls
+xr.submit(frame);                   // XrFrame: head pose, 2 controllers (grip/aim poses, buttons, axes), 2 hand skeletons
+input.update(dt);
+xr.tracking().head;                 // poses stay tracking data for the rig, hand meshes and pointers
+xr.pointer(ei::XrHand::Right);      // controller aim, or a ray from the tracked hand
+xr.focusLost();                     // headset off / XR focus lost: Canceled for every held XR action
+```
+
+- Buttons: `trigger`, `grip`, `primary` (A/X), `secondary` (B/Y), `menu`, `thumbstick`, `trackpad`, touch sensors
+  (`triggerTouch`, `thumbstickTouch`, `primaryTouch`, `secondaryTouch`, `thumbrestTouch`) and hand gestures `pinch`,
+  `grab`, `point`. Axes: `trigger`, `grip`, `thumbstickX/Y` (+1 = right/forward), `trackpadX/Y`, `pinch`, `grab`.
+- Hands: 26 joints in OpenXR `XR_EXT_hand_tracking` order (`XrHandJoint`). `evaluateHandGestures()` derives pinch
+  (thumb tip ↔ index tip), grab (middle, ring, little curl) and point (index straight, others curled) with hysteresis;
+  a fist is grab, not pinch, and pointing is not grab. With no active controller, pinch also drives `trigger` and
+  grab drives `grip`, so controller bindings work with bare hands. Controllers report their trigger and grip as
+  `pinch` and `grab`, so hand bindings work with pads.
+- Poses never become actions and never reach authoritative ECS: interactions send validated Commands.
+- JSON assets: `{"device": "xrButton", "code": "grab", "deviceIndex": 1}`, `{"device": "xrAxis", "code": "thumbstickY"}`.
+- Preset `inputflow_presets::xrReference()`: contexts `XR.Locomotion` (Move, Turn, TeleportAim), `XR.Interaction`
+  (GrabLeft/Right, UseLeft/Right, amounts, Menu, primary/secondary) and inactive `XR.UI` (non-consuming pinch, priority
+  10). Studio's Input panel offers it as "Use XR defaults".
+- Simulator (`engine/platform/XrSimulator.h`): its own InputFlow and rebindable `XR.Simulator` context. WASD/QE move
+  the head, right mouse + drag looks, IJKL/UO move the active hand, Tab switches left → right → both, H toggles
+  controllers ↔ tracked hands, left mouse = trigger/pinch, middle mouse or G = grip/grab, P = point, Z/X = primary/
+  secondary, M = menu, arrows = thumbstick. `step(dt)` returns an `XrFrame` for `XrInput::submit`.
+  `XrSimulator::syntheticHand()` builds test skeletons.
+- OpenXR (stage X2): `engine/xr/OpenXrInput` suggests bindings for khr/simple, oculus/touch, valve/index,
+  htc/vive, microsoft/motion, pico4 and hand_interaction profiles (table in `engine/xr/OpenXrBindings.h`), reads
+  `XR_EXT_hand_tracking` joints and vibrates controllers (`vibrate(hand, amplitude, seconds, hz)`). With LENS
+  OpenXR output, call `OpenXrStereo::attachInput(&xr)`; every `frame()` then submits controllers, hands and the head
+  pose, and focus loss cancels held actions.
+- Rig (stage X3, `engine/xr/XrRig.h`): ECS `XrRig` + `Transform` moves only through validated `XrRigCommand`s;
+  `XrRigDriver` turns `Move`/`Turn` into commands, keeps head and hand poses in rig space, recenters and reports
+  a comfort vignette.
+- Grab and throw (stage X4, `engine/xr/XrGrab.h`): `XrGrabbable` entities are held through validated
+  `XrGrabCommand`s; `XrGrabDriver` turns GrabLeft/GrabRight into commands and estimates throw velocity; physics
+  follows the held target by velocity (`driveHeldBodies`) and launches throws (`applyXrThrows`).
+- Teleport (stage X5, `engine/xr/XrTeleport.h`): `XrTeleportDriver` reads TeleportAim, draws a ballistic arc
+  checked for slope, range and an optional navigation snap, fades out and emits an `XrTeleportCommand` that
+  `applyXrTeleportCommands()` validates in the tick (range, cooldown, server check).
+- In-world UI (stage X6, `engine/xr/XrWorldUi.h`): `XrWorldPanel` entities; `XrWorldUiDriver` points with the aim
+  ray (UiSelectLeft/UiSelectRight in the XR.UI context, active only while pointing at a panel) or pokes with the
+  fingertip, and emits ordinary pointer events for the panel's `UiLayer`.
+- Not yet (next stages, see the 4.2.0 roadmap item `xr-ar` and `docs/agents/xr.md`): Android OpenXR host, WebXR
+  input sources, drawing in-world panels and native AR backends (the AR core with recorded sessions is in
+  `engine/xr/ArSession.h`, stage X7).
+
 ## Canonical InputFlow native API
 
 New game code uses the branded API; old EnhancedInput* includes remain available.
@@ -561,6 +630,13 @@ existing test target names remain unchanged for test-runner compatibility.
 
 ## 2D Studio Web panels (`studio.panelInput`)
 
+List widgets may send an isolated activation to `studio.panelInput` with `widgetSelection: true`, a
+dedicated viewport for that widget and one sample carrying the currently held modifier codes. The host resolves
+`Command` and `Shift` in InputFlow and returns `selection` as `replace`, `toggle`, `range` or `extend`.
+It cancels the widget owner immediately afterwards. An unfocused sender receives `focused: false` and no
+selection intent. Keep the range anchor, ordering and selected records in the widget. Cancel pending replies
+when focus or project changes. See the Assets folder list in `components/AssetsPanel.tsx`.
+
 Plans, schematics and site maps drawn in HTML or SVG by Studio or by an installed package use one shared
 native owner, `apps/studio-native/StudioPanelInput.h`. The browser side, `createPanelInput` from the Studio UI
 library (`apps/studio-web/src/ui/panelInput.ts`, imported as `studio-ui`), only captures pointer, wheel and key
@@ -583,3 +659,59 @@ Every event carries `shift` when a Shift key is held. A blurred WebView or a `{c
 the gesture. `studio.panelInput.get` and `studio.panelInput.set {keys:[4 DOM codes]}` read and write the user
 profile `studio-panel-input.json` beside the preview profile; changes apply to open panels and cancel held
 gestures. Panels map events to their own document edits; they never interpret physical buttons or keys.
+
+### Studio tab gestures
+
+The desktop shell captures one tab gesture through `PanelInput.captureWidget` using the existing
+`studio.panelInput` endpoint with panel `workspace` and viewport `dock-tabs`. The transport sends
+window coordinates, resets between presses, restores an omitted WebKit button mask from the
+press and clears capture on release, blur or cancellation. InputFlow supplies selection, movement
+and the configured Cancel action. Dock placement consumes these events and owns only layout geometry.
+The browser preview uses the standard draggable widget and the same placement rules.
+
+### Studio dividers and reference transfers
+
+Desktop dividers and project reference sources use `PanelInput.captureWidget` with dedicated owners.
+The optional `latestPosition` transport coalesces queued consecutive moves with identical button state.
+It preserves the press, key boundaries and the final held position before release. Never enable it for
+drawing or travel-dependent tools that need every sample. Studio previews split ratios on the affected
+DOM container and commits once. A browser without a host uses only the range widget's coordinate updates.
+
+Reference drags use the host's resolved select, drag, dragEnd and cancellation events. Hit-test in
+window coordinates on release. Route a model dropped on the scene to `studio.viewportInput` with
+`kind=placeAsset`, project identity, content path, viewport-relative point and size. The host checks
+visibility, coordinates and project before using the same placement method as a native drop.
+
+## Touch scrolling in game UI (RmlUi)
+
+`UiLayer` scrolls every `overflow: auto | scroll` box with a finger, as native lists do on iOS and Android. The
+primary touch that lands on the UI is forwarded to a private InputFlow owned by the layer (context
+`UI.TouchScroll`: `UiScrollContact` = Touch code 0, `UiScrollPan` = Touch codes 1/2 as Axis2D, mapping IDs 1-3,
+non-consuming). The gesture (`engine/ui/UiTouchScroll.h`, `aiverse::ui::TouchScroll`) reads only those action
+values:
+
+- A finger that moves less than 8 dp is a tap: the press goes to the widget under it as before.
+- Past 8 dp it becomes a pan of the nearest ancestor that scrolls along the finger's main axis (the other axis if
+  only that one scrolls). The press is cancelled, so a swipe over a button never clicks it. Content follows the
+  finger 1:1 with sub-pixel offsets.
+- On release the velocity of the last 100 ms becomes a fling with exponential friction (frame-rate independent:
+  the distance is v / 2.6). It stops at the box's edge, on a mouse wheel, or when a finger touches the gliding
+  box; that catching touch is not a tap. A finger that rested 80 ms before lifting does not fling.
+- Scrollbars, sliders, text fields, `select` and elements with `drag` keep the finger: they are never panned.
+- A box that cannot scroll leaves the gesture to its widgets (a sloppy tap on a plain button still clicks).
+
+`UiLayer::touchScrolling()` is true while a box is panned or gliding. Engine menus (`#menu`, `#lobby`, `#modal`)
+have a `max-height` and `overflow-y: auto`, so they scroll on landscape phones instead of running off the screen.
+Tests: `aiverse_ui_viewport_tests` (touch scroll section). There is no rubber-band overscroll yet: the content
+stops at its edges.
+
+## RmlUi debugger shortcut
+
+The game client owns the keyboard context `UI.Debugger`. Its action
+`UI.ToggleDebugger` uses a Pressed trigger with mapping ID 1, default F8.
+Use `UiDebuggerInput::system().rebind` to replace the key. It works in
+menus independently of gameplay bindings. Text entry, UI capture,
+the help modal, loading and full-screen video block the shortcut.
+Focus loss cancels a held press. Only the main layer can create and
+toggle the RmlUi debugger. Failed initialization leaves the active
+plugin untouched and allows retry on the next press.

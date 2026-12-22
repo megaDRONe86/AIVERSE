@@ -58,7 +58,7 @@ class CommunityInput final:public net::ConfirmedSystemInput {
     std::unique_ptr<Simulation> sim_;
     Entity base_{kNullEntity},speaker_{kNullEntity},listener_{kNullEntity};
     AiLlmSpoolTransport transport_;
-    AiLlmHostPump pump_;
+    AiLlmHostPump<AiLlmSpoolTransport> pump_;
     std::optional<Command> pending_;
     std::map<std::uint32_t,std::uint64_t> checks_;
     std::uint32_t interval_;
@@ -66,8 +66,7 @@ public:
     CommunityInput(std::shared_ptr<int> lease,std::unique_ptr<Simulation> sim,
         fs::path spool,std::uint32_t interval):lease_(std::move(lease)),sim_(std::move(sim)),
         transport_(std::move(spool),1,std::chrono::seconds(30)),pump_(transport_),interval_(interval){
-        auto& game=static_cast<g::GameCore&>(sim_->module());
-        const auto& placed=game.mapPlaced();
+        const auto& placed=g::mapPlaced(sim_->world());
         if(placed.size()!=7)throw std::invalid_argument("Unexpected Gather Lab cast");
         base_=placed[1];std::array<Entity,3> actors{placed[2],placed[3],placed[4]};
         std::sort(actors.begin(),actors.end(),[](Entity a,Entity b){return a.packed()<b.packed();});
@@ -102,7 +101,7 @@ public:
             checks_[sim_->tick()]=sim_->checksum();
             while(checks_.size()>256)checks_.erase(checks_.begin());
         }
-        auto& game=static_cast<g::GameCore&>(sim_->module());
+        auto& game=sim_->module().as<g::GameCore>();
         if(sim_->result()!=0||!communityWorker(game,*sim_,base_,speaker_))return false;
         const std::array actors{speaker_};
         (void)pump_.pump(*sim_,actors,communityLlmReplyCommand,sim_->tick()+1,true,false,

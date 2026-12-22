@@ -23,7 +23,7 @@ namespace {
 void applyLiveSeaLevels(PlanetWorld& world,const MapGrid& grid){
     for(size_t i=0;i<world.bodies.size();++i){
         const auto radius=grid.liveSeaRadius(int(i));
-        if(radius>Fixed{})world.bodies[i].seaLevel=float(radius.toDouble())-world.bodies[i].radius;
+        if(radius>Real{})world.bodies[i].seaLevel=float(radius.toDouble())-world.bodies[i].radius;
     }
 }
 uint32_t ringColor(const SceneObject& o) { return o.selected ? (o.owner == 0 ? rgba(255, 255, 160, 230) : rgba(120, 255, 120, 230)) : rgba(255, 255, 255, 130); }
@@ -193,7 +193,7 @@ bool GameView::syncPlanetGeometry(const MapGrid& grid,std::shared_ptr<const Surf
     bool seaChanged=false;
     for(size_t i=0;i<current.bodies.size();++i){
         const auto radius=grid.liveSeaRadius(int(i));
-        if(radius>Fixed{}&&float(radius.toDouble())-current.bodies[i].radius!=current.bodies[i].seaLevel)seaChanged=true;
+        if(radius>Real{}&&float(radius.toDouble())-current.bodies[i].radius!=current.bodies[i].seaLevel)seaChanged=true;
     }
     if(geometry==current.sim&&!seaChanged)return true;
     auto next=planetWorldFromSim(geometry,grid.flags,current);
@@ -619,7 +619,7 @@ void GameView::drawPlanets(Renderer3D& r, const GameScene& s, double time, const
             lo.facing = {dot(o.facing, east), 0, dot(o.facing, south)};
             const float3 t = o.target - o.pos;
             lo.target = lo.pos + float3{dot(t, east), dot(t, up), dot(t, south)};
-            planetLast_[key] = {body, g, lift};
+            appearanceHistory_.put(key, AppearanceHistory::PlanetPlace{body, g, lift});
         } else { // transit: the frame above has east = travel direction
             lo.pos = o.pos; lo.facing = {1, 0, 0}; lo.hasTarget = false;
         }
@@ -640,24 +640,24 @@ void GameView::drawPlanets(Renderer3D& r, const GameScene& s, double time, const
     drawTracers(r, dt);
     // corpses: last known placement, fading out
     for (auto it = anims_.begin(); it != anims_.end();) {
-        EntityAnim& st = it->second;
+        EntityAnim& st = anims_.at(it->second);
         if (st.seen == frame_ && !st.dead) { ++it; continue; }
         if ((!st.dead || !st.initialized) && !fxCorpse(it->first, st)) {
-            if (st.seen + 2 < frame_) { planetLast_.erase(it->first); it = anims_.erase(it); } else ++it;
+            if (st.seen + 2 < frame_) { appearanceHistory_.forgetPlace(it->first); it = anims_.erase(it); } else ++it;
             continue;
         }
         float adt = dt;
         st.deathAge = corpseAge(it->first, st.deathAge, dt, adt);
-        if (st.type >= looks_.size() || st.deathAge > looks_[st.type].corpse) { planetLast_.erase(it->first); it = anims_.erase(it); continue; }
+        if (st.type >= looks_.size() || st.deathAge > looks_[st.type].corpse) { appearanceHistory_.forgetPlace(it->first); it = anims_.erase(it); continue; }
         const TypeLook& L = looks_[st.type];
-        auto pl = planetLast_.find(it->first);
-        if (st.seen != frame_ && st.last.visible && pl != planetLast_.end() && planets_->surface(pl->second.body)) {
+        const auto* pl = appearanceHistory_.find<AppearanceHistory::PlanetPlace>(it->first);
+        if (st.seen != frame_ && st.last.visible && pl && planets_->surface(pl->body)) {
             SceneObject o = st.last;
             o.selected = o.hovered = false;
-            const float3 up = normalize(pl->second.ground);
+            const float3 up = normalize(pl->ground);
             float3 east, south;
-            tangentFrame(pl->second.body, up, east, south);
-            const mat4 place = frameAt(pl->second.body, pl->second.ground + up * pl->second.lift, up, east, south);
+            tangentFrame(pl->body, up, east, south);
+            const mat4 place = frameAt(pl->body, pl->ground + up * pl->lift, up, east, south);
             const float3 pv = place.transformPoint({0, 0, 0});
             animate(st, o, adt, nullptr, &pv);
             drawObject(r, st, o, 0, L.dissolveDeath ? 1.0f : L.corpseAlpha(st.deathAge), nullptr, &place);
@@ -689,10 +689,18 @@ void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& S, GameScene& 
         return lerp(toF(prev - Surface::anchor(body)), c, alpha);
     };
     const std::vector<uint8_t> missingVision;
-    const auto* playerVision=viewer<gs.vision.size()?&gs.vision[viewer]:&missingVision;
+    const auto* playerVision=viewer<game::sideCount<game::SideVision>(w)?&game::sideOf<game::SideVision>(w, viewer).cells:&missingVision;
     auto visibleAt = [&](Vec3 p) -> uint8_t {
         const int c = S.cellAt(p);
         return c >= 0 && size_t(c) < playerVision->size() ? (*playerVision)[size_t(c)] : 0;
+    };
+    const bool fogMemory = viewer != 0 && R.fog.memory && viewer < game::sideCount<game::SideFogMemory>(w);   // FogMemory.cpp
+    auto placeRemembered = [&](SceneObject& so, const FogMemoryRecord& r) {
+        fillRemembered(so, r, R);
+        int body = S.bodyAt(r.pos);
+        so.body = int16_t(body);
+        so.pos = toF(r.pos - Surface::anchor(body));
+        so.facing = toF(r.facing);
     };
     // Filter before the GameScene lease, not by blurred GPU fog or camera.
     // A malformed owner snapshot must not restore cosmetic trees in fog.
@@ -718,7 +726,7 @@ void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& S, GameScene& 
             so.pos = lerp(a, b, k);
             so.facing = normalize(b - a);
             so.moving = true; so.action = kActMove;
-            so.hp = ut.maxHp.raw > 0 ? float((u.hp / ut.maxHp).toDouble()) : 1.0f;
+            so.hp = ut.maxHp > Real{} ? float((u.hp / ut.maxHp).toDouble()) : 1.0f;
             so.visible = viewer == 0 || o.player == viewer || sim.allied(o.player, viewer);
             out.objects.push_back(so);
             return;
@@ -736,7 +744,7 @@ void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& S, GameScene& 
             so.navalSwell = out.planetSwells[size_t(body)].offset(n.x, n.y, n.z);
         }
         so.facing = toF(u.facing);
-        so.hp = ut.maxHp.raw > 0 ? float((u.hp / ut.maxHp).toDouble()) : 1.0f;
+        so.hp = ut.maxHp > Real{} ? float((u.hp / ut.maxHp).toDouble()) : 1.0f;
         if (auto* c = w.tryGet<Construction>(e)) so.build = float(c->progress.toDouble());
         if (auto* g = w.tryGet<Garrison>(e)) so.garrison = g->count;
         if (auto* c = w.tryGet<Cargo>(e)) { so.carry = float(c->amount.toDouble()); so.carryRes = c->res; }
@@ -758,9 +766,18 @@ void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& S, GameScene& 
         if (viewer != 0 && o.player != viewer && !sim.allied(o.player, viewer)) {
             const uint8_t v = visibleAt(t.pos);
             so.visible = ut.structure && o.player == 0 ? v >= 1 : v == 2;
+            if (fogMemory && !m.targetInSight(sim, viewer, e))
+                if (const FogMemoryRecord* r = m.rememberedObject(sim, viewer, e)) placeRemembered(so, *r);
         }
         out.objects.push_back(so);
     });
+    if (fogMemory)   // remembered objects that no longer exist
+        for (const FogMemoryRecord& r : game::sideOf<game::SideFogMemory>(w, viewer).records) {
+            if (w.alive(r.entity)) continue;
+            SceneObject so;
+            placeRemembered(so, r);
+            out.objects.push_back(std::move(so));
+        }
     w.each<Projectile, Transform>([&](Entity e, Projectile& pr, Transform& t) {
         if (!Surface::onSphere(t.pos)) return;
         SceneObject so;
@@ -769,18 +786,18 @@ void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& S, GameScene& 
         else if(auto* su=w.tryGet<Unit>(pr.source))so.firerType=su->type;
         so.shotWeapon=int8_t(view_adapter::projectileAppearanceSlot(R,pr));
         const Vec3 delta=t.pos-t.prevPos;
-        so.facing=toF(delta.lengthSq().raw>0?delta:pr.aim-t.pos);
+        so.facing=toF(delta.lengthSq() > Real{}?delta:pr.aim-t.pos);
         int body;
         so.pos = local(t.prevPos, t.pos, body);
         so.body = int16_t(body);
         if (viewer != 0) so.visible = visibleAt(t.pos) == 2;
         out.objects.push_back(so);
     });
-    for (size_t i = 0; i < gs.roads.nodes.size(); ++i)   // map roads between buildings (sim positions; GamePlanetGroundFx drapes them)
-        for (uint16_t j : gs.roads.adj[i]) {
+    for (size_t i = 0; i < game::settlerRoads(std::as_const(w)).roads.nodes.size(); ++i)   // map roads between buildings (sim positions; GamePlanetGroundFx drapes them)
+        for (uint16_t j : game::settlerRoads(std::as_const(w)).roads.adj[i]) {
             if (j <= i) continue;
-            auto* ta = w.tryGet<Transform>(gs.roads.nodes[i]);
-            auto* tb = w.tryGet<Transform>(gs.roads.nodes[j]);
+            auto* ta = w.tryGet<Transform>(game::settlerRoads(std::as_const(w)).roads.nodes[i]);
+            auto* tb = w.tryGet<Transform>(game::settlerRoads(std::as_const(w)).roads.nodes[j]);
             if (ta && tb) out.roads.push_back({toF(ta->pos), toF(tb->pos)});
         }
 }

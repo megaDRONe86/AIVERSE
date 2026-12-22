@@ -1,5 +1,6 @@
 // Native canonical spatial::CubeSphere / ECS / persistence fixture.
 #include "engine/world/PhysisPlanetSnowIntegration.h"
+#include "engine/world/PhysisPlanetSnowContacts.h"
 #include "engine/world/TerraWeavePlanetSnowBridge.h"
 #include "engine/world/TerraWeavePlanetSnowSurface.h"
 #include "engine/render/MacroSnowpackBridge.h"
@@ -39,7 +40,7 @@ static void transportCase(const game::Surface& surface,int donorCell,int receive
     AIVERSE_TEST_CHECK(thirdCell>=0);
     const auto third=keyFor(surface,thirdCell);
     const PlanetSnowKey moon{"moon",0,0,0};
-    const auto cfg=driftConfig();const auto swe=Fixed::fromRatio(1,10);
+    const auto cfg=driftConfig();const auto swe=Real::fromRatio(1,10);
     World world;world.enableCowSnapshots();
     std::vector<PlanetSnowSeed> seeds{{donor,{swe,snowDepthFor(swe,cfg.freshDensityPermille)}},
                                       {receiver,{}},{third,{}},{moon,{}}};
@@ -51,7 +52,7 @@ static void transportCase(const game::Surface& surface,int donorCell,int receive
     const auto old=column(world,d);
     const World snapshot=world;
     auto weather=[&](const World&,const PlanetSnowSite& site,uint64_t tick,PlanetSnowWeather& out){
-        out.key=site.key;out.climateTick=tick;out.temperature=Fixed::fromInt(-5);
+        out.key=site.key;out.climateTick=tick;out.temperature=Real::fromInt(-5);
         if(site.key==donor)out.wind=spatial::sphereTangentToward(site.up,surface.cellDir(receiverCell))*25_fx;
         if(site.key==receiver)out.wind=spatial::sphereTangentToward(site.up,surface.cellDir(thirdCell))*25_fx;
         return true;
@@ -121,7 +122,7 @@ static void derivedPlanetSnowSurface(){
     const auto before=source->corners;
     SnowpackConfig c;c.tickRate=1;c.snowfallMmPerHour=0;
     c.meltMmPerHourPerC=100000;c.compactMmPerHour=c.driftMmPerHour=0;
-    const auto swe=Fixed::fromRatio(1,10);
+    const auto swe=Real::fromRatio(1,10);
     World world;
     AIVERSE_TEST_CHECK(initializePlanetSnowpack(world,*source,{{{"planet",0,0,0},
         {swe,snowDepthFor(swe,c.freshDensityPermille)}}},c));
@@ -160,7 +161,7 @@ static void explicitAtmosphereMapping(){
     World w;Settings settings;settings.width=1;settings.height=1;
     initialize(w,settings);
     const auto source=cellAt(w,0,0);
-    auto& air=w.get<Atmosphere>(source);air.snow=Fixed::fromRatio(3,4);air.temperature=Fixed::fromInt(-9);
+    auto& air=w.get<Atmosphere>(source);air.snow=Real::fromRatio(3,4);air.temperature=Real::fromInt(-9);
     w.resource<State>()->tick=1;
     PlanetSnowSite site;site.key={"planet",0,1,1};
     PlanetSnowWeatherMapping mapping{site.key,source,{0_fx,2_fx,3_fx}};
@@ -172,28 +173,32 @@ static void explicitAtmosphereMapping(){
     AIVERSE_TEST_CHECK(!readMappedPlanetSnowWeather(w,site,1,mapping,weather));
 }
 
-class SnowHost final:public GameModule {
+class SnowHost final {
     std::shared_ptr<const game::Surface> surface_=makeSurface();
 public:
-    std::string name() const override{return "physis-planet-snow";}
-    void setup(Simulation& sim,const Json&,const Json&) override {
+    std::string name() const{return "physis-planet-snow";}
+    void setup(Simulation& sim,const Json&,const Json&) {
         SnowpackConfig config;config.snowfallMmPerHour=100000;config.driftMmPerHour=0;
         installPlanetSnowpack(sim,{{{"planet",0,3,3},{}},{{"moon",1,1,1},{}}},config,
             [s=surface_](const World&){return s;},
             [](const World&,const PlanetSnowSite& site,uint64_t tick,PlanetSnowWeather& w){
-                w.key=site.key;w.climateTick=tick;w.temperature=Fixed::fromInt(-5);
-                w.snowfall=site.key.bodyId=="planet"?1_fx:Fixed{};return true;
+                w.key=site.key;w.climateTick=tick;w.temperature=Real::fromInt(-5);
+                w.snowfall=site.key.bodyId=="planet"?1_fx:Real{};return true;
             });
+        installPlanetSnowContacts(sim, [s=surface_](const World&){return s;});
     }
-    void applyCommand(Simulation&,const Command&) override{}
-    void hashState(Simulation&,Hasher&) override{}
-    int result(Simulation&) override{return 0;}
-    bool serializeState(Simulation&,Archive& a) override{return a.ok();}
+    void applyCommand(Simulation&,const Command&){}
+    void hashState(Simulation&,Hasher&){}
+    int result(Simulation&){return 0;}
+    bool serializeState(Simulation&,Archive& a){return a.ok();}
 };
 static std::unique_ptr<Simulation> makeSim(){
     SimConfig cfg;cfg.tickRate=60;
     auto sim=std::make_unique<Simulation>(cfg,std::make_unique<SnowHost>());
-    sim->setup(Json::object(),Json::object());return sim;
+    sim->setup(Json::object(),Json::object());
+    sim->setAccessAudit(true);
+    sim->setAccessDiscovery(true);
+    return sim;
 }
 static void persistence(){
     auto a=makeSim(),b=makeSim();
@@ -208,6 +213,10 @@ static void persistence(){
     const auto hash=loaded->checksum();a->step();loaded->step();
     AIVERSE_TEST_CHECK(loaded->checksum()==a->checksum());
     loaded->loadState(snap);AIVERSE_TEST_CHECK(loaded->checksum()==hash);
+    AIVERSE_TEST_CHECK(a->accessViolations().empty() && b->accessViolations().empty() && loaded->accessViolations().empty());
+    AIVERSE_TEST_CHECK(a->discoveredAccess().at("physis.planet_snowpack").declared);
+    const auto& contacts=a->discoveredAccess().at("physis.planet_snow_contacts");
+    AIVERSE_TEST_CHECK(contacts.declared && SystemAccess::contains(contacts.resourceWrites,accessId<SnowContactState>()));
     a->world().get<PlanetSnowCell>(d).column.areaCm2++;
     const auto bad=a->serialize();AIVERSE_TEST_CHECK(!bad.empty()&&!loaded->deserialize(bad,&error));
 }

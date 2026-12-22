@@ -17,36 +17,36 @@ namespace {
 int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("PHYSIS STREAMING FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
-struct Setup { int size = 128; std::int32_t chunk = 0; unsigned lanes = 1; bool anchor = true; Fixed radius = Fixed::fromInt(1000); };
+struct Setup { int size = 128; std::int32_t chunk = 0; unsigned lanes = 1; bool anchor = true; Real radius = Real::fromInt(1000); };
 
-class Host final : public GameModule {
+class Host final {
 public:
     explicit Host(Setup s) : s_(s) {}
-    std::string name() const override { return "physis-streaming-host"; }
-    void setup(Simulation& sim, const Json&, const Json&) override {
+    std::string name() const { return "physis-streaming-host"; }
+    void setup(Simulation& sim, const Json&, const Json&) {
         InstallOptions o;
         o.climate.width = s_.size; o.climate.height = s_.size;
         o.climate.cellSizeMeters = 64; o.climate.seed = 5;
-        o.climate.baseHumidity = Fixed::fromRatio(4, 5);
+        o.climate.baseHumidity = Real::fromRatio(4, 5);
         o.enableDisasters = true;
         o.workerThreads = s_.lanes;
         o.streamingChunkCells = s_.chunk;
-        if (s_.chunk && s_.anchor) o.anchors.push_back({{Fixed::fromInt(600), Fixed{}, Fixed::fromInt(600)}, s_.radius});
+        if (s_.chunk && s_.anchor) o.anchors.push_back({{Real::fromInt(600), Real{}, Real::fromInt(600)}, s_.radius});
         install(sim, o);
         World& w = sim.world();
         const auto* st = w.resourceConst<State>();
         for (std::size_t i = 0; i < st->cells.size(); ++i) {
             const Entity e = st->cells[i];
-            w.tryGet<Cell>(e)->elevation = Fixed::fromRaw(std::int64_t(mix64(i) & 0xfffff) * 7);
-            if (i % 5 == 0) w.tryGet<HazardCell>(e)->waterDepth = Fixed::fromRatio(std::int64_t(i % 9), 4);
+            w.tryGet<Cell>(e)->elevation = fromQ16(std::int64_t(mix64(i) & 0xfffff) * 7);
+            if (i % 5 == 0) w.tryGet<HazardCell>(e)->waterDepth = Real::fromRatio(std::int64_t(i % 9), 4);
         }
         for (int k = 0; k < 30; ++k)
             (void)ignite(w, int(mix64(k) % std::uint64_t(s_.size)), int(mix64(k + 7) % std::uint64_t(s_.size)));
     }
-    void applyCommand(Simulation&, const Command&) override {}
-    void hashState(Simulation&, Hasher&) override {}
-    int result(Simulation&) override { return 0; }
-    bool serializeState(Simulation&, Archive& a) override { return a.ok(); }
+    void applyCommand(Simulation&, const Command&) {}
+    void hashState(Simulation&, Hasher&) {}
+    int result(Simulation&) { return 0; }
+    bool serializeState(Simulation&, Archive& a) { return a.ok(); }
 private:
     Setup s_;
 };
@@ -105,7 +105,7 @@ void dormantChunksFreeze() {
     // Move the anchor across the map: the mask follows deterministically.
     const auto before = mask->revision;
     sim->world().eachExisting<ActivityAnchor>([](Entity, ActivityAnchor& a) {
-        a.position = {Fixed::fromInt(7000), Fixed{}, Fixed::fromInt(7000)};
+        a.position = {Real::fromInt(7000), Real{}, Real::fromInt(7000)};
     });
     sim->step();
     mask = sim->world().resourceConst<ActiveChunks>();
@@ -124,7 +124,7 @@ void dormantChunksFreeze() {
 }
 
 void lanesStayIdentical() {
-    Setup serial; serial.size = 192; serial.chunk = 32; serial.radius = Fixed::fromInt(4000);
+    Setup serial; serial.size = 192; serial.chunk = 32; serial.radius = Real::fromInt(4000);
     Setup lanes = serial; lanes.lanes = 4;
     auto a = make(serial), b = make(lanes);
     for (int t = 0; t < 20; ++t) { a->step(); b->step(); }
@@ -139,7 +139,7 @@ void mapConfig() {
         "anchors":[{"x":100,"z":200,"radiusMeters":300}]}})");
     const auto o = optionsFromMap(map);
     CHECK(o && o->streamingChunkCells == 16 && o->anchors.size() == 1 && o->workerThreads == 2);
-    CHECK(o && o->anchors[0].radiusMeters == Fixed::fromInt(300));
+    CHECK(o && o->anchors[0].radiusMeters == Real::fromInt(300));
     bool threw = false;
     try { (void)optionsFromMap(Json::parse(R"({"physis":{"grid":{"originX":0,"originZ":0,"width":4,"height":4,
         "cellSizeMeters":32,"seed":1},"climate":{"baseTemperature":10,"baseHumidity":0.5},
@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "bench") == 0) {
         const int size = argc > 2 ? std::atoi(argv[2]) : 1024, ticks = argc > 3 ? std::atoi(argv[3]) : 10;
         Setup full; full.size = size;
-        Setup streamed = full; streamed.chunk = 32; streamed.radius = Fixed::fromInt(8000);
+        Setup streamed = full; streamed.chunk = 32; streamed.radius = Real::fromInt(8000);
         Setup both = streamed; both.lanes = 0;
         const double f = msPerTick(full, ticks), s = msPerTick(streamed, ticks), p = msPerTick(both, ticks);
         auto probe = make(streamed); probe->step();

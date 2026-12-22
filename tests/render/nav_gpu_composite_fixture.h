@@ -7,11 +7,11 @@
 // CPU route cost of CompositePlanner::findPath for every query (and unreachable for the same ones).
 namespace aiverse::nav::test {
 
-struct CompositeGridSource final : Source {
+struct CompositeGridSource final {
     const NavGrid& g;
     explicit CompositeGridSource(const NavGrid& grid) : g(grid) {}
-    void spans(int32_t x, int32_t z, std::vector<Span>& out) const override { if (g.passable(x, z)) out.push_back({}); }
-    bool link(int32_t, int32_t, uint32_t, int32_t x1, int32_t z1, uint32_t) const override { return g.passable(x1, z1); }
+    void spans(int32_t x, int32_t z, std::vector<Span>& out) const { if (g.passable(x, z)) out.push_back({}); }
+    bool link(int32_t, int32_t, uint32_t, int32_t x1, int32_t z1, uint32_t) const { return g.passable(x1, z1); }
 };
 
 inline void runComposite(gfx::Device& d) {
@@ -33,11 +33,11 @@ inline void runComposite(gfx::Device& d) {
         require(mesh.build(src, c), "composite mesh build", d);
         CompositeGridRegion r0(g, f, CompositeGridRegion::AStar, 0, 0, 32, 24), r1(g, f, CompositeGridRegion::JumpPoint, 32, 0, 64, 24),
             r2(g, f, CompositeGridRegion::ThetaStar, 0, 24, 32, 48);
-        Query mq; mq.margin = Fixed::fromRatio(1, 4);
+        Query mq; mq.margin = Real::fromRatio(1, 4);
         CompositeMeshRegion r3(mesh, mq);
         auto regionOfCell = [](uint32_t cell) { const uint32_t x = cell % 64, y = cell / 64; return (x >= 32 ? 1u : 0u) + (y >= 24 ? 2u : 0u); };
         CompositePlanner p;
-        p.build({&r0, &r1, &r2, &r3}, [&](Vec2 v) { uint32_t cell = 0; return f.cellOf(g, v, cell) ? regionOfCell(cell) : kCompositeNone; },
+        buildComposite(p, {r0, r1, r2, r3}, [&](Vec2 v) { uint32_t cell = 0; return f.cellOf(g, v, cell) ? regionOfCell(cell) : kCompositeNone; },
                 compositeGridTransitions(64, 48, f, regionOfCell, [&](uint32_t a, uint32_t b) { return g.cost[a] && g.cost[b]; }));
         p.setLinks({{f.center(la % 64, la / 64), f.center(lb % 64, lb / 64), 0, 3, 0, seed != 2, true}});
         for (int q = 0; q < 12; ++q) {

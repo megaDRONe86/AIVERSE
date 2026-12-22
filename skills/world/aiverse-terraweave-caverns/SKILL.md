@@ -5,6 +5,8 @@ description: Generate deterministic genre-independent underground chambers, caps
 
 # TerraWeave Caverns — agent skill (stage 2)
 
+> **5.0:** the ImGui editor (aiverse_editor, apps/editor/*.cpp, apps/editor/windows/) was removed. Paths to it below are history: read them from git before the removal. The current editor is HTML5 Studio; legacy window IDs map to Studio panels in [docs/studio-html5-parity.md](../../../docs/studio-html5-parity.md#window-inventory).
+
 Read `engine/world/TerraWeaveCaverns.h`, `engine/world/TerraWeaveCavernsMesh.h` and `docs/agent-handoffs/caverns-stage2-2026-11-23.md` before editing.
 
 ## API
@@ -26,7 +28,7 @@ Read `engine/world/TerraWeaveCaverns.h`, `engine/world/TerraWeaveCavernsMesh.h` 
 
 ## Validation
 Standalone tests:
-`c++ -std=c++20 -O1 -I. tests/terraweave_caverns_mesh_test.cpp -o /tmp/cave_mesh_test && /tmp/cave_mesh_test`.
+`c++ -std=c++20 -O1 -I. tests/terraweave_caverns_mesh_test.cpp -o "$BUILD_ROOT/cave_mesh_test" && "$BUILD_ROOT/cave_mesh_test"`.
 Run in checked-out repository, plus engine CI and negative-key/neighbor seam tests before merge.
 
 ## Stage 3: surface entrances (2026-11-23)
@@ -233,7 +235,7 @@ Read `engine/world/TerraWeaveCavernsVolumeSnapshot.h`, `engine/world/TerraWeaveC
 
 ## Stage 19 — native Terrain editor SDF brush, MapDoc save and Undo/Redo (2026-11-23)
 
-Read `engine/world/TerraWeaveCavernsArchive.h`, `apps/editor/core/TerraWeaveCavernsOps.h`, `apps/editor/windows/TerrainWindow.cpp`, `tests/terraweave_caverns_editor_test.cpp` and `docs/agent-handoffs/caverns-stage19-2026-11-23.md`.
+Read `engine/world/TerraWeaveCavernsArchive.h`, `apps/editor/core/TerraWeaveCavernsOps.h`, apps/editor/windows/TerrainWindow.cpp, `tests/terraweave_caverns_editor_test.cpp` and `docs/agent-handoffs/caverns-stage19-2026-11-23.md`.
 
 - Map persistence contract: `MapDoc::extra["terraweaveCaverns"]` (serialized through the normal MapDoc route), schema `version=1`, `generatorVersion`, `sourceRevision`, full cave `settings`, `entrances`, and ordered `stamps`. Use `caveSnapshotToJson(snapshot)` and `caveSnapshotFromJson(json)`; both canonicalize/validate the SDF authoring data. Persist deterministic input data, never rendered mesh or GPU buffers. This is a map-format addition; runtime loader still needs an explicit bridge.
 - `registerTerraWeaveCavernsOps(ws)` is invoked by existing `registerTerraWeaveOps(ws)`. Shared native-editor/MCP/HTML5 operation: `Workspace::call("terraweave_caverns_paint", args)`. `mode=carve|fill` requires integer `xCm,yCm,zCm` and optional `radiusCm` (default 400); `mode=erase` requires stable `stampId`; `mode=get` returns `snapshot`. Responses include `stampCount,revision` and the created/removed `stampId` where applicable.
@@ -245,7 +247,7 @@ Read `engine/world/TerraWeaveCavernsArchive.h`, `apps/editor/core/TerraWeaveCave
 
 ## Stage 20 — cave surface SDF raycast and 3D editor brush target
 
-Read `engine/world/TerraWeaveCavernsRaycast.h`, `tests/terraweave_caverns_raycast_test.cpp`, `apps/editor/windows/TerrainWindow.cpp`, and `docs/agent-handoffs/caverns-stage20-2026-11-23.md`.
+Read `engine/world/TerraWeaveCavernsRaycast.h`, `tests/terraweave_caverns_raycast_test.cpp`, apps/editor/windows/TerrainWindow.cpp, and `docs/agent-handoffs/caverns-stage20-2026-11-23.md`.
 
 - `CaveRayCm{origin,dxQ20,dyQ20,dzQ20}` defines a signed centimetre origin and normalized Q20 ray direction. `raycastCaveSurface(snapshot,ray,maxDistanceCm,stepCm)` searches for a density sign change and bisection-refines to integer-centimetre distance. `CaveRayHit` yields signed world cm position and whether the ray enters void. This is bounded CPU sign-change sampling, not a triangle-accurate GPU depth raycast. Features thinner than stepCm may be missed; reduce step / validate sample density when precision matters.
 - TerrainWindow Caverns brush uses `Camera::screenRay` to sample the actual saved authored volume, allowing walls/ceilings where the volume is represented by SDF. It does not need `Editor::groundAt`. The cursor UI reports a world XYZ hit when available and refuses drawing without a hit. It is NOT yet a drawn 3D sphere gizmo and does not raycast STRATA's final tessellation.
@@ -256,7 +258,7 @@ Read `engine/world/TerraWeaveCavernsRaycast.h`, `tests/terraweave_caverns_raycas
 
 ## Stage 21 — wireframe 3D brush preview, cached picking and dirty revision queue
 
-Read `apps/editor/Editor.h`, `apps/editor/Editor.cpp`, `apps/editor/windows/TerrainWindow.cpp`, `engine/world/TerraWeaveCavernsDirtyQueue.h`, `tests/terraweave_caverns_dirty_queue_test.cpp`, and `docs/agent-handoffs/caverns-stage21-2026-11-23.md`.
+Read apps/editor/Editor.h, apps/editor/Editor.cpp, apps/editor/windows/TerrainWindow.cpp, `engine/world/TerraWeaveCavernsDirtyQueue.h`, `tests/terraweave_caverns_dirty_queue_test.cpp`, and `docs/agent-handoffs/caverns-stage21-2026-11-23.md`.
 
 - `Editor::cavernsBrushPreview` carries UI-thread visual-only brush centre XYZ in metres, radius in metres, and Carve/Fill color. `Editor::drawEditOverlays3D` now draws THREE 48-segment orthogonal circles using existing `r3d_.line` to visualize the sphere in 3D. No new renderer/RHI/shader and no ECS changes.
 - The Caverns tool in `TerrainWindow` refreshes the preview based on existing `sceneCam.screenRay` and SDF hit; hides it if scene/tool is inactive or ray misses. On-hover `CaveVolumeSnapshot` is cached against the complete `MapDoc::extra["terraweaveCaverns"]` JSON value, so Undo/Redo and edits reparse it but unchanged hovers do not. Comparing entire JSON is still O(authoring state size); later improve with document identity/revision key plus undo generation.
@@ -280,7 +282,7 @@ Read `engine/world/TerraWeaveCavernsEditRuntime.h`, `tests/terraweave_caverns_ed
 
 ## Stage 23 — Editor-owned map-change observation and GeometryScene CPU preparation
 
-Read `apps/editor/Editor.h`, `apps/editor/Editor.cpp`, `apps/editor/windows/TerrainWindow.cpp`, `engine/render/TerraWeaveCavernsEditPresentation.h`, `tests/terraweave_caverns_edit_presentation_test.cpp` and `docs/agent-handoffs/caverns-stage23-2026-11-23.md`.
+Read apps/editor/Editor.h, apps/editor/Editor.cpp, apps/editor/windows/TerrainWindow.cpp, `engine/render/TerraWeaveCavernsEditPresentation.h`, `tests/terraweave_caverns_edit_presentation_test.cpp` and `docs/agent-handoffs/caverns-stage23-2026-11-23.md`.
 
 - `Editor::updateCavernsAuthoring()` runs after window updates in the native editor owner loop. An internal `CavernsEditHost` observes the persisted `MapDoc::extra["terraweaveCaverns"]` JSON for changes, including native Undo/Redo and editor/MCP commands, and keeps one `CaveEditRuntimeBridge` per project. It computes a conservative union of all old and new stamp bounds and entrance shaft bounds. When any volume changes it captures the newly canonicalized `CaveVolumeSnapshot` and sends it to `bridge.invalidate`. This is broad correctness-first invalidation, not an efficient spatial diff.
 - The MapDoc saved `sourceRevision` can decrease after Undo; the editor host assigns a **separate monotonic in-memory epoch** to each observed snapshot before dispatching workers. Do not persist that runtime epoch as the saved revision. It prevents async jobs from an undone state claiming to represent the new state.
@@ -402,7 +404,7 @@ Read `engine/render/TerraWeaveCavernsShardGpuHost.h`,
 
 ## Stage 31 — explicit visual-only GPU preview inside native Editor Scene (2026-11-23)
 
-Read `apps/editor/Editor.cpp`, `apps/editor/Editor.h`, `apps/editor/windows/TerrainWindow.cpp`,
+Read apps/editor/Editor.cpp, apps/editor/Editor.h, apps/editor/windows/TerrainWindow.cpp,
 `engine/world/TerraWeaveCavernsEditRuntime.h`, `engine/render/TerraWeaveCavernsShardGpuHost.h`,
 `tests/terraweave_caverns_editor_visual_preview_test.cpp` and `docs/agent-handoffs/caverns-stage31-2026-11-23.md`.
 
@@ -417,7 +419,7 @@ Read `apps/editor/Editor.cpp`, `apps/editor/Editor.h`, `apps/editor/windows/Terr
 
 ## Stage 32 — frame-paced Scene GPU preview, retry backpressure and diagnostics
 
-Read `engine/render/TerraWeaveCavernsPreviewPacer.h`, `engine/render/TerraWeaveCavernsShardGpuHost.h`, `apps/editor/Editor.cpp`, `apps/editor/Editor.h`, `apps/editor/windows/TerrainWindow.cpp`, `tests/terraweave_caverns_preview_pacer_test.cpp` and `docs/agent-handoffs/caverns-stage32-2026-11-23.md`.
+Read `engine/render/TerraWeaveCavernsPreviewPacer.h`, `engine/render/TerraWeaveCavernsShardGpuHost.h`, apps/editor/Editor.cpp, apps/editor/Editor.h, apps/editor/windows/TerrainWindow.cpp, `tests/terraweave_caverns_preview_pacer_test.cpp` and `docs/agent-handoffs/caverns-stage32-2026-11-23.md`.
 
 - `CavePreviewPacer(retryFrames=30)` is a self-contained C++20 policy: `reset(authorEpoch,groupCount)`, `mayStage(epoch,deviceFrameSerial)`, `staged(frame)`, `failed(frame)`, `ready(epoch)`, `remaining()`, `failures()`, `retryAfterFrame()`. Allows **at most one GPU shard upload per device frame** and delays reattempt of a rejected source by 30 frames. No timers or detached background tasks.
 - `Editor::CavernsEditHost` now converts the fully seam-certified Stage22 CPU batch into `groupCaveEditsByShard` once per authoring epoch, stages **one complete GeometryScene shard per render frame**, retains all staged shards unseen until ALL are ready, then calls editor-only `CaveShardGpuHost::activateVisualOnly` once for the group. Staging errors defer retries without discarding current committed visual scene. When a new MapDoc author epoch arrives or user disables visual preview, cancel any unfinished candidate stages; GPU owners are retained for safe retirement. Existing active previews can remain hidden until opt-in is enabled again.
@@ -496,7 +498,7 @@ Read `engine/world/TerraWeaveCavernsLodTransition.h`, `engine/world/TerraWeaveCa
 `engine/world/TerraWeaveCavernsWorldResidency.h`,
 `engine/world/TerraWeaveCavernsStreamJobs.h`, `engine/world/TerraWeaveCavernsEditRuntime.h`,
 `engine/world/TerraWeaveCavernsGameplayEditHost.h`,
-`engine/world/TerraWeaveCavernsRuntimeFrame.h`, `apps/editor/Editor.cpp`,
+`engine/world/TerraWeaveCavernsRuntimeFrame.h`, apps/editor/Editor.cpp,
 and `docs/agent-handoffs/caverns-stage37-2026-11-24.md`.
 
 - **All signed X/Y/Z directions:** `stitchCaveCollinearBoundary` now accepts a coarse resident on either the negative OR positive side of an axis, computes the global shared face plane from neighbor order, and conservatively splits coarse boundary-adjacent triangles only when fine edges form a complete collinear partition. `resolveCaveFaceLod` calls this helper regardless of which side is coarser. Divergent contours NEVER fabricate a bridge.
@@ -522,8 +524,8 @@ Read `engine/render/NativePresentationRetirement.h`,
 `engine/render/TerraWeaveCavernsShardGpuHost.h`,
 `engine/world/TerraWeaveCavernsGameplayEditHost.h`,
 `engine/world/TerraWeaveCavernsRuntimeFrame.h`,
-`apps/editor/Editor.cpp`, `apps/editor/Editor.h`,
-`apps/editor/windows/TerrainWindow.cpp`, and
+apps/editor/Editor.cpp, apps/editor/Editor.h,
+apps/editor/windows/TerrainWindow.cpp, and
 `docs/agent-handoffs/caverns-stage38-2026-11-24.md`.
 
 - **Nonblocking, model-only retirement:** `NativePresentationRetirement::collectWithoutIdle(device)` polls native GPU resource retirement tokens with an idle fallback that is explicitly disabled. `GeometryScene::deferredShutdownEligible()` refuses STRATA stages and sidecars; `beginDeferredShutdown(device)` first removes this scene's resident Model assets from live source ownership, and `pollDeferredShutdown(device)` releases them only when the backend's token reports completion. Both methods are graphics-owner pre-render/frame boundary APIs, not callbacks from inside a GPU pass. The returned status is NOT equivalent to a successful full device-idle barrier.
@@ -541,7 +543,7 @@ Read `engine/render/NativePresentationRetirement.h`,
 Read `engine/world/TerraWeaveCavernsSdfSpatialIndex.h`,
 `engine/world/TerraWeaveCavernsEditRuntime.h`,
 `engine/world/TerraWeaveCavernsRaycast.h`,
-`apps/editor/windows/TerrainWindow.cpp`,
+apps/editor/windows/TerrainWindow.cpp,
 `engine/world/TerraWeaveCavernsSnapshotWorkers.h`,
 `engine/world/TerraWeaveCavernsAuthoredNav.h`,
 `engine/world/TerraWeaveCavernsAuthoredNavStage.h`,
@@ -569,7 +571,7 @@ Read `engine/world/TerraWeaveCavernsClientVisualHost.h`,
 `engine/render/TerraWeaveCavernsShardGpuHost.h`,
 `apps/client/GameClient.h`, `apps/client/GameClient.cpp`,
 `apps/client/HostedClient.h`, `apps/client/HostedClient.cpp`,
-`apps/editor/Editor.cpp`, `AGENTS.md`, and
+apps/editor/Editor.cpp, `AGENTS.md`, and
 `docs/agent-handoffs/caverns-stage40-2026-11-24.md`.
 
 **Shared client visual-only ownership:**
@@ -621,7 +623,7 @@ and `docs/agent-handoffs/caverns-stage41-2026-11-24.md`.
 ## Stage 42 — generic engine/nav search algorithms and ECS movement bridge (2026-11-24)
 
 Read `engine/nav/GraphSearch.h`, `engine/nav/GraphHierarchy.h`,
-`engine/nav/CaveEcsRouteFollow.h`,
+`engine/world/CaveEcsRouteFollow.h`,
 `engine/world/TerraWeaveCavernsGraphSolvers.h`,
 `engine/world/TerraWeaveCavernsNativeNavSolver.h`,
 `engine/world/TerraWeaveCavernsNavigationGraph.h`,
@@ -632,20 +634,20 @@ Read `engine/nav/GraphSearch.h`, `engine/nav/GraphHierarchy.h`,
 - The shared **algorithm implementations** are now in `engine/nav` so they can be reused by any game/world. `GraphSearch.h` supplies real deterministic bounded integer-cost A*, Dijkstra and reverse directed flow integration; `GraphHierarchy.h` supplies a bounded generic portal-region HPA-style corridor using the same common graph solver for abstract route and fine refinement, plus an exact-world fallback. Do not move/duplicate these algorithms into Caverns.
 - `CaveNavigationGridView::neighbors(uint32_t,vector<nav::GraphEdge>&)` bridges Stage41's full ±X/±Y/±Z adjacency, occupancy and cost into that generic engine/nav contract. `TerraWeaveCavernsGraphSolvers.h` supplies `solveCaveGraph(query,source,backend,settings)`: `astar`, `hpa`, `flow`, `hybrid` backends. Construct a bounded integer-cm grid covering the endpoints, query all adjacency/collision rules through the immutable provider, then return integer-cost waypoints with `sourceRevision`. `CaveGameplayRuntimeFrame` registers these four backends by default and exposes `setGraphSolverSettings`. These are real shared **new generic graph implementations**, not the exact historical `MapGrid` 2D solver code refactored in place.
 - `TerraWeaveCavernsNativeNavSolver.h` binds the current engine's actual `nav::Mesh` to the shared Stage41 `CaveSharedNavSource` with `registerCaveNativeNavSolver(router,cfg)`. `CaveGameplayRuntimeFrame::registerNativeNavMeshSolver(cfg)` exposes it. This projection supports ground/climbing multi-span surfaces, but free 3D flight/swimming should use graph-based solvers. The current native adapter builds NavMesh on demand; consider a published-epoch mesh cache in a future stage for large queries.
-- Shared `engine/nav/CaveEcsRouteFollow.h`: `CaveRouteFollower` stores SDF-versioned route waypoints, traversal profile, speed, next index and repath/arrival flags as a **real ECS component**. `assignCaveRoute(world,entity,path,profile,speed)` transfers a solver result onto that entity. `updateCaveRouteFollowers(World&,provider,collisionCallback)` performs bounded integer-cm motion and updates common `Transform` / `prevPos` using `Fixed`. It requires a real same-epoch physics callback; without one no movement occurs. If route/source revisions disagree, the entity sets `needsRepath` rather than crossing invalid cave geometry. `CaveGameplayRuntimeFrame::updateEcsRouteFollowing` provides a protected call only when the native game world has published the SDF and no notification/recovery is outstanding.
+- Shared `engine/world/CaveEcsRouteFollow.h`: `CaveRouteFollower` stores SDF-versioned route waypoints, traversal profile, speed, next index and repath/arrival flags as a **real ECS component**. `assignCaveRoute(world,entity,path,profile,speed)` transfers a solver result onto that entity. `updateCaveRouteFollowers(World&,provider,collisionCallback)` performs bounded integer-cm motion and updates common `Transform` / `prevPos` using `Fixed`. It requires a real same-epoch physics callback; without one no movement occurs. If route/source revisions disagree, the entity sets `needsRepath` rather than crossing invalid cave geometry. `CaveGameplayRuntimeFrame::updateEcsRouteFollowing` provides a protected call only when the native game world has published the SDF and no notification/recovery is outstanding.
 - **Actual game installation remains explicitly owned:** a deterministic ECS Simulation/GameModule must register the follower update and its real Box3D/SpatialWorld collision callback in its fixed-tick loop, serialize/hash `CaveRouteFollower` if it is authoritative, and provide saved command/replay behavior. A visually updating `GameClient` or the relay `net::Server` is NOT this authority. Do not claim this opt-in shared ECS update already executes automatically in all projects.
 - **Legacy API boundary:** `game::MapGrid` historical A*/MapHpa/FlowField/Hybrid still uses 2D grid representation and remains unchanged for backward compatibility. Stage42 does not claim they were modified to use 3D cave cells; it provides reusable genre-independent graph-based equivalents in `engine/nav` with shared Cave graph data and an opt-in ECS host. Further migration can be done via `engine/nav` as a deliberate refactor, preserving project behavior.
 - **Feature-first per user:** no full build, CTest, engine/runtime NavMesh, ECS physics route or path equivalence test was run for Stage42. Treat implementation as committed source pending compilation and acceptance. Update the separate dated handoff after every feature step.
 
 ## Stage 43 — deterministic ECS route intents, NEREID/PHYSIS and native caches (2026-11-24)
 
-Read `engine/nav/CaveSimulationNavigation.h`,
-`engine/nav/CaveMovementPhysics.h`, `engine/nav/CavePathQueryCache.h`,
+Read `engine/world/CaveSimulationNavigation.h`,
+`engine/world/CaveMovementPhysics.h`, `engine/world/CavePathQueryCache.h`,
 `engine/world/TerraWeaveCavernsNavigationEnvironment.h`,
 `engine/world/TerraWeaveCavernsNativeNavMeshCache.h`,
 `engine/world/TerraWeaveCavernsNavigationPublication.h`,
 `engine/world/TerraWeaveCavernsRuntimeFrame.h`,
-`engine/nav/CaveEcsRouteFollow.h`,
+`engine/world/CaveEcsRouteFollow.h`,
 `skills/world/aiverse-pathfinding/SKILL.md` and
 `docs/agent-handoffs/caverns-stage43-2026-11-24.md`.
 
@@ -662,7 +664,7 @@ Read `engine/nav/CaveSimulationNavigation.h`,
 
 ## Stage 44 — actual ActorHost spatial collision / single-motor steering, persistent HPA/Flow regions (2026-11-24)
 
-Historical integration, superseded by Stage 45. Use the motor-neutral steering API in `engine/nav/CaveEcsSteering.h` for current code.
+Historical integration, superseded by Stage 45. Use the motor-neutral steering API in `engine/world/CaveEcsSteering.h` for current code.
 
 Read the preserved Stage 44 handoff for the retired ActorHost adapter. The shared headers include
 `engine/nav/GraphRegionCache.h`,
@@ -705,11 +707,11 @@ At `ActorHost::setup`, before character spawning, the opt-in loader parses the c
 
 **Supersedes Stage44 ActorHost guidance.** All Stage44 modifications to `engine/actor/ActorModule.cpp` and `ActorModule.h` were reverted to the Stage43 versions; the Stage 44 ActorHost steering header was removed. The ActorHost-specific Stage45 collision catalog/commit headers were also deleted. **Do not include actor/FPS or create a second character motor in Caverns or common navigation.** Use `engine/world/TerraWeaveCavernsSpatialRevisionOwner.h` as a generic bounded, versioned SpatialWorld candidate owner: prepare the entire collision scene in a private copy and publish only with actual native world quiescence. It is independent of genre/actor ECS schema and does not imply Box3D/NavMesh/GPU owners committed.
 
-`engine/nav/CaveEcsSteering.h` adds `CaveSteeringRequest` and `prepareCaveSteering`: ECS outputs a versioned desired-motion intent, not a position. The *actual project movement controller* consumes the intent and remains the sole physics position owner. `installCaveSteeringSystem` is an opt-in fixed-tick producer. `nav::installCaveRepathSimulation` registers path persistence, deterministic repath and rollback handling WITHOUT installing the Transform mover. Projects choosing the old direct Transform follower can still opt into `installCaveNavigationSimulation`; they MUST NOT register both movement consumers for the same entity. Keep custom algorithms via `CavePathRouter` and geometry via the immutable SDF provider. Read `docs/agent-handoffs/caverns-stage45-2026-11-24.md` for limits; native compilation/tests still deferred.
+`engine/world/CaveEcsSteering.h` adds `CaveSteeringRequest` and `prepareCaveSteering`: ECS outputs a versioned desired-motion intent, not a position. The *actual project movement controller* consumes the intent and remains the sole physics position owner. `installCaveSteeringSystem` is an opt-in fixed-tick producer. `nav::installCaveRepathSimulation` registers path persistence, deterministic repath and rollback handling WITHOUT installing the Transform mover. Projects choosing the old direct Transform follower can still opt into `installCaveNavigationSimulation`; they MUST NOT register both movement consumers for the same entity. Keep custom algorithms via `CavePathRouter` and geometry via the immutable SDF provider. Read `docs/agent-handoffs/caverns-stage45-2026-11-24.md` for limits; native compilation/tests still deferred.
 
 ## Stage46 — motor-neutral ECS integration (2026-11-24)
 
-Use `nav::installCaveMotorNavigationBefore(sim, hooks, position, motorSystem, maxEntities)` from `engine/nav/CaveEcsSteering.h` after the real movement system is registered, or `CaveGameplayRuntimeFrame::installMotorNavigationInSimulation`. The installer inserts repath and steering in that order immediately before the uniquely named existing motor and rejects duplicate navigation installation. No actor module, new motor, or position/velocity writer is created. `CaveWorldPositionSource` reads an optional signed-centimetre point from the current const ECS World and entity; do not capture component pointers across rollback. `readCaveTransformPosition` is the default for direct Transform following only; custom positions need no Transform component or collision callback for route search. Actual movement/contact checks remain with the motor.
+Use `nav::installCaveMotorNavigationBefore(sim, hooks, position, motorSystem, maxEntities)` from `engine/world/CaveEcsSteering.h` after the real movement system is registered, or `CaveGameplayRuntimeFrame::installMotorNavigationInSimulation`. The installer inserts repath and steering in that order immediately before the uniquely named existing motor and rejects duplicate navigation installation. No actor module, new motor, or position/velocity writer is created. `CaveWorldPositionSource` reads an optional signed-centimetre point from the current const ECS World and entity; do not capture component pointers across rollback. `readCaveTransformPosition` is the default for direct Transform following only; custom positions need no Transform component or collision callback for route search. Actual movement/contact checks remain with the motor.
 
 Use `assignCaveMotorGoal` on an already authorized command/tick to create the route intent, follower and steering request; `cancelCaveMotorGoal` clears intent, `reportCaveMotorBlocked` invalidates the request and queues repath on matching epochs. Consume `caveMotorRequest` only after the producer has run this tick and only against the same committed provider. A missing request means no cave steering. Dynamic-obstacle cache invalidation remains the existing authority's responsibility. Each tick clears old requests, including those outside the rotating deterministic steering budget, missing route, canceled goal, and unavailable published source. Both SDF and environment revisions must match, and waypoint count and coordinates are bounded. If the budget is below entity count, only that tick's selected slots receive movement intent. Restoration invalidates derived caches without rewriting restored persistent route/intent/request bytes; the next tick validates epochs before movement. The component schema versions are unchanged. The authoritative runtime accessor `gameplayNavigationSource()` refuses reads while closed, quarantined or pending nav invalidations. This is an opt-in generic host integration API, not proof of a game-specific motor connection or native world publication. Never use the visual-only preview or lockstep relay as gameplay authority.
 
@@ -865,12 +867,17 @@ Continue in `integration/caverns-studio-stage54c-20261124`. Planet MapDoc author
 
 ## Stage56a — shared GI publication (2026-11-24)
 
-Use `engine/world/TerraWeaveCavernsPlanetGiPublication.h` for real `GiGeometryScene` publication through the existing CPU/GPU GI bridge. It leases exact baseline leaf IDs and globally reserved volume IDs, replaces the actual same-space triangles, and restores original material/geometry on retirement. Bind canonical navigation inputs first; existing GI/nav callbacks must not be overwritten. Require stable body-relative projection, host resource readiness and real exclusive reader barrier. Changed orbital/rebase transforms require coordinated retirement and republish. Never treat a recording-target fixture as GPU evidence. Actual default host wiring, flight/swim integration, surface transition acceptance and native tests remain pending.
+Use `engine/view/game/caverns/TerraWeaveCavernsPlanetGiPublication.h` for real `GiGeometryScene` publication through the existing CPU/GPU GI bridge. It leases exact baseline leaf IDs and globally reserved volume IDs, replaces the actual same-space triangles, and restores original material/geometry on retirement. Bind canonical navigation inputs first; existing GI/nav callbacks must not be overwritten. Require stable body-relative projection, host resource readiness and real exclusive reader barrier. Changed orbital/rebase transforms require coordinated retirement and republish. Never treat a recording-target fixture as GPU evidence. Actual default host wiring, flight/swim integration, surface transition acceptance and native tests remain pending.
 
 ## Stage56b — optional shared native host
 
-Use `engine/world/TerraWeaveCavernsPlanetNativeHost.h`: `installPlanetCavesInNativeSimulation` registers existing map authority and canonical navigation in module setup; `CavePlanetCpuNativeHost` / `CavePlanetGpuNativeHost` bind existing Simulation, Box3D, SpatialWorld, GameView and real GI scene/bridge. Supply genuine host exclusion, coverage, baseline GI identity/material/projection and allocation proofs. Call beforeFrame at exclusive owner barrier, admitNativeTick for occupied/requested charts, beforeMotor after canonical capture, then the existing motor once. Restore notifications coalesce and invalidate derived native generation before frame publication; never write GPU state from simulation restore. bindIndirect refuses stale GI; shutdown explicitly, retain owner if it fails. Default GameClient and GameCore remain unmodified; their missing authoritative planetary physics and baseline GI owner must be supplied by a real host. Moving-body/rebase, swim/fly and transitions remain pending. No native tests run in this feature-first stage.
+Use `engine/view/game/caverns/TerraWeaveCavernsPlanetNativeHost.h`: `installPlanetCavesInNativeSimulation` registers existing map authority and canonical navigation in module setup; `CavePlanetCpuNativeHost` / `CavePlanetGpuNativeHost` bind existing Simulation, Box3D, SpatialWorld, GameView and real GI scene/bridge. Supply genuine host exclusion, coverage, baseline GI identity/material/projection and allocation proofs. Call beforeFrame at exclusive owner barrier, admitNativeTick for occupied/requested charts, beforeMotor after canonical capture, then the existing motor once. Restore notifications coalesce and invalidate derived native generation before frame publication; never write GPU state from simulation restore. bindIndirect refuses stale GI; shutdown explicitly, retain owner if it fails. Default GameClient and GameCore remain unmodified; their missing authoritative planetary physics and baseline GI owner must be supplied by a real host. Moving-body/rebase, swim/fly and transitions remain pending. No native tests run in this feature-first stage.
 
+Pass a final `positionAccess` to `installPlanetCavesInNativeSimulation` for each
+custom position reader. For example, use `SystemAccess{}.read<ActorPosition>()`
+for the chamber demo. Include `readResource<T>()` when the reader consults a
+World resource. Both repath and steering need the reads. A constant position
+captured by value requires no World access. Check discovery on a live route.
 
 ## Stage56c — coordinated GI coordinate transaction (source)
 
@@ -943,7 +950,9 @@ Actual isolated real Caverns headers and exact fixture verified by eleven Git bl
 ## GPU twins
 
 `engine/render/TerraWeaveCavernsGpuMesh.h` `GpuCaveMesh`: `field` / `gridValues` are bit-identical to
-`caveFieldCmUnchecked`; `countTriangles` + `gpuCavePrefix` + `emitTriangles` + `gpuCaveCompact` rebuild the
-`generateCaveMesh` layout (exact positions except flagged x.5 ties, float normals; GPU-TWIN exempt, tolerance). When you
+`caveFieldCmUnchecked`; `countTriangles` + `edgeMasks` -> `gpuCavePrefix` + `gpuCaveEdgeTable` -> `edgeVertices`
+(thread per crossing edge) -> `emitTriangles` -> `gpuCaveCompact` rebuild `generateCaveMesh` bit for bit (normals
+from integer gradients and x.5 tie vertices are finished on the CPU with the mesher's shared helpers
+`caveMeshVertex` / `caveEdgeVertex` / `caveFacetDegenerate`). Use the `first` / `count` windows on mobile GPUs. When you
 change the field or the mesh extraction, change the kernel text in the same commit and rerun `compute_gpu_vulkan` /
 `compute_gpu_gles` / `compute_gpu_metal`.

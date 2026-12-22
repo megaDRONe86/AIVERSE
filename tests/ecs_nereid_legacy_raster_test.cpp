@@ -32,7 +32,7 @@ static void testRasterParity(const World& w) {
     const auto wet=oldwater::waterCells(n,g,80,64,4.0f);
     const nw::WaterQueryIndex index(w);
     for(int z=0;z<64;++z)for(int x=0;x<80;++x) {
-        const Vec3 center{Fixed::fromInt(x*4+2),7_fx,Fixed::fromInt(z*4+2)};
+        const Vec3 center{Real::fromInt(x*4+2),7_fx,Real::fromInt(z*4+2)};
         const bool expected=wet[size_t(z)*80+size_t(x)]!=0;
         check(nw::sampleWater(w,center).found==expected,"legacy reference cell mismatch");
         check(index.sample(center).found==expected,"legacy indexed cell mismatch");
@@ -42,10 +42,10 @@ static void testRasterParity(const World& w) {
 }
 struct TacticalHostTag{};
 struct DrivingHostTag{};
-template<class Tag> struct Host final:GameModule {
+template<class Tag> struct Host final {
     Entity probe=kNullEntity;
-    std::string name()const override{return "nereid-legacy-raster-host";}
-    void setup(Simulation& sim,const Json&,const Json&) override {
+    std::string name()const{return "nereid-legacy-raster-host";}
+    void setup(Simulation& sim,const Json&,const Json&) {
         nw::registerNereidWaterPersistence(sim);
         auto& w=sim.world();
         for(const auto& body:imported()) {
@@ -61,10 +61,10 @@ template<class Tag> struct Host final:GameModule {
         nw::addWaterProbeFromTransformSystem(sim,"water.probe");
         nw::addIndexedWaterSamplingSystem(sim,"water.contact");
     }
-    void applyCommand(Simulation&,const Command&) override {}
-    void hashState(Simulation&,Hasher&) override {}
-    int result(Simulation&) override{return 0;}
-    bool serializeState(Simulation&,Archive& archive) override{return archive.ok();}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    int result(Simulation&){return 0;}
+    bool serializeState(Simulation&,Archive& archive) {return archive.ok();}
 };
 template<class Tag> uint64_t run(bool cow) {
     auto module=std::make_unique<Host<Tag>>();
@@ -121,7 +121,7 @@ int main() {
         bakedWorld.add<nw::WaterBodyComponent>(e,body);
     }
     for(int z=0;z<2;++z)for(int x=0;x<4;++x) {
-        const Vec3 p{Fixed::fromInt(x*4+2),Fixed{},Fixed::fromInt(z*4+2)};
+        const Vec3 p{Real::fromInt(x*4+2),Real{},Real::fromInt(z*4+2)};
         check(nw::sampleWater(bakedWorld,p).found==(tiles[size_t(z)*4+size_t(x)]=='~'),
               "actual baked water tile parity");
     }

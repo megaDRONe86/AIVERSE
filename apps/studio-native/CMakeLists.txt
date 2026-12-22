@@ -6,7 +6,8 @@
 # Shared terrain preview headers expose Caverns collision value types.
 include_directories("${PROJECT_SOURCE_DIR}/third_party/box3d/include")
 set(AIVERSE_STUDIO_SOURCES StudioHost.cpp StudioScene.cpp StudioGameSurface.cpp StudioFacialGpuPreview.cpp
-    StudioSession.cpp StudioHumanCreator.cpp StudioAssetCatalog.cpp StudioAssetTransfers.cpp StudioPreviewRenderer.cpp)
+    StudioSession.cpp StudioHumanCreator.cpp StudioAssetCatalog.cpp StudioAssetTransfers.cpp StudioPreviewRenderer.cpp
+    StudioTelemetry.cpp)   # Device Telemetry window: collection server reader
 # GCC's Release optimizer can exceed the memory available for a single
 # translation unit in the project Studio build. Keep these large dispatch
 # and preview files buildable on an 8 GiB Linux host.
@@ -14,9 +15,47 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_property(SOURCE StudioHost.cpp StudioScene.cpp StudioSession.cpp APPEND PROPERTY
         COMPILE_OPTIONS "$<$<CONFIG:Release>:-O1;--param=ggc-min-expand=20;--param=ggc-min-heapsize=32768>")
 endif()
-if(NOT EXISTS "${AIVERSE_STUDIO_WEB_DIST}/index.html")
+# The HTML5 bundle is rebuilt by the Studio build whenever apps/studio-web changes (needs npm); without this the staged
+# UI silently stays at the last manual `npm run build`. -DAIVERSE_STUDIO_WEB_BUILD=OFF stages a prebuilt bundle as is.
+# Windows: npm.cmd first. The extensionless `npm` next to it is a POSIX shell script that execute_process cannot run
+# ("Abnormal exit", release.yml engine-windows on v4.1.0).
+if(WIN32)
+    find_program(AIVERSE_NPM NAMES npm.cmd npm)
+else()
+    find_program(AIVERSE_NPM NAMES npm npm.cmd)
+endif()
+if(AIVERSE_NPM)
+    set(_aiverse_web_build_default ON)
+else()
+    set(_aiverse_web_build_default OFF)
+endif()
+option(AIVERSE_STUDIO_WEB_BUILD "Rebuild apps/studio-web into AIVERSE_STUDIO_WEB_DIST when its sources change" ${_aiverse_web_build_default})
+if(AIVERSE_STUDIO_WEB_BUILD)
+    if(NOT AIVERSE_NPM)
+        message(FATAL_ERROR "AIVERSE_STUDIO_WEB_BUILD needs npm (Node.js); install it or pass -DAIVERSE_STUDIO_WEB_BUILD=OFF")
+    endif()
+    set(_aiverse_web "${PROJECT_SOURCE_DIR}/apps/studio-web")
+    file(GLOB_RECURSE _aiverse_web_sources CONFIGURE_DEPENDS "${_aiverse_web}/src/*")
+    set(_aiverse_web_stamp "${CMAKE_CURRENT_BINARY_DIR}/studio-web-bundle.stamp")
+    add_custom_command(OUTPUT "${_aiverse_web_stamp}"
+        COMMAND "${CMAKE_COMMAND}" "-Dweb=${_aiverse_web}" "-Dnpm=${AIVERSE_NPM}" "-Dout=${AIVERSE_STUDIO_WEB_DIST}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildWebAssets.cmake"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_aiverse_web_stamp}"
+        DEPENDS ${_aiverse_web_sources} "${_aiverse_web}/index.html" "${_aiverse_web}/package.json"
+                "${_aiverse_web}/vite.config.ts" "${_aiverse_web}/tsconfig.json" "${CMAKE_CURRENT_SOURCE_DIR}/BuildWebAssets.cmake"
+        COMMENT "Building the Studio HTML5 bundle (apps/studio-web)"
+        VERBATIM)
+    add_custom_target(aiverse_studio_web_bundle DEPENDS "${_aiverse_web_stamp}")
+elseif(NOT EXISTS "${AIVERSE_STUDIO_WEB_DIST}/index.html")
     message(FATAL_ERROR "HTML5 bundle missing: build apps/studio-web (npm run build) or set AIVERSE_STUDIO_WEB_DIST")
 endif()
+# Python the packaged Studio runs for Plugin Manager (tools/pkg next to tools/studio-plugins). Every module
+# aiverse_pkg.py or manager.py imports must be listed: tests/studio_plugins/bundle_tools.py stages exactly these lists
+# (read from this file) and imports them in isolation.
+set(AIVERSE_STUDIO_PKG_TOOLS aiverse_pkg.py aiverse_signing.py asset_packs.py)
+set(AIVERSE_STUDIO_PLUGIN_TOOLS manager.py catalog.json verified-authors.json)
+list(TRANSFORM AIVERSE_STUDIO_PKG_TOOLS PREPEND "${PROJECT_SOURCE_DIR}/tools/pkg/" OUTPUT_VARIABLE STUDIO_PKG_TOOL_FILES)
+list(TRANSFORM AIVERSE_STUDIO_PLUGIN_TOOLS PREPEND "${PROJECT_SOURCE_DIR}/tools/studio-plugins/" OUTPUT_VARIABLE STUDIO_PLUGIN_TOOL_FILES)
 set(STUDIO_CAPTION_FONT "${PROJECT_SOURCE_DIR}/engine/assets/fonts/ui.ttf" "${PROJECT_SOURCE_DIR}/engine/assets/fonts/LICENSE-ui.txt")
 set(STUDIO_NATURE_TEXTURES
     "${PROJECT_SOURCE_DIR}/engine/assets/fx/physis/flame_16x4.png"
@@ -34,7 +73,7 @@ elseif(AIVERSE_PLATFORM STREQUAL "linux")
     endif()
     add_executable(aiverse_studio linux/Main.cpp ../editor/EditorSpeech.cpp ${AIVERSE_STUDIO_SOURCES})
     target_include_directories(aiverse_studio PRIVATE "${PROJECT_SOURCE_DIR}")
-    target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_SOURCE_DIR="${AIVERSE_BAKED_SOURCE_DIR}")
     target_link_libraries(aiverse_studio PRIVATE PkgConfig::GTK_STUDIO aiverse_hosted_client SQLite::SQLite3
         aiverse_lua aiverse_editor_core aiverse_runtime aiverse_fx aiverse_game_view aiverse_gfx_vulkan
         AIVERSE::vivid_human AIVERSE::libraries)
@@ -44,8 +83,8 @@ elseif(AIVERSE_PLATFORM STREQUAL "linux")
         COMMAND "${CMAKE_COMMAND}" "-Dsource=${AIVERSE_STUDIO_WEB_DIST}" "-Ddestination=$<TARGET_FILE_DIR:aiverse_studio>/studio-web" -P "${CMAKE_CURRENT_SOURCE_DIR}/StageWebAssets.cmake"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:aiversemcp>" "$<TARGET_FILE_DIR:aiverse_studio>/$<TARGET_FILE_NAME:aiversemcp>"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:aiverse_studio>/tools/studio-plugins" "$<TARGET_FILE_DIR:aiverse_studio>/tools/pkg"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/tools/pkg/aiverse_pkg.py" "${PROJECT_SOURCE_DIR}/tools/pkg/aiverse_signing.py" "$<TARGET_FILE_DIR:aiverse_studio>/tools/pkg"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/tools/studio-plugins/manager.py" "${PROJECT_SOURCE_DIR}/tools/studio-plugins/catalog.json" "${PROJECT_SOURCE_DIR}/tools/studio-plugins/verified-authors.json" "$<TARGET_FILE_DIR:aiverse_studio>/tools/studio-plugins"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_PKG_TOOL_FILES} "$<TARGET_FILE_DIR:aiverse_studio>/tools/pkg"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_PLUGIN_TOOL_FILES} "$<TARGET_FILE_DIR:aiverse_studio>/tools/studio-plugins"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:aiverse_studio>/engine/fx/physis" "$<TARGET_FILE_DIR:aiverse_studio>/engine/fonts"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_NATURE_TEXTURES} "$<TARGET_FILE_DIR:aiverse_studio>/engine/fx/physis"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_CAPTION_FONT} "$<TARGET_FILE_DIR:aiverse_studio>/engine/fonts"
@@ -58,7 +97,7 @@ else()
     target_include_directories(aiverse_studio PRIVATE "${PROJECT_SOURCE_DIR}")
     target_link_libraries(aiverse_studio PRIVATE aiverse_hosted_client SQLite::SQLite3 aiverse_lua aiverse_editor_core aiverse_runtime aiverse_fx aiverse_game_view AIVERSE::vivid_human AIVERSE::libraries "-framework Cocoa" "-weak_framework ScreenCaptureKit" "-framework WebKit" "-framework AVFoundation" "-framework Speech")
     target_sources(aiverse_studio PRIVATE $<TARGET_OBJECTS:aiverse_runtime>)
-    target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_SOURCE_DIR="${AIVERSE_BAKED_SOURCE_DIR}")
     set_source_files_properties(mac/Main.mm mac/StudioAssetSchemeHandler.mm ../editor/EditorSpeech_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     set(AIVERSE_STUDIO_BUNDLE_ID "com.aiverse.studio.html5" CACHE STRING "Studio application bundle identifier")
     set_target_properties(aiverse_studio PROPERTIES
@@ -67,17 +106,16 @@ else()
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_GUI_IDENTIFIER "${AIVERSE_STUDIO_BUNDLE_ID}")
-    if(EXISTS "${AIVERSE_STUDIO_WEB_DIST}/index.html")
+    if(EXISTS "${AIVERSE_STUDIO_WEB_DIST}/index.html" OR AIVERSE_STUDIO_WEB_BUILD)
         # Run even when only frontend assets changed. CMake 3.22 uses CMP0112
         # NEW, so TARGET_BUNDLE_CONTENT_DIR does not introduce a reverse dependency.
         add_custom_target(aiverse_studio_web_assets
-            DEPENDS "${AIVERSE_STUDIO_WEB_DIST}/index.html"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/MacOS"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:aiversemcp>" "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/MacOS/$<TARGET_FILE_NAME:aiversemcp>"
             COMMAND "${CMAKE_COMMAND}" "-Dsource=${AIVERSE_STUDIO_WEB_DIST}" "-Ddestination=$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/studio-web" -P "${CMAKE_CURRENT_SOURCE_DIR}/StageWebAssets.cmake"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/tools/studio-plugins" "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/tools/pkg"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/tools/pkg/aiverse_pkg.py" "${PROJECT_SOURCE_DIR}/tools/pkg/aiverse_signing.py" "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/tools/pkg"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/tools/studio-plugins/manager.py" "${PROJECT_SOURCE_DIR}/tools/studio-plugins/catalog.json" "${PROJECT_SOURCE_DIR}/tools/studio-plugins/verified-authors.json" "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/tools/studio-plugins"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_PKG_TOOL_FILES} "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/tools/pkg"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_PLUGIN_TOOL_FILES} "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/tools/studio-plugins"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/engine/fx/physis"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${STUDIO_NATURE_TEXTURES} "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/engine/fx/physis"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:aiverse_studio>/Resources/engine/fonts"
@@ -87,6 +125,9 @@ else()
     else()
         message(FATAL_ERROR "HTML5 bundle missing: build on BUILD_VOLUME and set AIVERSE_STUDIO_WEB_DIST")
     endif()
+endif()
+if(TARGET aiverse_studio_web_bundle)
+    add_dependencies(aiverse_studio_web_assets aiverse_studio_web_bundle)
 endif()
 if(TARGET aiverse_studio)
     option(AIVERSE_STUDIO_MARKUP_LOCAL_OBJECT "Native-confirmed local MARKUP Object transaction (Debug only)" ON)
@@ -113,7 +154,11 @@ if(TARGET aiverse_studio)
         add_dependencies(aiverse_studio aiverse_studio_build_tool)
     endif()
     if(TARGET aiverse_client)
-        target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_GAME_CLIENT="$<TARGET_FILE:aiverse_client>")
+        # Dev fallback to the build tree's client; release packages (AIVERSE_PORTABLE_PATHS) use only the bundled
+        # Helpers/AiverseGame.app, so no build path is compiled in.
+        if(NOT AIVERSE_PORTABLE_PATHS)
+            target_compile_definitions(aiverse_studio PRIVATE AIVERSE_STUDIO_GAME_CLIENT="$<TARGET_FILE:aiverse_client>")
+        endif()
         add_dependencies(aiverse_studio aiverse_client)
         if(APPLE)
             add_custom_target(aiverse_studio_game_player
@@ -142,7 +187,7 @@ if(TARGET aiverse_studio)
         endif()
     endif()
     target_sources(aiverse_studio PRIVATE ../actor/client.cpp)
-    target_compile_definitions(aiverse_studio PRIVATE AIVERSE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    target_compile_definitions(aiverse_studio PRIVATE AIVERSE_SOURCE_DIR="${AIVERSE_BAKED_SOURCE_DIR}")
     target_link_libraries(aiverse_studio PRIVATE aiverse_ui aiverse_authority aiverse_render2d aiverse_roads_view aiverse_pack AIVERSE::MotionWeave AIVERSE::View)
 endif()
 # Portable Studio image codec contract: compile the actual private stb
@@ -206,6 +251,8 @@ if(AIVERSE_BUILD_TESTS AND APPLE)
     target_link_libraries(aiverse_studio_metal_lighting_tests PRIVATE aiverse_ui aiverse_audio SQLite::SQLite3 aiverse_editor_core aiverse_runtime aiverse_fx aiverse_game_view AIVERSE::libraries "-framework Cocoa")
     target_sources(aiverse_studio_metal_lighting_tests PRIVATE $<TARGET_OBJECTS:aiverse_runtime>)
     add_test(NAME studio_metal_lighting COMMAND aiverse_studio_metal_lighting_tests "${CMAKE_CURRENT_BINARY_DIR}/metal-lighting-captures")
+    add_test(NAME studio_scene_utf8_labels COMMAND aiverse_studio_metal_lighting_tests
+        "${CMAKE_CURRENT_BINARY_DIR}/scene-label-captures" "${PROJECT_SOURCE_DIR}/engine/assets")
     set_tests_properties(studio_metal_lighting PROPERTIES LABELS "EDITOR;LIGHTING" TIMEOUT 180 PASS_REGULAR_EXPRESSION "Studio Metal lighting PASS" FAIL_REGULAR_EXPRESSION "Studio Metal lighting FAIL")
     # Real GPU SpectraFX preview: the Scene owns all device work and renders
     # into its normal depth-tested HDR pass; no browser/ImGui fake frames.
@@ -244,6 +291,11 @@ if(AIVERSE_BUILD_TESTS AND APPLE)
     target_link_libraries(aiverse_studio_human_appearance_session_tests PRIVATE aiverse_lua aiverse_editor_core SQLite::SQLite3)
     add_test(NAME studio_human_appearance_session COMMAND aiverse_studio_human_appearance_session_tests)
     set_tests_properties(studio_human_appearance_session PROPERTIES LABELS "EDITOR")
+    add_executable(aiverse_studio_liqua_session_tests tests/StudioLiquaTests.cpp StudioSession.cpp StudioHumanCreator.cpp StudioAssetCatalog.cpp StudioAssetTransfers.cpp)
+    target_include_directories(aiverse_studio_liqua_session_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    target_link_libraries(aiverse_studio_liqua_session_tests PRIVATE aiverse_lua aiverse_editor_core SQLite::SQLite3 aiverse_vivid_human aiverse_modeling)
+    add_test(NAME studio_liqua_session COMMAND aiverse_studio_liqua_session_tests)
+    set_tests_properties(studio_liqua_session PROPERTIES LABELS "EDITOR;LIQUA" TIMEOUT 90)
     add_executable(aiverse_studio_human_creator_tests tests/StudioHumanCreatorTests.cpp)
     target_include_directories(aiverse_studio_human_creator_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     target_link_libraries(aiverse_studio_human_creator_tests PRIVATE aiverse_zstd_dec)
@@ -444,6 +496,10 @@ if(AIVERSE_BUILD_TESTS AND APPLE)
     target_include_directories(aiverse_studio_preview_input_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     add_test(NAME studio_preview_input COMMAND aiverse_studio_preview_input_tests)
     set_tests_properties(studio_preview_input PROPERTIES LABELS "EDITOR;INPUT")
+    add_executable(aiverse_studio_background_pointer_tests tests/StudioBackgroundPointerTests.cpp)
+    target_include_directories(aiverse_studio_background_pointer_tests PRIVATE "${PROJECT_SOURCE_DIR}")
+    add_test(NAME studio_background_pointer COMMAND aiverse_studio_background_pointer_tests)
+    set_tests_properties(studio_background_pointer PROPERTIES LABELS "EDITOR;INPUT")
     add_executable(aiverse_studio_panel_input_tests tests/StudioPanelInputTests.cpp
         "${PROJECT_SOURCE_DIR}/engine/data/Json.cpp" "${PROJECT_SOURCE_DIR}/engine/core/Fixed.cpp")
     target_include_directories(aiverse_studio_panel_input_tests PRIVATE "${PROJECT_SOURCE_DIR}")
@@ -475,8 +531,17 @@ if(AIVERSE_BUILD_TESTS AND APPLE)
     target_link_libraries(aiverse_studio_render_thread_tests PRIVATE Threads::Threads)
     add_test(NAME studio_render_thread COMMAND aiverse_studio_render_thread_tests)
     set_tests_properties(studio_render_thread PROPERTIES LABELS "EDITOR")
+    add_test(NAME splat_studio COMMAND aiverse_studio_session_tests --splats "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(splat_studio PROPERTIES LABELS "EDITOR;SPLAT")
+    add_test(NAME pulse_studio COMMAND aiverse_studio_session_tests --pulse "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(pulse_studio PROPERTIES LABELS "EDITOR")
     add_test(NAME studio_session COMMAND aiverse_studio_session_tests)
-    set_tests_properties(studio_session PROPERTIES LABELS "EDITOR" ENVIRONMENT "AIVERSE_AGENT_LINK_DIR=${CMAKE_CURRENT_BINARY_DIR}/session-test-agent-link")
+    # The recovery test opens "fixture" by ID from its temporary engine root.
+    # An inherited package catalog would redirect that lookup outside the fixture.
+    set_tests_properties(studio_session PROPERTIES
+        LABELS "EDITOR"
+        ENVIRONMENT "AIVERSE_AGENT_LINK_DIR=${CMAKE_CURRENT_BINARY_DIR}/session-test-agent-link"
+        ENVIRONMENT_MODIFICATION "AIVERSE_TEMPLATES_DIR=unset:")
 endif()
 
 # Keep dependency-light input/history contracts in the ordinary CTest inventory.

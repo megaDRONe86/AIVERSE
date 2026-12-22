@@ -136,11 +136,11 @@ static void stageAndRetire() {
             "ambiguous duplicate active plant journal accepted on load");
 }
 
-class NativeFallHost : public GameModule {
+class NativeFallHost {
 public:
     Entity tree = kNullEntity;
-    std::string name() const override { return "physis-terra-fall-ledger"; }
-    void setup(Simulation& sim, const Json&, const Json&) override {
+    std::string name() const { return "physis-terra-fall-ledger"; }
+    void setup(Simulation& sim, const Json&, const Json&) {
         pn::InstallOptions options;
         options.climate.width=options.climate.height=1;
         options.enableForces=true;
@@ -154,10 +154,10 @@ public:
         require(host::bindNatureFallPlant(
             sim.world(),tree,{7,44}),"native binding");
     }
-    void applyCommand(Simulation&, const Command&) override {}
-    void hashState(Simulation&, Hasher&) override {}
-    int result(Simulation&) override { return 0; }
-    bool serializeState(Simulation&, Archive& a) override {return a.ok();}
+    void applyCommand(Simulation&, const Command&) {}
+    void hashState(Simulation&, Hasher&) {}
+    int result(Simulation&) { return 0; }
+    bool serializeState(Simulation&, Archive& a) {return a.ok();}
 };
 
 static std::unique_ptr<Simulation> make(bool cow) {
@@ -171,10 +171,8 @@ static std::unique_ptr<Simulation> make(bool cow) {
 static std::uint64_t saveRollbackAndCow(bool cow) {
     auto sim=make(cow);
     auto& w=sim->world();
-    const Entity tree = w.resourceConst<host::NatureFallHostState>()
-            ->bindings.empty() ? kNullEntity :
-        Entity::fromPacked(w.resourceConst<host::NatureFallHostState>()
-            ->bindings.front().entityPacked);
+    Entity tree = kNullEntity;
+    w.eachExistingConst<host::NatureFallPlant>([&](Entity e, const host::NatureFallPlant&) { if (!tree.valid()) tree = e; });
     require(tree.valid() && w.alive(tree),"native root entity missing");
     const auto e=pending(w,tree,7);
     require(host::stageNatureFall(w,e,fallRecord(e,{7,44})) ==

@@ -26,14 +26,14 @@ struct Hero {
 };
 struct Bullet { uint8_t owner = 0, team = 0; Vec2 pos{}, vel{}; int32_t ttl = 0; };
 
-class HeroDuelModule final : public GameModule {
+class HeroDuelModule final {
 public:
     explicit HeroDuelModule(std::map<uint8_t, std::pair<int32_t, int32_t>> loadouts = {}) : loadouts_(std::move(loadouts)) {}
-    std::string name() const override { return "heroduel"; }
+    std::string name() const { return "heroduel"; }
 
-    void setup(Simulation& sim, const Json&, const Json& map) override {
+    void setup(Simulation& sim, const Json&, const Json& map) {
         const Json& cfg = map["heroDuel"];
-        size_ = Fixed::fromInt(cfg.getInt("size", 30));
+        size_ = Real::fromInt(cfg.getInt("size", 30));
         killsToWin_ = int32_t(cfg.getInt("killsToWin", 10));
         ticks_ = uint32_t(cfg.getInt("ticks", 2400));
         const int64_t hp = cfg.getInt("hp", 100);
@@ -42,7 +42,7 @@ public:
             Entity e = sim.world().create();
             Hero& h = sim.world().add<Hero>(e);
             h.slot = ps[i].slot; h.team = ps[i].team;
-            const Fixed t = Fixed::fromRatio(int64_t(i), int64_t(ps.size()));
+            const Real t = Real::fromRatio(int64_t(i), int64_t(ps.size()));
             h.spawn = {size_ / 2 + fxCosTurns(t) * (size_ / 3), size_ / 2 + fxSinTurns(t) * (size_ / 3)};
             h.pos = h.spawn;
             h.maxHp = h.hp = int32_t(hp);
@@ -51,7 +51,7 @@ public:
         sim.addSystem("heroes", [this](Simulation& s) { step(s); });
     }
 
-    void applyCommand(Simulation& sim, const Command& c) override {
+    void applyCommand(Simulation& sim, const Command& c) {
         Hero* h = hero(sim, c.player);
         if (!h) return;
         if (c.type == net::kCmdHeroInput) {
@@ -67,7 +67,7 @@ public:
         }
     }
 
-    void hashState(Simulation& sim, Hasher& hs) override {
+    void hashState(Simulation& sim, Hasher& hs) {
         sim.world().each<Hero>([&](Entity, Hero& h) {
             hs.u32(h.slot); hs.fx(h.pos.x); hs.fx(h.pos.y); hs.i32(h.hp); hs.i32(h.cooldown); hs.i32(h.respawn);
             hs.i32(h.dashCooldown); hs.i32(h.kills); hs.i32(h.deaths); hs.i64(direct_control::pack(h.input));
@@ -75,7 +75,7 @@ public:
         sim.world().each<Bullet>([&](Entity, Bullet& b) { hs.u32(b.owner); hs.fx(b.pos.x); hs.fx(b.pos.y); hs.fx(b.vel.x); hs.fx(b.vel.y); hs.i32(b.ttl); });
     }
 
-    int result(Simulation& sim) override {
+    int result(Simulation& sim) {
         std::map<uint8_t, int32_t> kills;
         sim.world().each<Hero>([&](Entity, Hero& h) { kills[h.team] += h.kills; });
         int best = 0; int32_t top = -1; bool tie = false;
@@ -100,15 +100,15 @@ public:
     }
 
 private:
-    Vec2 clamp(Vec2 p) const { return {fxClamp(p.x, Fixed{}, size_), fxClamp(p.y, Fixed{}, size_)}; }
+    Vec2 clamp(Vec2 p) const { return {fxClamp(p.x, Real{}, size_), fxClamp(p.y, Real{}, size_)}; }
 
     void step(Simulation& sim) {
         // Outcome state freezes once the match is decided, so every client's results report
         // (resultBlob) is identical however far past the result tick it has predicted.
         if (result(sim)) return;
         World& w = sim.world();
-        const Fixed speed = Fixed::fromRatio(6, int64_t(sim.tickRate()));       // 6 units / s
-        const Fixed bulletSpeed = Fixed::fromRatio(18, int64_t(sim.tickRate()));
+        const Real speed = Real::fromRatio(6, int64_t(sim.tickRate()));       // 6 units / s
+        const Real bulletSpeed = Real::fromRatio(18, int64_t(sim.tickRate()));
         std::vector<Bullet> spawn;
         w.each<Hero>([&](Entity, Hero& h) {
             if (h.dashCooldown) --h.dashCooldown;
@@ -123,7 +123,7 @@ private:
             }
         });
         std::vector<Entity> dead;
-        const Fixed r2 = Fixed::fromRatio(1, 1);
+        const Real r2 = Real::fromRatio(1, 1);
         w.each<Bullet>([&](Entity e, Bullet& b) {
             b.pos = b.pos + b.vel;
             if (--b.ttl <= 0) { dead.push_back(e); return; }
@@ -148,7 +148,7 @@ private:
     }
 
     std::map<uint8_t, std::pair<int32_t, int32_t>> loadouts_;
-    Fixed size_ = Fixed::fromInt(30);
+    Real size_ = Real::fromInt(30);
     int32_t killsToWin_ = 10;
     uint32_t ticks_ = 2400;
 };
