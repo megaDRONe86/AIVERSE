@@ -36,7 +36,14 @@ layer could be lost for good. Found by reading; not reproduced on a real GPU.
 - The game needs no change of its content (`aiversebuild --migrate --dry-run` only offers a project file). Its whole gate passed: bot
   matches on five maps, client pictures at two sizes, the mouse from the start screen into a match, two matches drawn to their end, the
   packed game. Same seeds give other matches than on 4.0.0; over 270 bot matches the shares of the races stayed within chance.
-- NOT RUN: `./run-tests.sh`, the Mac quick gate, Metal, D3D, Android, iOS. Engine tests that were run: see below.
+- Web build (Emscripten 6.0.13) in Chromium with software GL: loader, menu, a match, a building placed and finished, a second visit;
+  no error in the console, textured ground and painted creep.
+- Engine tests: the 52 test programs around view, camera, terrain, fog, paint, GL state, input and client were built, `ctest` started all
+  1067 tests. PASSED: 134, among them `aiverse_tests`, `aiverse_deferred_loading_tests`, `view_*`, `camera_*`, `terrain_*`, `local_fog`,
+  `engine_layers`, `genre_free_engine`, `ecs_strict_gate`, `ecs_only_engine`, `msvc_string_limits`. SKIPPED: 2. FAILED: 57, tests that
+  start tools which were not built here (`aiversemcp`, `aiverse_modeling`, `aiverse_clipinfo` and the like). The rest was NOT RUN: programs
+  not built.
+- NOT RUN: `./run-tests.sh`, the Mac quick gate, Metal, D3D, Android, iOS, a real GPU.
 
 ## Next step
 
