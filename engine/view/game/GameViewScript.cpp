@@ -195,6 +195,7 @@ int vPaintLayer(lua_State* L,Vm& vm) {
     p.opacity=std::clamp(p.opacity,0.f,1.f);p.border=std::clamp(p.border,0.f,0.4f);p.lift=std::clamp(p.lift,0.f,2.f);
     lua_getfield(L,1,"color");if(lua_istable(L,-1))for(int i=0;i<3;++i){lua_rawgeti(L,-1,i+1);float v=float(toDouble(L,-1));lua_pop(L,1);if(!std::isfinite(v)){lua_pop(L,1);return fail(vm,"invalid paint color");}p.color[i]=std::clamp(v,0.f,1.f);}lua_pop(L,1);
     lua_getfield(L,1,"landOnly");if(!lua_isnil(L,-1))p.landOnly=lua_toboolean(L,-1);lua_pop(L,1);
+    lua_getfield(L,1,"landSmooth");p.landSmooth=lua_toboolean(L,-1);lua_pop(L,1);
     // image = "<game file>", imageScale, edgeNoise, edgeScale, rimColor = {r, g, b [, a]} (render::PaintLayer)
     lua_getfield(L,1,"image");
     if(!lua_isnil(L,-1)){

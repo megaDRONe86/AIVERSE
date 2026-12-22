@@ -32,7 +32,8 @@ trails:destroy()   -- releases the layer and GPU resources on the next rendered 
 
 Options: `bounds={x,z,width,height}` (required for a surface), `resolution` (longest texture side,
 32..2048; default 512), RGB `color`, `opacity` (0..1), `border` (0..0.4 in mask-value units),
-`lift` (0..2 world units), `landOnly` (default true). Texture attachments use the source canvas;
+`lift` (0..2 world units), `landOnly` (default true), `landSmooth` (default false: with `landOnly`, the layer ends at a rounded outline of the
+land instead of the steps of its cells; for grounds that are painted, map key `terrainLook`). Texture attachments use the source canvas;
 paint that canvas directly. `copy_from(source)` requires an earlier-created source canvas,
 preventing cycles and making the per-frame processing order explicit. It discards earlier pending
 brushes on the destination; later brushes are drawn over the copy. Destroying its source makes the attachment invisible. Texture-reference

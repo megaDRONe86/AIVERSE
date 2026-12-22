@@ -2145,7 +2145,7 @@ TEST(script_paint_layer_image_and_edge_options) {
     Json sources=Json::object();
     sources.set("scripts/view/creep.lua",Json::string(R"LUA(
 local c=view.paint_layer{bounds={0,0,96,64},resolution=512,color={1,1,1},image="textures/creep.png",imageScale=7,
- edgeNoise=0.9,edgeScale=1.6,rimColor={0.24,0.05,0.27}}
+ edgeNoise=0.9,edgeScale=1.6,rimColor={0.24,0.05,0.27},landSmooth=true}
 c:stroke(10,10,10,10,{radius=3,softness=1})
 assert(not pcall(view.paint_layer,{bounds={0,0,8,8},image="../outside.png"}))
 assert(not pcall(view.paint_layer,{bounds={0,0,8,8},image="/absolute.png"}))
@@ -2166,6 +2166,7 @@ assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},edg
     auto& layer=layers->layers.begin()->second;
     CHECK(layer.image=="textures/creep.png");
     CHECK(layer.imageScale==7.f);
+    CHECK(layer.landOnly&&layer.landSmooth);
     CHECK(layer.edgeNoise==0.5f);   // clamped
     CHECK(std::abs(layer.edgeScale-1.6f)<0.0001f);
     CHECK(std::abs(layer.rimColor[0]-0.24f)<0.0001f&&layer.rimColor[3]==0.55f);   // alpha left out: the default

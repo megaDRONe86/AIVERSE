@@ -5,11 +5,49 @@
 #include "../../platform/Platform.h"
 #include "../../render/TextureCache.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
 namespace aiverse::game {
 namespace {
+// landSmooth: the outline of the land as the half level of the cells blurred by a Gaussian (kLandBlur cells): corners round
+// off, straight edges stay where they are. Only the cells beside the edge are cut up; the mesh is built once per map.
+constexpr float kLandBlur=0.62f;
+constexpr int kLandCut=3;                       // pieces a side of such a cell
+bool landCell(const MapGrid& g,int w,int h,int x,int y){
+    x=std::clamp(x,0,w-1);y=std::clamp(y,0,h-1);return (g.flags[size_t(y*w+x)]&kCellGround)!=0;
+}
+bool nearLandEdge(const MapGrid& g,int w,int h,int x,int y){
+    const bool land=landCell(g,w,h,x,y);
+    for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)if(landCell(g,w,h,x+dx,y+dy)!=land)return true;
+    return false;
+}
+float landValue(const MapGrid& g,int w,int h,float x,float y){
+    const auto share=[](float cell,float at){const auto phi=[](float v){return 0.5f*std::erf(v/(kLandBlur*1.41421356f));};return phi(cell+1-at)-phi(cell-at);};
+    const int cx=int(std::floor(x)),cy=int(std::floor(y));
+    float sum=0,all=0;
+    for(int j=cy-2;j<=cy+2;++j)for(int i=cx-2;i<=cx+2;++i){
+        const float k=share(float(i),x)*share(float(j),y);all+=k;if(landCell(g,w,h,i,j))sum+=k;
+    }
+    return sum/all-0.5f;
+}
+// Calls quad(a,b,c,d) with the pieces of cell x, y that are land, in the winding of the whole cells.
+template<class Quad> void smoothLandCell(const MapGrid& g,int w,int h,int x,int y,Quad quad){
+    using P=std::array<float,2>;
+    for(int j=0;j<kLandCut;++j)for(int i=0;i<kLandCut;++i){
+        const float s=1.f/kLandCut,x0=float(x)+float(i)*s,y0=float(y)+float(j)*s;
+        const P c[4]={{x0,y0},{x0,y0+s},{x0+s,y0+s},{x0+s,y0}};
+        float v[4];for(int k=0;k<4;++k)v[k]=landValue(g,w,h,c[k][0],c[k][1]);
+        P out[8];int n=0;
+        for(int k=0;k<4;++k){
+            const int q=(k+1)%4;
+            if(v[k]>=0)out[n++]=c[k];
+            if((v[k]>=0)!=(v[q]>=0)){const float t=v[k]/(v[k]-v[q]);out[n++]={c[k][0]+(c[q][0]-c[k][0])*t,c[k][1]+(c[q][1]-c[k][1])*t};}
+        }
+        for(int k=1;k+1<n;k+=2)quad(out[0],out[k],out[k+1],out[std::min(k+2,n-1)]);
+    }
+}
 // Manual mask surface. U0: vp; bounds (x, z, w, h); color; style (opacity, border); image (x textured, y repeats per
 // world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (alpha), tex1: the
 // layer's tiled image (repeat + mipmaps; the mask again when the layer has none). The edge noise is two octaves of
@@ -496,10 +534,17 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
   if(key!=l.meshKey||!l.mesh.vb.valid()){
   render::MeshBuilder mb;
   for(int y=0;y<h_;++y)for(int x=0;x<w_;++x){
-   int i=y*w_+x;if(p.landOnly&&!(g.flags[i]&kCellGround))continue;
+   int i=y*w_+x;
+   const bool edge=p.landOnly&&p.landSmooth&&nearLandEdge(g,w_,h_,x,y);
+   if(p.landOnly&&!edge&&!(g.flags[i]&kCellGround))continue;
    if(vision&&(size_t(i)>=vision->size()||(*vision)[i]==0))continue;
    if(x+1<p.x||y+1<p.z||x>p.x+p.w||y>p.z+p.h)continue;
    auto point=[&](float xx,float zz){return render::float3{xx,view.heightAt(g,xx,zz)+p.lift,zz};};
+   if(edge){
+    smoothLandCell(g,w_,h_,x,y,[&](const std::array<float,2>& a,const std::array<float,2>& b,const std::array<float,2>& c,const std::array<float,2>& d){
+     mb.quad(point(a[0],a[1]),point(b[0],b[1]),point(c[0],c[1]),point(d[0],d[1]));});
+    continue;
+   }
    mb.quad(point(float(x),float(y)),point(float(x),float(y+1)),point(float(x+1),float(y+1)),point(float(x+1),float(y)));
   }
   // Upload the replacement before retiring old frame-visible geometry.
