@@ -41,7 +41,7 @@ struct App {
     }
     void submit(uint16_t type,int64_t param=0,int other=0) {
         if(paused||sim->result())return;
-        Command c;c.player=1;c.type=type;c.param=param;c.point.x=Fixed::fromInt(other);sim->submit(c);
+        Command c;c.player=1;c.type=type;c.param=param;c.point.x=Real::fromInt(other);sim->submit(c);
     }
     void box(const world::Bounds& b,render::float4 color) {
         auto base=Vec3{(b.min.x+b.max.x)/2,b.min.y,(b.min.z+b.max.z)/2};
@@ -109,7 +109,7 @@ struct App {
             renderer.beginScene(cam,device.framebufferWidth(),device.framebufferHeight());
             for(const auto& [id,c]:motion->collision().colliders()){(void)id;box(c.bounds,{0.24f,0.3f,0.4f,1});}
             for(const auto& c:motion->checkpoints())box(c,{0.2f,0.7f,0.35f,1});
-            for(const auto& a:s.actors)box({a.body.pos-Vec3{Fixed::fromRatio(3,10),{},Fixed::fromRatio(3,10)},a.body.pos+Vec3{Fixed::fromRatio(3,10),Fixed::fromRatio(18,10),Fixed::fromRatio(3,10)}},{0.9f,0.5f,0.15f,1});
+            for(const auto& a:s.actors)box({a.body.pos-Vec3{Real::fromRatio(3,10),{},Real::fromRatio(3,10)},a.body.pos+Vec3{Real::fromRatio(3,10),Real::fromRatio(18,10),Real::fromRatio(3,10)}},{0.9f,0.5f,0.15f,1});
         }else renderer.beginScene(cam,device.framebufferWidth(),device.framebufferHeight());
         gfx::PassDesc pass;pass.clearColor[0]=0.06f;pass.clearColor[1]=0.08f;pass.clearColor[2]=0.12f;renderer.render(pass);
         ImGui::SetNextWindowPos({20,20},ImGuiCond_Once);ImGui::SetNextWindowSize(board?ImVec2(900,580):ImVec2(420,230),ImGuiCond_Once);
@@ -146,10 +146,16 @@ int aiverseMain(int argc,char** argv) {
         if(mapFile.empty())map=read(manifest["maps"][0].getStr("file","map.json"));
         else {std::string text;if(!platform::readContentFile(mapFile,text))throw JsonError("cannot read selected map");map=Json::parse(text);}
         if(!app.automatic&&!map["players"].items().empty())map.member("players").itemsMut()[0].set("bot",Json::fromBool(false));
-        std::unique_ptr<GameModule> module;
-        if(rules.has("board")){auto m=std::make_unique<genres::BoardModule>();app.board=m.get();module=std::move(m);}
-        else {auto m=std::make_unique<genres::MotionModule>();app.motion=m.get();module=std::move(m);}
-        app.sim=std::make_unique<Simulation>(SimConfig{17,60,0},std::move(module));app.sim->setup(rules,map);
+        if (rules.has("board")) {
+            auto m=std::make_unique<genres::BoardModule>();
+            app.board=m.get();
+            app.sim=std::make_unique<Simulation>(SimConfig{17,60,0},std::move(m));
+        } else {
+            auto m=std::make_unique<genres::MotionModule>();
+            app.motion=m.get();
+            app.sim=std::make_unique<Simulation>(SimConfig{17,60,0},std::move(m));
+        }
+        app.sim->setup(rules,map);
         app.init(d);};cb.frame=[&](auto& d,double dt){app.frame(d,dt);};cb.event=[&](const auto& e){app.event(e);};cb.shutdown=[&]{app.shutdown(*device);};
         return platform::run(cfg,cb);
     }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}

@@ -2,6 +2,7 @@
 // server rooms and matchmaking. Run: ./aiverse_net_tests (from the repo root or with AIVERSE_SOURCE_DIR).
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -19,6 +20,7 @@
 #include "engine/net/lockstep/Lockstep.h"
 #include "engine/net/lockstep/Desync.h"
 #include "engine/net/lockstep/MatchRecord.h"
+#include "engine/net/lockstep/TimeTravel.h"
 #include "engine/sim/ReplayKeyframes.h"
 #include "engine/game/Components.h"
 #include "engine/net/MatchTicket.h"
@@ -229,21 +231,23 @@ static void pump(NetPlayer& p, uint64_t now, double dt) {
     }
 }
 
-// Per-run folder under the system temp dir: a fixed /tmp path collides with leftovers of other
-// users/runs, and the app bundle's cwd is read-only on macOS.
-static const std::string kReplayDir = [] {
-    std::error_code ec;
-    auto base = std::filesystem::temp_directory_path(ec);
-    if (ec) base = ".";
-    auto dir = base / ("aiverse_net_test_replays-" + std::to_string(net::nowMs()));
-    std::filesystem::create_directories(dir, ec);
-    return dir.string();
+// Two matches can finish in the same filesystem timestamp. Never choose a replay
+// from another test by comparing modification times across the whole run.
+static const std::filesystem::path kReplayRoot = [] {
+    namespace fs = std::filesystem;
+    const auto base = fs::temp_directory_path();
+    const auto prefix = "aiverse_net_test_replays-" + std::to_string(net::nowMs()) + "-";
+    for (unsigned i = 0;; ++i) {
+        auto dir = base / (prefix + std::to_string(i));
+        if (fs::create_directory(dir)) return dir;
+    }
 }();
+static std::string replayDir;
 
 static net::ServerConfig testServerConfig() {
     net::ServerConfig cfg;
     cfg.udpPort = 0; cfg.wsPort = 0; cfg.log = false;
-    cfg.replayDir = kReplayDir;
+    cfg.replayDir = replayDir;
     cfg.gameDirs[gameIdOf(kSkirmish)] = kSkirmish;
     cfg.gameDirs[gameIdOf(kMushrooms)] = kMushrooms;
     cfg.surrenderCommand = game::kCmdSurrender;
@@ -275,7 +279,7 @@ static bool verifyLatestReplay(uint64_t expectHash, std::string* name = nullptr,
                                int* result = nullptr, Replay* out = nullptr) {
     std::filesystem::path latest;
     std::error_code ec;
-    for (auto& e : std::filesystem::directory_iterator(kReplayDir, ec))
+    for (auto& e : std::filesystem::directory_iterator(replayDir, ec))
         if (latest.empty() || e.last_write_time() > std::filesystem::last_write_time(latest)) latest = e.path();
     Replay rep;
     if (latest.empty() || !rep.load(latest.string())) return false;
@@ -350,7 +354,6 @@ static void printSession(NetPlayer& p) {
 }
 
 TEST(net_room_match_with_rollback_and_spectator) {
-    { std::error_code ec; std::filesystem::remove_all(kReplayDir, ec); }
     net::Server srv(testServerConfig());
     NetPlayer a{"Alice", kMushrooms}, b{"Bob", kMushrooms}, spec{"Watcher", kMushrooms};
     connectPlayer(srv, a, {35, 50, 1}, 101);   // high jitter: predictions miss, rollbacks happen
@@ -686,6 +689,78 @@ TEST(net_server_verdict_matches_offline_on_a_tile_map) {
     CHECK(!netgame::makeArbiter({{job.gameId, dir}})(job).ok);
 }
 
+// The browser transport has no control-frame timing. Drive the application protocol with a virtual clock.
+TEST(net_pong_rtt_fallback) {
+    struct Link final : net::Conn {
+        std::deque<net::Bytes> inbox;
+        uint64_t ping = 0;
+        uint32_t native = 0;
+        bool closed = false;
+        void send(const net::Bytes& msg) override {
+            ByteReader r(msg.data(), msg.size());
+            if (net::Msg(r.u8()) == net::Msg::Ping) ping = r.u64();
+        }
+        bool recv(net::Bytes& msg) override {
+            if (inbox.empty()) return false;
+            msg = std::move(inbox.front());
+            inbox.pop_front();
+            return true;
+        }
+        void update(uint64_t) override {}
+        net::ConnState state() const override { return closed ? net::ConnState::Closed : net::ConnState::Connected; }
+        void close() override { closed = true; }
+        uint32_t rttMs() const override { return native; }
+        std::string describe() const override { return "test clock"; }
+        void pong(uint64_t stamp) {
+            net::Writer w(net::Msg::Pong);
+            w.u64(stamp);
+            w.u32(0);
+            inbox.push_back(w.buf);
+        }
+    };
+    for (uint32_t delay : {50u, 100u, 200u}) {
+        auto sim = makeSim(kSkirmish, "maps/valley.json", 1);
+        auto link = std::make_unique<Link>();
+        auto* wire = link.get();
+        net::NetClient client(std::move(link), net::ClientIdentity{});
+        net::WelcomeMsg welcome;
+        welcome.reconnectToken = 7;
+        wire->inbox.push_back(net::encode(welcome));
+        client.update(3000);
+        CHECK(wire->ping == 3000);
+        wire->pong(wire->ping - 1);
+        wire->pong(wire->ping);
+        wire->inbox.back().pop_back(); // truncated server tick
+        client.update(3010);
+        CHECK(client.rttMs() == 0);
+        wire->pong(wire->ping);
+        wire->inbox.push_back(net::encode(net::MatchStartMsg{}));
+        wire->inbox.push_back(net::encode(net::TickBatchMsg{}));
+        client.update(3000 + delay);
+        CHECK(client.rttMs() == delay);
+        client.attach(*sim);
+        CHECK(client.session() != nullptr);
+        if (!client.session()) return;
+        const auto offset = int32_t(delay * sim->tickRate() / 2000);
+        CHECK(client.session()->drift(3000 + delay) == -offset);
+        wire->pong(wire->ping); // duplicate must not skew the estimate
+        wire->inbox.push_back(net::encode(net::TickBatchMsg{}));
+        client.update(3300);
+        CHECK(client.rttMs() == delay && client.session()->drift(3300) == -offset);
+        client.update(5100);
+        CHECK(wire->ping == 5100);
+        wire->pong(wire->ping);
+        client.update(5100 + delay + 80);
+        CHECK(client.rttMs() == delay + 10);
+        wire->native = 17;
+        CHECK(client.rttMs() == 17);
+        wire->close();
+        client.setReconnect([] { return std::make_unique<Link>(); });
+        client.update(5500);
+        CHECK(client.rttMs() == 0);
+    }
+}
+
 // Wraps a client connection so a test can cut it like a dead network link.
 struct CuttableConn final : net::Conn {
     std::unique_ptr<net::Conn> inner;
@@ -819,6 +894,106 @@ TEST(net_markup_pause_stops_everyone_at_one_tick) {
     if (sa) CHECK(verifyLatestReplay(sa->resultHash()));
 }
 
+// ---------------- LivePatch edits in a paused network match (Stage 50) ----------------
+TEST(net_markup_live_edit_reaches_everyone_at_the_stop_tick) {
+    {
+        net::LivePatchMsg m; m.tick = 77; m.byClient = 5; m.first = 2;
+        LiveEdit e; e.op = LiveEditOp::Remove; e.entity = {4, 1};
+        m.commands.push_back(encodeLiveEdit(e));
+        net::Bytes bytes = net::encode(m, true);
+        ByteReader r(bytes.data(), bytes.size());
+        CHECK(net::Msg(r.u8()) == net::Msg::LivePatchApply);
+        net::LivePatchMsg d;
+        CHECK(net::decode(r, d) && d.tick == 77 && d.byClient == 5 && d.first == 2 && d.commands.size() == 1 &&
+              sameLiveCommand(d.commands[0], m.commands[0]));
+        net::LivePatchMsg bad = m; bad.commands[0].player = 1;   // only system live commands travel
+        net::Bytes bb = net::encode(bad, false);
+        ByteReader r2(bb.data(), bb.size());
+        net::LivePatchMsg bd;
+        CHECK(net::Msg(r2.u8()) == net::Msg::LivePatchCommit && !net::decode(r2, bd));
+    }
+
+    net::Server srv(testServerConfig());
+    NetPlayer a{"Editor", kMushrooms}, b{"Peer", kMushrooms};
+    uint64_t now = 1000, outageEnd = 0;
+    auto cut = std::make_shared<bool>(false);
+    auto open = [&](net::LoopbackOptions link) -> std::unique_ptr<net::Conn> {
+        auto [c, sv] = net::makeLoopbackPair(link);
+        srv.addConnection(std::move(sv));
+        *cut = false;
+        return std::make_unique<CuttableConn>(std::move(c), cut);
+    };
+    uint64_t outageA = 0;
+    auto cutA = std::make_shared<bool>(false);
+    auto openA = [&](net::LoopbackOptions link) -> std::unique_ptr<net::Conn> {
+        auto [c, sv] = net::makeLoopbackPair(link);
+        srv.addConnection(std::move(sv));
+        *cutA = false;
+        return std::make_unique<CuttableConn>(std::move(c), cutA);
+    };
+    a.net = std::make_unique<net::NetClient>(openA({30, 15, 51}), net::ClientIdentity{"Editor", gameIdOf(kMushrooms), 811});
+    a.net->setReconnect([&]() -> std::unique_ptr<net::Conn> { return now < outageA ? nullptr : openA({30, 15, 54}); });
+    b.net = std::make_unique<net::NetClient>(open({40, 15, 52}), net::ClientIdentity{"Peer", gameIdOf(kMushrooms), 812});
+    b.net->setReconnect([&]() -> std::unique_ptr<net::Conn> { return now < outageEnd ? nullptr : open({40, 15, 53}); });
+    net::RoomSettings rs; rs.rollbackWindow = 8;
+    CHECK(startRoomMatch(srv, a, b, now, rs));
+    auto step = [&](int ms) { for (int i = 0; i < ms; i += 5, now += 5) { srv.update(now); pump(a, now, .005); pump(b, now, .005); } };
+    auto count = [](NetPlayer& p, const char* key) { return std::count(p.log.begin(), p.log.end(), std::string(key)); };
+    step(3000);
+    CHECK(a.sim && b.sim && a.net->session() && b.net->session());
+    if (!a.sim || !b.sim || !a.net->session() || !b.net->session()) return;
+
+    // Without the pause nobody may edit: the session owns the ticks.
+    LiveEdit move; move.op = LiveEditOp::SetField; move.component = "Transform"; move.field = "pos";
+    a.sim->world().each<game::Unit>([&](Entity e, game::Unit&) { if (move.entity == kNullEntity && !a.sim->world().has<game::Footprint>(e)) move.entity = e; });
+    CHECK(move.entity != kNullEntity);
+    move.value = {q16(Real::fromInt(3)), 0, q16(Real::fromInt(4))};
+    CHECK(a.sim->applyLiveEdit(move) == LiveEditResult::Hosted);
+
+    a.net->requestMarkupPause(true);
+    step(2000);
+    CHECK(a.net->pauseReached() && b.net->pauseReached());
+    const uint32_t stopAt = a.sim->tick();
+    CHECK(b.sim->tick() == stopAt && a.sim->checksum() == b.sim->checksum());
+
+    // B is not the pauser: it may not edit or commit.
+    b.sim->setLiveEditHold(b.net->pausedByMe() && b.net->pauseReached());
+    CHECK(b.sim->applyLiveEdit(move) == LiveEditResult::Hosted);
+    CHECK(!b.net->commitLivePatch({encodeLiveEdit(move)}));
+
+    // A edits at the stop tick (MARKUP Accept), B's link is down while A commits.
+    a.sim->setLiveEditHold(a.net->pausedByMe() && a.net->pauseReached());
+    { auto r = a.sim->applyLiveEdit(move); CHECK(r == LiveEditResult::Ok); if (r != LiveEditResult::Ok) std::printf("    move: %s %s\n", liveEditResultName(r), a.sim->liveEditWhy().c_str()); }
+    LiveEdit heal = move; heal.component = "Unit"; heal.field = "hp"; heal.value = {q16(Real::fromInt(1))};
+    CHECK(a.sim->applyLiveEdit(heal) == LiveEditResult::Ok);
+    const auto sent = a.sim->boundaryLiveCommands();
+    CHECK(sent.size() == 2);
+    CHECK(a.sim->checksum() != b.sim->checksum());
+    // Both links are down while A commits and asks to resume: A resends after its reconnect, the server keeps
+    // the edits once and B gets them after its own reconnect; A's resume waits for the server's acknowledgement.
+    *cut = true; outageEnd = now + 1500;
+    *cutA = true; outageA = now + 2500;
+    CHECK(a.net->commitLivePatch(sent));
+    CHECK(!a.net->livePatchAcknowledged());
+    a.net->requestMarkupPause(false);                    // held until the server has the edits
+    step(1000);
+    CHECK(a.net->matchPause() && a.sim->tick() == stopAt && b.sim->tick() == stopAt);
+    step(6000);                                          // both back; A resent, the server acknowledged, then resumed
+    CHECK(a.net->livePatchAcknowledged());
+    CHECK(b.net->livePatchTick() == stopAt && !b.net->livePatchPending());
+    CHECK(count(b, "net.markup.patch_applied") == 1 && count(b, "net.markup.patch_refused") == 0);
+    CHECK(count(a, "net.markup.patch_unsent") == 0);
+    CHECK(!a.net->matchPause() && !b.net->matchPause() && a.sim->tick() > stopAt + 20 && b.sim->tick() > stopAt + 20);
+    a.sim->setLiveEditHold(false);
+
+    // The same match runs on with the edit on both sides, no desync, and the replay agrees.
+    runUntilEnd(srv, {&a, &b}, now, 400000);
+    CHECK(a.ended && b.ended && a.endResult == b.endResult && !a.desync && !b.desync);
+    auto* sa = a.net->session(); auto* sb = b.net->session();
+    CHECK(sa && sb && sa->resultHash() == sb->resultHash());
+    if (sa) CHECK(verifyLatestReplay(sa->resultHash()));
+}
+
 // ---------------- localization of network texts ----------------
 TEST(net_texts_are_localization_keys) {
     auto readTable = [](const std::string& lang) {
@@ -875,7 +1050,7 @@ TEST(net_texts_are_localization_keys) {
 // A copy of the mushrooms game with a time limit that doubles the game speed after 10 game seconds.
 static std::string speedGameDir() {
     namespace fs = std::filesystem;
-    const fs::path dir = fs::path(kReplayDir) / "speedgame";
+    const fs::path dir = kReplayRoot / "speedgame";
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::copy(kMushrooms, dir, fs::copy_options::recursive, ec);
@@ -915,6 +1090,38 @@ TEST(net_match_clock_follows_the_game_speed) {
     // time up after 60 game seconds: 10 at speed 1 + 50 at speed 2 = 35 real seconds (not 60)
     CHECK(now - 1000 < 50000);
     CHECK(a.net->session() && verifyLatestReplay(a.net->session()->resultHash()));
+}
+
+TEST(net_render_alpha_follows_session_clock) {
+    auto sim = makeSim(kSkirmish, "maps/valley.json", 9);
+    auto reference = makeSim(kSkirmish, "maps/valley.json", 9);
+    net::RollbackSession ses(*sim, {}, {1}, [](uint32_t, const std::vector<Command>&) {}, [](uint32_t, uint64_t) {});
+    ses.confirm(0, 400, {});
+    CHECK(sim->tickRate() == 20 && ses.renderAlpha() == 0);
+    for (int frame = 1; frame <= 60; ++frame) {
+        int steps = ses.update(1.0 / 60, frame * 1000 / 60);
+        for (int i = 0; i < steps; ++i) reference->step();
+        CHECK(std::abs(sim->tick() + ses.renderAlpha() - frame / 3.0) < 1e-6);
+        CHECK(sim->alpha() == 0);
+    }
+    CHECK(sim->tick() == reference->tick() && sim->checksum() == reference->checksum());
+    ses.setStopTick(sim->tick());
+    CHECK(ses.update(.2, 1200) == 0 && ses.renderAlpha() == 1);
+    ses.setStopTick(UINT32_MAX);
+    CHECK(ses.update(0, 1200) == 1 && ses.renderAlpha() == 0);
+    CHECK(ses.update(1, 2200) == 8 && ses.renderAlpha() == 1);
+}
+
+TEST(net_render_alpha_survives_late_input_and_rate_change) {
+    auto sim = makeSim(kSkirmish, "maps/valley.json", 9);
+    net::RollbackSession ses(*sim, {}, {1}, [](uint32_t, const std::vector<Command>&) {}, [](uint32_t, uint64_t) {});
+    CHECK(ses.update(.075, 75) == 1);
+    Command late{}; late.player = 2; late.tick = 0;
+    ses.confirm(0, 1, {late});
+    CHECK(ses.update(0, 75) == 0 && ses.stats().rollbacks == 1);
+    CHECK(std::abs(ses.renderAlpha() - .5) < 1e-6);
+    ses.clockRate(sim->tick(), net::kClockRateOne / 2, 0, 75);
+    CHECK(ses.update(.025, 100) == 0 && std::abs(ses.renderAlpha() - .75) < 1e-6);
 }
 
 TEST(net_clock_rate_messages_are_optional) {
@@ -972,7 +1179,7 @@ TEST(desync_sections_keep_the_checksum_and_name_the_diverged_entity) {
 
     // Diverge one unit's hit points on B only.
     Entity victim = kNullEntity;
-    b->world().each<game::Unit>([&](Entity e, game::Unit& u) { if (victim == kNullEntity) { victim = e; u.hp = u.hp + Fixed::fromInt(1); } });
+    b->world().each<game::Unit>([&](Entity e, game::Unit& u) { if (victim == kNullEntity) { victim = e; u.hp = u.hp + Real::fromInt(1); } });
     CHECK(victim != kNullEntity);
     rb = net::lockstep::captureDesync(*b, 2, true);
     CHECK(!rb.state.empty());
@@ -997,6 +1204,147 @@ TEST(desync_sections_keep_the_checksum_and_name_the_diverged_entity) {
     CHECK(net::lockstep::diffDesync(ra, back).sections.size() == 1);
     rb.tick += 1;
     CHECK(!net::lockstep::diffDesync(ra, rb).comparable);
+}
+
+// ---------------- time-travel debugger (docs/time-travel.md) ----------------
+// A bot match on skirmish recorded as a replay (commands + checkpoints every 20 ticks) and its straight-run checksums.
+static Replay recordBotReplay(uint32_t ticks, std::vector<uint64_t>& straight) {
+    auto sim = makeSim(kSkirmish, "maps/valley.json", 9);
+    std::vector<game::ComputerPlayer> bots;
+    for (auto& p : sim->players()) bots.emplace_back(p.slot, 9);
+    Replay rep;
+    rep.module = "game"; rep.rulesPath = kSkirmish + "/rules.json"; rep.mapPath = kSkirmish + "/maps/valley.json";
+    rep.dataHash = hashFileContents({rep.rulesPath, rep.mapPath}); rep.seed = 9;
+    rep.tickRate = sim->config().tickRate; rep.inputDelay = sim->config().inputDelayTicks;
+    straight = {sim->checksum()};
+    while (sim->tick() < ticks) {
+        for (auto& bot : bots) bot.update(*sim);
+        sim->step();
+        straight.push_back(sim->checksum());
+        if (sim->tick() % rep.checksumInterval == 0) rep.checksums.push_back({sim->tick(), straight.back()});
+    }
+    rep.endTick = sim->tick(); rep.finalChecksum = straight.back();
+    rep.commands = sim->executedCommands();
+    return rep;
+}
+
+static std::unique_ptr<Simulation> timeTravelSim(const Replay& r) {
+    SimConfig cfg; cfg.seed = r.seed; cfg.tickRate = r.tickRate; cfg.inputDelayTicks = r.inputDelay;
+    auto sim = std::make_unique<Simulation>(cfg, std::make_unique<game::GameCore>());
+    sim->setup(Json::parseFile(r.rulesPath), Json::parseFile(r.mapPath));
+    return sim;
+}
+
+TEST(time_travel_seeks_any_tick_and_shows_component_values) {
+    std::vector<uint64_t> straight;
+    const Replay rep = recordBotReplay(400, straight);
+    CHECK(!rep.commands.empty());
+    net::lockstep::ReplaySession s; std::string err;
+    CHECK(s.open(rep, timeTravelSim, &err, 50));
+    CHECK(s.tick() == 0 && s.checksum() == straight[0]);
+    // forward, back past several keyframes, forward again: every tick reproduces the straight run
+    for (uint32_t t : {250u, 37u, 399u, 120u, 121u, 0u, 400u, 260u}) {
+        CHECK(s.seek(t));
+        CHECK(s.tick() == t && s.checksum() == straight[t]);
+    }
+    CHECK(s.seek(100000) && s.tick() == 400);   // clamped to the end
+    CHECK(s.step(-15) && s.tick() == 385 && s.checksum() == straight[385]);
+    CHECK(s.seek(240));
+    CHECK(s.recordedChecksum() && *s.recordedChecksum() == straight[240]);
+    CHECK(s.seek(241) && !s.recordedChecksum());
+    CHECK(s.keyframes() > 2);
+    const auto cmds = s.commandsIn(0, 400);
+    CHECK(cmds.size() == rep.commands.size());
+
+    // State with values: a value-capturing pass changes no checksum and labels unit components.
+    const uint64_t before = s.checksum();
+    const auto state = s.capture(2, true);
+    CHECK(s.checksum() == before && state.checksum == before && state.sections.captureValues);
+    std::set<std::string> components;
+    size_t unitSections = 0;
+    for (auto& e : state.sections.entries) {
+        if (e.name != "game.unit") continue;
+        ++unitSections;
+        CHECK(!e.values.empty());
+        for (auto& v : e.values) if (v.label < state.sections.labels.size()) components.insert(state.sections.labels[v.label]);
+    }
+    CHECK(unitSections > 0 && components.count("Unit") && components.count("Transform") && components.count("Owner"));
+    // Section hashes do not depend on value capture.
+    const auto plain = s.capture(2, false);
+    CHECK(plain.sections.entries.size() == state.sections.entries.size());
+    bool sameHashes = plain.sections.entries.size() == state.sections.entries.size();
+    for (size_t i = 0; sameHashes && i < plain.sections.entries.size(); ++i) sameHashes = plain.sections.entries[i].hash == state.sections.entries[i].hash;
+    CHECK(sameHashes);
+
+    // Reports with values survive a round trip; a v1 report (before values) still reads.
+    net::lockstep::DesyncReport back;
+    CHECK(back.decode(state.encode(), &err) && back.sections.captureValues && back.sections.labels == state.sections.labels);
+    CHECK(back.sections.entries.size() == state.sections.entries.size() &&
+          back.sections.entries.back().values.size() == state.sections.entries.back().values.size());
+    std::string v1 = plain.encode();
+    v1.resize(v1.size() - 4 - 4 - plain.sections.entries.size());   // v2 adds the mark levels and one u32 (no values)
+    v1[4] = 1; v1[5] = v1[6] = v1[7] = 0;
+    CHECK(back.decode(v1, &err) && !back.sections.captureValues && back.sections.entries.size() == plain.sections.entries.size());
+}
+
+TEST(time_travel_finds_the_first_divergent_tick_and_component) {
+    std::vector<uint64_t> straight;
+    const Replay rep = recordBotReplay(400, straight);
+    // B: the same match with one player command missing (a lost input).
+    Replay other = rep;
+    size_t drop = 0;
+    while (drop < other.commands.size() && (other.commands[drop].tick < 100 || other.commands[drop].units.empty())) ++drop;
+    CHECK(drop < other.commands.size());
+    if (drop >= other.commands.size()) return;
+    const uint32_t lostTick = other.commands[drop].tick;
+    other.commands.erase(other.commands.begin() + ptrdiff_t(drop));
+
+    net::lockstep::ReplaySession a, b; std::string err;
+    CHECK(a.open(rep, timeTravelSim, &err, 50) && b.open(other, timeTravelSim, &err, 50));
+    const auto d = net::lockstep::findFirstDivergence(a, b);
+    CHECK(d.comparable && d.diverged);
+    CHECK(d.tick >= lostTick && d.tick <= lostTick + 2);
+    CHECK(d.lastEqualTick + 1 == d.tick && d.checksumA != d.checksumB);
+    CHECK(a.tick() == d.tick && b.tick() == d.tick);
+    CHECK(d.hasDiff && !d.diff.sections.empty());
+    bool named = false;
+    for (auto& x : d.diff.sections) if (x.hasValue && !x.label.empty()) named = true;
+    if (!named) std::printf("%s", net::lockstep::formatDesyncDiff(d.diff).c_str());
+    CHECK(named);   // a differing unit section names the component and value
+    CHECK(net::lockstep::formatDesyncDiff(d.diff).find(" value ") != std::string::npos);
+    // A stride finds the same tick (narrowed back through keyframes).
+    const auto coarse = net::lockstep::findFirstDivergence(a, b, 0, net::lockstep::kToEnd, 64);
+    CHECK(coarse.diverged && coarse.tick == d.tick && coarse.lastEqualTick == d.lastEqualTick && coarse.comparedTicks < d.comparedTicks);
+    // Identical replays never diverge.
+    net::lockstep::ReplaySession c;
+    CHECK(c.open(rep, timeTravelSim, &err));
+    const auto same = net::lockstep::findFirstDivergence(a, c, 0, net::lockstep::kToEnd, 25);
+    CHECK(same.comparable && !same.diverged && same.tick == 400);
+    // Another match is not comparable.
+    Replay seed = rep; seed.seed = 10;
+    net::lockstep::ReplaySession e;
+    CHECK(e.open(seed, timeTravelSim, &err));
+    CHECK(!net::lockstep::findFirstDivergence(a, e).comparable);
+
+    // Across machines: A's per-tick trace against B's run gives the same exact tick.
+    auto trace = net::lockstep::traceReplay(a);
+    CHECK(trace.startTick == 0 && trace.checksums.size() == 401 && trace.checksums[123] == straight[123]);
+    net::lockstep::ChecksumTrace back;
+    CHECK(back.decode(trace.encode(), &err) && back.checksums == trace.checksums && back.seed == trace.seed);
+    const auto t = net::lockstep::compareTrace(b, back);
+    CHECK(t.comparable && t.diverged && t.tick == d.tick && b.tick() == d.tick && !t.hasDiff);
+    CHECK(!net::lockstep::compareTrace(c, back).diverged);
+}
+
+TEST(time_travel_restore_check_reproduces_the_straight_run) {
+    std::vector<uint64_t> straight;
+    const Replay rep = recordBotReplay(300, straight);
+    const auto snap = net::lockstep::checkRestore(rep, timeTravelSim, net::lockstep::RestoreKind::Snapshot, 50, 10);
+    if (!snap.ok) std::printf("snapshot restore: %s %s", snap.problem.c_str(), net::lockstep::formatDesyncDiff(snap.divergence.diff).c_str());
+    CHECK(snap.ok && snap.restores == 6 && snap.divergence.comparedTicks == 60);
+    const auto save = net::lockstep::checkRestore(rep, timeTravelSim, net::lockstep::RestoreKind::Save, 100, 10);
+    if (!save.ok) std::printf("save restore at %u: %s %s", save.restoredAt, save.problem.c_str(), net::lockstep::formatDesyncDiff(save.divergence.diff).c_str());
+    CHECK(save.ok && save.restores == 3);
 }
 
 // ---------------- lockstep numeric mode (lockstep-module L1) ----------------
@@ -1036,12 +1384,12 @@ TEST(lockstep_project_setting_requires_explicit_deterministic_mode) {
     CHECK(std::string(net::lockstep::multiplayerModeName(MultiplayerMode::Lockstep)) == "lockstep");
 }
 
-TEST(replay_v2_records_numeric_mode_and_build) {
+TEST(replay_v3_records_numeric_mode_and_build) {
     Replay rep;
     rep.module = "game"; rep.rulesPath = "rules.json"; rep.mapPath = "maps/a.json"; rep.dataHash = 7; rep.seed = 3;
     rep.endTick = 40; rep.finalChecksum = 99; rep.checksums = {{20, 5}, {40, 99}};
     Command c; c.tick = 4; c.player = 1; c.seq = 1; rep.commands.push_back(c);
-    CHECK(rep.version == Replay::kVersion && Replay::kVersion == 2);
+    CHECK(rep.version == Replay::kVersion && Replay::kVersion == 3);
     CHECK(rep.numericMode == kNumericMode);
     CHECK(rep.buildId == Replay::currentBuildId());
     CHECK(Replay::currentBuildId().find(numericModeName(kNumericMode)) != std::string::npos);
@@ -1049,19 +1397,24 @@ TEST(replay_v2_records_numeric_mode_and_build) {
     const std::string bytes = rep.encode();
     Replay back; std::string err;
     CHECK(back.decode(bytes, &err));
-    CHECK(back.version == 2 && back.numericMode == rep.numericMode && back.buildId == rep.buildId);
+    CHECK(back.version == 3 && back.numericMode == rep.numericMode && back.buildId == rep.buildId);
     CHECK(back.encode() == bytes);
     CHECK(back.playableHere(&err));
 
-    // A version 1 file (before numeric modes) is deterministic and re-encodes byte for byte.
-    Replay v1 = rep; v1.version = 1;
-    const std::string old = v1.encode();
-    CHECK(old.size() < bytes.size());
-    Replay v1back;
-    CHECK(v1back.decode(old, &err));
-    CHECK(v1back.version == 1 && v1back.numericMode == NumericMode::Deterministic && v1back.buildId.empty());
-    CHECK(v1back.encode() == old);
-    CHECK(v1back.playableHere() == kDeterministicSimulation);
+    for (uint32_t version : {1u, 2u}) {
+        Replay legacy = rep;
+        legacy.version = version;
+        CHECK(!legacy.playableHere());
+        err.clear();
+        CHECK(!back.decode(legacy.encode(), &err));
+        CHECK(err.find("4.x") != std::string::npos);
+        CHECK(back.encode() == bytes);
+    }
+    auto future = bytes;
+    future[4] = 4;
+    CHECK(!back.decode(future, &err));
+    CHECK(err == "unsupported replay version");
+    CHECK(back.encode() == bytes);
 
     // Mode and build refusals.
     Replay other = rep;
@@ -1098,6 +1451,7 @@ TEST(lan_discovery_matches_game_and_expires_closed_relays) {
 int main(int argc, char** argv) {
     for (auto& [name, fn] : registry()) {
         if (argc > 1 && std::string(name).find(argv[1]) == std::string::npos) continue; // ./aiverse_net_tests <name filter>
+        replayDir = (kReplayRoot / name).string();
         int before = g_failed;
         fn();
         std::printf("%s %s\n", g_failed == before ? "[ OK ]" : "[FAIL]", name);

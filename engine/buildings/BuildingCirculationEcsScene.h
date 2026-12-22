@@ -7,6 +7,7 @@
 #include "engine/buildings/BuildingLiftEcsBridge.h"
 #include "engine/buildings/BuildingLiftReplication.h"
 #include "engine/buildings/BuildingLiftCommandWire.h"
+#include "engine/sim/SystemAccess.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -50,6 +51,11 @@ public:
         }
         if(!scene_.attach(generated,spatial,navmesh,platformColliderIds,
                           origin,yaw,error,restored))return false;
+        if(!scene_.host().bindCabins(ecs,sceneId,restored!=nullptr)){
+            scene_.detach(spatial,navmesh);
+            if(error)*error="Conflicting ECS cabin identity";
+            return false;
+        }
         ecs_=&ecs;
         sceneId_=sceneId;
         origin_=origin;yaw_=yaw;
@@ -77,6 +83,11 @@ public:
             if(error)*error="Authored lift needs a vacant ECS scene";return false;
         }
         if(!scene_.attachAuthored(spatial,navmesh,doc,feature,ids,std::move(probe),error,restored))return false;
+        if(!scene_.host().bindCabins(ecs,sceneId,restored!=nullptr)){
+            scene_.detach(spatial,navmesh);
+            if(error)*error="Conflicting ECS cabin identity";
+            return false;
+        }
         ecs_=&ecs;sceneId_=sceneId;lastPublishComplete_=true;
         commandAuthority_.reset();return true;
     }
@@ -92,9 +103,9 @@ public:
     bool enableGeometricAuthoredPassengers(AuthoredBodyBounds bounds,
                                           AuthoredAdmission boardPolicy,
                                           AuthoredAdmission exitPolicy,
-                                          Fixed feetTolerance=Fixed::fromRatio(20,1000)){
+                                          Real feetTolerance=Real::fromRatio(20,1000)){
         if(!bounds||!boardPolicy||!exitPolicy||
-           feetTolerance<Fixed::fromInt(0)||feetTolerance>Fixed::fromRatio(100,1000))
+           feetTolerance<Real::fromInt(0)||feetTolerance>Real::fromRatio(100,1000))
             return false;
         return enableAuthoredPassengers(
             [this,bounds=std::move(bounds),policy=std::move(boardPolicy),feetTolerance]
@@ -200,7 +211,7 @@ public:
         const auto* body=ecs_->tryGet<Body>(actor);
         if(!body)return false;
         const auto to=liveBounds(actor,*body);
-        if(!to||!scene_.admitsAuthoredPassenger(feature,floor,from,Fixed::fromRatio(20,1000))||
+        if(!to||!scene_.admitsAuthoredPassenger(feature,floor,from,Real::fromRatio(20,1000))||
            !scene_.fitsAuthoredLandingPassage(feature,floor,from,*to))return false;
         // The landing policy must still verify floor support, external
         // collision and genuine motor history before releasing the binding.
@@ -212,7 +223,7 @@ public:
                                           const world::Bounds& from,
                                           const AuthoredBodyBounds& liveBounds,
                                           uint32_t actorId,uint64_t actorGeneration,
-                                          Fixed tolerance=Fixed::fromRatio(20,1000)){
+                                          Real tolerance=Real::fromRatio(20,1000)){
         if(!ecs_||!liveBounds||!authoredExit_||!ecs_->alive(actor)||
            !scene_.host().isRider(actor.packed(),feature)||
            !scene_.authoredPassengerLanding(feature,floor))return false;
@@ -361,6 +372,11 @@ public:
         if(error)error->clear();
         return true;
     }
+    static SystemAccess advanceAccess(){
+        return SystemAccess::named("building.lifts.advance")
+            .write<BuildingLiftCabin,BuildingLiftRiderIndex,BuildingLiftPassenger,Body>()
+            .hasOrderedEffects().stage("movement");
+    }
     Tick advance(world::SpatialWorld& spatial,nav::Mesh* navmesh,
                  uint32_t milliseconds){
         Tick out;
@@ -368,7 +384,12 @@ public:
             out.complete=false;out.error="No ECS World is attached";
             return out;
         }
-        if(scene_.authoredMode()){
+        if(!scene_.host().cabinsValid(*ecs_,sceneId_)){
+            scene_.fault(navmesh);lastPublishComplete_=false;
+            out.complete=false;out.world.published=false;
+            out.error="Missing ECS lift cabin";return out;
+        }
+        {
             for(const auto& [key,feature]:scene_.host().riderBindings()){
                 const auto actor=Entity::fromPacked(key);
                 const auto* marker=ecs_->tryGet<BuildingLiftPassenger>(actor);
@@ -376,7 +397,7 @@ public:
                    !marker->attached||marker->sceneId!=sceneId_||marker->liftFeature!=feature){
                     scene_.fault(navmesh);lastPublishComplete_=false;
                     out.complete=false;out.world.published=false;
-                    out.error="Authored rider ownership invalid before movement";return out;
+                    out.error="Rider ownership invalid before movement";return out;
                 }
             }
         }
@@ -471,6 +492,11 @@ public:
             if(error)*error="Could not enable restored authored passengers";
             return false;
         }
+        if(!scene_.host().bindCabins(ecs,sceneId,true)){
+            scene_.detach(spatial,navmesh);
+            if(error)*error="Conflicting ECS cabin identity";
+            return false;
+        }
         ecs_=&ecs;sceneId_=sceneId;
         authoredBoard_=std::move(board);authoredExit_=std::move(exit);
         commandAuthority_.reset();lastPublishComplete_=true;
@@ -530,7 +556,7 @@ public:
         return scene_.rebuildNavigation(mesh,error);
     }
     void detach(world::SpatialWorld& spatial,nav::Mesh* navmesh,
-                bool clearPassengers=true){
+                bool clearPassengers=true,bool preserveCabins=false){
         if(!scene_.usesSpatialWorld(spatial)){scene_.fault(navmesh);return;}
         commandAuthority_.reset(); // drops authenticated callbacks before detaching their world
         // Clear only the caller's old ECS attachment markers. Game owner
@@ -542,6 +568,7 @@ public:
                     if(p.sceneId==oldScene)p.attached=false;
                 });
         }
+        if(ecs_&&!preserveCabins)scene_.host().retireCabins(*ecs_,sceneId_);
         scene_.detach(spatial,navmesh);
         authoredBoard_={};authoredExit_={};
         ecs_=nullptr;sceneId_=0;lastPublishComplete_=false;
@@ -642,8 +669,8 @@ private:
                 width_,depth_,origin_,yaw_);
             const Vec3 hi=buildingLocalToWorld(pose.x1,0,pose.z,
                 width_,depth_,origin_,yaw_);
-            const Fixed r=buildingFixedMm(420);
-            const Fixed at=origin_.y+buildingFixedMm(pose.yMm);
+            const Real r=buildingFixedMm(420);
+            const Real at=origin_.y+buildingFixedMm(pose.yMm);
             bool blocked=false;
             ecs_->eachExisting<Body>([&](Entity,Body& body){
                 const auto& pos=body.pos;

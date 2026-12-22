@@ -26,17 +26,17 @@ struct NatureContactComponent {
     Vec3 position{};
     Vec3 windVelocity{};          // m/s, includes local gusts and storms
     Vec3 gravityAcceleration{};   // m/s^2, not force in Newtons
-    Fixed temperature{};          // Celsius
-    Fixed humidity{};             // normalized
-    Fixed pressureHpa{};
-    Fixed rain{};                 // normalized; NOT water metres per tick
-    Fixed snow{};                 // normalized
-    Fixed wetness{};
-    Fixed snowpack{};             // metres of snow water equivalent
-    Fixed ice{};
-    Fixed runoffPotential{};      // normalized, not hydrologic volume
-    Fixed fire{};                 // normalized
-    Fixed quake{};                // normalized
+    Real temperature{};          // Celsius
+    Real humidity{};             // normalized
+    Real pressureHpa{};
+    Real rain{};                 // normalized; NOT water metres per tick
+    Real snow{};                 // normalized
+    Real wetness{};
+    Real snowpack{};             // metres of snow water equivalent
+    Real ice{};
+    Real runoffPotential{};      // normalized, not hydrologic volume
+    Real fire{};                 // normalized
+    Real quake{};                // normalized
     std::uint64_t climateTick = 0;
     std::uint32_t sampledSimulationTick = 0; // completed when Simulation advances
     bool hasAtmosphere = false;
@@ -69,6 +69,7 @@ inline void advanceNatureContacts(World& world, std::uint32_t simulationTick) {
     for (std::size_t i = 0; i < contacts->size(); ++i) {
         const Entity entity = contacts->entityAt(i);
         if (!read.alive(entity)) continue;
+        world.notifyComponentChange<NatureContactComponent>(entity);
         auto& output = contacts->dataAt(i);
         output = NatureContactComponent{};
         output.sampledSimulationTick = simulationTick;

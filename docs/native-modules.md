@@ -15,6 +15,56 @@ and server executables. Adding a module does not require changing the engine sou
 restart are needed; shipped builds never load DLL/dylib code (desktop Debug builds can opt in to hot reload, see below). The mechanism does not depend on a dynamic loader and is
 meant for iOS, Android and web as well.
 
+## Typed systems
+
+Use `engine/game/NativeSystem.h` with the usual factory signature and return
+`game::NativeSystem::create<Logic>()`. Define a copyable, default-constructible `Logic::State`,
+a stable ASCII `schema`, a positive `version` and field-wise `io(Archive&, State&)` in its namespace.
+Use static functions as in [the accounting fixture](../tests/game/native_system.cpp).
+
+* `setup(Simulation&, State&, const Json&)` initializes one registered resource per match.
+  Register explicit schema migrations here. `validate(const World&, const State&, std::string&)`
+  can reject a decoded world before installation. An absent resource always fails validation.
+* `tickAccess()` declares additional dependencies for `tick(Simulation&, State&)`. Mark ordered effects
+  when needed. The host declares the state write and runs the system in rules order.
+* Declare `commandAccess()` when providing `command` or `scriptCommand`. Both take simulation and state
+  followed by a command. The latter also takes the rule definition before the command and returns
+  acceptance. The host owns validation, charging and cooldowns. Borrow state only for the call.
+
+For a module with old scalar saves use `NativeSystem::ported<Logic>()`.
+Define `fields(auto& state, auto emit)` in ascending, unique key order. Emit each configuration
+field as `emit("limit", state.limit)`. Emit mutable int64 counters with inclusive bounds,
+for example `emit("count", state.count, 0, state.limit)`. Keep the field list fixed for a given
+configuration. On load, extra keys, arrays, changed settings or invalid counters fail before
+installation. See [the arena example](../examples/genres/rts/moba/native/GameRules.cpp).
+
+If an existing module uses arrays, `NativeSystem::encoded<Logic>()` keeps the original module
+version and delegates to `encode(const State&)` and `decode(const NativeState&, State&)`.
+Encode a complete NativeState in the original order. Decode into a candidate and return false for
+malformed records. The engine re-encodes and compares all fields before installing the candidate.
+The projection also runs during checksums, so measure its cost on the intended workloads.
+A custom `hashEncoded(const State&, Hasher&)` must stream the exact original count, keys and
+values. Compare every checksum against the legacy factory before using it.
+For new formats prefer registered resource IO. See [the strategy module](../examples/native/strategy/Strategy.cpp).
+
+For setup-only modules use `NativeSystem::installer<Logic>()` with static
+`setup(Simulation&, const Json&)`. Keep component registration inside setup. Static
+Register `inspectComponents` and `viewSnapshot` as static callbacks. The host writes
+the old empty maps and skips the idle tick.
+
+For a local controller register `makeAIController<State, update, archive>("kind")`.
+State must copy independently and accept a slot and seed. The two callbacks receive
+`(Simulation&, State&)` and `(Archive&, State&, uint8_t)`. The optional load function receives
+a null World for validation and the match World during setup. Read settings from that World on
+each decision. See [the controller test](../tests/libraries/bots/aiverse_tests.cpp).
+
+For existing modules whose v1 data was entirely immutable configuration, see
+[ResourceGoal](../examples/genres/rts/idle/native/GameRules.cpp). `configured<Logic>()` reads the settings
+from the world. The scalar fields returned by `legacyConfig` must have unique, sorted keys.
+Hashing streams them in order. Only archive IO builds the v1 map. Loading checks them against
+the running configuration. Typed systems require a rebuild for code changes. Use the existing
+`NativeModule` path below for live code swaps or Lua twins that rely on the legacy maps.
+
 ## Quick start
 
 1. Copy `examples/native/income/` into `<project>/native/`.
@@ -40,10 +90,23 @@ travels with the project even if the data is packed into `.rpak`: the sources si
 CMakeLists. C++ is not included in the resource pack. To develop several games you can build a shared set of modules with
 `-DAIVERSE_NATIVE_DIR=/path/to/modules`. An empty value restores picking `native/` from `AIVERSE_CONTENT_DIR`. For the HTML Studio build, use **Build → Project C++ modules** as described below.
 
+### Choosing an Income factory
+
+The default ENTRY createIncomeModule keeps the v1 LivePatch adapter for
+code:income, lua:income and mod twins, including the Debug web side module.
+For a statically compiled project, change only ENTRY to createTypedIncomeModule
+in the copied CMakeLists.txt and rebuild. Keep ID income and VERSION 1.
+Both factories share validation and income logic. The typed variant registers
+one World resource via NativeSystem::ported, pins amount and resource on
+restore and keeps the v1 byte order. It refuses code swaps and legacy Lua
+twins. Choose one entry for the project. The hot library exports only the
+adapter. For a strict typed module generated from a schema see
+[Native project toolkit](native-toolkit.md).
+
 ## Inspecting native ECS components in the editor
 
 A statically linked `NativeModule` can optionally implement
-`inspectComponents(World&, Entity, Json& components, Json& schemas) const`.
+`static void inspectComponents(World&, Entity, Json& components, Json& schemas)`.
 The editor calls it for the **loaded module instances of the current
 Simulation**, after its built-in ECS inspection. Implementations should
 inspect real component pools with `World::tryGet<T>()`, report only
@@ -57,9 +120,9 @@ for the full contract and example.
 ### Live edits of native components (LivePatch, Debug builds)
 
 To let MARKUP edit a module component in a running local Debug build (docs/livepatch.md, Stage 31), declare
-the writable fields in `liveEditFields(std::vector<LiveEditDecl>&) const` (component, field, title,
+the writable fields in `static void liveEditFields(std::vector<NativeModule::LiveEditDecl>&)` (component, field, title,
 `LiveEditValue::Integer | Fixed | Vec3`) and implement
-`liveEditWrite(GameCore&, Simulation&, NativeState&, Entity, component, field, std::span<const int64_t>) const`.
+`static bool liveEditWrite(GameCore&, Simulation&, NativeState&, Entity, const std::string& component, const std::string& field, std::span<const int64_t>)`.
 Validate first and return false with World and NativeState unchanged; write and return true otherwise. Values
 arrive as integers or `Fixed::raw`. The write runs both live (at a paused tick boundary) and in replay (start of
 the same tick), so it must be deterministic, emit no events or commands and not use RNG. Built-in GameCore fields
@@ -69,8 +132,8 @@ project change (map/config/code), never the running build.
 ### Live configuration reload (LivePatch, Debug builds)
 
 A module can let a running local Debug build replace its rules.json `config` object at a paused tick boundary
-(docs/livepatch.md, Stage 33, Logic target `native:<id>`): return true from `liveConfigSupported()` and implement
-`liveConfig(GameCore&, Simulation&, NativeState&, const Json& previous, const Json& next, bool migrate) const`.
+(docs/livepatch.md, Stage 33, Logic target `native:<id>`). The factory `NativeModule::bind<Logic>()` detects support when the logic type defines
+`static bool liveConfig(GameCore&, Simulation&, NativeState&, const Json& previous, const Json& next, bool migrate)`.
 With migrate = true (the reload itself, live and in replay) validate `next` first and return false with
 NativeState unchanged, or move config-derived values into NativeState and return true. With migrate = false
 (rollback, save-state load) NativeState already matches: do not touch it, return true. Deterministic, no events,
@@ -187,12 +250,64 @@ links `aiverse_grpc`. Developer tools and tests of the project can be plain `add
 - `setup(game, sim, state, config)` — after the map, Lua and built-in systems are created. Settings are validated here;
   a load error is a `std::runtime_error` with the module ID.
 - `tick(game, sim, state)` — every fixed tick after built-in systems, triggers and user Lua. Events of the current tick
-  are visible.
+  are visible. Each module's tick is its own system `native.<id>`, in `nativeModules` order.
+- Declared access of `tick` (ECS-only rule, 5.0): return a `SystemAccess` from static `tickAccess()` describing what `tick` reads
+  and writes. `nativeOpsAccess(NativeOps::...)` covers the GameCore operations it calls (`Match`: messages, variables,
+  victory, seats; `Economy`: side stock; `Units`: reading units; `World`: commands, spawning, damage, owners, unit
+  types; `None`: only its own state, `sim.rng()`); add the module's own components and resources:
+
+  ```cpp
+  // In aiverse::game, with the project component FieldCrop in scope.
+  struct Harvest {
+      static void setup(GameCore&, Simulation&, NativeState&, const Json&);
+      static void tick(GameCore&, Simulation&, NativeState&);
+      static SystemAccess tickAccess() {
+          return nativeOpsAccess(NativeOps::Match | NativeOps::Economy).write<FieldCrop>();
+      }
+  };
+  std::unique_ptr<NativeModule> createHarvest() { return NativeModule::bind<Harvest>(); }
+  ```
+
+  A module that declares nothing runs with `NativeOps::All` (every GameCore operation, the widest access).
+  `AIVERSE_ECS_ACCESS_DISCOVERY=<file>` plus `tools/ecs/declare_access.py <file> --system native.<id>` prints what a
+  tick really touched; `Simulation::setAccessAudit(true)` reports writes outside the declaration (see
+  `tests/lua_port_parity_test.cpp`).
 - `command(game, sim, state, cmd)` — when a command executes, before the tick systems.
 
-Between modules the engine runs `world.flush()`. A module may use the public `GameCore` API (for example, `spawn`),
+Between modules (each is its own system) the engine runs `world.flush()`. A module may use the public `GameCore` API (for example, `spawn`),
 existing components, `sim.rng()` and `sim.emit()`. Lua keeps working through the existing API and sees the changes in the
 shared world.
+
+### Read committed Lua entity data
+
+Include `engine/game/Script.h`. In a system ordered after `scripts`, declare
+`.read<aiverse::game::ScriptData>()`. The query needs only a const world and an entity handle.
+
+```cpp
+bool marked(const aiverse::World& world, aiverse::Entity e) {
+    return aiverse::game::hasScriptDataKey(world, e, "marked");
+}
+```
+
+This checks presence, including a key set to false. A stale handle, absent component or missing key
+returns false. Reading does not create a component or open a VM. The query sees the last published
+table. Inside a Lua handler `game.has_data` also sees edits made since publication.
+
+### Read a player seat
+
+Include `engine/sim/Simulation.h` and `engine/game/Script.h`. Declare
+`.readResource<aiverse::PlayerRoster>().read<aiverse::PlayerInfo>()`. Pass the original integer slot.
+
+```cpp
+bool activeSeat(const aiverse::World& world, int64_t slot) {
+    const auto* info = aiverse::game::playerInfoAt(world, slot);
+    return info && info->alive;
+}
+```
+
+The query follows the roster entity and checks its generation. Invalid slots outside 1..254,
+missing seats and stale handles return nullptr. A defeated seat still has a PlayerInfo.
+Copy any fields needed later. Reacquire the pointer after structural changes, rollback or load.
 
 ### Module Lua functions
 
@@ -202,7 +317,7 @@ modules from `nativeModules` in array order — identically in headless, the cli
 module creates a library table:
 
 ```cpp
-void openLua(lua_State* L) const override {
+static void openLua(lua_State* L) {
     static const luaL_Reg fns[] = {{"flood", flood}, {nullptr, nullptr}};
     luaL_newlib(L, fns);
     lua_setglobal(L, "mygame_native");
@@ -216,30 +331,40 @@ addresses or global mutable state). Errors go through `luaL_error`; at the momen
 objects with destructors on the stack. Work inside the function is not counted in the Lua instruction budget: the caller
 limits how often it is called. A module that is compiled but not listed in rules.json does not register its functions.
 
-### Gameplay hooks
+### Gameplay data (5.0: replaces the gameplay hooks)
 
-A module that needs to take part in the engine's own rules (instead of only running after them in `tick`) overrides
-`hooks()` and returns the `NativeHook` bits it implements. The mask is read once after every `setup`; the engine calls
-only the declared hooks, for the listed modules in rules.json order, so a game without them pays nothing.
+A module takes part in the engine's own rules by writing data that the built-in systems read (ECS-only rule: no
+callbacks into module objects from inside the engine's systems). Write the components in `setup` (they apply at once)
+or in `tick` (they apply from the next tick), on the entities they concern; read outcomes as events in `tick`.
 
-| Bit | Method | Called |
-|---|---|---|
-| `kHookSpeed` | `unitSpeed(game, sim, state, unit, add, mul)` | from `GameCore::stat` for `Stat::Speed`: change `add` (distance per second) / `mul`. Read-only and cheap: it runs for every moving unit every tick |
-| `kHookSend` | `allowSend(game, sim, state, from, to)` | `GameCore::canSend`, the send command, bots: `false` refuses sending garrison units from one building to another |
-| `kHookDamage` | `damage(game, sim, state, target, source, dmg)` | before damage is applied (`dealDamage`): the module may change `dmg` (0 = nothing happens). `true` stops asking later modules |
-| `kHookDeath` | `unitDied(game, sim, state, unit, owner, pos, silent)` | in the death system while the unit still exists (`silent`: removed without death effects) |
-| `kHookAssault` | `assault(game, sim, state, structure, attacker, defender, attackerLost, defenderLost)` | a unit hit an enemy garrison: units lost on both sides |
-| `kHookDefeat` | `allowDefeat(game, sim, state, player)` | match modes and the Lua `defeat` call: `false` keeps the player in the match |
-| `kHookScene` | `sceneBodies(game, sim, state, out)` | when the view builds the scene: extra bodies drawn as unit types (`type`, `pos`, `facing`, `moving`). Presentation only: it must not change anything |
+| Component (`engine/game/Components.h`) | On | Read by | Replaces |
+|---|---|---|---|
+| `SpeedModifier{add, mul}` | a unit | `GameCore::stat` for `Stat::Speed`: `add` and `mul` after the built-in modifiers | `kHookSpeed` / `unitSpeed` |
+| `SendGate{refuseIncoming, refuseOutgoing}` | a structure | `GameCore::canSend`, the send command, effects, bots | `kHookSend` / `allowSend` |
+| `DamageTaken{mul}` | a unit | `dealDamage`, before mitigation; 0 = the unit is not hit at all | `kHookDamage` / `damage` |
+| `DefeatGuard` | a side's seat entity (`SideRoster::bySlot[slot]`) | match modes, the Lua `defeat` call | `kHookDefeat` / `allowDefeat` |
+| `GarrisonGrowthMod{rate, cap}` | a structure | garrison growth: `rate` replaces the default factor (1 owned, 0 neutral: neutral garrisons grow only with it), `cap >= 0` replaces the maximum | `kNativeHookGarrison` |
+| `UpgradeModifier{cost, time, replaceType, refuse}` | a structure | its upgrade orders: cost / time factors, another structure type, or refused | `kNativeHookUpgrade` |
 
-The hooks run inside the deterministic step (except `kHookScene`), so the rules of `tick` apply: fixed point, `sim.rng()`,
-no hidden state. `unitSpeed`, `allowSend` and `allowDefeat` get the state read-only: they are queries and may be called
-any number of times. For presentation a module emits `kEvNative` (`sim.emit`): `value`, `a`, `b`, `pos` are the
-module's own; view scripts and the client read them like any other event.
+| Event (in `sim.events()`) | Replaces |
+|---|---|
+| `kEvDied` (player = owner, a = unit, b = killer, value = type) and `kEvRemoved` (the unit left without dying: entered a garrison, live-edit removal) | `kHookDeath` / `unitDied` |
+| `kEvAssault` (player = attacker, a = structure, b = the unit, value = defenders lost; the attacker loses that unit) | `kHookAssault` / `assault` |
+
+The data is saved (save version 18, written only while a match uses it) and hashed; Lua scripts and twins write the
+same data with `game.set_speed_modifier`, `set_send_gate`, `set_damage_taken`, `set_defeat_guard`,
+`set_garrison_growth`, `set_upgrade_modifier` ([scripting](scripting.md)). A Lua twin that still defines a retired
+hook function (`unit_speed`, `allow_send`, `damage`, `unit_died`, `assault`, `allow_defeat`, `garrison_growth`,
+`upgrade_order`) is refused with the component to write instead.
+
+Two hooks remain: `kHookScene` (`sceneBodies(game, sim, state, out)`, presentation: extra bodies drawn as unit types —
+`type`, `pos`, `facing`, `moving`; with `posed`: absolute height `pos.y` when `hasY`, tilt `rotX` / `rotZ` in degrees,
+`scale`; it must not change anything) and `kNativeHookCommand` (below). For presentation a module emits `kEvNative`
+(`sim.emit`): `value`, `a`, `b`, `pos` are the module's own; view scripts and the client read them like any other event.
 
 `GameCore::mapData()` is the map the match was set up from (kept only for games that list native modules): `setup`
 reads the module's own map blocks from it, `config` stays the place for rules-level defaults. Other engine systems a
-module may build on: `environment()` (weather, wind, zones, splines: `def()` / `state()`, `killedByWeather`),
+module may build on: the environment (weather, wind, zones, splines: `environmentDef(world)` / `envState(sim)`, `envKilledByWeather`),
 `payloadAccepts` (the unit filter of an ability's payload), `releaseUnit` (one unit leaves a garrison for a target the
 way sends do), `onScreen` / `setScreenCenter` (multiscreen maps).
 
@@ -316,18 +441,14 @@ eliminated players. The module must additionally check rights to the unit, the t
 invalid commands are ignored without asserts/exceptions. Unknown commands in this range are ignored. One command type
 belongs to one module; a repeated ID or command is a load error.
 
-### Hooks into built-in mechanics
+### Command filter hook
 
-A module can change built-in mechanics through optional hooks. It declares the ones it implements in
-`uint32_t hooks() const` (`NativeHook` bits); a module without hooks costs nothing, and games without such modules
-keep their checksums. Hooks run inside the simulation in `nativeModules` order and follow the same rules as `tick`
-(deterministic, mutable state only in `NativeState`).
-
-| bit | method | when | what it may do |
-|---|---|---|---|
-| `kNativeHookCommand` | `bool filterCommand(game, sim, state, Command& cmd)` | every built-in command (type < 32768) of a living player, before it executes | return false to drop the command; change it (target, param, units). Rules such as "sends only between certain structure types" |
-| `kNativeHookGarrison` | `void garrisonGrowth(game, sim, state, structure, owner, Fixed& rate, int& cap)` | every garrison with a growth interval, every tick | `rate` multiplies the growth of this tick, `cap` is the garrison maximum. Neutral structures (owner 0) come in with rate 0: they grow only when a module raises it |
-| `kNativeHookUpgrade` | `bool upgradeOrder(game, sim, state, structure, player, uint16_t& type, Fixed& cost, Fixed& time)` | an upgrade order (`kCmdUpgrade`) that passed the built-in checks, before it is paid | replace `type` by another structure type; `cost` multiplies the resource and garrison cost (upfront cost model), `time` the build time; false refuses the order |
+`kNativeHookCommand` (inferred by `NativeModule::bind` from `filterCommand`): `bool filterCommand(game, sim, state, Command& cmd)` runs
+for every built-in command (type < 32768) of a living player before it executes, in `nativeModules` order: return false
+to drop the command, or change it (target, param, units). Rules such as "sends only between certain structure types".
+It follows the rules of `tick` (deterministic, mutable state only in `NativeState`) and runs inside the declared
+system `commands` (the command phase, before the tick systems). Garrison growth and upgrade orders
+are data now (`GarrisonGrowthMod`, `UpgradeModifier`, see Gameplay data).
 
 Public `GameCore` API for such rules:
 
@@ -363,6 +484,22 @@ author updates it.
 Without `nativeModules`, old checksums and the save format stay the same. A different set of modules/versions/config is
 rejected when a save is loaded. As with a regular `Simulation::deserialize`, a failed load may partially change the
 simulation: load into a new instance to check.
+
+## Collision shapes of entities (ColliderShape)
+
+`engine/game/ColliderShape.h`: the ECS component `game::ColliderShape` gives one entity its own collision shape, a
+vertical circle (`radius`) or a horizontal capsule (`halfLength` along the unit direction `dir` in x/z) around its
+`Transform` position, with a `height` above it and a `layer` mask. Use it for entities whose size varies per entity
+and that a module creates at run time (a seeded forest, rubble, props); per-type `move.radius` and map `"collider"`
+circles (`Colliders.h`) cover the rest. It is data, not a solver: `nearestColliderGap(world, game.state(sim).hash, p,
+reach, maxExtent, layers)` and `forEachColliderNear(...)` find shapes on units through the unit hash (widened by
+`maxExtent`, the largest `colliderReach` the caller expects) and give the horizontal gap to their edge.
+`registerColliderShape(sim)` from the module's `setup` puts it into saves (idempotent). Test: `collider_shape`.
+
+Presentation probes use `sweepColliders(world, hash, origin, dir, maxDistance, radius, maxColliderReach(world), layers,
+ground)`: how far a sphere travels before it touches a shape (or the optional ground height). The game client's LENS
+Shoulder camera (`lens.screen`, `CameraShoulderComponent`) pulls its boom in with it, so trunks, rocks and logs on
+entities no longer come between the camera and the hero; a shape the probe starts in (a trunk the hero climbs) is skipped.
 
 ## Modules of a specific project
 
@@ -513,8 +650,30 @@ Use `native_status` to inspect the project build and `native_build` to build a h
 
 ### Explicit player-view snapshot
 
-A loaded NativeModule can optionally override `Json viewSnapshot(GameCore&, Simulation&, uint8_t viewer) const` for public game presentation. The default is null. View Lua calls `view.native_snapshot("module_id")`; the runtime passes the local viewer and resolves only an actually loaded module. Return an object or null. The owner must bound traversal and explicitly check viewer authorization, fog/visibility and its own disclosure rules. This is not editor inspection, generic ECS reflection, network replication or a command interface. Never return private AI evidence, hidden world state, credentials or provider requests. Never write gameplay state, emit commands or call providers. The dispatcher limits payloads to 16 KiB, depth 8, 1024 nodes, key size 128 and string size 512 bytes before Lua conversion. Native calls are outside the Lua instruction count, so producers should be cheap and avoid unbounded scans. Initial use: the fixed visible spectator Gather Lab HUD. Native/view acceptance pending.
+A native logic type can provide `static Json viewSnapshot(GameCore&, Simulation&, uint8_t viewer)` for public game presentation. The default is null. View Lua calls `view.native_snapshot("module_id")`; the runtime passes the local viewer and resolves only an actually loaded module. Return an object or null. The owner must bound traversal and explicitly check viewer authorization, fog/visibility and its own disclosure rules. This is not editor inspection, generic ECS reflection, network replication or a command interface. Never return private AI evidence, hidden world state, credentials or provider requests. Never write gameplay state, emit commands or call providers. The dispatcher limits payloads to 16 KiB, depth 8, 1024 nodes, key size 128 and string size 512 bytes before Lua conversion. Native calls are outside the Lua instruction count, so producers should be cheap and avoid unbounded scans. Initial use: the fixed visible spectator Gather Lab HUD. Native/view acceptance pending.
 
 ### Confirmed system input source (optional server extension)
 
 `net::ServerConfig::systemInputFactory` creates a match-scoped `ConfirmedSystemInput` from `ConfirmedInputContext` (game/map identity, settings, seed and starting players). Reserve one explicit `systemInputType`, different from the seat-controller command, in a dedicated server config. Client frames cannot submit player-zero, seat-controller or that reserved command type. `take(tick)` may return at most one exact player-zero command for that tick, with sequence zero; the relay assigns canonical sequence and records/broadcasts it with other confirmed commands. `observe(tick,batch)` receives the exact canonical batch after confirmation; a producer must never invoke callbacks from a worker thread or mutate the relay. Optional `systemOwnedSlots()` can reserve starting bot seats against peer commands for the lifetime of the match. Optional `checksumAt(tick)` provides a bounded reference checksum; mismatch disables the producer. Exceptions, false returns and desync disable it without stopping the match. Limit producer work, external I/O, and per-match resources; catch-up is capped at eight producer steps per update. No live model invocation during client prediction or replay. This extends the lockstep input relay, not the thin-client snapshot servers. See docs/ai-llm-host-provider.md for the dedicated demo. Source acceptance pending.
+
+## Native and Lua match queries
+
+Include `engine/game/GameQueries.h` and `engine/sim/Simulation.h`. Use a configured game world.
+The roster and economy components are authoritative. Reacquire borrowed definitions after restore.
+
+```cpp
+bool enemies(const aiverse::World& world, uint8_t a, uint8_t b) {
+    return aiverse::game::hostileSides(world, a, b);
+}
+```
+
+| Read | Declare |
+|---|---|
+| hostileSides | PlayerRoster resource, PlayerInfo components |
+| mapLevel, mapHeight, connectingLanes | GameState resource |
+| maySend, laneLength, matchScreen, withinScreen | GameState, RoutesConfig and RulesConfig resources, Statuses and SendGate components |
+| abilityAvailable | RulesConfig and SideRoster resources, PlayerEconomy, SideDeck and SideAbilities components for a player |
+| scriptCommands, scriptCommandCooldown | ScriptCommandsConfig, PlayerRoster and ScriptCooldowns |
+
+Use `abilityDefinition` only with a valid index in the player's ability list. For cooldowns pass the
+current simulation tick and tick rate. Slot 0 is passive neutral and slot 255 is hostile neutral.

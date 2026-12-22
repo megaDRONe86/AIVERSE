@@ -2,6 +2,7 @@
 #include "apps/editor/core/DocumentLightIdentity.h"
 #include "LightOps.h"
 #include "engine/render/SunShadowCascadeSettings.h"
+#include "engine/render/VirtualShadowHostSettings.h"
 #include <stdexcept>
 #include <string>
 
@@ -20,6 +21,7 @@ const char* kLightProps = R"J("x": {"type": "number"}, "z": {"type": "number"}, 
     "sweep": {"type": "number", "description": "spot: swing amplitude, degrees (searchlight)"}, "sweepSpeed": {"type": "number", "description": "degrees per second"},
     "pattern": {"type": "string", "enum": ["steady", "pulse", "strobe", "beacon"], "description": "beacon: spots rotate, points blink"}, "rate": {"type": "number", "description": "pattern frequency, Hz"},
     "nightOnly": {"type": "boolean", "description": "on at dusk, off at dawn"}, "electric": {"type": "boolean", "description": "affected by power / damage (map lights: always powered)"},
+    "shadowMode": {"type": "string", "enum": ["auto", "vsm", "rayTraced", "hybrid", "off"]},
     "bake": {"type": "string", "enum": ["realtime", "mixed", "baked"], "description": "light baker (lightbake_bake): mixed = realtime + baked bounce, baked = only baked (realtime light off once baked)"})J";
 } // namespace
 
@@ -30,6 +32,10 @@ Json& mapLightsMut(MapDoc& doc) {
 }
 
 void applyLightParams(Json& l, const Json& p) {
+    if (p.has("shadowMode")) {
+        (void)render::parseShadowVisibilityMode(p.getStr("shadowMode"));
+        l.set("shadowMode", p["shadowMode"]);
+    }
     for (const char* k : {"x", "z", "height", "radius", "intensity", "flicker", "angle", "softness", "pitch", "yaw", "sweep", "sweepSpeed", "beam", "sourceRadius", "length"})
         if (p[k].isNumber()) l.set(k, n3(p[k].toDouble()));
     if (p["halo"].isNumber()) l.set("halo", n3(p["halo"].toDouble()));
@@ -95,10 +101,10 @@ void registerLightOps(Workspace& ws) {
         "halo = glow sprite size. type 'spot' makes a searchlight / lamp cone: angle, pitch, yaw (0 = +x, 90 = +z), sweep for a swinging "
         "searchlight. Shown once the cell is explored. Cheap on every quality tier, including old Android.",
         std::string(R"({"properties": {)") + kLightProps + R"(}, "required": ["x", "z"]})", [w](const Json& p) {
-            w->map.beginEdit();
             Json l = Json::object();
             l.set("x", n3(0)); l.set("z", n3(0)); l.set("height", n3(1)); l.set("radius", n3(4)); l.set("intensity", n3(1.5));
             applyLightParams(l, p);
+            w->map.beginEdit();
             Json& arr = mapLightsMut(w->map);
             arr.push(l);
             ensureDocumentLightIds(w->map.data.extra);
@@ -112,8 +118,10 @@ void registerLightOps(Workspace& ws) {
             const Json& cur = w->map.data.extra["lights"];
             const int64_t i = p.getInt("index", -1);
             if (i < 0 || size_t(i) >= cur.size()) throw std::runtime_error("light_update: no light with index " + std::to_string(i));
+            Json candidate = cur[size_t(i)];
+            applyLightParams(candidate, p);
             w->map.beginEdit();
-            applyLightParams(mapLightsMut(w->map).at(size_t(i)), p);
+            mapLightsMut(w->map).at(size_t(i)) = std::move(candidate);
             w->map.touched();
             return okJson();
         });
@@ -131,11 +139,12 @@ void registerLightOps(Workspace& ws) {
     add("lighting_set", "Set the map's 'lighting' block (overrides game.json 'lighting', which set_manifest edits): time 0..1 "
         "(0 midnight, 0.25 dawn, 0.5 noon, 0.75 dusk), dayLength = game seconds per day (0 = time stays), nightLevel 0..1, "
         "clouds 0..1, cloudStrength, cloudScale, wind [x,z] cells/s, storm 0..1 (overcast + lightning), preset desert | snow | volcanic | "
-        "overcast | cave (cave = underground: permanent night, only lights). sunVsmMode off|auto|combined|split and sunVsmPageJobs 0..32 request VSM; runtime may fall back until the source is certified. Omitted fields are kept; an empty preset inherits the project palette; remove=true deletes the block.",
+        "overcast | cave (cave = underground: permanent night, only lights). sunVsmMode off|auto|combined|split and sunVsmPageJobs 0..32 request VSM; runtime may fall back until the source is certified. skyDome = true or {zenith [r,g,b], glow [r,g,b], glowStrength, height, disc}: gradient sky behind the scene (horizon = fog colour) instead of the flat clear colour. Omitted fields are kept; an empty preset inherits the project palette; remove=true deletes the block.",
         R"({"properties": {"time": {"type": "number"}, "dayLength": {"type": "number"}, "nightLevel": {"type": "number"}, "clouds": {"type": "number"},
             "cloudStrength": {"type": "number"}, "cloudScale": {"type": "number"}, "wind": {"type": "array", "items": {"type": "number"}},
             "storm": {"type": "number"}, "preset": {"type": "string", "enum": ["", "desert", "snow", "volcanic", "overcast", "cave"]},
             "sunVsmMode": {"type":"string","enum":["off","auto","combined","split"]}, "sunVsmPageJobs":{"type":"integer","minimum":0,"maximum":32},
+            "skyDome": {"type": ["boolean", "object"]},
             "remove": {"type": "boolean"}}})", [w](const Json& p) {
             if(w->map.data.worldSpace){
                 // The FPS document is serialized through the same validated
@@ -162,10 +171,11 @@ void registerLightOps(Workspace& ws) {
             r.set("lighting", extra["lighting"]);
             return r;
         });
-    add("view_lighting", "Editor preview of time of day / clouds / storm (does not change the map): time 0..1, clouds 0..1, "
-        "storm 0..1; off=true returns to the map's own lighting. Combine with view_screenshot to check night scenes.",
-        R"({"properties": {"time": {"type": "number"}, "clouds": {"type": "number"}, "storm": {"type": "number"}, "off": {"type": "boolean"}}})",
-        [](const Json&) -> Json { throw std::runtime_error("Open HTML5 Studio and connect its agent link to use this tool"); }, true);
+    // Served by the linked HTML5 Studio (Scene weather preview, the same path as the Lighting panel).
+    ws.registerOp({"view_lighting", "Studio Scene preview of time of day / clouds / storm (does not change the map): time 0..1, "
+        "clouds 0..1, storm 0..1; off=true returns to the map's own lighting. Combine with view_screenshot to check night scenes.",
+        Json::parse(R"({"properties": {"time": {"type": "number", "minimum": 0, "maximum": 1}, "clouds": {"type": "number", "minimum": 0, "maximum": 1}, "storm": {"type": "number", "minimum": 0, "maximum": 1}, "off": {"type": "boolean"}}})"),
+        [](const Json&) -> Json { throw std::runtime_error("Requires an authenticated HTML5 Studio agent link"); }, false, true});
 }
 
 } // namespace aiverse::editor

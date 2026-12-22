@@ -1,28 +1,8 @@
-// Float math for rendering/tools ONLY. Never use inside the simulation (see engine/core/Fixed.h).
 #pragma once
-#include <cmath>
+#include "engine/spatial/FloatVector.h"
+#include <cstring>
 
 namespace aiverse::render {
-
-struct float2 { float x = 0, y = 0; };
-struct float3 {
-    float x = 0, y = 0, z = 0;
-    float3 operator+(float3 o) const { return {x + o.x, y + o.y, z + o.z}; }
-    float3 operator-(float3 o) const { return {x - o.x, y - o.y, z - o.z}; }
-    float3 operator*(float s) const { return {x * s, y * s, z * s}; }
-    float3 operator-() const { return {-x, -y, -z}; }
-    float3& operator+=(float3 o) { x += o.x; y += o.y; z += o.z; return *this; }
-};
-struct float4 { float x = 0, y = 0, z = 0, w = 0; };
-
-inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline float3 cross(float3 a, float3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-inline float length(float3 a) { return std::sqrt(dot(a, a)); }
-inline float3 normalize(float3 a) { float l = length(a); return l > 1e-8f ? a * (1.0f / l) : float3{0, 1, 0}; }
-inline float3 lerp(float3 a, float3 b, float t) { return a + (b - a) * t; }
-inline float3 mul(float3 a, float3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
-inline float3 min3(float3 a, float3 b) { return {a.x < b.x ? a.x : b.x, a.y < b.y ? a.y : b.y, a.z < b.z ? a.z : b.z}; }
-inline float3 max3(float3 a, float3 b) { return {a.x > b.x ? a.x : b.x, a.y > b.y ? a.y : b.y, a.z > b.z ? a.z : b.z}; }
 
 // Unit quaternion (x, y, z, w); rotation of v is q * v * q^-1.
 struct quat {
@@ -69,12 +49,20 @@ struct mat4 {
     float at(int row, int col) const { return m[col * 4 + row]; }
 
     mat4 operator*(const mat4& b) const {
+        // The operands go through local arrays. GCC 13 and 14 at -O2 vectorise the row loop of this nest and read a
+        // mat4 member with aligned SSE (mulps m128) even when the member sits 8 mod 16 inside a 16-aligned object:
+        // Renderer3D::lightViewProj_ * world crashed every Linux GCC client on the first model draw. mat4 is only
+        // 4-aligned, so the compiler must not assume more; local copies let it pick the alignment itself. Same
+        // products and sums in the same order: results are unchanged. Regression test: tests/render/math3d_alignment_test.cpp.
+        float a[16], bm[16];
+        std::memcpy(a, m, sizeof a);
+        std::memcpy(bm, b.m, sizeof bm);
         mat4 r;
         for (int c = 0; c < 4; ++c)
             for (int rr = 0; rr < 4; ++rr) {
                 float s = 0;
-                for (int k = 0; k < 4; ++k) s += at(rr, k) * b.at(k, c);
-                r.at(rr, c) = s;
+                for (int k = 0; k < 4; ++k) s += a[k * 4 + rr] * bm[c * 4 + k];
+                r.m[c * 4 + rr] = s;
             }
         return r;
     }

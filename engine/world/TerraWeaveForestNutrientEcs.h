@@ -109,18 +109,18 @@ inline ForestNutrientCycleOutcome advanceForestNutrientCycleEcs(
             if(px<=-edge || px>=edge || pz<=-edge || pz>=edge)
                 return false;
             const auto resolved=water.sample({
-                Fixed::fromRatio(px,100),
-                Fixed::fromRatio(ground.sampleHeightCm(px,pz),100),
-                Fixed::fromRatio(pz,100)});
+                Real::fromRatio(px,100),
+                Real::fromRatio(ground.sampleHeightCm(px,pz),100),
+                Real::fromRatio(pz,100)});
             if(!resolved.found || !resolved.submerged)return false;
             result.submergedPermille=1000;
             // NEREID Entity(index=0,gen=0) is a valid water body.
             result.waterBodyKey=resolved.body.valid()?
                 resolved.body.packed()+1ull:0ull;
-            const auto cmPerSec=[](Fixed speed)->int32_t{
-                const int64_t cap=100ll*Fixed::kOne;
+            const auto cmPerSec=[](Real speed)->int32_t{
+                const int64_t cap=100ll*kQ16One;
                 return int32_t(std::clamp<int64_t>(
-                    speed.raw,-cap,cap)*100/Fixed::kOne);
+                    q16(speed),-cap,cap)*100/kQ16One);
             };
             result.currentXcmPerSec=cmPerSec(resolved.flow.x);
             result.currentZcmPerSec=cmPerSec(resolved.flow.z);
@@ -156,6 +156,7 @@ inline ForestNutrientCycleOutcome advanceForestNutrientCycleEcs(
     auto report=advanceForestNutrientCycle(
         next,completedTick,sample,settings,junctions);
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     // Cursor, last tick and nutrient ledger always persist on a due step,
     // even when no units were transported: rollback must replay the same
     // scheduled sample order.
@@ -180,6 +181,7 @@ inline uint64_t exportForestDissolvedNutrientsEcs(
     const uint64_t exported=exportForestDissolvedNutrients(
         next,cellX,cellZ,maximumUnits,commandId);
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     staged.setResource<ForestDeadwoodResource>(std::move(next));
     ecs=std::move(staged);
     return exported;
@@ -195,7 +197,10 @@ inline void addTerraWeaveForestNutrientSystem(
     validateEcsAuthorityConfig(cfg);
     validateForestNutrientCycleSettings(settings);
     validateNereidNutrientJunctionSettings(junctionSettings);
-    sim.addSystem(std::move(name),
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .readResource<TerraWeaveAuthorityResource, ForestEcologyResource>()
+        .writeResource<ForestDeadwoodResource>().hasOrderedEffects()
+        .include(lib::nereid::waterQueryAccess()),
         [cfg=std::move(cfg),settings,weather=std::move(weather),
          onChange=std::move(onChange),junctionSettings]
         (Simulation& current){

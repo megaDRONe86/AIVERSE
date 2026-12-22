@@ -42,8 +42,8 @@ The editor on macOS is **AIVERSE Studio** (HTML5 UI over the native engine, `app
 `apps/studio-web`): `./studio_mac.command [project]` builds and opens it. Workspaces Scene / World / Look /
 Animate / Character / Logic / Publish hold every former editor window as a panel; the Scene has transform
 tools and brushes (terrain, paint, tiles, fields, objects, roads, rivers), Play runs the game in place, the
-Agent panel drives the project with Claude Code, Publish builds. The ImGui editor below stays for Linux
-(and as a fallback on Windows).
+Agent panel drives the project with Claude Code, Publish builds. Since 5.0 Studio is the only editor; the
+ImGui editor was removed (Linux runs the same Studio in a GTK shell).
 
 On **Windows** the same Studio runs as `AiverseStudio.exe` (WebView2 UI, Vulkan Scene and Game views):
 `studio_windows.cmd [project]` builds and opens it (Visual Studio 2022, CMake, Node.js; at run time the
@@ -91,7 +91,7 @@ the Gradle project for Android Studio goes to `Builds/android/<Name>`. The packa
 
 The same is available in the editor: the **Build** menu. Generated iOS and Android projects are self-contained
 (engine sources and content are copied into them), so they can be handed over. For iOS on a device: open the
-project in Xcode and choose a team under Signing (or `--team <TeamID>`, or `"appleTeamId"` in game.json).
+project in Xcode and choose a team under Signing (or `--team <TeamID>`, or `"appleTeamId"` in game.json). With a team, `--install` builds the signed device app, puts it on the connected or Wi-Fi-paired iPhone and starts it (`xcrun devicectl`).
 
 Identifier, name, version, orientation and icon (`icon.png`, 1024×1024; generated if missing) are in `game.json`.
 
@@ -158,9 +158,10 @@ reproducible: identical content gives a byte-identical file; the pack's "content
 ### Split builds and content download
 
 For packaged client builds, `packaging.engineModules` can select optional native
-engine modules. Omitting the field keeps the historical defaults; an explicit
+engine modules. Since 4.1.0 omitting the field means `["auto"]`; `["all"]`
+links every optional module (the default before 4.1.0); an explicit
 empty array disables every selectable module. The supported names are
-`auto` (detect modules from project assets and settings),
+`auto` (detect modules from project assets and settings), `all` (alone: every module),
 `strata` (virtual geometry staging), `runtime-autolod` (generate missing LODs
 at runtime), `vulkan` (Windows, Linux, Android only), `spine` (Spine UI
 animation and its Lua API), `gamepad` (controller input and action bindings),
@@ -210,8 +211,9 @@ an excluded simulation system. A model with a
 conservative: unused source files may keep a loader in the build, while
 runtime-generated paths, script-only calls, city connections, Strata and
 runtime LOD generation require explicit names such as
-`["auto", "city-client"]`. The absence of `engineModules` retains the
-legacy defaults.
+`["auto", "city-client"]`. Since 4.1.0 the absence of `engineModules` means
+`["auto"]`; `auto` also links `vulkan` when `game.json` `"graphics"` asks for
+Vulkan on the target ([build size](build-size.md)).
 For Web packaging, `packaging.targets.web.exceptions` accepts `"off"` (default,
 historical small build) or `"wasm"` (native WebAssembly exception handling,
 `-fwasm-exceptions` throughout C/C++ and link). For example:
@@ -397,22 +399,6 @@ and stores editor information:
     starts a separate instance so the current workspace and its drafts stay available.
   - Windows (PowerShell): `.\AiverseStudio.exe --project "My Game.aiverse"`.
 
-<details>
-<summary>Legacy ImGui editor file associations</summary>
-
-- **Double click.** On start the editor associates `.aiverse` with itself (per user, without admin rights) if there
-  is no association or it points to another editor instance; it does not override another program you chose.
-  Manually: "Project → Make the editor the default app for .aiverse"; the state is shown at the bottom left of the hub.
-  Disable with `AIVERSE_FILE_ASSOC=off`.
-  - **Windows:** `HKCU\Software\Classes\.aiverse` (+ `.rtsproj`) → `AIVERSE.Project` (icon
-    `%USERPROFILE%\.aiverse\icons\rtsproj.ico`, command `"<aiverse_editor.exe>" "%1"`). If Windows already has
-    another program chosen for `.aiverse`, the hub suggests "Open with → Always".
-  - **Linux:** the `application/x-aiverse-project` type (`~/.local/share/mime/packages/aiverse-project.xml`),
-    `~/.local/share/applications/aiverse-editor.desktop` (`Exec=<editor> %f`), icons in
-    `~/.local/share/icons/hicolor`, the default app in `~/.config/mimeapps.list`;
-    `update-mime-database`, `update-desktop-database`, `xdg-mime` are called if installed.
-
-</details>
 
 ## Make a game (wizard)
 
@@ -765,8 +751,10 @@ RuStore separately: `--plugins googleplay,admob` and `--plugins rustore,yandex-a
 
 ### Releases
 
-`.github/workflows/release.yml`: a `v1.2.3` tag (or a manual run with a game folder of your choice) builds every
-platform with `aiversebuild` and publishes a GitHub Release:
+`.github/workflows/game-release.yml` releases a game: copy it into the game's repository, where a `v1.2.3` tag (or a
+manual run with a game folder of your choice) builds every platform with `aiversebuild` and publishes a GitHub Release
+(in the engine repository it runs only by hand; an engine tag runs `release.yml`, which ships the engine for Windows,
+macOS universal and Linux plus the sample game for Android, the iOS Simulator and the web):
 
 | Platform | Output | Signing (repository secrets) |
 |---|---|---|
@@ -782,7 +770,7 @@ Without secrets the release still comes out: the APK is signed with a debug key,
 ### Prebuilt engine (the `builds` branch) and aiversemcp without a compiler
 
 The prebuilt editor and tools are published on the **`builds`** branch:
-`<platform>/AIVERSE-<version>-<commit>-<platform>.zip` (currently `windows` x86_64 and `macos` arm64; `linux` x86_64
+`<platform>/AIVERSE-<version>-<commit>-<platform>.zip` (currently `windows` x86_64 and `macos` universal arm64 + x86_64 from 4.1.0; `linux` x86_64
 when the integrator publishes it). Inside is an `AIVERSE/` folder with the engine sources at that commit (templates
 `templates/`, `engine/assets`, `docs/` — the MCP server reads them) and `AIVERSE/bin/` with the programs. Packaged by
 `tools/release/package_engine.py`, published by `tools/release/publish_builds.py`; the Linux package may

@@ -2,6 +2,7 @@
 #include "StudioMapBlocks.h"
 #include "engine/platform/EnhancedInputPresets.h"
 #include "StudioHierarchyGroups.h"
+#include "engine/game/Components.h"
 #include "apps/editor/core/BuildFixes.h"
 #include "StudioOrientedCollider.h"
 #include "StudioEntityNesting.h"
@@ -11,6 +12,8 @@
 #include <fstream>
 #include "apps/editor/AuthoringWater.h"
 #include "StudioSession.h"
+#include "StudioLuaInspector.h"
+#include "StudioPulseMap.h"
 #include "apps/editor/core/StudioPlugin.h"
 #include "engine/platform/WindowSettings.h"
 #include "engine/actor/ActorModule.h"
@@ -26,7 +29,7 @@
 #include "engine/view/game/GameTerrainRender.h"
 #include "apps/editor/core/Projects.h"
 #include "StudioGameWizard.h"
-#include "engine/game/MapGrid.h"
+#include "engine/nav/MapGrid.h"
 #include "apps/editor/EditorWorldEdit.h"
 #include "apps/studio-native/StudioContentDirectory.h"
 #include "apps/studio-native/StudioProjectDirectory.h"
@@ -64,7 +67,8 @@
 #include "apps/editor/core/DocumentWorldPreview.h"
 #include <charconv>
 #include "engine/world/WorldPersistenceDiagnostics.h"
-#include "engine/world/SimulationLod.h"
+#include "engine/mechanics/world/SimulationLod.h"
+#include "engine/render/splat/SplatSceneDocument.h"
 #include "libraries/include/aiverselib/mechanics/SpectraSourceDocument.h"
 #include <cctype>
 #include <cmath>
@@ -152,6 +156,41 @@ void prepareProjectMaterials(editor::Workspace& ws) {
 }
 StudioSession::StudioSession(const std::string& engineRoot, const std::string& project) {
     ws_.engineDir = engineRoot;
+    {   // Collaborative session tools for the agent link (placeholders in Workspace.cpp advertise them headless).
+        const auto linked=[this](const char* name){
+            for(const auto& op:ws_.ops())if(op.name==name){auto copy=op;return copy;}
+            throw std::logic_error("collab op not advertised");
+        };
+        auto bind=[&](const char* name,editor::Workspace::OpFn fn){auto op=linked(name);op.fn=std::move(fn);op.studioLinkOnly=true;ws_.registerOp(std::move(op));};
+        bind("collab_status",[this](const Json&){return collab_.status();});
+        bind("collab_host",[this](const Json& p){
+            Json q=p;if(!q.has("name"))q.set("name",str("Studio"));
+            return collabRequest("studio.collabHost",q);
+        });
+        bind("collab_join",[this](const Json& p){
+            Json q=p;if(!q.has("name"))q.set("name",str("Agent"));
+            q.set("kind",str("agent"));
+            return collabRequest("studio.collabJoin",q);
+        });
+        bind("collab_leave",[this](const Json&){collab_.leave();return collab_.status();});
+        bind("collab_presence",[this](const Json& p){
+            if(!collab_.active())throw std::runtime_error("Not in a collaborative session");
+            collab_.setAgentPresence(p.getStr("name","Agent"),p.getStr("status"));
+            Json state=Json::object();
+            // Selection is not taken here: Studio publishes its own selection (select through the Studio tools).
+            for(const char* k:{"cursor","lease"})if(p.has(k))state.set(k,p[k]);
+            if(state.size())collab_.mergePresence(state);
+            return collab_.status();
+        });
+        for(const bool redo:{false,true})bind(redo?"collab_redo":"collab_undo",[this,redo](const Json&){
+            if(!collab_.active())throw std::runtime_error("Not in a collaborative session");
+            if(stroking_)throw std::runtime_error("Finish the active Scene stroke first");
+            Json r=redo?collab_.redo(ws_.map,aiverse::net::nowMs(),1):collab_.undo(ws_.map,aiverse::net::nowMs(),1);
+            dropOrdinalFlags();
+            if(!selected_.empty()&&!documentHas(selected_))clearSelection();
+            return r;
+        });
+    }
     ws_.aiGraphReplacementPublisher=[this](const editor::ProjectFileEdit& edit){
         if(stroking_)throw std::runtime_error("Finish the active Scene stroke first");
         if(!assetHistoryPersistenceWarning_.empty())throw std::runtime_error("Resolve asset history warning before saving AI graph");
@@ -194,12 +233,15 @@ StudioSession::StudioSession(const std::string& engineRoot, const std::string& p
     if (!project.empty()) {
         const auto directory=recoveredProjectDir(ws_,project);
         std::string error;
-        if (!ws_.openGame(directory, &error)) throw std::runtime_error(error.empty() ? "Cannot open project" : error);
+        if (!ws_.openGame(directory, &error, editor::Workspace::DescriptorPolicy::DeferUntilMigration)) throw std::runtime_error(error.empty() ? "Cannot open project" : error);
         // A project opened from the CLI follows the same content policy as
         // projects chosen through the native Open Project panel.
+        checkProjectFormat();
         (void)studioContentRoot(ws_.project.dir);
         loadAssetHistory();
         prepareProjectMaterials(ws_);
+        inspectorProject_ = std::filesystem::canonical(ws_.project.dir);
+        inspectorLifetime_ = ws_.projectLifetime();
     }
 }
 int StudioSession::indexFor(const std::string& id) const {
@@ -267,6 +309,68 @@ Json genericField(const std::string& key,const Json& value) {
     else if(value.boolean(false)==value.boolean(true)){r.set("type",str("boolean"));r.set("value",value);}
     else {r.set("type",str("text"));r.set("value",str(value.dump(-1)));}
     return r;
+}
+// Numeric Inspector keys map to the same document the game and splat_place read.
+// Rotation is authored as yaw, pitch, roll, not Euler X/Y/Z.
+namespace scans = render::splat;
+struct ScanField {
+    const char* key;
+    const char* label;
+    const char* member;
+    int axis;
+    double minimum, maximum;
+};
+constexpr ScanField scanFields[] = {
+    {"offsetX", "Offset X (m)", "offset", 0, -1e6, 1e6},
+    {"offsetY", "Offset Y (m)", "offset", 1, -1e6, 1e6},
+    {"offsetZ", "Offset Z (m)", "offset", 2, -1e6, 1e6},
+    {"yaw", "Yaw (deg)", "rotation", 0, -3600, 3600},
+    {"pitch", "Pitch (deg)", "rotation", 1, -3600, 3600},
+    {"roll", "Roll (deg)", "rotation", 2, -3600, 3600},
+    {"scale", "Scale", "scale", -1, .001, 1000},
+    {"lodBias", "LOD bias", "lodBias", -1, 0, 1000},
+};
+Json scanInspector(const Json& source, const Json& scope) {
+    const auto doc = scans::writeSplatSceneDocument(scans::readSplatSceneDocument(source));
+    Json fields = Json::array();
+    fields.push(readOnly(prop("path", "Scan file", "text", doc["path"])));
+    for (const auto& spec : scanFields) {
+        const auto& member = doc[spec.member];
+        auto field = numericProp(spec.key, spec.label, spec.axis < 0 ? member : member[size_t(spec.axis)]);
+        field.set("min", Json::number(spec.minimum, 3));
+        field.set("max", Json::number(spec.maximum, 3));
+        field.set("step", Json::number(.001, 3));
+        fields.push(std::move(field));
+    }
+    fields.push(prop("visible", "Visible", "boolean", doc["visible"]));
+    auto result = component(scans::kSplatSceneDocumentKey, "Gaussian scan", fields,
+        "Rebake the collision and navigation proxy after moving or scaling the scan.");
+    result.set("scope", scope);
+    return result;
+}
+Json editScanPlacement(const Json& source, const Json& values) {
+    const auto before = scans::readSplatSceneDocument(source);
+    auto doc = scans::writeSplatSceneDocument(before);
+    for (const auto& [key, value] : values.members()) {
+        if (key == "visible") {
+            doc.set(key, value);
+            continue;
+        }
+        const auto field = std::find_if(std::begin(scanFields), std::end(scanFields),
+            [&](const ScanField& spec) { return key == spec.key; });
+        if (field == std::end(scanFields)) throw std::runtime_error("Unknown or read-only scan property");
+        if (field->axis < 0) doc.set(field->member, value);
+        else doc.member(field->member).at(size_t(field->axis)) = value;
+    }
+    const auto after = scans::readSplatSceneDocument(doc);
+    if (after == before) return source;
+    // Keep unedited optional fields and project extensions exactly as authored.
+    const auto canonical = scans::writeSplatSceneDocument(after);
+    const auto original = scans::writeSplatSceneDocument(before);
+    Json edited = source;
+    for (const auto& [key, value] : canonical.members())
+        if (original[key] != value) edited.set(key, value);
+    return edited;
 }
 // Validate map-object references against current authored components, not a
 // runtime entity index or an untrusted browser list. Duplicate target IDs fail.
@@ -338,6 +442,13 @@ spectra::InstanceParameterTable studioSpectraParameterSchema(const Json& graph){
     return schema;
 }
 double studioFacingToYaw(double facing){double y=std::fmod(360.0-std::fmod(facing,360.0),360.0);return y<0?y+360.0:y;}
+std::string typeMeshPath(const Json& view) {
+    const auto& model=view["model"];
+    if(model.isString())return model.str();
+    if(!model.isArray() || !model.size())return {};
+    const auto& first=model[size_t(0)];
+    return first.isString()?first.str():first.getStr("file");
+}
 bool studioModelAssetPath(const std::string& path) {
     if(path.rfind("content/",0)!=0 || path.size()>512 || path.find("..")!=std::string::npos || path.find('\\')!=std::string::npos)
         return false;
@@ -412,7 +523,7 @@ std::vector<std::string> StudioSession::selectedObjectIds() const {
 bool StudioSession::selectedRoad(const std::vector<std::string>& ids, int& a, int& b, bool& linked) const {
     const auto& map = ws_.map;
     if (ids.size() != 2 || map.data.worldSpace || map.data.planet()) return false;
-    for (const auto& id : ids) if (locked_.contains(id) || hidden_.contains(id)) return false;
+    for (const auto& id : ids) if (lockedIds().contains(id) || hiddenIds().contains(id)) return false;
     a = studioMapEntityIndex(ids[0], map);
     b = studioMapEntityIndex(ids[1], map);
     if (a < 0 || b < 0 || a == b) return false;
@@ -423,7 +534,7 @@ bool StudioSession::selectedRoad(const std::vector<std::string>& ids, int& a, in
 }
 void StudioSession::dropOrdinalFlags() {
     auto prune=[](std::set<std::string>& set){for(auto it=set.begin();it!=set.end();)it=it->rfind("entity:@",0)==0?std::next(it):set.erase(it);};
-    prune(hidden_);prune(locked_);
+    prune(individuallyHidden_);prune(individuallyLocked_);flagsRevision_.reset();
 }
 Json StudioSession::inspectorFor(const std::string& entityId) const {
     if (entityId.empty()) throw std::runtime_error("Missing document entity ID");
@@ -517,58 +628,63 @@ Json StudioSession::inspectorFor(const std::string& entityId) const {
                 if(fields.size())components.push(component("PlanetForestMarker","Planet forest marker",fields,
                     "Read-only placement links. Edit the forest document in Rules > Planet forest."));
             }
-            // Mesh Renderer: authored StaticModel (editable) or the type's view (read-only).
+            // Editing a type view creates an instance override in the same undo step.
             const Json& view=ws_.project.rulesJson["types"][e.type]["view"];
+            const bool inherited=!comps.has("StaticModel");
+            const auto& model=inherited?view:comps["StaticModel"];
+            const auto& overrides=model["materials"];
+            std::string asset=editor::authoredModelAsset(e);
+            if(asset.empty())asset=typeMeshPath(view);
+            const bool procedural=inherited && asset.empty();
+            if(procedural) {
+                const auto& type=ws_.project.rulesJson["types"][e.type];
+                const bool structure=type.has("structure") && !type["structure"].isNull() && type["structure"].boolean(true);
+                if(type.isObject())asset="Shape · "+view.getStr("shape",structure?(type.has("resourceNode")?"mine":"structure"):"generic")+" (built-in)";
+            }
             Json mesh=Json::array();
+            Json field=prop("asset","Mesh","asset",str(asset.empty()?"builtin:cube":asset),!water);
+            Json kinds=Json::array();kinds.push(str("model"));field.set("assetKinds",kinds);
+            field.set("reference",str("mesh"));
+            if(inherited)field.set("inherited",Json::fromBool(true));
+            mesh.push(field);
             const Json library=editor::loadMaterialLibrary(ws_);
             Json options=Json::array();
             {Json none=Json::object();none.set("label",str("Default (owner colour)"));none.set("value",str(""));options.push(none);}
             for(const auto& [name,value]:library.members()){(void)value;Json o=Json::object();o.set("label",str(name));o.set("value",str(name));options.push(o);}
-            // A Transform alone (authored pose) keeps the type's look: only StaticModel overrides it.
-            if(comps.has("StaticModel")) {
-                const std::string asset=editor::authoredModelAsset(e);
-                // No mesh = the built-in cube the Scene actually draws.
-                Json field=prop("asset","Mesh","asset",str(asset.empty()?"builtin:cube":asset),authored);
-                Json kinds=Json::array();kinds.push(str("model"));field.set("assetKinds",kinds);
-                mesh.push(field);
-                const Json& overrides=comps["StaticModel"]["materials"];
-                std::vector<std::string> slots;
-                if(materialSlots_ && asset.rfind("content/",0)==0)slots=materialSlots_(asset);
-                if(slots.empty())slots.push_back("*");
-                for(const auto& [name,value]:overrides.members())
-                    if(std::find(slots.begin(),slots.end(),name)==slots.end())slots.push_back(name);
-                for(const auto& slot:slots) {
-                    const std::string key="material:"+slot;
-                    const std::string label=slot=="*"?"Material (all slots)":"Material · "+slot;
-                    Json f=prop(key.c_str(),label.c_str(),"text",str(overrides[slot].isString()?overrides[slot].str():""),authored);
-                    f.set("options",options);mesh.push(f);
+            std::vector<std::string> slots;
+            if(materialSlots_ && asset.rfind("content/",0)==0)slots=materialSlots_(asset);
+            if(slots.empty())slots.push_back("*");
+            for(const auto& [name,value]:overrides.members())
+                if(std::find(slots.begin(),slots.end(),name)==slots.end())slots.push_back(name);
+            for(const auto& slot:slots) {
+                const std::string key="material:"+slot;
+                const std::string label=slot=="*"?"Material (all slots)":"Material · "+slot;
+                const auto& current=overrides[slot];
+                const bool simple=current.isNull()||current.isString();
+                Json f=prop(key.c_str(),label.c_str(),"text",str(simple?(current.isString()?current.str():""):current.dump(-1)),!water && !procedural && simple);
+                if(simple) {
+                    f.set("options",options);f.set("reference",str("material"));
+                    if(inherited)f.set("inherited",Json::fromBool(true));
+                    if(procedural)f.set("description",str("Choose a mesh before assigning a material."));
                 }
-                components.push(component("MeshRenderer","Mesh Renderer",mesh));
-            } else {
-                const Json& model=view["model"];
-                std::string path=model.isString()?model.str():model.isArray()&&model.size()?
-                    (model[size_t(0)].isString()?model[size_t(0)].str():model[size_t(0)].getStr("file")):"";
-                std::string look=path;
-                if(look.empty()) {
-                    // RTS types without a model are drawn as built-in procedural shapes (game and Scene).
-                    const Json& type=ws_.project.rulesJson["types"][e.type];
-                    const bool structure=type.has("structure") && !type["structure"].isNull() && type["structure"].boolean(true);
-                    look=type.isObject() ? "Shape · "+view.getStr("shape",structure?(type.has("resourceNode")?"mine":"structure"):"generic")+" (built-in)"
-                                         : std::string("Cube (built-in)");
-                }
-                mesh.push(readOnly(prop("asset","Mesh","text",str(look))));
-                for(const auto& [slot,ref]:view["materials"].members())
-                    mesh.push(readOnly(prop(("material:"+slot).c_str(),(slot=="*"?std::string("Material (all slots)"):"Material · "+slot).c_str(),
-                        "text",str(ref.isString()?ref.str():ref.dump(-1)))));
-                components.push(component("MeshRenderer","Mesh Renderer",mesh,
-                    ("Defined by entity type '"+e.type+"' in rules.json.").c_str()));
+                mesh.push(f);
             }
+            components.push(component("MeshRenderer","Mesh Renderer",mesh,
+                inherited?"Changing a reference overrides this object only.":""));
             Json unit=Json::array();
             unit.push(readOnly(prop("type","Type","text",str(e.type))));
             unit.push(numericProp("owner","Owner",num(int64_t(e.owner)),true));
             components.push(component("Unit","Unit",unit));
             for(const auto& [name,value]:comps.members()) {
                 if(name=="Transform"||name=="StaticModel")continue;
+                if (name == scans::kSplatSceneDocumentKey) {
+                    try {
+                        components.push(scanInspector(value, graphDocumentScope()));
+                        continue;
+                    } catch (const std::runtime_error&) {
+                        // Malformed authoring remains inspectable via the generic read-only fields.
+                    }
+                }
                 if(name=="SpectraSource"){
                     Json fields=Json::array();
                     fields.push(prop("effect","Effect","text",value["effect"]));
@@ -783,16 +899,22 @@ Json StudioSession::inspectorFor(const std::string& entityId) const {
 Json StudioSession::setMeshRenderer(int index,const std::string& key,const Json& value) {
     if(index<0)throw std::runtime_error("Unknown document object");
     const auto& source=ws_.map.data.entities[size_t(index)];
-    if(!editor::authoredEntity(source))
-        throw std::runtime_error("This entity's mesh is defined by its type in rules.json");
+    if(source.extra["components"].has("NereidWater"))throw std::runtime_error("Water entities are drawn by NEREID");
     if(!value.isString())throw std::runtime_error("Mesh Renderer values are text");
-    auto candidate=source;
+    const auto& view=ws_.project.rulesJson["types"][source.type]["view"];
+    auto candidate=promotedAuthored(index);
     Json components=candidate.extra["components"];
     Json model=components["StaticModel"].isObject()?components["StaticModel"]:Json::object();
+    if(!components.has("StaticModel")) {
+        // An omitted asset keeps the type mesh. Do not copy arbitrary type paths
+        // into the document or lose sibling slots on the first instance edit.
+        if(key!="asset" && typeMeshPath(view).empty())throw std::runtime_error("Choose a mesh before assigning a material");
+        if(view["materials"].isObject())model.set("materials",view["materials"]);
+    }
     if(key=="asset") {
         std::string path=value.str();
-        if(path=="builtin:cube")path.clear(); // default primitive: no explicit asset
-        if(!path.empty() && path!="builtin:sphere" && path.rfind("content/",0)!=0) {
+        if(path=="builtin:cube" && typeMeshPath(view).empty())path.clear();
+        if(!path.empty() && path!="builtin:cube" && path!="builtin:sphere" && path.rfind("content/",0)!=0) {
             // The shared asset picker returns stable GUIDs; documents keep content paths.
             if(!studioValidGuid(path))throw std::runtime_error("Mesh must be a content/ path or asset GUID");
             StudioAssetCatalog catalog(ws_.project.dir);
@@ -800,7 +922,7 @@ Json StudioSession::setMeshRenderer(int index,const std::string& key,const Json&
             if(!entry || entry->directory)throw std::runtime_error("Asset GUID not found; refresh Assets");
             path="content/"+entry->path;
         }
-        if(path=="builtin:sphere") model.set("asset",str(path));
+        if(path=="builtin:sphere" || path=="builtin:cube") model.set("asset",str(path));
         else if(!path.empty()) {
             if(!studioModelAssetPath(path))throw std::runtime_error("Mesh must be a .glb, .gltf or .obj file in content/");
             if(!std::filesystem::is_regular_file(std::filesystem::path(ws_.project.dir)/path))
@@ -841,6 +963,114 @@ bool sameDocumentScope(const Json& supplied,const Json& current) {
             return supplied[field.first]==field.second;
         });
 }
+void StudioSession::resetHierarchyFlags() {
+    individuallyHidden_.clear();
+    individuallyLocked_.clear();
+    hierarchyGroupsFlags_.clear();
+    flagsRevision_.reset();
+}
+
+void StudioSession::refreshHierarchyFlags() const {
+    if(flagsRevision_==ws_.map.revision)return;
+    hidden_=individuallyHidden_;
+    locked_=individuallyLocked_;
+    if(!hierarchyGroupsFlags_.empty()) {
+        for(size_t i=0;i<ws_.map.data.entities.size();++i) {
+            const auto& entity=ws_.map.data.entities[i];
+            // Ordinary map rows without authored Transforms use ordinal document IDs.
+            for(const auto& key:{HierarchyGroup{entity.owner,{}},HierarchyGroup{-2,entity.type},
+                                 HierarchyGroup{entity.owner,entity.type}}) {
+                auto it=hierarchyGroupsFlags_.find(key);
+                if(it==hierarchyGroupsFlags_.end())continue;
+                const auto id=studioDocumentId(ws_.map,editor::DocumentEntityRef::mapEntity(i));
+                if(it->second.hidden)hidden_.insert(id);
+                if(it->second.locked)locked_.insert(id);
+            }
+        }
+    }
+    flagsRevision_=ws_.map.revision;
+}
+
+static std::vector<int> hierarchyTargets(const editor::MapDoc& map,const Json& ids,bool mapOnly) {
+    if(!ids.isArray() || ids.size()==0 || ids.size()>100000)throw std::runtime_error("Invalid entity list");
+    // Resolve every canonical ID before mutating the document or any transient flag.
+    std::map<std::string, int> indices;
+    for(const auto& node:editor::enumerateDocumentSceneNodes(map)) {
+        const auto id=nodeId(map,node.ref);
+        if(mapOnly && node.ref.source!=editor::DocumentEntityRef::Source::MapEntity)continue;
+        auto [it,inserted]=indices.emplace(id,int(node.ref.index));
+        if(!inserted)it->second=-1; // malformed document with ambiguous stable IDs
+    }
+    std::vector<int> targets;
+    for(const auto& id:ids.items()) {
+        const auto at=indices.find(id.str());
+        if(!id.isString() || at==indices.end() || at->second<0)throw std::runtime_error("Unknown or duplicate document entity");
+        targets.push_back(at->second);
+        indices.erase(at);
+    }
+    return targets;
+}
+
+void StudioSession::editHierarchy(const Json& params,bool assign) {
+    if(ws_.project.dir.empty() || ((assign || params.has("scope") || params.has("group")) &&
+       !sameDocumentScope(params["scope"],graphDocumentScope())))
+        throw std::runtime_error("Hierarchy document changed");
+    const auto& map=ws_.map.data;
+    const auto readGroup=[&](const Json& value) {
+        HierarchyGroup key;
+        if(!value.isObject() || !(value.has("owner") || value.has("type")) || map.worldSpace)
+            throw std::runtime_error("Expected a map owner or type");
+        if(value.has("owner")) {
+            const double n=value["owner"].toDouble();
+            if(!value["owner"].isNumber() || !std::isfinite(n) || n!=std::floor(n) || n < -1 || n>map.players.size())
+                throw std::runtime_error("Unknown map player");
+            key.owner=int(n);
+        }
+        if(value.has("type")) {
+            key.type=value.getStr("type");
+            if(key.type.empty() || ws_.project.rules.findType(key.type)<0)
+                throw std::runtime_error("Unknown entity type");
+        }
+        return key;
+    };
+    const auto& ids=params["entityIds"];
+    const bool grouped=params.has("group");
+    if(assign && (grouped || params.has("owner")==params.has("type")))
+        throw std::runtime_error("Choose one assignment");
+    if(!assign) {
+        if(!params.has("hidden") && !params.has("locked"))throw std::runtime_error("Missing flag");
+        for(const auto* name:{"hidden","locked"})if(params.has(name) &&
+            params[name].type()!=Json::Type::Bool)throw std::runtime_error("Flags must be booleans");
+    }
+    if(grouped) {
+        if(params.has("entityIds"))throw std::runtime_error("Choose a group or a list of IDs");
+        const auto key=readGroup(params["group"]);
+        auto& state=hierarchyGroupsFlags_[key];
+        if(params.has("hidden"))state.hidden=params.getBool("hidden");
+        if(params.has("locked"))state.locked=params.getBool("locked");
+        if(!state.hidden && !state.locked)hierarchyGroupsFlags_.erase(key);
+        flagsRevision_.reset();
+        return;
+    }
+    const auto targets=hierarchyTargets(ws_.map,ids,assign);
+    if(assign) {
+        const auto change=readGroup(params);
+        if(change.type.empty())editor::worldedit::setOwner(ws_.map,targets,change.owner);
+        else editor::worldedit::setType(ws_.map,targets,change.type);
+    } else {
+        for(const auto& id:ids.items()) {
+            auto apply=[&](const char* key,auto& flags) {
+                if(!params.has(key))return;
+                if(params.getBool(key))flags.insert(id.str());
+                else flags.erase(id.str());
+            };
+            apply("hidden",individuallyHidden_);
+            apply("locked",individuallyLocked_);
+        }
+        flagsRevision_.reset();
+    }
+}
+
 Json StudioSession::mapProperties(const Json& params,bool write) {
     auto& doc=ws_.map;
     auto& data=doc.data;
@@ -849,6 +1079,54 @@ Json StudioSession::mapProperties(const Json& params,bool write) {
     if(write){
         const auto& patch=params["changes"];
         if(!patch.isObject())throw std::runtime_error("Expected map property changes");
+        if(patch.has("renameEntity")){
+            const auto& change=patch["renameEntity"];
+            const auto name=change.getStr("id");
+            if(patch.size()!=1 || data.worldSpace || name.empty() || name.find_first_of("\r\n\t")!=std::string::npos ||
+               name.find('\0')!=std::string::npos)
+                throw std::runtime_error("Expected a non-empty map ID");
+            Json ids=Json::array();
+            ids.push(change["entityId"]);
+            const auto targets=hierarchyTargets(doc,ids,true);
+            const auto index=size_t(targets.front());
+            if(data.entities[index].id==name)return snapshot();
+            if(doc.findEntity(name)>=0)throw std::runtime_error("Map ID already exists");
+            validateWorldProcessEntityDeletion(doc,targets);
+            Json op=Json::object(),values=Json::object();
+            values.set("id",str(name));
+            op.set("index",num(targets.front()));
+            op.set("set",std::move(values));
+            const auto response=ws_.call("entity_update",op,"studio");
+            if(response.has("error"))throw std::runtime_error(response.getStr("error"));
+            selectOnly(nodeId(doc,editor::DocumentEntityRef::mapEntity(index)));
+            return snapshot();
+        }
+        if(patch.has("removeRoad")){
+            const auto& index=patch["removeRoad"];
+            if(patch.size()!=1 || data.worldSpace || !index.isNumber() || index.toDouble()<0 ||
+               index.toDouble()>=data.roads.size() || index.toDouble()!=std::floor(index.toDouble()))
+                throw std::runtime_error("Invalid movement road");
+            doc.removeRoad(size_t(index.integer()));
+            return snapshot();
+        }
+        if(patch.has("appendScenario")){
+            const auto& change=patch["appendScenario"];
+            const auto group=change.getStr("group");
+            const auto& value=change["value"];
+            if(patch.size()!=1 || data.worldSpace || (group!="waves" && group!="triggers") ||
+               !value.isObject() || (data.extra.has(group) && !data.extra[group].isArray()))
+                throw std::runtime_error("Invalid map scenario record");
+            if(group=="triggers"){
+                const auto id=value.getStr("id");
+                if(id.empty())throw std::runtime_error("Missing trigger ID");
+                for(const auto& row:data.extra[group].items())
+                    if(row.getStr("id")==id)throw std::runtime_error("Trigger ID already exists");
+            }
+            doc.beginEdit();
+            if(!data.extra.has(group))data.extra.set(group,Json::array());
+            data.extra.member(group).push(value);
+            return snapshot();
+        }
         if(patch.has("extraBlock")){
             const auto& block=patch["extraBlock"];
             const auto key=block.getStr("key");
@@ -887,6 +1165,12 @@ Json StudioSession::mapProperties(const Json& params,bool write) {
                !data.extra[group].isArray() || size_t(index.integer())>=data.extra[group].size() || !validAction)
                 throw std::runtime_error("Invalid map scenario record");
             auto& current=data.extra.member(group).at(size_t(index.integer()));
+            if(!remove && group=="triggers" && current["id"]!=record["value"]["id"]){
+                const auto id=record["value"].getStr("id");
+                if(id.empty())throw std::runtime_error("Missing trigger ID");
+                for(const auto& row:data.extra[group].items())
+                    if(row.getStr("id")==id)throw std::runtime_error("Trigger ID already exists");
+            }
             if(remove){
                 doc.beginEdit();
                 data.extra.member(group).eraseAt(size_t(index.integer()));
@@ -1098,6 +1382,7 @@ Json StudioSession::mapPlayer(const Json& params){
 bool StudioSession::prepareHierarchyPreview(const editor::WorldConfig& config,bool refresh) {
     const auto version=graphDocumentScope().dump(-1)+"|"+ws_.project.historyVersion();
     if(version!=hierarchyPreviewVersion_ || refresh){
+        if(version!=hierarchyPreviewVersion_)hierarchyFrame_.reset();
         editor::startDocumentWorldPreview(hierarchyPreview_,ws_.map,ws_.project,config);
         selectedPreviewIds_=Json();
         hierarchyPreviewVersion_=version;
@@ -1173,6 +1458,8 @@ Json StudioSession::hierarchyGroups(const Json& params) {
     const auto index=params.getInt("group",-1);
     if(params.has("group") && (index<0 || size_t(index)>=config.groupings.size()))throw std::runtime_error("Unknown Hierarchy grouping");
     Json result=Json::object();
+    const bool show=params.getBool("showInScene",true) && !ws_.map.data.worldSpace && !ws_.map.data.planet();
+    if(!show)hierarchyFrame_.reset();
     const bool ready=prepareHierarchyPreview(config,params.getBool("refresh"));
     result.set("pending",Json::fromBool(!ready));
     if(!ready)return result;
@@ -1186,6 +1473,8 @@ Json StudioSession::hierarchyGroups(const Json& params) {
         if(const auto* row=world.findDoc(int(node.ref.index)))ids.emplace(row->ref,nodeId(ws_.map,node.ref));
     }
     Json preview=Json::array();
+    auto frame=std::make_shared<StudioHierarchyFrame>();
+    frame->document=sceneDocument();
     std::vector<const editor::WorldRow*> matched;
     for(const auto& row:world.rows){
         if(!ids.contains(row.ref)){
@@ -1202,10 +1491,21 @@ Json StudioSession::hierarchyGroups(const Json& params) {
             details.set("components",std::move(components));
             if(row.maxHp>0)details.set("health",Json::number(double(row.hp)));
             item.set("preview",std::move(details));
+            if(show && row.type>=0 && size_t(row.type)<module->rules().types.size() &&
+               row.hasPos && !(row.flags & game::kUnitOffMap) && std::isfinite(row.x) && std::isfinite(row.z)){
+                const auto type=module->rules().types[size_t(row.type)].id;
+                bool visible=true;
+                for(const auto& [key,flags]:hierarchyGroupsFlags_)
+                    if(flags.hidden && (key.owner==-2 || key.owner==row.owner) &&
+                       (key.type.empty() || key.type==type)){visible=false;break;}
+                if(visible)frame->items.push_back({id,type,int(row.owner),float(row.x),float(row.z)});
+            }
             preview.push(std::move(item));
         }
         matched.push_back(&row);
     }
+    if(frame->items.empty())hierarchyFrame_.reset();
+    else if(!hierarchyFrame_ || *hierarchyFrame_!=*frame)hierarchyFrame_=std::move(frame);
     result.set("preview",std::move(preview));
     if(index<0)return result;
     if(config.groupings[size_t(index)].by==std::vector<std::string>{"parent"}){
@@ -1241,13 +1541,29 @@ Json StudioSession::snapshot() const {
     Json project = Json::object();
     project.set("name", str(ws_.project.manifest.getStr("name", "No project opened")));
     project.set("path", str(ws_.project.dir));
+    if (!migrationLifetime_.empty() && migrationLifetime_ == std::to_string(ws_.projectLifetime()))
+        project.set("migrationLifetime", str(migrationLifetime_));
     project.set("actorSession",Json::fromBool(ws_.project.actorSession()));
     project.set("historyVersion",str(ws_.project.historyVersion()));
     project.set("assetHistoryVersion",str(assetHistoryVersion()));
     project.set("dirty", Json::fromBool(ws_.map.dirty || ws_.project.rulesDirty || ws_.project.manifestDirty));
     result.set("project", std::move(project));
     if (!ws_.project.dir.empty()) result.set("graphDocument",graphDocumentScope());
+    refreshHierarchyFlags();
     Json scene = Json::object();
+    Json flags=Json::array();
+    for(const auto& [group,state]:hierarchyGroupsFlags_) {
+        Json row=Json::object();
+        if(group.owner!=-2)row.set("owner",num(int64_t(group.owner)));
+        if(!group.type.empty())row.set("type",str(group.type));
+        row.set("hidden",Json::fromBool(state.hidden));
+        row.set("locked",Json::fromBool(state.locked));
+        flags.push(std::move(row));
+    }
+    scene.set("hierarchyFlags",std::move(flags));
+    Json owners=Json::array();
+    for(const auto& player:ws_.map.data.players)owners.push(str(player.name));
+    scene.set("owners",std::move(owners));
     scene.set("name", str(ws_.map.data.name));
     scene.set("mapRegions",Json::fromBool(!ws_.map.data.worldSpace && !ws_.map.data.planet() && !ws_.project.dir.empty()));
     scene.set("mapProperties",Json::fromBool(!ws_.project.dir.empty()));
@@ -1313,7 +1629,7 @@ Json StudioSession::snapshot() const {
     }
     if (!ws_.map.data.planet() && selectedIds.size() >= 2 && selectedIds.size() <= 256 &&
         std::all_of(selectedIds.begin(), selectedIds.end(), [&](const auto& id) {
-            if (!id.starts_with("entity:@") || locked_.contains(id) || hidden_.contains(id)) return false;
+            if (!id.starts_with("entity:@") || lockedIds().contains(id) || hiddenIds().contains(id)) return false;
             const int index = studioMapEntityIndex(id, ws_.map);
             return index >= 0 && scalableEvolveRegion(ws_.map.data.entities[size_t(index)]);
         })) result.set("canScaleEvolveRegions", Json::fromBool(true));
@@ -1392,6 +1708,14 @@ Json StudioSession::saveMapAs(const std::string& path) {
     saveStudioDocuments(ws_,path,true);
     return snapshot();
 }
+void StudioSession::checkProjectFormat() {
+    // Check once at open, never scan a directory in a per-frame snapshot.
+    migrationLifetime_.clear();
+    if (ws_.isTemplateProject()) return;
+    if (migrate::projectFormat(ws_.project.dir) < migrate::currentProjectFormat())
+        migrationLifetime_ = std::to_string(ws_.projectLifetime());
+}
+
 Json StudioSession::openProject(const std::string& path) {
     if(agentRun_.running())throw std::runtime_error("Stop the running agent before opening a project");
     pollMarkupAgentOutcome();
@@ -1400,18 +1724,22 @@ Json StudioSession::openProject(const std::string& path) {
     if (path.empty()) throw std::runtime_error("Project path is empty");
     const auto directory=recoveredProjectDir(ws_,path);
     std::string error;
-    if (!ws_.openGame(directory, &error))
+    if (!ws_.openGame(directory, &error, editor::Workspace::DescriptorPolicy::DeferUntilMigration))
         throw std::runtime_error(error.empty() ? "Unable to open project" : error);
+    checkProjectFormat();
     (void)studioContentRoot(ws_.project.dir);
     prepareProjectMaterials(ws_);
     ++graphDocumentEpoch_; // reopening the same project is a different document lifetime
     pendingAssetTransfer_.reset();loadAssetHistory();
-    clearSelection();hidden_.clear();locked_.clear();
+    clearSelection();resetHierarchyFlags();
     rigPreview_.reset();
     facialPreview_.reset(); // project identity may change; never reuse prior GUID
     previewGraphTitle_.clear();previewGraphFactors_=Json();previewMaterialName_.clear();
     refreshMaterialPreview();
-    return snapshot();
+    auto result = snapshot();
+    inspectorProject_ = std::filesystem::canonical(ws_.project.dir);
+    inspectorLifetime_ = ws_.projectLifetime();
+    return result;
 }
 Json StudioSession::previewExternalAssets(const std::vector<std::filesystem::path>& files,
                                           const std::string& destination) {
@@ -1709,15 +2037,96 @@ Json StudioSession::agentLinkedCall(const std::string& name,const Json& args){
             if(reply.has("error")){Json error=Json::object();error.set("error",reply["error"]);return error;}
             return reply["result"];
         }
+        // Linked writes must use the live document journal and the reviewed ticket.
+        if (name == "project_migrate" && !args.getBool("dryRun", true))
+            throw std::runtime_error("Confirm Apply and reopen in the Studio migration review.");
         auto result=ws_.call(name,args,"agent");
         spectraReport_.annotate(name,args,result);
-        if(!result.has("error") && (name=="map_open" || name=="map_new"))++graphDocumentEpoch_;
+        if(!result.has("error") && (name=="map_open" || name=="map_new")) { ++graphDocumentEpoch_; resetHierarchyFlags(); }
         return result;
     }catch(const std::exception& e){Json out=Json::object();out.set("error",str(e.what()));return out;}
 }
 // Agent link, protocol 2 (docs/mcp-agent-link.md): hello + token, then {"method":"call"} lines from
 // aiversemcp. Every call runs through ws_.call with source "agent": validated, logged, undoable; each
 // MapDoc snapshot it adds becomes a History step "Agent · <op>" and an entry of the panel's change list.
+Json StudioSession::collabRequest(const std::string& method,const Json& params){
+    // Session-wide changes of the shared map would reach every participant: refused while in a session.
+    if(method!="studio.collabStatus"&&method!="studio.collabPresence"&&method!="studio.collabLeave"&&
+       method!="studio.undo"&&method!="studio.redo"&&method.rfind("studio.collab",0)!=0)
+        throw std::runtime_error("Leave the collaborative session first (map history and map switching are shared)");
+    const auto identity=[&]{
+        editor::MapCollabSession::Identity who;
+        who.name=params.getStr("name","Studio");
+        who.kind=params.getStr("kind")=="agent"?"agent":"human";
+        who.color=params.getStr("color");
+        return who;
+    };
+    if(method=="studio.collabStatus"){
+        Json st=collab_.status();
+        if(!collab_.active()&&!ws_.project.dir.empty()){
+            collab_.setProjectDir(ws_.project.dir);
+            Json r=collab_.recovery();
+            if(r.size())st.set("recovery",std::move(r));
+        }
+        return st;
+    }
+    if(method=="studio.collabHistory"){
+        const int64_t limit=params.getInt("limit",200);
+        Json out=Json::object();
+        out.set("entries",collab_.history(size_t(std::clamp<int64_t>(limit,1,1000))));
+        return out;
+    }
+    if(method=="studio.collabDiscardRecovery"){
+        if(collab_.active())throw std::runtime_error("Leave the session first");
+        collab_.setProjectDir(ws_.project.dir);collab_.discardRecovery();return collab_.status();
+    }
+    if(method=="studio.collabHost"){
+        if(ws_.project.dir.empty())throw std::runtime_error("Open a project first");
+        if(stroking_)throw std::runtime_error("Finish the active Scene stroke first");
+        const int64_t port=params.getInt("port",0);
+        if(port<0||port>65535)throw std::runtime_error("Invalid port");
+        collab_.setProjectDir(ws_.project.dir);
+        collab_.setRelay(params.getStr("relay"));
+        if(params.getBool("recover")){
+            Json st=collab_.hostRecovered(ws_.map,params.getStr("address"),uint16_t(port),params.getBool("loopbackOnly",false),identity());
+            dropOrdinalFlags();
+            if(!selected_.empty()&&!documentHas(selected_))clearSelection();
+            return st;
+        }
+        return collab_.host(ws_.map,params.getStr("address"),uint16_t(port),params.getBool("loopbackOnly",false),identity());
+    }
+    if(method=="studio.collabJoin"){
+        if(ws_.project.dir.empty())throw std::runtime_error("Open the same project as the host first");
+        if(stroking_)throw std::runtime_error("Finish the active Scene stroke first");
+        collab_.setProjectDir(ws_.project.dir);
+        return collab_.join(params.getStr("invite"),identity());
+    }
+    if(method=="studio.collabLeave"){collab_.leave();return collab_.status();}
+    if(method=="studio.collabPresence"){collab_.mergePresence(params["state"]);return Json::object();}   // keeps camera/selection
+    if(method=="studio.undo"||method=="studio.redo"){
+        if(stroking_)throw std::runtime_error("Finish the active Scene stroke first");
+        Json r=method=="studio.redo"?collab_.redo(ws_.map,aiverse::net::nowMs()):collab_.undo(ws_.map,aiverse::net::nowMs());
+        dropOrdinalFlags();
+        if(!selected_.empty()&&!documentHas(selected_))clearSelection();
+        Json out=snapshot();out.set("collab",std::move(r));
+        return out;
+    }
+    throw std::runtime_error("Unknown collaborative session request");
+}
+
+bool StudioSession::publishCollabView(const float eye[3], const float target[3]) {
+    if(!collab_.active())return false;
+    return collab_.mergePresence(editor::collabViewPresence(eye,target,selectedObjectIds()));
+}
+
+bool StudioSession::pollCollab() {
+    if(!collab_.active())return false;
+    if(!collab_.sync(ws_.map,!stroking_,"Scene edit",aiverse::net::nowMs()))return false;
+    dropOrdinalFlags();
+    if(!selected_.empty()&&!documentHas(selected_))clearSelection();
+    return true;
+}
+
 bool StudioSession::pollAgentLink() {
     pollMarkupAgentOutcome();
     const auto reapPreviewClients=[&]{
@@ -1773,7 +2182,11 @@ bool StudioSession::pollAgentLink() {
             }
             if (window=="all" && (args.size()!=size_t(args.has("window")+args.has("clean")) ||
                 (args.has("clean") && (args["clean"].type()!=Json::Type::Bool || args.getBool("clean"))))) {
-                agentServer_.send(m.client,reply(id,error("Whole-window capture uses the current Studio window size and layout")).dump(-1));
+                std::string extra;
+                for (const auto& member:args.members()) if (const auto& key=member.first; key!="window" && key!="clean") extra+=(extra.empty()?"":", ")+key;
+                agentServer_.send(m.client,reply(id,error("Whole-window capture (window: all, the default) takes no options and uses the current Studio "
+                    "window size and layout" + (extra.empty()?std::string("; clean must be false"):"; remove: "+extra) +
+                    ". For width, height or a camera use window: \"scene\".")).dump(-1));
                 continue;
             }
             if (window=="game") {
@@ -1848,7 +2261,14 @@ bool StudioSession::pollAgentLink() {
         if(name=="open_game"||name=="open_project"||name=="create_game"||name=="create_project")assetHistory_.reset();
         const auto assetProjectBefore=ws_.project.dir;
         if(!agentBatchOwnerVersion_.empty()&&agentBatchOwnerVersion_!=batchOwnerVersion())agentBatchFenced_=true;
+        static const std::set<std::string> switchingTools={"open_game","open_project","create_game","create_project","open_map","new_map"};
+        if(collab_.active()&&switchingTools.count(name)){
+            agentServer_.send(m.client,reply(id,error("Leave the collaborative session first (collab_leave): the map is shared")).dump(-1));continue;
+        }
         const Json result=agentLinkedCall(name,args);
+        // In a session the agent's map edits go out as its own changes (own undo stack, its name on them).
+        if(collab_.active()&&name.rfind("collab_",0)!=0)
+            changed|=collab_.sync(ws_.map,!stroking_,"Agent · "+studioToolLabel(name),aiverse::net::nowMs(),1);
         agentBatchOwnerVersion_=batchOwnerVersion();
         if(name=="studio_agent_history_step"||name=="studio_agent_batch_apply"||name=="studio_owner_history_step"){
             const bool ownerChanged=ws_.map.historyMark()!=before||ws_.project.documentHistory.version()!=projectBefore||
@@ -1927,7 +2347,7 @@ namespace {
 bool brushPathKind(const std::string& k){return k=="road"||k=="river";}
 const char* brushLabel(const std::string& k){
     return k=="sparse"?"Sparse terrain brush":k=="terrain"?"Terrain brush":k=="paint"?"Paint terrain":k=="region"?"Paint region":k=="tiles"?"Paint tiles":k=="field"?"Paint field":
-           k=="objects"?"Scatter objects":k=="road"?"Draw road":k=="river"?"Draw river":k=="caverns"?"Caverns brush":"Brush";
+           k=="objects"?"Scatter objects":k=="scatter"?"Vegetation & objects":k=="road"?"Draw road":k=="river"?"Draw river":k=="caverns"?"Caverns brush":"Brush";
 }
 }
 StudioLuaContext StudioSession::luaContext() const {
@@ -2061,6 +2481,11 @@ Json StudioSession::sceneBrushJson() const {
     o.set("value",Json::number(b.value,3));o.set("type",str(b.type));o.set("owner",num(int64_t(b.owner)));
     o.set("count",num(int64_t(b.count)));o.set("spread",Json::number(b.spread,3));
     o.set("roadType",str(b.roadType));o.set("width",Json::number(b.width,3));
+    {Json types=Json::array();for(const auto& t:b.scatterTypes)types.push(str(t));o.set("scatterTypes",std::move(types));}
+    o.set("density",Json::number(b.density,3));o.set("spacing",Json::number(b.spacing,3));o.set("maxSlope",Json::number(b.maxSlope,2));
+    o.set("minHeight",Json::number(b.minHeight,3));o.set("maxHeight",Json::number(b.maxHeight,3));
+    o.set("scaleMin",Json::number(b.scaleMin,3));o.set("scaleMax",Json::number(b.scaleMax,3));
+    o.set("randomYaw",Json::fromBool(b.randomYaw));o.set("scatterErase",Json::fromBool(b.scatterErase));
     o.set("caveMode",str(b.caveMode));o.set("caveY",Json::number(b.caveY,3));o.set("caveSurface",Json::fromBool(b.caveSurface));o.set("caveDepth",Json::number(b.caveDepth,3));
     return o;
 }
@@ -2138,7 +2563,7 @@ bool StudioSession::strokeDabImpl(double x, double z, std::string* error,double 
         return true;
     }
     // Dabs closer than about a third of the radius add little but cost a full map snapshot each.
-    const double spacing=b.kind=="objects"?std::max(1.0,b.radius):b.kind=="tiles"||b.kind=="field"?std::max(1.0,b.radius*0.5):b.radius*0.33;
+    const double spacing=b.kind=="objects"?std::max(1.0,b.radius):b.kind=="scatter"?std::max(0.5,b.radius*0.5):b.kind=="tiles"||b.kind=="field"?std::max(1.0,b.radius*0.5):b.radius*0.33;
     if(strokeDabs_>0 && (d<spacing || (b.kind=="terrain" && b.op=="stamp")))return true;
     Json p=Json::object();std::string op;
     if(b.kind=="terrain"){
@@ -2204,6 +2629,19 @@ bool StudioSession::strokeDabImpl(double x, double z, std::string* error,double 
         p.set("xCm",num(std::llround(x*100)));p.set("yCm",num(std::llround(y*100)));
         p.set("zCm",num(std::llround(z*100)));p.set("radiusCm",num(std::llround(b.radius*100)));
     }
+    else if(b.kind=="scatter"){
+        // Vegetation & objects: one terrain_scatter per dab (seed advances per dab so neighbouring dabs differ).
+        op="terrain_scatter";
+        const bool erase=shift!=b.scatterErase;
+        Json types=Json::array();for(const auto& t:b.scatterTypes)types.push(str(t));
+        p.set("types",std::move(types));p.set("mode",str(erase?"erase":"add"));
+        p.set("x",Json::number(x,3));p.set("z",Json::number(z,3));p.set("radius",Json::number(b.radius,3));
+        p.set("density",Json::number(b.density,3));p.set("spacing",Json::number(b.spacing,3));p.set("maxSlope",Json::number(b.maxSlope,2));
+        p.set("minHeight",Json::number(b.minHeight,3));p.set("maxHeight",Json::number(b.maxHeight,3));
+        p.set("scaleMin",Json::number(b.scaleMin,3));p.set("scaleMax",Json::number(b.scaleMax,3));
+        p.set("randomYaw",Json::fromBool(b.randomYaw));p.set("owner",num(int64_t(b.owner)));
+        p.set("seed",num(int64_t(uint32_t(b.seed+uint32_t(strokeDabs_)*7919u+uint32_t(ws_.map.historyMark())*104729u))));
+    }
     else if(b.kind=="objects"){op="entity_place";p.set("type",str(b.type));p.set("owner",num(int64_t(b.owner)));
         p.set("x",Json::number(x,3));p.set("z",Json::number(z,3));
         if(b.count>1){p.set("count",num(int64_t(b.count)));p.set("spread",Json::number(b.spread,3));}}
@@ -2220,8 +2658,9 @@ bool StudioSession::strokeDabImpl(double x, double z, std::string* error,double 
 bool StudioSession::strokeBegin(double x, double z, std::string* error,double y,bool shift,const std::string& body) {
     if(!brush_.armed||brush_.pickHeight||ws_.project.dir.empty()||stroking_)return false;
     const auto& b=brush_;
-    if((b.kind=="tiles"&&b.tile.empty())||(b.kind=="field"&&b.field.empty())||(b.kind=="objects"&&b.type.empty())||(b.kind=="road"&&b.roadType.empty())){
-        if(error)*error=std::string("choose a ")+(b.kind=="tiles"?"tile terrain":b.kind=="field"?"field":b.kind=="objects"?"type":"road type")+" first";
+    if((b.kind=="tiles"&&b.tile.empty())||(b.kind=="field"&&b.field.empty())||(b.kind=="objects"&&b.type.empty())||(b.kind=="road"&&b.roadType.empty())||
+       (b.kind=="scatter"&&b.scatterTypes.empty()&&!b.scatterErase&&!shift)){
+        if(error)*error=std::string("choose a ")+(b.kind=="tiles"?"tile terrain":b.kind=="field"?"field":b.kind=="objects"||b.kind=="scatter"?"type":"road type")+" first";
         return false;
     }
     syncHistoryLabels();
@@ -2901,6 +3340,25 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
         }
         return snapshot();
     }
+    // MARKUP in Release (game.json "markup.release", docs/markup.md "MARKUP in a Release build"): MARKUP,
+    // LivePatch and the Agent Bridge client in Release builds for testers. Refused while protection is on.
+    if (method == "studio.buildMarkup") {
+        const Json& original=manifest["markup"];
+        if (ws_.building() || params.getStr("project")!=ws_.project.dir || params.getStr("revision")!=original.dump())
+            throw std::runtime_error("MARKUP settings changed or a build is running. Reload the Build window.");
+        if (!params.has("release") || params["release"].type()!=Json::Type::Bool) throw std::runtime_error("Expected release: true or false.");
+        const bool release=params.getBool("release",false);
+        if (release && manifest["protection"].getBool("encryptAssets",false))
+            throw std::runtime_error("Turn protection off first: a protected build cannot carry MARKUP, LivePatch and the Agent Bridge.");
+        Json next=original.isObject()?original:Json::object();
+        next.set("release",Json::fromBool(release));
+        if (next!=original) {
+            Json patch=Json::object();patch.set("path",str("markup"));patch.set("value",next);
+            const Json result=ws_.call("set_manifest",patch);
+            if (result.has("error")) throw std::runtime_error(result.getStr("error"));
+        }
+        return snapshot();
+    }
     // Protected build settings (game.json "protection", docs/protected-build.md): mode, symbol strip,
     // offline / online key and the key server. Same optimistic revision check as the game window.
     if (method == "studio.buildProtection") {
@@ -2911,7 +3369,7 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
         if (!changes.isObject()) throw std::runtime_error("Expected protection settings.");
         Json next=original.isObject()?original:Json::object();
         for (const auto& [key,value]:changes.members()) {
-            if (key=="encryptAssets" || key=="stripSymbols" || key=="offlineAfterActivation" || key=="antiDebug") {
+            if (key=="encryptAssets" || key=="stripSymbols" || key=="offlineAfterActivation" || key=="antiDebug" || key=="obfuscateCode") {
                 if (value.type()!=Json::Type::Bool) throw std::runtime_error("Expected a boolean protection setting: "+key);
             } else if (key=="keySource") {
                 if (!value.isString() || (value.str()!="derived" && value.str()!="server"))
@@ -2921,6 +3379,8 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
             } else throw std::runtime_error("Unknown protection setting: "+key);
             next.set(key,value);
         }
+        if (next.getBool("encryptAssets",false) && manifest["markup"].getBool("release",false))
+            throw std::runtime_error("Turn off MARKUP in Release first: a protected build cannot carry MARKUP, LivePatch and the Agent Bridge.");
         if (next.getBool("encryptAssets",false) && next.getStr("keySource","derived")=="server" &&
             !pack::validKeyServerUrl(next.getStr("keyServer","")))
             throw std::runtime_error("The online key needs a key server address: https://… (plain http only for localhost).");
@@ -2929,6 +3389,58 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
             const Json result=ws_.call("set_manifest",patch);
             if (result.has("error")) throw std::runtime_error(result.getStr("error"));
         }
+        return snapshot();
+    }
+    // Shipped build size (game.json "packaging", docs/build-size.md): Release size optimisation, automatic
+    // engine module selection and the Android emulator ABI. Same optimistic revision check as protection.
+    if (method == "studio.buildSize") {
+        const Json& packaging=manifest["packaging"];
+        auto sizeRevision=[](const Json& pk){
+            Json r=Json::object();
+            r.set("optimizeSize",pk["optimizeSize"]);r.set("engineModules",pk["engineModules"]);
+            r.set("abis",pk["targets"]["android"]["abis"]);
+            return r.dump();
+        };
+        if (ws_.building() || params.getStr("project")!=ws_.project.dir || params.getStr("revision")!=sizeRevision(packaging))
+            throw std::runtime_error("Size settings changed or a build is running. Reload the Build window.");
+        const Json& changes=params["changes"];
+        if (!changes.isObject()) throw std::runtime_error("Expected size settings.");
+        Json next=packaging.isObject()?packaging:Json::object();
+        for (const auto& [key,value]:changes.members()) {
+            if (value.type()!=Json::Type::Bool) throw std::runtime_error("Expected a boolean size setting: "+key);
+            if (key=="optimizeSize") {
+                if (value.boolean(true)) next.erase("optimizeSize"); else next.set("optimizeSize",value);
+            } else if (key=="autoModules") {
+                // Since 4.1.0 a missing list means ["auto"]; ["all"] links every optional module (docs/build-size.md).
+                const Json& cur=next["engineModules"];
+                auto only=[&](const char* n){return cur.isArray() && cur.size()==1 && cur[size_t(0)].isString() && cur[size_t(0)].str()==n;};
+                if (!cur.isNull() && !only("auto") && !only("all")) throw std::runtime_error("The project lists its engine modules itself; edit packaging.engineModules.");
+                if (value.boolean(true)) next.erase("engineModules");
+                else { Json a=Json::array(); a.push(str("all")); next.set("engineModules",a); }
+            } else if (key=="androidEmulatorAbi") {
+                Json targets=next["targets"].isObject()?next["targets"]:Json::object();
+                Json android=targets["android"].isObject()?targets["android"]:Json::object();
+                if (value.boolean(false)) { Json a=Json::array(); a.push(str("arm64-v8a")); a.push(str("x86_64")); android.set("abis",a); }
+                else android.erase("abis");
+                if (android.size()) targets.set("android",android); else targets.erase("android");
+                if (targets.size()) next.set("targets",targets); else next.erase("targets");
+            } else throw std::runtime_error("Unknown size setting: "+key);
+        }
+        if (next!=packaging) {
+            Json patch=Json::object();patch.set("path",str("packaging"));patch.set("value",next);
+            const Json result=ws_.call("set_manifest",patch);
+            if (result.has("error")) throw std::runtime_error(result.getStr("error"));
+        }
+        return snapshot();
+    }
+    // Web graphics backend (game.json graphics.web, docs/webgpu.md): auto / webgpu / webgl2 through the editor
+    // op web_graphics, which also reports the project's WGSL pack. Same optimistic revision check as size.
+    if (method == "studio.buildWebGraphics") {
+        if (ws_.building() || params.getStr("project")!=ws_.project.dir || params.getStr("revision")!=manifest["graphics"].dump())
+            throw std::runtime_error("Web graphics settings changed or a build is running. Reload the Build window.");
+        Json q=Json::object();q.set("mode",params["mode"]);
+        const Json result=ws_.call("web_graphics",q);
+        if (result.has("error")) throw std::runtime_error(result.getStr("error"));
         return snapshot();
     }
     if (method == "studio.buildAtlasEnabled") {
@@ -2976,6 +3488,29 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
         out.set("windowRevision",str(manifest["window"].dump()));
         out.set("protection",manifest["protection"]);
         out.set("protectionRevision",str(manifest["protection"].dump()));
+        {   // shipped build size card (studio.buildSize)
+            const Json& pk=manifest["packaging"];
+            Json size=Json::object(), rev=Json::object();
+            size.set("optimizeSize",Json::fromBool(pk["optimizeSize"].boolean(true)));
+            const Json& mods=pk["engineModules"];
+            auto only=[&](const char* n){return mods.isArray() && mods.size()==1 && mods[size_t(0)].isString() && mods[size_t(0)].str()==n;};
+            size.set("engineModules",str(mods.isNull()||only("auto")?"auto":only("all")?"all":"custom"));
+            size.set("androidAbis",pk["targets"]["android"]["abis"]);
+            rev.set("optimizeSize",pk["optimizeSize"]);rev.set("engineModules",mods);rev.set("abis",pk["targets"]["android"]["abis"]);
+            out.set("size",size);
+            out.set("sizeRevision",str(rev.dump()));
+        }
+        {   // web graphics card (studio.buildWebGraphics, docs/webgpu.md): mode + WGSL pack state
+            const Json wg=ws_.call("web_graphics",Json::object());
+            if (!wg.has("error")) {
+                Json web=Json::object();
+                for (const char* k:{"mode","webgpu","pack","packPath","packBytes","summary"}) web.set(k,wg[k]);
+                out.set("webGraphics",web);
+                out.set("webGraphicsRevision",str(manifest["graphics"].dump()));
+            }
+        }
+        out.set("markup",manifest["markup"]);
+        out.set("markupRevision",str(manifest["markup"].dump()));
         auto fileRules = [](const Json& rules) {
             Json rows = Json::array();
             for (const auto& rule : rules.items()) {
@@ -3055,7 +3590,19 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
             const int completed = ws_.runCount() + 1;
             ws_.startBuild(target, config, "--estimate " + flags, (builds / ".temp" / "estimate").string());
             estimateRun_=completed;estimateProject_=ws_.project.dir;estimateTarget_=target;estimateManifest_=manifest.dump();
-        } else ws_.startBuild(target, config, flags + (params.getBool("installMissing") ? " --install-missing" : ""));
+        } else {
+            // MARKUP + Agent Bridge (Debug) and "install and run on the connected phone": with both, the
+            // phone pairs with the agent by itself (docs/agent-bridge.md "Pairing without typing a code").
+            if (params.getBool("markup")) {
+                if (config != "Debug") throw std::runtime_error("MARKUP (Send to Agent) builds Debug only");
+                flags += " --markup";
+            }
+            if (params.getBool("install")) {
+                if (target != "android") throw std::runtime_error("Install and run is for the Android target");
+                flags += " --install";
+            }
+            ws_.startBuild(target, config, flags + (params.getBool("installMissing") ? " --install-missing" : ""));
+        }
         Json out = Json::object(); out.set("started", Json::fromBool(true));
         return out;
     }
@@ -3111,6 +3658,7 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
 std::string StudioSession::historyLabel(const std::string& method, const Json& params) {
     const Json& values=params["values"];
     auto has=[&](std::initializer_list<const char*> keys){for(const char* k:keys)if(values.has(k)||params.getStr("key")==k)return true;return false;};
+    if(method=="studio.entitiesAssign")return params.has("owner")?"Change owner":"Change type";
     if(method=="studio.setProperties"||method=="studio.setProperty") {
         if(has({"rotationX","rotationY","rotationZ"}))return "Rotate";
         if(has({"scaleX","scaleY","scaleZ"}))return "Scale";
@@ -3256,6 +3804,12 @@ Json StudioSession::dispatch(const Json& request) {
         return reply;
     }
     const bool switching=method=="studio.openProject"||method=="studio.openMap"||method=="studio.newMap"||method=="studio.hubOpen"||method=="studio.hubCreate";
+    if(method.rfind("studio.collab",0)==0||(collab_.active()&&(switching||method=="studio.undo"||method=="studio.redo"||method=="studio.historyJump"))){
+        Json reply=Json::object();reply.set("id",request["id"]);
+        try{reply.set("result",collabRequest(method,request["params"]));}
+        catch(const std::exception& e){reply.set("error",str(e.what()));}
+        return reply;
+    }
     if(switching){strokeCancel();brush_.fixedTile=-1;brush_.armed=false;brush_.pickHeight=false;brush_.regionBorders=false;agentHistoryUnsafe_=true;agentBatchFenced_=true;}
     if(stroking_){
         // The stroke owns the MapDoc transaction across frames. Only explicit
@@ -3448,6 +4002,7 @@ Json StudioSession::dispatch(const Json& request) {
     const auto before=ws_.map.historyMark();
     const auto beforeEpoch=ws_.map.historyEpoch();
     Json reply=dispatchImpl(request);
+    if(collab_.active()&&!reply.has("error"))collab_.sync(ws_.map,!stroking_,historyLabel(method,request["params"]),aiverse::net::nowMs());
     if(!reply.has("error")&&beforeEpoch==ws_.map.historyEpoch()&&method!="studio.undo"&&method!="studio.redo"&&
        method!="studio.openMap"&&method!="studio.newMap"&&method!="studio.openProject")
         labelNewHistory(before,historyLabel(method,request["params"]));
@@ -4139,6 +4694,12 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if(params.has("expectedProject") && params.getStr("expectedProject")!=ws_.project.dir)
                 throw std::runtime_error("Studio operation project changed; reload before retrying");
             if (op.rfind("feature_readiness_",0)!=0 && ws_.project.dir.empty()) throw std::runtime_error("Open a project first");
+            if(op.starts_with("splat_") && params.getStr("expectedProject")!=ws_.project.dir)
+                throw std::runtime_error("Scans requires the current project");
+            if(op=="splat_preview" && params["params"].has("out"))
+                throw std::runtime_error("Scans previews are read-only");
+            if(op.starts_with("pulse_") && params.getStr("expectedProject")!=ws_.project.dir)
+                throw std::runtime_error("PULSE requires the current project");
             if((op=="graph_debug_session"||op=="graph_runtime_probe"||op=="graph_live_snapshot"||op=="graph_live_watch"||op=="graph_live_profile"||op=="graph_gpu_profile") && params.getStr("expectedProject")!=ws_.project.dir)
                 throw std::runtime_error("Graph runtime project changed; reopen the panel");
             if((op.starts_with("ai_graph_")||op.starts_with("ai_model_")||op=="ai_policy_train"||op.starts_with("strategic_campaign_")) && (params.getStr("expectedProject")!=ws_.project.dir ||
@@ -4156,6 +4717,18 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                !params["params"]["expectedText"].isString()))
                 throw std::runtime_error("Project data save requires the loaded project and original file text");
             Json input=params["params"].isObject()?params["params"]:Json::object();
+            // The same Workspace operation reads, replaces or clears the entire block.
+            // Compare the native snapshot, including the selected manifest/rules source,
+            // in the same dispatch as the write. A map revision alone cannot guard it.
+            const bool groundCover=op=="terrain_ground_cover";
+            if(groundCover && params.getStr("expectedProject")!=ws_.project.dir)
+                throw std::runtime_error("Ground cover project changed");
+            if(groundCover && input.has("cover")) {
+                const Json current=ws_.call(op,Json::object(),"studio");
+                if(!current.getBool("ok") || input.getStr("expected")!=current.dump())
+                    throw std::runtime_error("Ground cover changed. Reload before applying.");
+                input.erase("expected");
+            }
             if(op=="shader_graph_apply" && input.getStr("scope")=="map" && params.has("expectedMap") &&
                (!params["expectedMap"].isString() || params.getStr("expectedMap")!=ws_.map.path))
                 throw std::runtime_error("Map changed before shader application; check the current map and retry.");
@@ -4169,7 +4742,11 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             const bool wasDirty=ws_.map.dirty||ws_.project.rulesDirty||ws_.project.manifestDirty;
             const size_t depth=ws_.map.undoDepth(),entityCount=ws_.map.data.entities.size();
             Json result=ws_.call(op,input,"studio");
+            if(groundCover && result.getBool("ok"))
+                result.set("originalJson",str(result.dump()));
             spectraReport_.annotate(op,input,result);
+            if(op=="pulse_summary" && !result.has("error"))
+                result.set("projectMap",studioPulseMap(ws_,result,graphDocumentEpoch_));
             const bool graphRead=op=="fx_graph_get" || op=="fx_graph_draft_get" || op=="texture_graph_get" || op=="animation_graph_get";
             if((graphRead || graphWrite) && result["graph"].isObject())
                 result.set("originalJson",str(result["graph"].dump()));
@@ -4178,8 +4755,11 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if(op=="terraweave_caverns_paint"&&!result.has("error"))result.set("mapRevisionText",str(std::to_string(ws_.map.revision)));
             if (result.has("error")) throw std::runtime_error(result.getStr("error"));
             const bool dirty=ws_.map.dirty||ws_.project.rulesDirty||ws_.project.manifestDirty;
-            const bool readOnly=extensionOp||studioToolReadOnly(op)||(op=="motion_generate"&&input.getBool("dryRun",false))||(op=="terraweave_caverns_paint"&&(input.getStr("mode")=="get"||!result.getBool("changed",true)));
-            const bool changed=!readOnly||ws_.map.undoDepth()!=depth||dirty!=wasDirty;
+            const bool readOnly=extensionOp||studioToolReadOnly(op)||(groundCover&&!input.has("cover"))||(op=="motion_generate"&&input.getBool("dryRun",false))||(op=="terraweave_caverns_paint"&&(input.getStr("mode")=="get"||!result.getBool("changed",true)));
+            // A desync export writes a separate file. Only signal document.changed for
+            // an actual document edit, while keeping the operation visibly writable.
+            const bool changed=(!readOnly && op!="lockstep_desync_report") ||
+                               ws_.map.undoDepth()!=depth || dirty!=wasDirty;
             if (ws_.map.data.entities.size()!=entityCount) { clearSelection(); dropOrdinalFlags(); }
             Json out=Json::object();
             out.set("op",str(op));out.set("result",result);out.set("changed",Json::fromBool(changed));
@@ -4220,6 +4800,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             Json presets=Json::object();
             presets.set("fps",ecfg::writeAsset(platform::enhanced_presets::characterReference()));
             presets.set("rts",ecfg::writeAsset(platform::enhanced_presets::unitsReference()));
+            presets.set("xr",ecfg::writeAsset(platform::enhanced_presets::xrReference()));
             out.set("presets",std::move(presets));
             std::error_code ec;
             const bool exists=std::filesystem::exists(file,ec);
@@ -4699,15 +5280,21 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if (ws_.project.dir.empty()) throw std::runtime_error("Open a project first");
             if (ws_.map.data.worldSpace) throw std::runtime_error("This operation requires a map entity document");
             std::vector<int> indices;
-            for(const auto& v:params["entityIds"].items()) {
+            if(params.has("scope")) {
+                if(!sameDocumentScope(params["scope"],graphDocumentScope()))
+                    throw std::runtime_error("Hierarchy document changed");
+                indices=hierarchyTargets(ws_.map,params["entityIds"],true);
+            } else for(const auto& v:params["entityIds"].items()) {
                 if(!v.isString() || v.str().compare(0,7,"entity:")!=0)continue; // lights/colliders: not map entities
                 const int index=indexFor(v.str());
                 if(std::find(indices.begin(),indices.end(),index)==indices.end())indices.push_back(index);
             }
             if(indices.empty())throw std::runtime_error("Select map entities first");
             if(method=="studio.entitiesDuplicate") {
+                editor::MapDoc::CompoundEdit batch(ws_.map);
                 const auto copies=editor::worldedit::duplicate(ws_.map,indices);
-                if(copies.empty())throw std::runtime_error("Unable to duplicate entities");
+                if(copies.size()!=indices.size())throw std::runtime_error("Unable to duplicate all entities");
+                batch.commit();
                 std::vector<std::string> next;
                 for(const int c:copies)next.push_back(studioDocumentId(editor::DocumentEntityRef::mapEntity(size_t(c)),ws_.map));
                 selected_=next.back();next.pop_back();selection_=std::move(next);
@@ -4726,17 +5313,8 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                 clearSelection();dropOrdinalFlags();
             }
             reply.set("result",snapshot());
-        } else if (method == "studio.entityFlags") {
-            // Editor-only Hierarchy flags (not saved): hide from the Scene, lock against picking.
-            for(const auto& v:params["entityIds"].items()) {
-                if(!v.isString() || !documentHas(v.str()))throw std::runtime_error("Unknown document entity");
-                for(const auto& [key,set]:{std::pair<const char*,std::set<std::string>*>{"hidden",&hidden_},{"locked",&locked_}}) {
-                    const Json& flag=params[key];
-                    if(flag.isNull())continue;
-                    if(!(flag.boolean(false)==flag.boolean(true)))throw std::runtime_error("Flags must be booleans");
-                    if(flag.boolean())set->insert(v.str()); else set->erase(v.str());
-                }
-            }
+        } else if (method == "studio.entityFlags" || method == "studio.entitiesAssign") {
+            editHierarchy(params,method=="studio.entitiesAssign");
             reply.set("result",snapshot());
         } else if (method == "studio.assetPlace") {
             // Drop a model from Assets into the Scene: a new authored entity with
@@ -4797,6 +5375,17 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             } catch(...) { throw; }
             batch.commit();
             reply.set("result",snapshot());
+        } else if (method == "studio.projectMigration" || method == "studio.projectMigrationApply") {
+            if (migrationLifetime_.empty() || migrationLifetime_ != std::to_string(ws_.projectLifetime()))
+                throw std::runtime_error("Open a legacy project copy before migrating.");
+            const bool apply = method == "studio.projectMigrationApply";
+            if (apply && (ws_.map.dirty || ws_.project.manifestDirty || ws_.project.rulesDirty))
+                throw std::runtime_error("Save the map and project changes, then preview again.");
+            if (apply && (agentRun_.running() || ws_.building() || collab_.active()))
+                throw std::runtime_error("Finish the build, hosted agent and collaboration session first.");
+            auto result = migration_.run(ws_.project.dir, migrationLifetime_, editor::engineVersion(), params, apply);
+            if (apply) migrationLifetime_.clear();
+            reply.set("result", std::move(result));
         } else if (method == "studio.project") {
             if (ws_.project.dir.empty()) throw std::runtime_error("Open a project first");
             Json state=Json::object(),maps=Json::array();
@@ -4890,7 +5479,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                 ws_.map.touched();
             }
             ++graphDocumentEpoch_;
-            clearSelection();hidden_.clear();locked_.clear();previewGraphTitle_.clear();previewGraphFactors_=Json();previewMaterialName_.clear();refreshMaterialPreview();
+            clearSelection();resetHierarchyFlags();previewGraphTitle_.clear();previewGraphFactors_=Json();previewMaterialName_.clear();refreshMaterialPreview();
             reply.set("result",snapshot());
         } else if (method == "studio.selectedRoadSet") {
             const auto selection = selectedObjectIds();
@@ -5200,6 +5789,8 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             out.set("dirty",Json::fromBool(ws_.map.dirty||ws_.project.rulesDirty||ws_.project.manifestDirty));
             out.set("sceneFrameMs",Json::number(sceneFrameMs_,2));out.set("sceneFrames",num(int64_t(sceneFrames_)));
             reply.set("result",std::move(out));
+        } else if ((method == "studio.extensions" || method == "studio.contextAction") && params.has("inspector")) {
+#include "StudioLuaInspector.inc"
         } else if (method == "studio.contextMenu" || method == "studio.contextAction" ||
                    method == "studio.extensions" || method == "studio.extensionAction" || method == "studio.extensionCreate") {
             if (ws_.project.dir.empty()) throw std::runtime_error("Open a project first");
@@ -5397,7 +5988,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                     if(index<0)return index;
                     return size_t(index)<originalCount?remap[size_t(index)]:index-removed;
                 };
-                std::erase_if(d.roads,[&](const auto& road){
+                d.roads.eraseIf([&](const auto& road){
                     return deleted(road.first)||deleted(road.second);
                 });
                 for(auto& [a,b]:d.roads){a=newIndex(a);b=newIndex(b);}
@@ -5426,7 +6017,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if(params.has("scope") && !sameDocumentScope(params["scope"],graphDocumentScope()))
                 throw std::runtime_error("Map changed. Reload the region before painting.");
             auto next=brush_;auto& b=next;
-            static const std::set<std::string> kinds={"sparse","terrain","paint","tiles","region","field","objects","road","river","caverns"};
+            static const std::set<std::string> kinds={"sparse","terrain","paint","tiles","region","field","objects","scatter","road","river","caverns"};
             static const std::set<std::string> ops={"set","raise","lower","smooth","flatten","noise","erode","stamp"};
             static const std::set<std::string> modes={"set","add","max","erase"};
             auto number=[&](const char* k,double lo,double hi){const double v=params[k].toDouble();
@@ -5508,6 +6099,27 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if (params.has("spread")) b.spread=number("spread",0,32);
             if (params.has("roadType")) b.roadType=text("roadType");
             if (params.has("width")) b.width=number("width",1,200);
+            if(params.has("scatterTypes")){
+                const auto& list=params["scatterTypes"];
+                if(!list.isArray()||list.size()>32)throw std::runtime_error("scatterTypes: at most 32 object types");
+                b.scatterTypes.clear();
+                for(const auto& t:list.items()){
+                    if(!t.isString()||t.str().empty()||t.str().size()>128)throw std::runtime_error("scatterTypes: type names");
+                    if(ws_.project.rules.findType(t.str())<0)throw std::runtime_error("Unknown type '"+t.str()+"'");
+                    b.scatterTypes.push_back(t.str());
+                }
+            }
+            if(params.has("density"))b.density=number("density",0,400);
+            if(params.has("spacing"))b.spacing=number("spacing",0,100);
+            if(params.has("maxSlope"))b.maxSlope=number("maxSlope",0,90);
+            if(params.has("minHeight"))b.minHeight=number("minHeight",-100000,100000);
+            if(params.has("maxHeight"))b.maxHeight=number("maxHeight",-100000,100000);
+            if(params.has("scaleMin"))b.scaleMin=number("scaleMin",.01,100);
+            if(params.has("scaleMax"))b.scaleMax=number("scaleMax",.01,100);
+            if(params.has("randomYaw")){if(params["randomYaw"].type()!=Json::Type::Bool)throw std::runtime_error("randomYaw is a flag");b.randomYaw=params.getBool("randomYaw");}
+            if(params.has("scatterErase")){if(params["scatterErase"].type()!=Json::Type::Bool)throw std::runtime_error("scatterErase is a flag");b.scatterErase=params.getBool("scatterErase");}
+            if(b.armed&&b.kind=="scatter"&&(ws_.map.data.worldSpace||ws_.map.data.planet()))
+                throw std::runtime_error("The vegetation & objects brush requires a flat map");
             if(params.has("caveMode")){const auto mode=params.getStr("caveMode");if(mode!="carve"&&mode!="fill"&&mode!="shaft")throw std::runtime_error("Unknown cave brush mode");b.caveMode=mode;}
             if(params.has("caveY"))b.caveY=number("caveY",-10000000,10000000);
             if(params.has("caveSurface"))b.caveSurface=params.getBool("caveSurface");
@@ -5540,7 +6152,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             reply.set("result",sceneBrushJson());
         } else if (method == "studio.agentInfo" || method == "studio.agentStart" || method == "studio.agentStop" || method == "studio.agentReset") {
             reply.set("result", agentRequest(method, params));
-        } else if (method == "studio.buildGameWindow" || method == "studio.buildProtection" || method == "studio.buildNativeProject" || method == "studio.buildInfo" || method == "studio.buildFileTextureSize" || method == "studio.buildFileExclusion" || method == "studio.buildFileCompression" || method == "studio.buildRemoveFileRule" || method == "studio.buildSplitLimit" || method == "studio.buildSplitMode" || method == "studio.buildCompression" || method == "studio.buildAtlasFixSizes" || method == "studio.buildAtlasPage" || method == "studio.buildAtlasEnabled" || method == "studio.installBuildTools" || method == "studio.buildToolchain" || method == "studio.buildStart" ||
+        } else if (method == "studio.buildGameWindow" || method == "studio.buildProtection" || method == "studio.buildSize" || method == "studio.buildWebGraphics" || method == "studio.buildMarkup" || method == "studio.buildNativeProject" || method == "studio.buildInfo" || method == "studio.buildFileTextureSize" || method == "studio.buildFileExclusion" || method == "studio.buildFileCompression" || method == "studio.buildRemoveFileRule" || method == "studio.buildSplitLimit" || method == "studio.buildSplitMode" || method == "studio.buildCompression" || method == "studio.buildAtlasFixSizes" || method == "studio.buildAtlasPage" || method == "studio.buildAtlasEnabled" || method == "studio.installBuildTools" || method == "studio.buildToolchain" || method == "studio.buildStart" ||
                    method == "studio.buildLog" || method == "studio.buildEstimate" || method == "studio.buildCancel") {
             reply.set("result", buildRequest(method, params));
         } else if(method=="studio.worldProcessAreaBatchResize"){
@@ -5590,7 +6202,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                 if(!idValue.isString())throw std::runtime_error("Invalid EVOLVE ID");
                 const auto id=idValue.str();
                 if(id.rfind("entity:@",0)!=0||!seen.insert(id).second||
-                   locked_.contains(id)||hidden_.contains(id))
+                   lockedIds().contains(id)||hiddenIds().contains(id))
                     throw std::runtime_error("Duplicate or locked EVOLVE entity");
                 const int index=indexFor(id);
                 auto candidate=ws_.map.data.entities[std::size_t(index)];
@@ -5685,7 +6297,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                 if(!idValue.isString())throw std::runtime_error("Invalid EVOLVE batch ID");
                 const auto id=idValue.str();
                 if(id.rfind("entity:@",0)!=0||!seen.insert(id).second||
-                   locked_.contains(id)||hidden_.contains(id))
+                   lockedIds().contains(id)||hiddenIds().contains(id))
                     throw std::runtime_error("Duplicate, hidden or locked EVOLVE batch entity");
                 const auto index=indexFor(id);
                 auto candidate=ws_.map.data.entities[std::size_t(index)];
@@ -5731,7 +6343,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             const std::string key=params.getStr("key");
             if(entityId.rfind("entity:@",0)!=0)
                 throw std::runtime_error("World-process resize requires stable map ID");
-            if(locked_.contains(entityId)||hidden_.contains(entityId))
+            if(lockedIds().contains(entityId)||hiddenIds().contains(entityId))
                 throw std::runtime_error("World-process resize requires an editable entity");
             const int index=indexFor(entityId);
             const auto& source=ws_.map.data.entities[size_t(index)];
@@ -6020,10 +6632,30 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             editor::MapDoc::CompoundEdit batch(ws_.map);
             if(params.has("expectedRevision")){
                 if(!params["expectedRevision"].isNumber()||params["expectedRevision"].integer(-1)!=int64_t(ws_.map.revision))throw std::runtime_error("Stale transform revision");
-                for(const auto& id:targets)if(locked_.contains(id)||hidden_.contains(id))throw std::runtime_error("Transform requires editable entity");
+                for(const auto& id:targets)if(lockedIds().contains(id)||hiddenIds().contains(id))throw std::runtime_error("Transform requires editable entity");
             }
             const std::string componentId=params.getStr("componentId");
-            if(componentId=="BoxCollider" || componentId=="OrientedBoxCollider"){
+            if (componentId == scans::kSplatSceneDocumentKey) {
+                if (!sameDocumentScope(params["scope"], graphDocumentScope()))
+                    throw std::runtime_error("Map changed. Reload scan properties.");
+                std::map<size_t, Json> updates;
+                std::set<size_t> seen;
+                for (const auto& target : targets) {
+                    const size_t index = size_t(indexFor(target));
+                    if (target != nodeId(ws_.map, editor::DocumentEntityRef::mapEntity(index)) ||
+                        lockedIds().contains(target) || hiddenIds().contains(target) || !seen.insert(index).second)
+                        throw std::runtime_error("Expected distinct editable scan entities");
+                    const auto& source = ws_.map.data.entities.at(index).extra["components"][componentId];
+                    auto edited = editScanPlacement(source, values);
+                    if (edited != source) updates.emplace(index, std::move(edited));
+                }
+                if (!updates.empty()) {
+                    ws_.map.beginEdit();
+                    for (auto& [index, edited] : updates)
+                        ws_.map.data.entities[index].extra.member("components").set(componentId, std::move(edited));
+                    ws_.map.touched();
+                }
+            } else if(componentId=="BoxCollider" || componentId=="OrientedBoxCollider"){
                 if(!ws_.map.data.worldSpace || !sameDocumentScope(params["scope"],graphDocumentScope()))
                     throw std::runtime_error("Map changed. Reload collider properties.");
                 Json staged=ws_.map.toJson();
@@ -6034,7 +6666,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                     const auto id=nodeId(ws_.map,editor::DocumentEntityRef::fpsCollider(i));
                     if(!remaining.erase(id))continue;
                     auto& box=colliders.at(i);
-                    if(locked_.contains(id) || hidden_.contains(id))throw std::runtime_error("Collider is locked or hidden.");
+                    if(lockedIds().contains(id) || hiddenIds().contains(id))throw std::runtime_error("Collider is locked or hidden.");
                     if(componentId=="OrientedBoxCollider"){
                         editOrientedCollider(box,values);
                         continue;
@@ -6134,6 +6766,8 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if (entityId.empty()) throw std::runtime_error("Missing document entity ID");
             const std::string key = params.getStr("key");
             const Json& value = params["value"];
+            if (params.getStr("componentId") == scans::kSplatSceneDocumentKey)
+                throw std::runtime_error("Scan edits require scoped studio.setProperties");
             if(params.getStr("componentId")=="SpectraSource"){
                 const int index=indexFor(entityId);
                 auto candidate=ws_.map.data.entities.at(size_t(index));
@@ -6172,7 +6806,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if(componentId=="SurfacePlacement"){
                 if(params.has("expectedRevision")&&(!params["expectedRevision"].isNumber()||params["expectedRevision"].integer(-1)!=int64_t(ws_.map.revision)))throw std::runtime_error("Stale surface placement revision");
                 if(!ws_.map.data.planet()||entityId.compare(0,7,"entity:")!=0||
-                   locked_.contains(entityId)||hidden_.contains(entityId))
+                   lockedIds().contains(entityId)||hiddenIds().contains(entityId))
                     throw std::runtime_error("Planet placement requires an editable planet entity");
                 const int index=indexFor(entityId);
                 auto candidate=ws_.map.data.entities[size_t(index)];
@@ -6180,7 +6814,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                 if(!at.isObject())throw std::runtime_error("Missing canonical planet placement");
                 if(key=="placement"){
                     if(!value.isObject()||!value["body"].isString()||!value["face"].isNumber()||
-                       value["face"].fx()!=Fixed::fromInt(value["face"].integer())||
+                       value["face"].fx()!=Real::fromInt(value["face"].integer())||
                        value["face"].integer(-1)<0||value["face"].integer(-1)>5)
                         throw std::runtime_error("Invalid complete planet placement");
                     for(const char* axis:{"body","face","x","y"})at.set(axis,value[axis]);
@@ -6189,7 +6823,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                     at.set(key,value);
                 }else if(key=="face"){
                     if(!value.isNumber()||value.integer(-1)<0||value.integer(-1)>5||
-                       value.fx()!=Fixed::fromInt(value.integer()))
+                       value.fx()!=Real::fromInt(value.integer()))
                         throw std::runtime_error("Expected cube face integer 0..5");
                     at.set(key,value);
                 }else if(key=="x"||key=="y"){

@@ -8,23 +8,24 @@
 namespace aiverse::lib::worldprocess {
 inline bool surfaceCrowdEligible(const game::GameCore& host,const World& read,Entity e){
     const auto* unit=read.tryGetConst<game::Unit>(e);
-    if(!unit||unit->hp.raw<=0||unit->type>=host.rules().types.size()||
+    if(!unit||unit->hp <= Real{}||unit->type>=host.rules().types.size()||
        (unit->flags&(game::kUnitOffMap|game::kUnitInTransit|game::kUnitPossessed|
                     game::kUnitHold|game::kUnitUnderConstruction|game::kUnitFollower|game::kUnitDisabled))||
        read.has<game::Transit>(e)||!read.has<game::Mobile>(e)||
        !read.has<game::Orders>(e))return false;
     const auto& type=host.rules().types[unit->type];
-    return type.speed.raw>0&&!(type.layer&(game::kLayerAir|game::kLayerOrbit));
+    return type.speed > Real{}&&!(type.layer&(game::kLayerAir|game::kLayerOrbit));
 }
 // Run after GameCore movement. Orders are consumed at the next owner tick;
 // never overwrite player/AI commands, current paths or combat targets.
 // Legacy Agent x/z/speed/radius are not a second position/motion authority.
 inline bool advanceGameCoreSurfaceCrowd(game::GameCore& host,Simulation& sim,bool gravitySupport=false){
-    const auto* surface=host.surface(sim);
+    const auto* state=sim.world().resourceConst<game::GameState>();
+    const auto* surface=state?state->surface.get():nullptr;
     if(!surface)return false;
     auto& world=sim.world();
     const World& read=world;
-    const auto& grid=host.state(sim).grid;
+    const auto& grid=state->grid;
     const auto supported=[&](Vec3 position){
         if(!gravitySupport)return true;
         const auto sample=samplePlanetGravitySupport(read,*surface,position);
@@ -53,7 +54,7 @@ inline bool advanceGameCoreSurfaceCrowd(game::GameCore& host,Simulation& sim,boo
            (combat&&read.alive(combat->target)))continue;
         // The existing Move order uses a minimum goal radius of 0.7 units
         // for one mover. Match that tolerance to avoid repeat arrival orders.
-        if(surface->groundDist(tr->pos,intent.target)<=Fixed::fromRatio(7,10))continue;
+        if(surface->groundDist(tr->pos,intent.target)<=Real::fromRatio(7,10))continue;
         // Failed or blocked routes can be retried, but do not launch an
         // expensive path request every tick for a still-reserved slot.
         const auto* previous=read.tryGetConst<crowd::Agent>(intent.agent);
@@ -71,8 +72,11 @@ inline bool advanceGameCoreSurfaceCrowd(game::GameCore& host,Simulation& sim,boo
 }
 inline void installGameCoreSurfaceCrowd(Simulation& sim){
     crowd::registerPersistence(sim);
-    sim.addSystem("crowd.surface_slots",[](Simulation& current){
-        auto* host=dynamic_cast<game::GameCore*>(&current.module());
+    sim.addSystem(SystemAccess::named("crowd.surface_slots")
+        .read<crowd::Slot, crowd::Preference, Transform, game::Unit, game::Mobile, game::Combat, game::Transit>()
+        .write<crowd::Agent, game::Orders>()
+        .readResource<game::GameState>().stage("crowd.surface"), [](Simulation& current){
+        auto* host=current.module().getIf<game::GameCore>();
         if(host)(void)advanceGameCoreSurfaceCrowd(*host,current);
     });
 }
@@ -81,8 +85,11 @@ inline void installGameCoreSurfaceCrowd(Simulation& sim){
 // newly issued idle-agent Move orders are gravity-aware.
 inline void installGameCoreGravitySurfaceCrowd(Simulation& sim){
     crowd::registerPersistence(sim);
-    sim.addSystem("crowd.surface_slots",[](Simulation& current){
-        auto* host=dynamic_cast<game::GameCore*>(&current.module());
+    sim.addSystem(SystemAccess::named("crowd.surface_slots")
+        .read<crowd::Slot, crowd::Preference, Transform, game::Unit, game::Mobile, game::Combat, game::Transit, physis::GravityField>()
+        .write<crowd::Agent, game::Orders>()
+        .readResource<game::GameState, physis::GravitySettings>().stage("crowd.surface"), [](Simulation& current){
+        auto* host=current.module().getIf<game::GameCore>();
         if(host)(void)advanceGameCoreSurfaceCrowd(*host,current,true);
     });
 }

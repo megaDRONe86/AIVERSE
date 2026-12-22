@@ -5,6 +5,8 @@ description: Reuse AIVERSE PHYSIS for deterministic weather, wind, gusts, storms
 
 # AIVERSE PHYSIS — shared nature and force systems
 
+> **5.0:** the ImGui editor (aiverse_editor, apps/editor/*.cpp, apps/editor/windows/) was removed. Paths to it below are history: read them from git before the removal. The current editor is HTML5 Studio; legacy window IDs map to Studio panels in [docs/studio-html5-parity.md](../../../docs/studio-html5-parity.md#window-inventory).
+
 **Never reimplement PHYSIS inside an FPS/RTS/RPG module.** PHYSIS core must remain genre-independent, renderer-independent and headless. Read `docs/physis.md`, `engine/physis/AGENTS.md`, and `docs/physis-nereid-terraweave-integration.md` before editing.
 
 ## Agent authoring and current verification
@@ -82,7 +84,7 @@ that hook; never special-case water in PHYSIS. Ground change: `groundScourAt` / 
 | Snapshot spatial broadphase (optional) | `PhysisSpatialIndex.h` | `FieldSpatialIndex`, `sample`, `stats`, `candidateCount` |
 | Indexed diagnostics (optional) | `PhysisDiagnostics.h` | `sampleDiagnosticRasterIndexed` |
 | Debug palette (non-authoritative) | `PhysisDebugPalette.h` | `DebugColor`, `debugColor`, `diagnosticColor` |
-| Dockable editor debug | `apps/editor/windows/PhysisWindow.cpp` | `AIVERSE_EDITOR_WINDOW(PhysisWindow)`, read-only live / private demo |
+| Dockable editor debug | Studio PHYSIS panel (legacy ImGui `PhysisWindow.cpp`, removed in 5.0) | read-only live / private demo |
 | Generic native host | `PhysisIntegration.h` | `InstallOptions`, `install`, `forEachPresentationCell` |
 | Fire/wind presentation frame (host) | `engine/world/PhysisNaturePresentation.h` | `buildNaturePresentation`, `NaturePresentationFrame::sample/signature` |
 | Fire FX / audio planners (host) | `engine/world/PhysisNatureCues.h`, `PhysisNatureFxHost.h`, `PhysisNatureAudioHost.h` | `PhysisNatureFxHost`, `PhysisNatureAudioHost`, `addPhysisNatureSounds` |
@@ -169,7 +171,7 @@ See `docs/agent-handoffs/physis-spatial-index-2026-11-18.md`.
 
 ## Editor PHYSIS debug window (Stage 17)
 
-The standard editor auto-discovers `apps/editor/windows/PhysisWindow.cpp`:
+The standard editor auto-discovers apps/editor/windows/PhysisWindow.cpp:
 open **Мир → PHYSIS · Природа**. Hidden by default. It reads live
 `Editor::sim()` only when `physis::State` exists. The window provides
 a bounded 2D heatmap, 14 selectable layers, palettes, scalar values,
@@ -192,7 +194,7 @@ Handoff: `docs/agent-handoffs/physis-editor-debug-view-2026-11-18.md`.
 ## Stage 18 Scene viewport and authored map configuration
 
 Before changing PHYSIS editor workflows read `docs/editor-unification-handoff.md`.
-The standard Scene viewport now imports `apps/editor/PhysisSceneOverlay.h`
+The standard Scene viewport now imports apps/editor/PhysisSceneOverlay.h
 and draws opt-in projected PHYSIS heatmap tiles/rings, read-only against the
 running generic Simulation. Open **Мир → PHYSIS · Природа**, enable the
 3D Scene overlay (available only when the project installed PHYSIS).
@@ -356,7 +358,7 @@ docs/agent-handoffs/physis-editor-live-edit-2026-11-18.md.
 ### Stage 25 — reliable remote PHYSIS field editing
 
 For an authenticated editor/admin connection use the reusable
-engine/physis/PhysisRemoteProtocol.h, PhysisRemoteClient.h and
+engine/net/physis/PhysisRemoteProtocol.h, PhysisRemoteClient.h and
 PhysisRemoteServer.h on net::Conn (UDP, WebSocket or loopback).
 ServerGateway::poll requires a real host-authenticated connection
 principal and server ACL; call observe after Simulation steps.
@@ -1289,7 +1291,7 @@ Verification: exact standalone pressure kernel, sparse track lattice and retaine
 
 ### Stage 20I5A — native contact loads, snow materials and grass burial
 
-Opt-in single-authority `engine/physics/PhysisSnowBox3D.h` reads real touching Box3D manifolds after the existing Scene step and before collider replacement. It uses `totalNormalImpulse` across substeps, projects the ground-to-body normal onto local up, quantizes impulse once and combines points into canonical snow bins. Explicit live ground-owner filter, scene and climate/contact tick guards, awake dynamic sources, sensor and unsupported normal rejection. Native handles stay outside ECS. The host supplies per-source effective contact area; integer allocation distributes it once across occupied bins by load with capacity bounds and reports actual versus requested area. No measured pressure footprint, no cached sleeping impulse, no inferred gait or automatic native installation. Planar and expected-body planetary site resolvers use existing PHYSIS columns; motor proxies can submit an explicitly supplied normal load only from their actual grounded state. Record quantized samples for replay; do not treat float physics as deterministic lockstep. Publish through existing persistent SnowLoadContact slots before compaction.
+Opt-in single-authority `engine/world/PhysisSnowBox3D.h` reads real touching Box3D manifolds after the existing Scene step and before collider replacement. It uses `totalNormalImpulse` across substeps, projects the ground-to-body normal onto local up, quantizes impulse once and combines points into canonical snow bins. Explicit live ground-owner filter, scene and climate/contact tick guards, awake dynamic sources, sensor and unsupported normal rejection. Native handles stay outside ECS. The host supplies per-source effective contact area; integer allocation distributes it once across occupied bins by load with capacity bounds and reports actual versus requested area. No measured pressure footprint, no cached sleeping impulse, no inferred gait or automatic native installation. Planar and expected-body planetary site resolvers use existing PHYSIS columns; motor proxies can submit an explicitly supplied normal load only from their actual grounded state. Record quantized samples for replay; do not treat float physics as deterministic lockstep. Publish through existing persistent SnowLoadContact slots before compaction.
 
 The planar native SnowTerrainBinding now enables snow optics and grass burial using the same immutable height offset. TerrainPatch retains optional centimetre depths at its existing physical vertices; classify each original triangle into six buckets (0..5 cm), emit it once into a bounded material group. Compatible active normal-mapped opaque MACRO materials use shared `applySnowDepthCoating` on a copy of the authored profile; no invented SWE or new shader. Ordinary opaque PBR can use an explicitly approximate untextured factor proxy, unsupported graph/transparent/slab/team materials remain unchanged. Dry restores the authored material, and uniform flat quads remain indexed. Native frame/auto driver accepts an optional authored material provider. Grass samples the same frozen snow offset, keeps roots at original substrate, omits conservatively fully buried blades/heads at existing LODs, preserves fire/wind and authoritative coverage, dirties only intersecting patches. Partial burial relies on terrain occlusion; no plant mortality/canopy snow or new fine tessellation. Existing PHYSIS SWE and planetary water/bulk owners unchanged.
 

@@ -141,11 +141,19 @@ contraction and a check of the default floating-point environment: `engine/game/
 ### State: `state`, `game.data(h)`, not upvalues
 
 Everything a script remembers between ticks must be in the global table **`state`**, in an
-entity's own table **`game.data(h)`**, or in trigger variables (`game.set_var`). The engine writes
-them into the simulation canonically (sorted keys) **when the world is observed** — before a
-checksum, a rollback snapshot or a save — not after every tick: they are hashed into the checksum
-(desync detection), copied by rollback snapshots, saved, and read back into the VM when the
-netcode rewinds or a save is loaded. A tick that only changes Lua tables costs nothing until then.
+entity's own table **`game.data(h)`**, or in trigger variables (`game.set_var`). The system
+`scripts.flush` follows `scripts` even while gameplay is paused. It commits the global table to
+`ScriptStore` and touched entity tables to `ScriptData` with sorted keys. A checksum, snapshot or
+save also commits later writes. Rewinding reloads these tables from the world, including when
+a snapshot separates two calls in the same tick.
+
+A command with a cooldown starts it only after its handler accepts. The deadline lives in
+`ScriptCooldowns` on the issuing seat. Games with user scripts keep their existing archive layout.
+For a native handler without user scripts, saves use v19 after the first cooldown starts.
+Older native-only saves omitted deadlines and load with commands ready.
+
+Native systems use [hasScriptDataKey](native-modules.md#read-committed-lua-entity-data) after `scripts.flush`.
+The Lua key test and unit filter read the same component, with pending edits visible in the current handler.
 
 - **`game.data(h)`** returns the entity's own table (created on first use, gone when the entity
   dies, kept by `transform`). Only tables handed out since the last write are serialized again, and
@@ -214,7 +222,7 @@ Handlers are registered at the top level of a file (while it loads):
 | `on("damage", fn)` | damage dealt | `e.unit`, `e.source`, `e.player` (source owner), `e.amount` (fx) |
 | `on("level_up", fn)` | a hero levelled | `e.unit`, `e.player`, `e.level` |
 | `on_area(name, "enter" \| "leave", fn)` | a unit entered / left a map area (map `"areas"`, checked every 5 ticks) | `e.unit`, `e.owner`, `e.area`, `e.x`, `e.z` |
-| `game.after(seconds, "fn_name", arg)` | once, later (a timer kept in the simulation state) | `arg` (storable like `state`) |
+| `game.after(seconds, "fn_name", arg)` | once, at least one tick later. Timers due on the same tick run in registration order | `arg` (storable like `state`) |
 
 Every event table also has `e.event`, `e.tick`, `e.player`. Scripts run in the **scripts** phase at
 the end of the tick (after triggers) and see every event of that tick.
@@ -256,10 +264,13 @@ Queries (simulation and view scripts):
 
 | function | result |
 |---|---|
+| `game.api_version()` | public API version as a string, e.g. `"5.0"`, shared with C++ and MCP |
 | `game.tick()`, `game.time()`, `game.tick_rate()` | tick, seconds (fx), ticks per second |
-| `game.players()` | player slots `{1, 2, ...}` |
-| `game.player(p)` | `{slot, team, alive, name, faction, supply, supply_cap}` |
-| `game.player_alive(p)`, `game.team(p)`, `game.hostile(a, b)` | |
+| `game.players()` | player seats in slot order, including defeated players |
+| `game.player(p)` | `{slot, team, alive, name, controller, faction, supply, supply_cap}` or nil for an unknown seat |
+| `game.player_alive(p)` | false for a missing or defeated seat. Slots must be in 1..254. Slot 257 never aliases slot 1. |
+| `game.team(p)` | team number. An unknown player raises an error. |
+| `game.hostile(a, b)` | hostility according to match rules |
 | `game.resource(p, "gold")`, `game.resources(p)` | fx / `{gold = fx, ...}` |
 | `game.units(filter)`, `game.count(filter)`, `game.nearest(x, z, filter)` | handles sorted by index / count / nearest handle |
 | `game.unit(h)` | `{id, type, name, owner, x, y, z, hp, max_hp, energy, structure, under_construction, level, garrison, tags, statuses}` |
@@ -302,6 +313,12 @@ Actions (simulation scripts only):
 | `game.player_abilities(p)` | the player's skill cards (rules `playerAbilities`, read-only): `{id, index (0-based), owned, automatic (passive / timer), level, charges, cooldown, ready_in (seconds), usable, cost = {resource = n}}` per ability |
 | `game.modes()` | read-only snapshot of the match modes (docs/game-format.md § Match modes), nil without a `modes` block: `real_time`, `speed`, `time_left` (time limit), `sudden_death` (0 before, 1 preview, 2 on, 3 decided) + `sudden_death_at` + `sd_counter`, `koh[team]` scores, `points` (`{unit, kind = "domination" \| "koh", hold}`), `levels[resource][slot]` (resource `levels`: morale stars), `outcome[slot]` (0 playing, 1 won, 2 lost, 3 draw) |
 | `game.set_stat_base(h, stat, value \| nil)` | replaces the type's base value of a stat (`maxHp speed armor sight range ...`) for this unit; techs, levels, buffs apply on top; `maxHp` keeps the hp fraction; nil restores |
+| `game.set_speed_modifier(h, add, mul \| nil)` | Speed of this unit after the built-in modifiers: `(speed + add) * mul`; nil clears (component `SpeedModifier`) |
+| `game.set_send_gate(h, refuse_in, refuse_out)` | this structure refuses garrison sends to it / from it (commands, effects, bots); both false clears (`SendGate`) |
+| `game.set_damage_taken(h, mul \| nil)` | damage this unit takes is multiplied before mitigation; 0: it is not hit at all; nil clears (`DamageTaken`) |
+| `game.set_defeat_guard(player, on)` | match modes and `game.defeat` keep this side in the match (`DefeatGuard` on the seat) |
+| `game.set_garrison_growth(h, rate \| nil[, cap])` | growth factor of this garrison (replaces 1 for owned, 0 for neutral: neutral garrisons grow only with it) and its maximum (`GarrisonGrowthMod`) |
+| `game.set_upgrade_modifier(h, {cost=, time=, type=, refuse=} \| nil)` | upgrade orders of this structure: cost / time factors, another target type of the same kind, or refused (`UpgradeModifier`) |
 | `game.transform(h, type)` | the unit becomes another type in place (same handle, `game.data`, hp fraction); unit ↔ structure is refused |
 | `game.add_status(h, "status" [, seconds [, caster]])`, `game.buff(h, stat, add, mul [, seconds])` | statuses of rules `"statuses"`; stat modifiers |
 | `game.order(units, "move"\|"attack"\|"patrol"\|"stop"\|"hold", x, z \| target)` | through the normal command path |
@@ -521,6 +538,13 @@ the battle. Presentation only, never part of the simulation.
 | `sound.music(name \| nil [, fade])`, `sound.current_music()` | plays a playlist of `"music"` (crossfade `fade` seconds, default 1.5; a playlist that is still fading out comes back from where it is); nil stops |
 | `sound.music_gain(g)` | script level of the music 0..4 (ducking), on top of the bus and the player's setting |
 | `sound.settings()` → `{music, sfx, musicOn, sfxOn}` | the player's volumes 0..1 and on / off switches (client data model `music`, `sfx`, `musicOn`, `sfxOn`) |
+| `sound.say(text, {voice, seed, gain, pan, pitch, x, y, z, speaker, label, priority, interrupt})` → handle \| nil | speaks a line in a voice from `audio.json` `"speech"` (VOCE, [docs/speech.md](speech.md)); `seed` gives each character its own shade of a voice with `"vary": true`; a position makes it 3D |
+| `sound.speaking(handle)` → playing, time, word, wordText, visemes | where a line is now: 1-based word index and text for subtitles, mouth weights `{silence, aa, ee, oh, fv, mbp}` for a face |
+| `sound.caption(handle)` → before, word, after \| nil | the line split around the word being spoken, for karaoke subtitles (all of the line in `before` between words and after the end) |
+| `sound.speaker(id)` → handle \| nil, queued | the line a speaking character (`speaker` in `say`: one line at a time, the next ones queued by `priority`; `interrupt` cuts in) says now, for its lips |
+| `sound.silence(id [, fade])` | the character stops talking and drops its queued lines |
+| `sound.prepare(text, {voice, seed, speaker})` → ready | renders a line of a `"neural"` voice ahead (the next dialogue lines) so the later `sound.say` with the same voice / seed / speaker starts at once; true when it can already play (any other voice: always). A `say` of a neural line that is not rendered yet returns nil and plays when ready (a speaker's line counts in `queued`) |
+| `sound.captions()` → `{{speaker, label, text, before, word, after, time, seconds}, ...}` | subtitles: every speaker line playing now, oldest first, split around the spoken word |
 | `sound.available()`, `sound.trace(text)` | a mixer runs; `trace` prints `audio\| text` on stdout when `AIVERSE_AUDIO_LOG=1` (tools compare a game's sound decisions) |
 
 **One mixer for menus and matches: `view.ui_call(name, ...)`** → `ok, results...` calls the client UI Lua's global function
@@ -690,6 +714,30 @@ finite values). The world scene and `view.to_screen` use the resulting camera in
 (OpenWar: `scripts/view/openwar/camera.lua`, Unity's ArmyMapView). Presentation only; the client applies it, the
 editor Game view does not yet. Test: `openwar_player_colors_flat_lighting_view_camera`.
 
+During the game client's `view.on_frame`, `view.visual_position(hero)` returns
+the current scene position as Lua numbers in **x, z, y** order, including
+interpolation and local prediction. It returns `nil` when unavailable, hidden,
+remembered or only a radar contact. `game.pos(hero)` still reads simulation
+coordinates. For a hero using the Mobile component's velocity, use this
+inside your view callback with the current hero handle.
+
+```lua
+local x, z = view.visual_position(hero)
+if not x then return end
+local vx, vz = game.velocity(hero)
+local lead = 0.1  -- seconds
+if vx then
+    x, z = x + lead * fx.num(vx), z + lead * fx.num(vz)
+end
+view.set_camera{x = x, z = z}
+```
+
+If movement uses a custom velocity, sample `game.pos(hero)` only when
+`game.tick()` changes. Divide the displacement by the elapsed tick count
+over `game.tick_rate()`. Hold this velocity between ticks and reset the
+sample on a target change, a teleport or a rewind. Use the visual position
+as the camera origin on every frame.
+
 ### Screen canvas (view scripts)
 
 `view.to_screen(x, z [, y])` returns `sx, sy, onScreen`: the window point (logical points, top-left origin) of a world
@@ -719,6 +767,11 @@ same image and layer merge; a batch with `layer < 0` is drawn right after the gr
 errors as `view.draw` (1048576 vertices a frame). Client only; presentation only (`modules/rts/view/GameGroundCanvas.*`).
 OpenWar draws its ground ability areas, railways and nuclear target rings with it, as Unity's ground canvases under
 the units. Test: `view_draw_ground_world_triangles`.
+
+`view.control_button(id, shown)` shows or hides a touch button of game.json `directControl.buttons` (`topDown`) by
+its `id` (default: its `action`): contextual buttons such as "strike" only while a threat is near. The host applies
+the calls after the frame's scripts; a hidden button is not drawn and takes no touches (docs/direct-control.md
+"Action buttons"). Client only; presentation only. Test: `view_control_button_requests`.
 
 A unit type's view can carry a flat ground shadow image drawn through the same ground canvas (layer -1, before the
 view scripts' `draw_ground` batches of layer >= 0): `"groundShadow": {"image": "ui/shadows/Tank.png", "size": [w, d],
@@ -848,9 +901,11 @@ explicit source, while normal entity commands and game handlers remain authorita
 
 Use `view.entity_fx(entity, {hit_flash = 0})` to suppress the model hit highlight for one entity. The multiplier defaults to 1 and uses the existing entity_fx timing and easing.
 
-Match view handlers may register `ui.on("keydown", function(e) ... end)`. The payload has the platform key name (e.g. `F9`, `Enter` or `Num1`) and boolean `shift`, `ctrl`, `alt`, `super`. Return true to consume the press. Text fields retain keyboard input and an existing back handler takes precedence for Escape. Rules command hotkeys also accept these key names.
+Match view handlers may register `ui.on("keydown", function(e) ... end)`. The payload has the platform key name (e.g. `F9`, `Enter` or `Num1`), boolean `shift`, `ctrl`, `alt`, `super` and `screen` (`"playing"`, or `"paused"`: keys reach the handler while the match is paused too, so a panel that pauses the game can close on its own key). Return true to consume the press. Text fields retain keyboard input and an existing back handler takes precedence for Escape. Rules command hotkeys also accept these key names.
 
 For a positional loop use `local h = sound.play("machinery", {x=12, z=5, y=1, loop=true})`. Move it with `sound.set(h, {x=13,z=5,y=1})`; stop it with `sound.stop(h, 0.2)`. Coordinates are world units, and omitted y defaults to zero.
+
+UI Lua `game.announce(text[, interrupt])` reads a message aloud when the player has the screen reader on (returns false otherwise) and `game.screenReader([on])` reads or changes that setting ([docs/speech.md](speech.md#screen-reader)); documents mark changing text with `aria-live="polite"` or `"assertive"` instead.
 
 `game.message(player, text, x, z, duration, style)` accepts optional display seconds and one project CSS class; use nil coordinates for a HUD-only line. Player 0 broadcasts. View scripts can use `view.notice(text, {duration=5, style="warning"})`; UI Lua supports `game.notice(text, 5, "warning")`. The Messages button reopens match history with newest lines first, including chat and system notices.
 
@@ -865,3 +920,12 @@ Use `view.shake_camera{amplitude=0.4,frequency=12,duration=0.5,x=20,z=15,radius=
 ### Native game-view data
 
 `view.native_snapshot(module_id)` returns a detached viewer-authorized JSON object as a Lua table, or nil if no loaded module provides one or its snapshot is refused. This is view-only and uses the existing local viewer; it does not expose the privileged editor Inspector. The native owner is responsible for current visibility and permissions, bounded work and excluding private data. No simulation writes, external calls or implicit network replication. See `docs/native-modules.md`. Use existing `view.visual_position`, `view.to_screen`, `view.draw` (flat numeric triangle array) and script HUD documents to present that data. Source acceptance pending.
+
+## Shared match queries in 5.0
+
+The game query table reads existing ECS components and configuration. Both simulation and view VMs
+can read `game.modes()` and `game.player_abilities(p)`. The view has no command actions. Use
+`game.commands()` for immutable definitions and `game.command_cooldown(p, id)` for remaining
+time. `game.hostile(a, b)` accepts owners 0 through 255 and rejects larger integers before conversion.
+Owner 0 is passive, 255 is hostile to all players. The owner filter also accepts -1 for any owner.
+Native equivalents and access declarations are in [match queries](native-modules.md#native-and-lua-match-queries).

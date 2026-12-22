@@ -93,9 +93,9 @@ inline bool buildingAgentAt(const World& ecs,Entity e,Vec3 target){
     const auto* t=ecs.tryGetConst<Transform>(e);
     if(!t)return false;
     const auto delta=t->pos-target;
-    const Fixed tolerance=Fixed::fromRatio(1,5);
+    const Real tolerance=Real::fromRatio(1,5);
     return fxAbs(delta.x)<=tolerance&&fxAbs(delta.z)<=tolerance&&
-           fxAbs(delta.y)<=Fixed::fromRatio(3,10);
+           fxAbs(delta.y)<=Real::fromRatio(3,10);
 }
 
 inline void advanceBuildingAgent(Simulation& sim,BuildingWorldRuntime& runtime,
@@ -305,7 +305,7 @@ inline void advanceAuthoredBuildingAgent(Simulation& sim,BuildingWorldRuntime& r
         return t?std::optional<Vec3>(t->pos):std::nullopt;
     };
     const auto at=[&](Vec3 target){
-        const auto p=position();const auto eps=Fixed::fromRatio(5,1000);
+        const auto p=position();const auto eps=Real::fromRatio(5,1000);
         return p&&fxAbs(p->x-target.x)<=eps&&fxAbs(p->y-target.y)<=eps&&fxAbs(p->z-target.z)<=eps;
     };
     const auto move=[&](Vec3 target,BuildingAgentMoveKind kind){
@@ -345,7 +345,7 @@ inline void advanceAuthoredBuildingAgent(Simulation& sim,BuildingWorldRuntime& r
             // the actual tangent coordinate for a straight normal-axis
             // crossing, not a diagonal or a snapped Transform. Larger
             // misalignments still require explicit motor repositioning.
-            const auto epsilon=Fixed::fromRatio(5,1000);
+            const auto epsilon=Real::fromRatio(5,1000);
             auto alongZ=target;alongZ.x=p->x;
             auto alongX=target;alongX.z=p->z;
             if(fxAbs(target.x-p->x)<=epsilon&&valid(alongZ))target=alongZ;
@@ -424,11 +424,13 @@ inline void advanceAuthoredBuildingAgent(Simulation& sim,BuildingWorldRuntime& r
 }
 inline bool installAuthoredBuildingAgentNavigation(Simulation& sim,
          std::weak_ptr<BuildingWorldRuntime> runtime,BuildingAgentMotor motor,
-         BuildingAuthoredExitLease lease,size_t agentsPerTick=256){
+         BuildingAuthoredExitLease lease,size_t agentsPerTick=256, SystemAccess callbackAccess = {}){
     if(sim.setupComplete()||runtime.expired()||!motor.move||!motor.stop||!lease||
        !agentsPerTick||agentsPerTick>4096)return false;
     sim.registerPersistentComponent<BuildingAuthoredAgentRoute>("building.ai.authored-route",1);
-    sim.addSystem("building.ai.authored-routes",[runtime,motor=std::move(motor),lease=std::move(lease),agentsPerTick](Simulation& current){
+    sim.addSystem(SystemAccess::named("building.ai.authored-routes")
+        .write<BuildingAuthoredAgentRoute>().include(BuildingCirculationEcsScene<Transform>::advanceAccess())
+        .writeResource<BuildingAuthoredLiftWorldCheckpoints>().changesStructure().include(callbackAccess),[runtime,motor=std::move(motor),lease=std::move(lease),agentsPerTick](Simulation& current){
         auto active=runtime.lock();if(!active)return;
         auto& ecs=current.world();
         std::vector<Entity> actors;
@@ -454,10 +456,12 @@ inline bool installAuthoredBuildingAgentNavigation(Simulation& sim,
 // runs later, after the authoritative motion owner.
 inline bool installBuildingAgentNavigation(Simulation& sim,
          std::weak_ptr<BuildingWorldRuntime> runtime,BuildingAgentMotor motor,
-         size_t agentsPerTick=256){
+         size_t agentsPerTick=256, SystemAccess callbackAccess = {}){
     if(sim.setupComplete()||runtime.expired()||!motor.move||!motor.stop||!agentsPerTick)return false;
     sim.registerPersistentComponent<BuildingAgentRoute>("building.ai.route",1);
-    sim.addSystem("building.ai.routes",[runtime,motor=std::move(motor),agentsPerTick](Simulation& current){
+    sim.addSystem(SystemAccess::named("building.ai.routes")
+        .read<Owner, Transform, BuildingLiftPassenger>().write<BuildingAgentRoute>()
+        .hasOrderedEffects().include(callbackAccess),[runtime,motor=std::move(motor),agentsPerTick](Simulation& current){
         auto active=runtime.lock();if(!active)return;
         auto& ecs=current.world();
         std::vector<Entity> actors;

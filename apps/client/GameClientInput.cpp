@@ -1,6 +1,7 @@
 // GameClient input: platform events, picking, selection, commands and their acknowledgements, notices
 // and simulation event processing. Split from GameClient.cpp (build memory).
 #include <algorithm>
+#include "engine/ui/UiScreenReader.h"
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -42,7 +43,8 @@ void GameClient::presentOrder(const Command& c) {
     default: return;
     }
     Vec3 pos = c.point;
-    if (c.target.valid())
+    // a remembered (fog memory) target stays where the player last saw it: c.point, not the live position
+    if (c.target.valid() && (!mod().rules().fog.memory || mod().targetInSight(*sim_, c.player, c.target)))
         if (const auto* transform = sim_->world().tryGet<Transform>(c.target)) pos = transform->pos;
     SimEvent event{kViewEventOrder, c.player, c.units.front(), c.target, c.type, pos};
     event.flags = c.flags;
@@ -82,7 +84,7 @@ bool GameClient::groundAt(float sx, float sy, float3& out) const {
     if (top <= 1e-3f) return true;
     float t0 = std::max(0.0f, (top + 0.01f - o.y) / d.y), t1 = (0 - o.y) / d.y;
     auto above = [&](float t) { const float3 p = o + d * t; return p.y > view_->heightAt(gs->grid, p.x, p.z); };
-    const float step = 0.05f;
+    const float step = std::max(0.05f, (t1 - t0) / 2048.0f);   // a ray near the horizon: bounded work
     float prev = t0;
     for (float t = t0; t <= t1 + step; t += step) {
         if (!above(t)) {                              // crossed the ground between prev and t: refine
@@ -105,7 +107,7 @@ bool GameClient::panPointAt(float sx, float sy, float3& out) const {
     return cam_.screenToGround(sx, sy, float(platform::windowWidth()), float(platform::windowHeight()), out, cam_.target.y);
 }
 
-#if !defined(NDEBUG)   // declared only in Debug builds (GameClient.h), like the other MARKUP hooks
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)   // declared only in Debug builds (GameClient.h), like the other MARKUP hooks
 bool GameClient::markupCameraAvailable() const {
     return !planet() && !directControlActive() && !campaignCamera_;
 }
@@ -132,14 +134,14 @@ bool GameClient::markupCameraNavigate(float panX,float panY,float zoom,float foc
 }
 #endif
 
-Entity GameClient::pick(float sx, float sy) const {
+Entity GameClient::pick(float sx, float sy, bool targets) const {
     float3 g;
     if (!groundAt(sx, sy, g)) return kNullEntity;
     Entity best; float bestD = 1e9f;
     for (auto& o : scene_->objects) {
-        if (!o.selectable(rules_)) continue;
+        if (!(targets ? o.targetable(rules_) : o.selectable(rules_))) continue;
         const UnitType& t = rules_.types[o.type];
-        if (view_->spriteHit(cam_, o, static_cast<GameCore&>(sim_->module()).state(*sim_).grid, sx, sy, platform::windowWidth(), platform::windowHeight())) {
+        if (view_->spriteHit(cam_, o, sim_->module().as<GameCore>().state(*sim_).grid, sx, sy, platform::windowWidth(), platform::windowHeight())) {
             if (bestD > 0.01f) { best = o.entity; bestD = 0.01f; } // sprites stand above their ground point
             continue;
         }
@@ -221,9 +223,9 @@ void GameClient::command(uint16_t type, float sx, float sy, bool queue) {
     c.units = selection_;
     float3 g;
     const bool hitGround = groundAt(sx, sy, g);
-    if (hitGround) c.point = {Fixed::fromInt(int64_t(std::lround(g.x * 256))) / 256, Fixed{}, Fixed::fromInt(int64_t(std::lround(g.z * 256))) / 256};
+    if (hitGround) c.point = {Real::fromInt(int64_t(std::lround(g.x * 256))) / 256, Real{}, Real::fromInt(int64_t(std::lround(g.z * 256))) / 256};
     if (planet() && hitGround) c.point = simPoint(g);   // planets: all three coordinates
-    Entity t = pick(sx, sy);
+    Entity t = pick(sx, sy, type != kCmdMove && type != kCmdPatrol);   // order targets include remembered objects
     if (type != kCmdMove && type != kCmdPatrol) c.target = t;
     if (type == kCmdSmart && selectionHasGarrison()) {
         if (!t.valid() || !sim_->world().has<Garrison>(t)) return;
@@ -242,8 +244,8 @@ GameClient::BuildPreview GameClient::buildPreview(float sx, float sy) {
     if (placeType_ < 0 || size_t(placeType_) >= rules_.types.size() || !groundAt(sx, sy, g)) return {};
     const UnitType& type = rules_.types[size_t(placeType_)];
     // Preserve the side of every half-cell boundary when converting a flat pick.
-    const auto fixed = [](float v) { return Fixed::fromRaw(int64_t(std::floor(double(v) * Fixed::kOne))); };
-    const Vec3 point = planet() ? simPoint(g) : Vec3{fixed(g.x), Fixed{}, fixed(g.z)};
+    const auto fixed = [](float v) { return fromQ16(int64_t(std::floor(double(v) * kQ16One))); };
+    const Vec3 point = planet() ? simPoint(g) : Vec3{fixed(g.x), Real{}, fixed(g.z)};
     const Vec3 centre = GameCore::snapToFootprint(type, point, mod().surface(*sim_));
     return {centre, true, mod().canPlace(*sim_, human_, uint16_t(placeType_), centre)};
 }
@@ -251,6 +253,10 @@ GameClient::BuildPreview GameClient::buildPreview(float sx, float sy) {
 // ------------------------------------------------------------------ input
 
 void GameClient::event(const Event& incoming) {
+    if (incoming.type == EventType::FocusLost) panning_ = false;
+    const bool videoCaptured = cutscene_.onEvent(incoming);
+    if (videoCaptured || mapLoading_) debuggerInput_.route(incoming, false);
+    if (videoCaptured) return;   // a full-screen video takes all input (Video.Skip)
     // UI/platform routing sees the physical device; only world-level gameplay
     // receives the logical button assigned to semantic Select/Command Actions.
     Event mapped=incoming;
@@ -262,14 +268,22 @@ void GameClient::event(const Event& incoming) {
         (e.type == EventType::MouseMove || e.type == EventType::MouseDown || e.type == EventType::MouseUp ||
          e.type == EventType::MouseWheel) && platform::pointerLocked();
     if (encounterPointer && e.type == EventType::MouseWheel) return;
+    for (const std::string& a : readerInput_.onEvent(e)) {   // screen reader shortcuts work on every screen
+        if (a == "Accessibility.ToggleReader") setScreenReader(!ui_.screenReader().enabled(), true);
+        else if (a == "Accessibility.ReadScreen") ui_.screenReader().readScreen(ui_.context());
+        else ui_.screenReader().readAgain();
+    }
     bool uiWants = !encounterPointer && ui_.handleEvent(e);
     if (e.type == EventType::FocusLost) {
+        telemetry_.flush();   // the OS may kill a backgrounded app: send / store what was measured
         std::fill_n(keys_,int(platform::Key::Count),false);
         mouseX_ = mouseY_ = -1;
         edgePointer_.reset();
     }
     if(screen_!=Screen::Playing || e.type==EventType::FocusLost){entityActions_->cancel();entityPointer_=false;mapTapPending_=false;}
-    if (e.type == EventType::KeyDown && e.key == Key::F8 && !e.repeat) ui_.toggleDebugger();
+    const auto debug = debuggerInput_.route(e, !uiWants && !howtoOpen_ && !ui_.textInputFocused());
+    if (debug.toggle) ui_.toggleDebugger();
+    if (debug.consumed) return;
     // a press that started on the UI keeps the pointer until release (dragging out of a panel
     // must not start a selection box); a press that started in the world ignores the UI
     if (e.type == EventType::MouseDown || e.type == EventType::TouchBegin) uiOwnsPointer_ = uiWants;
@@ -279,6 +293,18 @@ void GameClient::event(const Event& incoming) {
     inputShortcuts_.setPlanetEnabled(screen_==Screen::Playing && planet());
     inputShortcuts_.setPossessionEnabled(screen_==Screen::Playing && possessedUnit().valid());
     const auto inputActions=inputShortcuts_.onEvent(e,screen_==Screen::Playing && !uiWants && !howtoOpen_ && sim_);
+    // camera orbit (InputFlow CameraOrbit while CameraOrbitHold) for the ECS view camera's rig: mouse deltas live until
+    // the next InputFlow update, which onEvent runs per event, so they are taken here and not in the camera update
+    if (e.type == EventType::MouseMove && screen_ == Screen::Playing && directControlActive())
+    {
+        const auto* orbit = inputShortcuts_.system().state("CameraOrbit");
+        const auto* tilt = inputShortcuts_.system().state("CameraTilt");
+        viewCameraLook(orbit && orbit->active ? orbit->value.x : 0.f, tilt && tilt->active ? tilt->value.x : 0.f);
+    }
+    voice_.onEvent(e, !ui_.textInputFocused());   // Voice.* actions work in menus too, never while typing
+    clip_.onEvent(e, !ui_.textInputFocused());    // Clip.Record works in menus too
+    if (platform::isTouchDevice() && (e.type == EventType::FocusLost || e.type == EventType::FocusGained))
+        voice_.setPaused(e.type == EventType::FocusLost);   // mobile app in the background: microphone and voices off
     if(!uiWants && screen_==Screen::Playing && !directControlActive() &&
        !regionSwipe_->enabled && !planet() && !possessedUnit().valid() &&
        (e.type==EventType::MouseDown||e.type==EventType::MouseUp)) {
@@ -292,14 +318,13 @@ void GameClient::event(const Event& incoming) {
         if (code>=0 && code<int(platform::Key::Count)) {
             const bool allowed=screen_==Screen::Playing && !uiWants &&
                                !ui_.textInputFocused() && !howtoOpen_;
-            // Legacy camera/top-down fallbacks are presentation-only: a key
-            // captured by a text field or modal must never stay latched here.
+            // Read-only overlay history. Do not resolve gameplay from keys_.
             keys_[code]=e.type==EventType::KeyDown && allowed;
         }
     }
     if (campaignCamera_ && screen_ == Screen::Playing && e.type == EventType::MouseMove && !howtoOpen_) {
-        if (platform::pointerLocked()) encounterLook_.motion(e.deltaX, e.deltaY);
-        else if (!uiWants && mouseX_ >= 0) encounterLook_.motion(e.x - mouseX_, e.y - mouseY_);
+        const auto* look = inputShortcuts_.system().state("PossessedLook");
+        if (look && look->active) encounterLook_.motion(look->value.x, look->value.y);
         mouseX_ = e.x;
         mouseY_ = e.y;
         return;
@@ -319,9 +344,11 @@ void GameClient::event(const Event& incoming) {
         return;
     }
     if (e.type == EventType::KeyDown && !e.repeat && e.key != Key::Unknown && sim_ &&
-        screen_ == Screen::Playing && !uiWants && !ui_.textInputFocused() && !howtoOpen_ &&
+        (screen_ == Screen::Playing || screen_ == Screen::Paused) && !uiWants && !ui_.textInputFocused() && !howtoOpen_ &&
         viewScripts_.hasUiHandler("keydown")) {
+        // also while paused (a script panel that pauses the match closes on its own key), like "back"
         Json args = Json::object();
+        args.set("screen", Json::string(screen_ == Screen::Paused ? "paused" : "playing"));
         args.set("key", Json::string(ClientGamepad::keyName(e.key)));
         args.set("shift", Json::fromBool(e.mods & platform::kModShift));
         args.set("ctrl", Json::fromBool(e.mods & platform::kModCtrl));
@@ -414,7 +441,7 @@ void GameClient::event(const Event& incoming) {
                 if (groundAt(e.x, e.y, g)) {
                     Command c;
                     c.type = mode_ == Mode::Claim ? kCmdClaim : kCmdAbility;
-                    c.point = {Fixed::fromRatio(int64_t(g.x * 256), 256), Fixed{}, Fixed::fromRatio(int64_t(g.z * 256), 256)};
+                    c.point = {Real::fromRatio(int64_t(g.x * 256), 256), Real{}, Real::fromRatio(int64_t(g.z * 256), 256)};
                     if (planet()) c.point = simPoint(g);
                     if (mode_ == Mode::Ability) {
                         c.param = abilityIndex_;
@@ -454,8 +481,8 @@ void GameClient::event(const Event& incoming) {
         } else if (e.button == 1) {
             if (mode_ != Mode::Normal) { mode_ = Mode::Normal; rectDrag_ = false; return; }
             command(kCmdSmart, e.x, e.y, e.mods & platform::kModShift);
-        } else {
-            panning_ = true;
+        } else if (const auto* drag=inputShortcuts_.system().state("CameraDragHold")) {
+            panning_ = drag->active;
         }
         break;
     case EventType::MouseMove:
@@ -546,11 +573,9 @@ void GameClient::event(const Event& incoming) {
             } else if (touchMoved_) {
                 float3 a,b;
                 const auto* drag=inputShortcuts_.system().state("CameraTouchDrag");
-                // Use normalized semantic gesture deltas, with legacy fallback
-                // for projects that define their own complete input asset.
-                const float dx=drag?drag->value.x:e.x-downX_;
-                const float dy=drag?drag->value.y:e.y-downY_;
-                if(panPointAt(e.x-dx,e.y-dy,a)&&panPointAt(e.x,e.y,b))
+                const float dx=drag?drag->value.x:0.0f;
+                const float dy=drag?drag->value.y:0.0f;
+                if(drag && panPointAt(e.x-dx,e.y-dy,a)&&panPointAt(e.x,e.y,b))
                     cam_.target+=a-b;
                 downX_=e.x;downY_=e.y;
             }
@@ -558,7 +583,7 @@ void GameClient::event(const Event& incoming) {
             auto it = touches_.begin(); auto a = it->second; auto b = (++it)->second;
             const float rawDistance=std::hypot(a.first-b.first,a.second-b.second);
             const auto* pinch=inputShortcuts_.system().state("CameraPinch");
-            const float appliedDelta=pinch?pinch->value.x:rawDistance-pinchDist_;
+            const float appliedDelta=pinch?pinch->value.x:0.0f;
             // Keep the previous reference distance, not the authored scaling,
             // so CameraPinch modifiers can tune sensitivity without jumps.
             if(pinchDist_>1 && rawDistance>1)
@@ -568,10 +593,10 @@ void GameClient::event(const Event& incoming) {
             pinchDist_=rawDistance;
             const float cx=(a.first+b.first)*0.5f,cy=(a.second+b.second)*0.5f;
             const auto* pan=inputShortcuts_.system().state("CameraTouchPan");
-            const float px=pan?pan->value.x:cx-downX_;
-            const float py=pan?pan->value.y:cy-downY_;
+            const float px=pan?pan->value.x:0.0f;
+            const float py=pan?pan->value.y:0.0f;
             float3 p0,p1;
-            if(panPointAt(cx-px,cy-py,p0)&&panPointAt(cx,cy,p1))
+            if(pan && panPointAt(cx-px,cy-py,p0)&&panPointAt(cx,cy,p1))
                 cam_.target+=p0-p1;
             downX_=cx;downY_=cy;
             touchMoved_=true;
@@ -665,7 +690,7 @@ void GameClient::applyRtsActions(const std::vector<std::string>& actions,bool al
         if(fired("Move"))mode_=Mode::Move;
         if(fired("AttackMove"))mode_=Mode::AttackMove;
         if(fired("Patrol"))mode_=Mode::Patrol;
-        if(mod().fieldOps() && selectionBuilds()) {
+        if(game::fieldOpsRules(sim_->world()) && selectionBuilds()) {
             if(fired("Repair"))mode_=Mode::Repair;
             if(fired("Reclaim"))mode_=Mode::Reclaim;
         }
@@ -733,7 +758,7 @@ void GameClient::processEvents() {
             if (ev.player != 0 && (ev.player != human_ || spectator_)) continue;
             if (ev.message) notice(ev.message->text, ev.message->duration, ev.message->style);
             else {
-                const auto& texts = mod().state(*sim_).trig.messages;
+                const auto& texts = game::triggerState(sim_->world()).messages;
                 if (ev.value >= 0 && size_t(ev.value) < texts.size()) notice(texts[size_t(ev.value)]);
             }
             continue;

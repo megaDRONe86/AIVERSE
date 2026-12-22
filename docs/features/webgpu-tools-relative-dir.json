@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "id": "webgpu-tools-relative-dir",
+  "owner": "render",
+  "changed_paths": [
+    "tools/webgpu/record_misses.mjs",
+    "tools/webgpu/smoke.mjs"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": false,
+    "runtime": false
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "Both servers resolve --dir once and build file paths from the resolved root.",
+      "evidence": [
+        "docs/agent-handoffs/webgpu-tools-relative-dir-initial.md"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "The fix changes the existing platform owner in place.",
+      "evidence": [
+        "docs/agent-handoffs/webgpu-tools-relative-dir-initial.md"
+      ]
+    },
+    "native_api": {
+      "status": "not_applicable",
+      "note": "No API signature changes.",
+      "evidence": []
+    },
+    "skill": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new skill surface.",
+      "evidence": []
+    },
+    "mcp": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new mcp surface.",
+      "evidence": []
+    },
+    "studio": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new studio surface.",
+      "evidence": []
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new inspector surface.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "not_applicable",
+      "note": "No on-disk contract changes.",
+      "evidence": []
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new graphs surface.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "not_applicable",
+      "note": "Local test tooling only.",
+      "evidence": []
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Chromium on macOS and Linux ARM64 passed both path forms. Linux used the Chromium SwiftShader ICD explicitly after the default combination lost its GPU device and fell back to WebGL2. The original Windows handoff covers record_misses with a relative directory. No new Windows browser run.",
+      "evidence": [
+        "docs/evidence/webgpu-relative-mac-48f56a0e.json",
+        "docs/evidence/webgpu-relative-linux-48f56a0e.json"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "No new dependency.",
+      "evidence": [
+        "docs/agent-handoffs/webgpu-tools-relative-dir-initial.md"
+      ]
+    },
+    "headless": {
+      "status": "not_applicable",
+      "note": "The correction runs outside the headless simulation runner.",
+      "evidence": []
+    },
+    "examples": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new examples surface.",
+      "evidence": []
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Both tools served the same Emscripten smoke build from relative and absolute folders with spaces. Each path passed WebGPU, WebGL2 fallback and explicit WebGL2 at 90 frames. Both recorder runs settled on WebGPU with zero reported misses and no resource errors. The test uses a separate four-module WGSL fixture for two programs. It does not certify the shipping shader pack.",
+      "evidence": [
+        "docs/evidence/webgpu-relative-mac-48f56a0e.json",
+        "docs/evidence/webgpu-relative-linux-48f56a0e.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Source revision, changed paths and verification limits are recorded.",
+      "evidence": [
+        "docs/agent-handoffs/webgpu-tools-relative-dir-initial.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "The code comment at the change states the rule.",
+      "evidence": [
+        "docs/agent-handoffs/webgpu-tools-relative-dir-initial.md"
+      ]
+    },
+    "publishing": {
+      "status": "not_applicable",
+      "note": "The correction restores existing behavior without introducing a new publishing surface.",
+      "evidence": []
+    }
+  },
+  "integrations": {
+    "skills": [],
+    "mcp_tools": [],
+    "studio_panels": [],
+    "studio_methods": []
+  },
+  "test_reports": [
+    "docs/evidence/webgpu-relative-mac-48f56a0e.json",
+    "docs/evidence/webgpu-relative-linux-48f56a0e.json"
+  ]
+}

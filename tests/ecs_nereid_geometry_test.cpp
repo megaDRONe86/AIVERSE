@@ -13,10 +13,10 @@ static void check(bool condition,const char* error) {
 struct SailingGameTag {};
 struct AdventureGameTag {};
 
-template<class Tag> struct Host final:GameModule {
+template<class Tag> struct Host final {
     Entity probe=kNullEntity;
-    std::string name()const override{return "nereid-geometry-host";}
-    void setup(Simulation& sim,const Json&,const Json&) override {
+    std::string name()const{return "nereid-geometry-host";}
+    void setup(Simulation& sim,const Json&,const Json&) {
         nw::registerNereidWaterPersistence(sim);
         nw::registerNereidGeometryPersistence(sim);
         auto& w=sim.world();
@@ -35,8 +35,8 @@ template<class Tag> struct Host final:GameModule {
         lakeBody.surfaceY=12_fx; lakeBody.bottomY=2_fx; lakeBody.priority=1;
         w.add<nw::WaterBodyComponent>(lake,lakeBody);
         nw::WaterGeometryComponent polygon;
-        polygon.points={{-5_fx,-5_fx,Fixed{}},{5_fx,-5_fx,Fixed{}},
-                        {5_fx,5_fx,Fixed{}},{-5_fx,5_fx,Fixed{}}};
+        polygon.points={{-5_fx,-5_fx,Real{}},{5_fx,-5_fx,Real{}},
+                        {5_fx,5_fx,Real{}},{-5_fx,5_fx,Real{}}};
         w.add<nw::WaterGeometryComponent>(lake,polygon);
 
         const Entity river=w.create();
@@ -58,10 +58,10 @@ template<class Tag> struct Host final:GameModule {
         nw::addWaterProbeFromTransformSystem(sim,"water.probe");
         nw::addWaterSamplingSystem(sim,"water.sample");
     }
-    void applyCommand(Simulation&,const Command&) override {}
-    void hashState(Simulation&,Hasher&) override {}
-    int result(Simulation&) override {return 0;}
-    bool serializeState(Simulation&,Archive& a) override {return a.ok();}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    int result(Simulation&) {return 0;}
+    bool serializeState(Simulation&,Archive& a) {return a.ok();}
 };
 
 template<class Tag> uint64_t run(bool cow) {
@@ -114,7 +114,7 @@ template<class Tag> uint64_t run(bool cow) {
 
     nw::WaterGeometryComponent invalid;
     invalid.kind=nw::WaterGeometryKind::RiverSpline;
-    invalid.points={{0_fx,0_fx,1_fx},{1_fx,0_fx,Fixed{}}};
+    invalid.points={{0_fx,0_fx,1_fx},{1_fx,0_fx,Real{}}};
     check(!nw::coversWaterGeometry(invalid,{0_fx,0_fx,0_fx}),
           "invalid spline width accepted");
     check(!nw::validWaterGeometry(nw::WaterGeometryComponent{}),
@@ -139,7 +139,7 @@ int main() {
         check(nw::waterFootprintDistance(b,&g,{7_fx,2_fx})==3_fx,"polygon exterior");
         check(nw::waterFootprintDistance(b,&g,{4_fx,4_fx})==0_fx,"polygon vertex");
         for(int x=-8;x<=8;++x)for(int z=-8;z<=8;++z) {
-            const Vec2 point{Fixed::fromInt(x),Fixed::fromInt(z)};
+            const Vec2 point{Real::fromInt(x),Real::fromInt(z)};
             const auto distance=nw::waterFootprintDistance(b,&g,point);
             check(distance.has_value(),"valid polygon missing distance");
             check((*distance<=0_fx)==nw::coversWaterBody(b,&g,{point.x,{},point.y}),"clearance membership mismatch");

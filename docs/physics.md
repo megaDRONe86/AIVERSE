@@ -50,6 +50,32 @@ auto position = b3Body_GetPosition(ball->body);
 и сетевой моделью игры. Float-состояние Box3D нельзя просто включить в существующий
 Fixed lockstep. Автоматической синхронизации с RTS ECS, FPS-мотором или Lua здесь нет.
 
+## Компоненты фиксированной сцены
+
+У `physics::World` есть собственный реестр ECS для физических сущностей сцены.
+`bodyEntity(i)` возвращает сущность тела в порядке JSON. На ней лежат
+`physics::RigidBody` (тот же тип, что и `physics::Object`) и `physics::Collider`.
+На сущности `jointEntity(i)` лежат концы связи `physics::Joint` и локальные
+системы координат `physics::JointInfo`. Индекс за границами массива даёт пустой
+дескриптор сущности. `objects()` и `joints()` читают те же компоненты.
+
+```cpp
+const auto entity = scene.bodyEntity(0);
+if (const auto* c = scene.ecs().tryGetConst<aiverse::physics::Collider>(entity)) {
+    const auto body = b3Shape_GetBody(c->shape);
+    const auto position = b3Body_GetPosition(body);
+    // position относится к текущему такту физики.
+}
+```
+
+Ресурс `physics::Box3DBackend` содержит дескриптор решателя и часы физики.
+Владелец вызывает `step()` на своём потоке. Ссылку `ecs()` используйте только
+для чтения в пределах жизни сцены. Для отката используйте `save()` и `restore()`.
+Копия реестра не сохраняет внутренние контакты и состояние решателя. После
+успешной загрузки сущности сохраняются, дескрипторы Box3D нужно получить заново.
+У каждой записи тела ровно одна форма. Произвольные структурные изменения
+через C API нарушают контракт фиксированной сцены.
+
 ## Формат сцены
 
 Верхний уровень: `gravity` (по умолчанию `[0,-9.81,0]`), целые `tickRate` (10..240),
@@ -70,9 +96,16 @@ Fixed lockstep. Автоматической синхронизации с RTS E
 | `sleep`, `bullet`, `sensor` | Сон (true), CCD bullet (false), датчик (false) |
 | `color` | RGB 0..1, только отображение примера |
 
-Ограничения: `kind: "distance"` или `"hinge"`, ссылки `a`/`b` на тела,
-`anchorA`/`anchorB` в локальных координатах. Для distance задаётся `length`.
-Hinge использует стандартную ось локальных кадров Box3D (Z).
+Ограничения (`engine/physics/JointJson.h`, общий код `World` и `Scene`): `kind` — `distance`, `hinge`, `slider`,
+`ball` или `fixed`, ссылки `a`/`b` на тела. Точка крепления: `anchorA`/`anchorB` в локальных координатах тел или одна
+мировая точка `pivot`. `axis` — мировая ось (hinge и ball: ось Z кадра, slider: ось X), берётся из поз тел в сцене;
+без `axis` hinge, как раньше, использует локальную ось Z каждого тела. `value` — значение сустава в позе сцены
+(hinge радианы, slider метры): пределы `limits [min,max]`, цель пружины и `World::jointValue(i)` считаются в значениях
+сустава. Для distance задаётся `length`. `motor {speed, maxTorque | maxForce}` и `spring {hertz, damping, target}` —
+для hinge и slider (у ball пружина без цели), `cone` и `twist [min,max]` — пределы ball, `collide` — сталкивать тела
+сустава (по умолчанию нет). `World::joints()` и `World::jointValue(i)` возвращают текущий угол (радианы) или ход (метры)
+по позам тел, в том числе после `restore()`. Сцену с суставами из модели строит `modeling_joint_physics`
+([моделирование](modeling.md#moving-parts-and-joints-410)).
 Все остальные возможности Box3D доступны через его публичный C API и `nativeId()`:
 raycast, overlap, события контактов/датчиков, дополнительные формы и joint API.
 При использовании обёртки не удаляйте её тела и не меняйте состав мира напрямую:

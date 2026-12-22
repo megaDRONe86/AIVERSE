@@ -1,5 +1,6 @@
 #include "engine/gfx/MetalShaderSource.h"
 #include "engine/view/VisibilityField.h"
+#include "engine/view/FogStyle.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -15,63 +16,36 @@ using namespace render;
 
 namespace {
 // GLSL ES 3.00 / MSL. U0: viewProj; color (rgb, a = unexplored opacity); p0 (explored opacity, map w,
-// map h, style); grid (rgb, alpha); p1 (noise, time, grid everywhere, unused).
+// map h, style); grid (rgb, alpha); p1 (noise, time, grid everywhere, cubic lookup); s0..s6 FogStyleGpu (FogStyle.h).
 const char* kFogVS = R"(
-layout(std140) uniform U0 { mat4 u_viewProj; vec4 u_color; vec4 u_p0; vec4 u_grid; vec4 u_p1; };
+layout(std140) uniform U0 { mat4 u_viewProj; vec4 u_color; vec4 u_p0; vec4 u_grid; vec4 u_p1; vec4 s0; vec4 s1; vec4 s2; vec4 s3; vec4 s4; vec4 s5; vec4 s6; vec4 u_p2; };
 layout(location = 0) in vec3 a_pos;
 out vec3 v_wpos;
 void main() { v_wpos = a_pos; gl_Position = u_viewProj * vec4(a_pos, 1.0); }
 )";
-const char* kFogFS = R"(
-layout(std140) uniform U0 { mat4 u_viewProj; vec4 u_color; vec4 u_p0; vec4 u_grid; vec4 u_p1; };
+const std::string kFogFS = std::string(R"(
+layout(std140) uniform U0 { mat4 u_viewProj; vec4 u_color; vec4 u_p0; vec4 u_grid; vec4 u_p1; vec4 s0; vec4 s1; vec4 s2; vec4 s3; vec4 s4; vec4 s5; vec4 s6; vec4 u_p2; };
 uniform sampler2D tex0;
 in vec3 v_wpos;
 out vec4 o_color;
-highp float hash2(highp vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(highp vec2 p) {
-    highp vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-// cubic B-spline of the cell field from four bilinear taps: a plain bilinear look-up of one texel a cell shows the
-// cells as squares in a wide soft edge
-vec4 bsplineW(float f) {
-    vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - f;
-    vec4 c = n * n * n;
-    float x = c.x, y = c.y - 4.0 * c.x, z = c.z - 4.0 * c.y + 6.0 * c.x;
-    return vec4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
-}
-float smoothField(highp vec2 uv, vec2 size) {
-    highp vec2 t = uv * size - 0.5;
-    highp vec2 f = fract(t);
-    t -= f;
-    vec4 wx = bsplineW(f.x), wy = bsplineW(f.y);
-    highp vec4 c = t.xxyy + vec4(-0.5, 1.5, -0.5, 1.5);
-    vec4 sw = vec4(wx.xz + wx.yw, wy.xz + wy.yw);
-    highp vec4 o = (c + vec4(wx.yw, wy.yw) / sw) / size.xxyy;
-    float s0 = texture(tex0, o.xz).r, s1 = texture(tex0, o.yz).r, s2 = texture(tex0, o.xw).r, s3 = texture(tex0, o.yw).r;
-    float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
-    return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
-}
+)") + kFogStyleGLSL + R"(
 void main() {
     vec2 size = u_p0.yz;
     vec2 uv = v_wpos.xz / size;
     int style = int(u_p0.w + 0.5);
-    if (style == 1 || style == 2) uv = (floor(v_wpos.xz) + 0.5) / size;     // hard cells
-    float v = (style == 0 || style == 3) ? smoothField(uv, size) : texture(tex0, uv).r;
-    if (style == 0 || style == 4) v = smoothstep(0.0, 1.0, v);               // softer ramp (4: low tier, one bilinear tap)
-    if (u_p1.x > 0.0 && v > 0.01 && v < 0.99) {                              // cloudy edges
-        float n = vnoise(v_wpos.xz * 0.7 + vec2(u_p1.y * 0.05, u_p1.y * 0.03)) + 0.5 * vnoise(v_wpos.xz * 1.9 - u_p1.y * 0.04);
-        v = clamp(v + (n / 1.5 - 0.5) * u_p1.x * 0.6, 0.0, 1.0);
-    }
-    float a = v < 0.5 ? mix(u_color.a, u_p0.x, v * 2.0) : mix(u_p0.x, 0.0, (v - 0.5) * 2.0);
-    if (style == 3) {                                                          // dithered edge, classic look
-        ivec2 q = ivec2(mod(gl_FragCoord.xy, 4.0));
-        int b = (q.x & 1) * 8 + (q.y & 1) * 4 + (q.x & 2) + (q.y & 2) / 2;
-        float t = (float(b) + 0.5) / 16.0;
-        a = (a / max(u_color.a, 0.001) > t) ? u_color.a : (a > u_p0.x * 0.5 && v < 0.75 ? u_p0.x : 0.0);
-    }
-    vec3 c = u_color.rgb;
+    bool hard = style == 1 || style == 2 || s4.w > 0.5;                         // hard cells
+    if (hard) uv = (floor(v_wpos.xz) + 0.5) / size;
+    // smooth styles: cubic (4 taps) so the cell grid never shows as stairs; low tier: one bilinear tap
+    float v = hard ? texture(tex0, uv).r : u_p1.w > 0.5 ? aiverseFogSample(tex0, uv) : texture(tex0, uv).r;
+    // past the map edge: never explored (falls to 0 over 1.5 cells; hard styles stop at the cell)
+    vec2 oq = hard ? floor(v_wpos.xz) + 0.5 : v_wpos.xz;
+    vec2 oo = max(max(-oq, oq - size), vec2(0.0));
+    float outside = max(oo.x, oo.y);
+    if (u_p2.x > 0.5 && max(max(-v_wpos.x, v_wpos.x - size.x), max(-v_wpos.z, v_wpos.z - size.y)) <= -1.0) discard;   // ground grades itself (the last cell overlaps the edge)
+    v *= hard ? step(outside, 0.0) : 1.0 - smoothstep(0.0, 1.5, outside);
+    if (style == 0) v = smoothstep(0.0, 1.0, v);                             // softer ramp between the cells
+    vec4 f = aiverseFogCover(v, v_wpos.xz, gl_FragCoord.xy, false, s0, s1, s2, s3, s4, s5, s6);
+    float a = f.a;
     float g = 0.0;
     if (u_grid.a > 0.0 && (u_p1.z > 0.5 || a > 0.01)) {
         vec2 fw = fract(v_wpos.xz);
@@ -79,62 +53,36 @@ void main() {
         g = u_grid.a * (1.0 - smoothstep(0.015, 0.05, d));
     }
     if (style == 2 && a > 0.01) g = max(g, 0.18 * (1.0 - smoothstep(0.015, 0.05, min(min(fract(v_wpos.x), 1.0 - fract(v_wpos.x)), min(fract(v_wpos.z), 1.0 - fract(v_wpos.z))))));
-    vec3 col = mix(c, u_grid.rgb, g / max(a + g, 0.001));
+    g *= step(outside, 0.0);                                                 // no grid over the void
+    vec3 col = mix(f.rgb, u_grid.rgb, g / max(a + g, 0.001));
     float alpha = max(a, g);
     if (alpha < 0.003) discard;
     o_color = rtsDisplay(vec4(col, alpha));
 }
 )";
-const char* kFogMSL = AIVERSE_MSL_SOURCE(R"(
+const std::string kFogMSL = AIVERSE_MSL_SOURCE(std::string(R"(
 #include <metal_stdlib>
 using namespace metal;
-struct U0 { float4x4 viewProj; float4 color; float4 p0; float4 grid; float4 p1; };
+struct U0 { float4x4 viewProj; float4 color; float4 p0; float4 grid; float4 p1; float4 s0; float4 s1; float4 s2; float4 s3; float4 s4; float4 s5; float4 s6; float4 p2; };
 struct VIn { float3 pos [[attribute(0)]]; };
 struct VOut { float4 pos [[position]]; float3 wpos; };
 vertex VOut vs_main(VIn in [[stage_in]], constant U0& u [[buffer(1)]]) { VOut o; o.wpos = in.pos; o.pos = u.viewProj * float4(in.pos, 1.0); return o; }
-static float hash2(float2 p) { return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
-static float vnoise(float2 p) {
-    float2 i = floor(p), f = fract(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash2(i), hash2(i + float2(1.0, 0.0)), u.x), mix(hash2(i + float2(0.0, 1.0)), hash2(i + float2(1.0, 1.0)), u.x), u.y);
-}
-static float4 bsplineW(float f) {
-    float4 n = float4(1.0, 2.0, 3.0, 4.0) - f;
-    float4 c = n * n * n;
-    float x = c.x, y = c.y - 4.0 * c.x, z = c.z - 4.0 * c.y + 6.0 * c.x;
-    return float4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
-}
-static float smoothField(texture2d<float> tex0, sampler s0, float2 uv, float2 size) {
-    float2 t = uv * size - 0.5;
-    float2 f = fract(t);
-    t -= f;
-    float4 wx = bsplineW(f.x), wy = bsplineW(f.y);
-    float4 c = t.xxyy + float4(-0.5, 1.5, -0.5, 1.5);
-    float4 sw = float4(wx.xz + wx.yw, wy.xz + wy.yw);
-    float4 o = (c + float4(wx.yw, wy.yw) / sw) / size.xxyy;
-    float s_0 = tex0.sample(s0, o.xz).r, s_1 = tex0.sample(s0, o.yz).r, s_2 = tex0.sample(s0, o.xw).r, s_3 = tex0.sample(s0, o.yw).r;
-    float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
-    return mix(mix(s_3, s_2, sx), mix(s_1, s_0, sx), sy);
-}
+)") + kFogStyleMSL + R"(
 fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]], texture2d<float> tex0 [[texture(0)]], sampler s0 [[sampler(0)]]) {
     float2 size = u.p0.yz;
     float2 uv = in.wpos.xz / size;
     int style = int(u.p0.w + 0.5);
-    if (style == 1 || style == 2) uv = (floor(in.wpos.xz) + 0.5) / size;
-    float v = (style == 0 || style == 3) ? smoothField(tex0, s0, uv, size) : tex0.sample(s0, uv).r;
-    if (style == 0 || style == 4) v = smoothstep(0.0, 1.0, v);
-    if (u.p1.x > 0.0 && v > 0.01 && v < 0.99) {
-        float n = vnoise(in.wpos.xz * 0.7 + float2(u.p1.y * 0.05, u.p1.y * 0.03)) + 0.5 * vnoise(in.wpos.xz * 1.9 - u.p1.y * 0.04);
-        v = clamp(v + (n / 1.5 - 0.5) * u.p1.x * 0.6, 0.0, 1.0);
-    }
-    float a = v < 0.5 ? mix(u.color.a, u.p0.x, v * 2.0) : mix(u.p0.x, 0.0, (v - 0.5) * 2.0);
-    if (style == 3) {
-        int2 q = int2(fmod(in.pos.xy, 4.0));
-        int b = (q.x & 1) * 8 + (q.y & 1) * 4 + (q.x & 2) + (q.y & 2) / 2;
-        float t = (float(b) + 0.5) / 16.0;
-        a = (a / max(u.color.a, 0.001) > t) ? u.color.a : (a > u.p0.x * 0.5 && v < 0.75 ? u.p0.x : 0.0);
-    }
-    float3 c = u.color.rgb;
+    bool hard = style == 1 || style == 2 || u.s4.w > 0.5;
+    if (hard) uv = (floor(in.wpos.xz) + 0.5) / size;
+    float v = hard ? tex0.sample(s0, uv).r : u.p1.w > 0.5 ? aiverseFogSample(tex0, s0, uv) : tex0.sample(s0, uv).r;
+    float2 oq = hard ? floor(in.wpos.xz) + 0.5 : in.wpos.xz;
+    float2 oo = max(max(-oq, oq - size), float2(0.0));
+    float outside = max(oo.x, oo.y);
+    if (u.p2.x > 0.5 && max(max(-in.wpos.x, in.wpos.x - size.x), max(-in.wpos.z, in.wpos.z - size.y)) <= -1.0) discard_fragment();
+    v *= hard ? step(outside, 0.0) : 1.0 - smoothstep(0.0, 1.5, outside);
+    if (style == 0) v = smoothstep(0.0, 1.0, v);
+    float4 f = aiverseFogCover(v, in.wpos.xz, in.pos.xy, false, u.s0, u.s1, u.s2, u.s3, u.s4, u.s5, u.s6);
+    float a = f.a;
     float g = 0.0;
     if (u.grid.a > 0.0 && (u.p1.z > 0.5 || a > 0.01)) {
         float2 fw = fract(in.wpos.xz);
@@ -145,14 +93,15 @@ fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]], text
         float2 fw = fract(in.wpos.xz);
         g = max(g, 0.18 * (1.0 - smoothstep(0.015, 0.05, min(min(fw.x, 1.0 - fw.x), min(fw.y, 1.0 - fw.y)))));
     }
-    float3 col = mix(c, u.grid.rgb, g / max(a + g, 0.001));
+    g *= step(outside, 0.0);
+    float3 col = mix(f.rgb, u.grid.rgb, g / max(a + g, 0.001));
     float alpha = max(a, g);
     if (alpha < 0.003) discard_fragment();
     return rtsDisplay(float4(col, alpha));
 }
 )");
 
-struct Uniforms { float viewProj[16]; float color[4]; float p0[4]; float grid[4]; float p1[4]; };
+struct Uniforms { float viewProj[16]; float color[4]; float p0[4]; float grid[4]; float p1[4]; FogStyleGpu style; float p2[4]; };
 
 void readColor(const Json& c, float (&out)[3]) {
     if (c.size() < 3) return;
@@ -175,9 +124,63 @@ void apply(VisibilityLook& L, const Json& j) {
     if (j.has("softness")) L.softness = std::clamp(int(j["softness"].integer()), 0, 6);
     if (j.has("fade")) L.fade = std::clamp(float(j["fade"].toDouble()), 0.0f, 5.0f);
     if (j.has("noise")) L.noise = std::clamp(float(j["noise"].toDouble()), 0.0f, 1.0f);
-    if (j.has("remember")) L.remember = j.getBool("remember", false);
     if (j.has("height")) L.height = float(j["height"].toDouble());
     if (j.has("maxSlope")) L.maxSlope = std::max(0.0f, float(j["maxSlope"].toDouble()));
+    if (j.has("pattern")) {
+        const std::string p = j.getStr("pattern");
+        L.pattern = p == "clouds" ? VisibilityLook::Clouds : p == "paper" ? VisibilityLook::Paper : p == "tactical" ? VisibilityLook::Tactical
+                  : p == "pixel" ? VisibilityLook::Pixel : VisibilityLook::Flat;
+    }
+    if (j.has("patternScale")) L.patternScale = std::clamp(float(j["patternScale"].toDouble()), 0.05f, 64.0f);
+    readColor(j["color2"], L.cover2);
+    if (j.has("patternContrast")) L.patternContrast = std::clamp(float(j["patternContrast"].toDouble()), 0.0f, 1.0f);
+    if (j["exploredColor"].size() >= 3) { readColor(j["exploredColor"], L.exploredColor); L.exploredColorSet = true; }
+    if (const Json& e = j["edge"]; e.isObject()) {
+        readColor(e["color"], L.edgeColor);
+        if (e.has("strength")) L.edge = std::clamp(float(e["strength"].toDouble()), 0.0f, 1.0f);
+        if (e.has("width")) L.edgeWidth = std::clamp(float(e["width"].toDouble()), 0.01f, 1.0f);
+    } else if (e.isNumber()) L.edge = std::clamp(float(e.toDouble()), 0.0f, 1.0f);
+    if (const Json& g = j["memoryGrade"]; g.isObject()) {   // remembered (explored) ground
+        if (g.has("desaturate")) L.desaturate = std::clamp(float(g["desaturate"].toDouble()), 0.0f, 1.0f);
+        if (g.has("darken")) L.darken = std::clamp(float(g["darken"].toDouble()), 0.0f, 1.0f);
+        if (g.has("scanlines")) L.scanlines = std::clamp(float(g["scanlines"].toDouble()), 0.0f, 1.0f);
+        readColor(g["tint"], L.gradeTint);
+    }
+    if (const Json& v = j["volume"]; v.type() == Json::Type::Bool) L.volume.enabled = v.boolean(false);
+    else if (v.isObject()) {                                // 3D fog (PRISMA LocalFog), off by default
+        auto num = [&](const char* k, float& out, float lo, float hi) {
+            if (v.has(k) && v[k].isNumber()) out = std::clamp(float(v[k].toDouble()), lo, hi);
+        };
+        L.volume.enabled = v.getBool("enabled", true);
+        if (v.has("style")) {
+            const std::string st = v.getStr("style");
+            if (st == "shroud") {                               // shroud defaults, explicit keys below override
+                auto& V = L.volume;
+                V.style = VisibilityLook::Volume::Shroud;
+                V.height = 1.8f; V.density = 2.6f; V.explored = 0.45f; V.scale = 2.5f; V.coverage = 0.75f;
+                V.softness = 0.4f; V.selfShadow = 0; V.ambient = 0.1f; V.edge = 0.5f;
+                V.color[0] = 0.02f; V.color[1] = 0.025f; V.color[2] = 0.045f;
+                V.wind[0] = 0.25f; V.wind[1] = 0.1f;
+            } else L.volume.style = VisibilityLook::Volume::Clouds;
+        }
+        num("edge", L.volume.edge, 0.0f, 10.0f);
+        num("height", L.volume.height, 0.2f, 1000.0f);
+        num("density", L.volume.density, 0.0f, 100.0f);
+        num("explored", L.volume.explored, 0.0f, 1.0f);
+        num("scale", L.volume.scale, 0.1f, 1000.0f);
+        num("coverage", L.volume.coverage, 0.0f, 1.0f);
+        num("softness", L.volume.softness, 0.01f, 1.0f);
+        num("selfShadow", L.volume.selfShadow, 0.0f, 1.0f);
+        num("ambient", L.volume.ambient, 0.0f, 10.0f);
+        readColor(v["color"], L.volume.color);
+        if (const Json& w = v["wind"]; w.isArray() && w.size() >= 2)
+            for (size_t i = 0; i < 2; ++i) L.volume.wind[i] = std::clamp(float(w[i].toDouble()), -1000.0f, 1000.0f);
+    }
+    if (const Json& m = j["memoryLook"]; m.isObject()) {   // ghosts of remembered objects
+        readColor(m["tint"], L.memoryTint);
+        if (m.has("opacity")) L.memoryOpacity = std::clamp(float(m["opacity"].toDouble()), 0.0f, 1.0f);
+        if (m.has("desaturate")) L.memoryDesaturate = std::clamp(float(m["desaturate"].toDouble()), 0.0f, 1.0f);
+    }
     const Json& g = j["grid"];
     if (g.isObject()) {
         std::string show = g.getStr("show", "fog");
@@ -212,10 +215,145 @@ void boxBlur(std::vector<uint8_t>& img, std::vector<uint16_t>& tmp, int w, int h
         }
     }
 }
+// Draped sheet: one vertex per cell corner at the highest neighbouring cell centre, so plateaus never poke
+// through; coarser on big maps (the texture carries the detail). One more ring of vertices kFogOfWarMargin past
+// every edge (at the edge's height) carries the fog on past the map, where the shader reads it as unexplored.
+// Raise sheet vertices (x, y, z triples on a (cw+1) x (ch+1) grid) until no edge is steeper than maxSlope:
+// next to a cliff the sheet becomes a slope over several cells instead of a wall. Heights only grow, so the
+// sheet still covers everything it covered before.
+void limitSheetSlope(std::vector<float>& v, int cw, int ch, float maxSlope) {
+    if (maxSlope <= 0 || cw <= 0 || ch <= 0) return;
+    auto y = [&](int i, int j) -> float& { return v[(size_t(j) * size_t(cw + 1) + size_t(i)) * 3 + 1]; };
+    auto relax = [&](int i, int j, int ni, int nj) {
+        if (ni < 0 || nj < 0 || ni > cw || nj > ch) return false;
+        const size_t a = (size_t(j) * size_t(cw + 1) + size_t(i)) * 3, b = (size_t(nj) * size_t(cw + 1) + size_t(ni)) * 3;
+        const float dx = v[a] - v[b], dz = v[a + 2] - v[b + 2];
+        const float floorY = v[b + 1] - maxSlope * std::sqrt(dx * dx + dz * dz);
+        if (y(i, j) >= floorY - 1e-4f) return false;
+        y(i, j) = floorY;
+        return true;
+    };
+    for (int pass = 0; pass < 8; ++pass) {              // forward + backward sweeps (chamfer distance transform)
+        bool changed = false;
+        for (int j = 0; j <= ch; ++j)
+            for (int i = 0; i <= cw; ++i)
+                for (auto [di, dj] : {std::pair{-1, 0}, std::pair{0, -1}, std::pair{-1, -1}, std::pair{1, -1}})
+                    changed |= relax(i, j, i + di, j + dj);
+        for (int j = ch; j >= 0; --j)
+            for (int i = cw; i >= 0; --i)
+                for (auto [di, dj] : {std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}, std::pair{-1, 1}})
+                    changed |= relax(i, j, i + di, j + dj);
+        if (!changed) break;
+    }
+}
+
+void sheetMesh(int w, int h, const std::function<float(float, float)>& height, float lift, float maxSlope,
+               std::vector<float>& v, std::vector<uint32_t>& idx) {
+    const int step = std::max(1, std::max(w, h) / 256);
+    const int cw = (w + step - 1) / step, ch = (h + step - 1) / step;
+    const int nx = cw + 3, nz = ch + 3;                       // inner corners + one outer ring
+    auto coord = [&](int i, int n, int size) {
+        if (i == 0) return -kFogOfWarMargin;
+        if (i == n - 1) return float(size) + kFogOfWarMargin;
+        return float(std::min((i - 1) * step, size));
+    };
+    v.clear(); idx.clear();
+    v.reserve(size_t(nx) * size_t(nz) * 3);
+    for (int j = 0; j < nz; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const float x = coord(i, nx, w), z = coord(j, nz, h);
+            const float ex = std::clamp(x, 0.0f, float(w)), ez = std::clamp(z, 0.0f, float(h));
+            float g = -1e9f;
+            for (int dz = -1; dz <= 0; ++dz)
+                for (int dx = -1; dx <= 0; ++dx) {
+                    const float cx = std::clamp(ex + dx * float(step) + float(step) * 0.5f, 0.5f, float(w) - 0.5f);
+                    const float cz = std::clamp(ez + dz * float(step) + float(step) * 0.5f, 0.5f, float(h) - 0.5f);
+                    g = std::max(g, height(cx, cz));
+                }
+            v.push_back(x); v.push_back(g + lift); v.push_back(z);
+        }
+    limitSheetSlope(v, nx - 1, nz - 1, maxSlope);
+    idx.reserve(size_t(nx - 1) * size_t(nz - 1) * 6);
+    for (int j = 0; j + 1 < nz; ++j)
+        for (int i = 0; i + 1 < nx; ++i) {
+            const uint32_t a = uint32_t(j * nx + i), b = a + 1, c = a + uint32_t(nx), d = c + 1;
+            idx.insert(idx.end(), {a, c, d, a, d, b});
+        }
+}
 } // namespace
+
+FogStyleGpu packFogStyle(const VisibilityLook& L, double time, bool lowTier) {
+    FogStyleGpu g{};
+    auto put = [](float (&d)[4], const float (&c)[3], float a) { d[0] = c[0]; d[1] = c[1]; d[2] = c[2]; d[3] = a; };
+    put(g.cover, L.color, L.unexplored);
+    put(g.explored, L.exploredColorSet ? L.exploredColor : L.color, L.explored);
+    put(g.edge, L.edgeColor, L.edge);
+    // the legacy "pattern" style is the pixel dither over a flat cover
+    int pattern = L.pattern == VisibilityLook::Flat && L.style == VisibilityLook::Pattern ? int(VisibilityLook::Pixel) : int(L.pattern);
+    g.pattern[0] = float(pattern); g.pattern[1] = L.patternScale; g.pattern[2] = lowTier ? 0.0f : L.noise;
+    g.pattern[3] = lowTier ? 0.0f : float(std::fmod(time, 10000.0));
+    g.grade[0] = L.desaturate; g.grade[1] = L.darken; g.grade[2] = L.scanlines;
+    g.grade[3] = L.style == VisibilityLook::Cells || L.style == VisibilityLook::Grid ? 1.0f : 0.0f;
+    put(g.tint, L.gradeTint, L.edgeWidth);
+    put(g.cover2, L.cover2, L.patternContrast);
+    return g;
+}
+
+// Presets: complete looks to start from; any explicit key in the block overrides them.
+bool applyFogPreset(VisibilityLook& L, const std::string& name) {
+    auto rgb = [](float (&c)[3], int r, int g, int b) { c[0] = float(r) / 255; c[1] = float(g) / 255; c[2] = float(b) / 255; };
+    L = VisibilityLook{};
+    L.preset = name;
+    if (name == "classic" || name.empty()) { L.preset = "classic"; return true; }
+    if (name == "memory") {          // greyed, cold memory; live colour only in sight
+        rgb(L.color, 6, 7, 10); L.unexplored = 0.95f; L.explored = 0.12f;
+        rgb(L.exploredColor, 30, 36, 48); L.exploredColorSet = true;
+        L.desaturate = 0.85f; L.darken = 0.2f; L.gradeTint[0] = 0.78f; L.gradeTint[1] = 0.86f; L.gradeTint[2] = 1.0f;
+        L.memoryDesaturate = 0.9f; L.memoryOpacity = 0.8f;
+        return true;
+    }
+    if (name == "clouds") {          // clouds over the unknown, haze over the remembered
+        rgb(L.color, 214, 218, 228); L.unexplored = 1.0f; L.explored = 0.32f;
+        rgb(L.exploredColor, 190, 198, 215); L.exploredColorSet = true;
+        L.pattern = VisibilityLook::Clouds; rgb(L.cover2, 130, 138, 156); L.noise = 0.8f; L.softness = 3; L.fade = 0.6f;
+        L.desaturate = 0.25f; L.gradeTint[0] = 0.92f; L.gradeTint[1] = 0.95f; L.gradeTint[2] = 1.0f;
+        L.memoryTint[0] = 0.9f; L.memoryTint[1] = 0.92f; L.memoryTint[2] = 1.0f; L.memoryDesaturate = 0.4f;
+        return true;
+    }
+    if (name == "paper") {           // parchment map with an ink edge, memory in sepia
+        rgb(L.color, 220, 200, 155); L.unexplored = 1.0f; L.explored = 0.22f;
+        rgb(L.exploredColor, 205, 185, 140); L.exploredColorSet = true;
+        L.pattern = VisibilityLook::Paper; rgb(L.cover2, 120, 95, 60); L.noise = 0.45f; L.softness = 2;
+        L.edge = 0.85f; rgb(L.edgeColor, 72, 46, 20); L.edgeWidth = 0.06f;
+        L.desaturate = 1.0f; L.darken = 0.05f; L.gradeTint[0] = 1.0f; L.gradeTint[1] = 0.86f; L.gradeTint[2] = 0.62f;
+        L.memoryTint[0] = 1.0f; L.memoryTint[1] = 0.9f; L.memoryTint[2] = 0.7f; L.memoryDesaturate = 1.0f;
+        return true;
+    }
+    if (name == "tactical") {        // dark grid over the unknown, hologram memory, glowing sight rim
+        rgb(L.color, 8, 16, 36); L.unexplored = 0.96f; L.explored = 0.2f;
+        rgb(L.exploredColor, 6, 20, 40); L.exploredColorSet = true;
+        L.pattern = VisibilityLook::Tactical; L.patternScale = 4; rgb(L.cover2, 40, 120, 180); L.patternContrast = 0.8f;
+        L.edge = 0.7f; rgb(L.edgeColor, 40, 170, 240); L.edgeWidth = 0.05f;
+        L.desaturate = 1.0f; L.darken = 0.1f; L.gradeTint[0] = 0.45f; L.gradeTint[1] = 0.9f; L.gradeTint[2] = 1.0f; L.scanlines = 0.25f;
+        L.memoryTint[0] = 0.5f; L.memoryTint[1] = 0.9f; L.memoryTint[2] = 1.0f; L.memoryDesaturate = 1.0f; L.memoryOpacity = 0.75f;
+        return true;
+    }
+    if (name == "pixel") {           // hard cells, dithered edges
+        L.style = VisibilityLook::Cells; L.pattern = VisibilityLook::Pixel;
+        rgb(L.color, 10, 8, 16); L.unexplored = 0.95f; L.explored = 0.55f; L.softness = 1;
+        L.gridAlpha = 0.1f; rgb(L.gridColor, 0, 0, 0);
+        L.desaturate = 0.3f;
+        return true;
+    }
+    L.preset = "classic";
+    return false;
+}
 
 VisibilityLook parseVisibilityLook(const Json& baseConfig, const Json& overrides) {
     VisibilityLook L;
+    std::string preset = baseConfig.isObject() ? baseConfig.getStr("preset", "classic") : "classic";
+    if (overrides.isObject() && overrides.has("preset")) preset = overrides.getStr("preset", preset);
+    applyFogPreset(L, preset);
     apply(L, baseConfig);
     apply(L, overrides);
     return L;
@@ -233,7 +371,7 @@ bool VisibilityField::init(gfx::Device& dev) {
     gfx::PipelineHandle pipe{};
     try {
         gfx::ShaderDesc sd;
-        sd.glslVertex = kFogVS; sd.glslFragment = kFogFS; sd.msl = kFogMSL;
+        sd.glslVertex = kFogVS; sd.glslFragment = kFogFS.c_str(); sd.msl = kFogMSL.c_str();
         sd.textureSlots = 1; sd.uniformSlots = 1; sd.label = "fog of war";
         shader = dev.createShader(sd);
         if (!shader.valid()) return false;
@@ -289,67 +427,13 @@ void VisibilityField::shutdown() {
     ++revision_;
 }
 
-namespace {
-// Raise sheet vertices (x, y, z triples on a (cw+1) x (ch+1) grid) until no edge is steeper than maxSlope:
-// next to a cliff the sheet becomes a slope over several cells instead of a wall. Heights only grow, so the
-// sheet still covers everything it covered before.
-void limitSheetSlope(std::vector<float>& v, int cw, int ch, float maxSlope) {
-    if (maxSlope <= 0 || cw <= 0 || ch <= 0) return;
-    auto y = [&](int i, int j) -> float& { return v[(size_t(j) * size_t(cw + 1) + size_t(i)) * 3 + 1]; };
-    auto relax = [&](int i, int j, int ni, int nj) {
-        if (ni < 0 || nj < 0 || ni > cw || nj > ch) return false;
-        const size_t a = (size_t(j) * size_t(cw + 1) + size_t(i)) * 3, b = (size_t(nj) * size_t(cw + 1) + size_t(ni)) * 3;
-        const float dx = v[a] - v[b], dz = v[a + 2] - v[b + 2];
-        const float floorY = v[b + 1] - maxSlope * std::sqrt(dx * dx + dz * dz);
-        if (y(i, j) >= floorY - 1e-4f) return false;
-        y(i, j) = floorY;
-        return true;
-    };
-    for (int pass = 0; pass < 8; ++pass) {              // forward + backward sweeps (chamfer distance transform)
-        bool changed = false;
-        for (int j = 0; j <= ch; ++j)
-            for (int i = 0; i <= cw; ++i)
-                for (auto [di, dj] : {std::pair{-1, 0}, std::pair{0, -1}, std::pair{-1, -1}, std::pair{1, -1}})
-                    changed |= relax(i, j, i + di, j + dj);
-        for (int j = ch; j >= 0; --j)
-            for (int i = cw; i >= 0; --i)
-                for (auto [di, dj] : {std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}, std::pair{-1, 1}})
-                    changed |= relax(i, j, i + di, j + dj);
-        if (!changed) break;
-    }
-}
-} // namespace
-
 void VisibilityField::build(gfx::Device& dev, int w, int h, const std::function<float(float, float)>& height) {
     if (!dev_ || w <= 0 || h <= 0) return;
     if (dev_ != &dev)
         throw std::logic_error("VisibilityField build: GPU device mismatch");
-    // draped sheet: one vertex per cell corner at the highest neighbouring cell centre, so plateaus
-    // never poke through; coarser on big maps (the texture carries the detail)
-    const int step = std::max(1, std::max(w, h) / 256);
-    const int cw = (w + step - 1) / step, ch = (h + step - 1) / step;
     std::vector<float> v;
-    v.reserve(size_t(cw + 1) * size_t(ch + 1) * 3);
-    for (int j = 0; j <= ch; ++j)
-        for (int i = 0; i <= cw; ++i) {
-            const float x = float(std::min(i * step, w)), z = float(std::min(j * step, h));
-            float g = -1e9f;
-            for (int dz = -1; dz <= 0; ++dz)
-                for (int dx = -1; dx <= 0; ++dx) {
-                    float cx = std::clamp(x + dx * float(step) + float(step) * 0.5f, 0.5f, float(w) - 0.5f);
-                    float cz = std::clamp(z + dz * float(step) + float(step) * 0.5f, 0.5f, float(h) - 0.5f);
-                    g = std::max(g, height(cx, cz));
-                }
-            v.push_back(x); v.push_back(g + look_.height); v.push_back(z);
-        }
-    limitSheetSlope(v, cw, ch, look_.maxSlope);
     std::vector<uint32_t> idx;
-    idx.reserve(size_t(cw) * size_t(ch) * 6);
-    for (int j = 0; j < ch; ++j)
-        for (int i = 0; i < cw; ++i) {
-            uint32_t a = uint32_t(j * (cw + 1) + i), b = a + 1, c = a + uint32_t(cw + 1), d = c + 1;
-            idx.insert(idx.end(), {a, c, d, a, d, b});
-        }
+    sheetMesh(w, h, height, look_.height, look_.maxSlope, v, idx);
     // All CPU preparation happens before modifying the current published
     // view. The GPU handles below are private staging objects until commit.
     const bool resize=(w!=w_ || h!=h_ || !tex_.valid());
@@ -429,35 +513,9 @@ std::unique_ptr<VisibilityField::PreparedSheet> VisibilityField::prepareSheet(
         next->cur_=next->target_;
         next->field_=next->target_;
     }
-    const int step=std::max(1,std::max(w,h)/256);
-    const int cw=(w+step-1)/step,ch=(h+step-1)/step;
     std::vector<float> vertices;
-    vertices.reserve(size_t(cw+1)*size_t(ch+1)*3);
-    for(int j=0;j<=ch;++j)
-        for(int i=0;i<=cw;++i) {
-            const float x=float(std::min(i*step,w)),z=float(std::min(j*step,h));
-            float ground=-1e9f;
-            for(int dz=-1;dz<=0;++dz)
-                for(int dx=-1;dx<=0;++dx) {
-                    const float cx=std::clamp(x+dx*float(step)+float(step)*.5f,
-                                              .5f,float(w)-.5f);
-                    const float cz=std::clamp(z+dz*float(step)+float(step)*.5f,
-                                              .5f,float(h)-.5f);
-                    ground=std::max(ground,height(cx,cz));
-                }
-            vertices.push_back(x);
-            vertices.push_back(ground+look_.height);
-            vertices.push_back(z);
-        }
-    limitSheetSlope(vertices,cw,ch,look_.maxSlope);
     std::vector<uint32_t> indices;
-    indices.reserve(size_t(cw)*size_t(ch)*6);
-    for(int j=0;j<ch;++j)
-        for(int i=0;i<cw;++i) {
-            const uint32_t a=uint32_t(j*(cw+1)+i),b=a+1;
-            const uint32_t cc=a+uint32_t(cw+1),d=cc+1;
-            indices.insert(indices.end(),{a,cc,d,a,d,b});
-        }
+    sheetMesh(w,h,height,look_.height,look_.maxSlope,vertices,indices);
     gfx::BufferDesc vb;
     vb.size=vertices.size()*sizeof(float);
     vb.data=vertices.data();
@@ -659,7 +717,7 @@ bool VisibilityField::update(std::span<const uint8_t> vision,int w,int h,double 
 }
 
 void VisibilityField::drawCandidate(PreparedSheet* sheet,PreparedUpdate* field,
-        Renderer3D& r,double time,bool low) {
+        Renderer3D& r,double time,bool low,bool outsideOnly) {
     if((sheet && (sheet->owner_!=this || sheet->revision_!=revision_)) ||
        (field && (field->owner_!=this || field->revision_!=revision_)))
         throw std::logic_error("VisibilityField: stale candidate draw");
@@ -670,21 +728,23 @@ void VisibilityField::drawCandidate(PreparedSheet* sheet,PreparedUpdate* field,
             swap(w_,sheet->width_);swap(h_,sheet->height_);}
         if(texture)swap(tex_,field->tex_);
     };
-    exchange();try {draw(r,time,low);}catch(...) {exchange();throw;}exchange();
+    exchange();try {draw(r,time,low,outsideOnly);}catch(...) {exchange();throw;}exchange();
 }
 
-void VisibilityField::draw(Renderer3D& r, double time, bool lowTier) {
+void VisibilityField::draw(Renderer3D& r, double time, bool lowTier, bool outsideOnly) {
     if (!dev_ || !pipe_.valid() || !vb_.valid() || !tex_.valid() || !look_.show) return;
     Uniforms u{};
     std::memcpy(u.viewProj, r.viewProj().m, sizeof u.viewProj);
     u.color[0] = look_.color[0]; u.color[1] = look_.color[1]; u.color[2] = look_.color[2]; u.color[3] = look_.unexplored;
-    // low tier: the smooth style takes one bilinear tap of the field instead of the four of the B-spline (style 4 of the
-    // shader); it used to fall back to hard cells, which read as a grid of squares on weak devices whose adaptive
-    // quality had stepped the shadows down (2026-12-21, Astra Craft's deck build in a slow browser)
-    const int style = lowTier && look_.style == VisibilityLook::Smooth ? 4 : look_.style;
+    // Low tier used to fall back to hard cells here, which turned every smooth preset into stairs on weak
+    // GPUs; it keeps the smooth look now and only drops the cubic lookup (one bilinear tap instead of four).
+    const int style = look_.style;
     u.p0[0] = look_.explored; u.p0[1] = float(w_); u.p0[2] = float(h_); u.p0[3] = float(style);
     u.grid[0] = look_.gridColor[0]; u.grid[1] = look_.gridColor[1]; u.grid[2] = look_.gridColor[2]; u.grid[3] = look_.gridAlpha;
     u.p1[0] = lowTier ? 0.0f : look_.noise; u.p1[1] = float(std::fmod(time, 10000.0)); u.p1[2] = look_.gridEverywhere ? 1.0f : 0.0f;
+    u.p1[3] = lowTier ? 0.0f : 1.0f;   // cubic field lookup
+    u.style = packFogStyle(look_, time, lowTier);
+    u.p2[0] = outsideOnly ? 1.0f : 0.0f;
     gfx::PipelineHandle pipe = pipe_;
     gfx::BufferHandle vb = vb_, ib = ib_;
     gfx::TextureHandle tex = tex_;

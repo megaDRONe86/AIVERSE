@@ -1,7 +1,7 @@
 // Opt-in authoritative region ownership for world-space actor ECS.
 // Runs after gameplay movement; never reads render-camera observers.
 #include "ActorModule.h"
-#include "engine/world/RegionOwnershipDiagnostics.h"
+#include "engine/mechanics/world/RegionOwnershipDiagnostics.h"
 #include <algorithm>
 #include <set>
 #include <map>
@@ -97,6 +97,15 @@ void ActorHost::invalidateRegionOwnershipCaches(Simulation& sim) {
     ecs.resetComponentChanges<Vehicle>();
     ecs.resetComponentChanges<Loot>();
     ecs.resetComponentChanges<Projectile>();
+}
+
+SystemAccess ActorHost::regionOwnershipAccess() {
+    return SystemAccess::named("actor.regionOwnership")
+        .read<CharacterBody, CharacterId, Vehicle, Loot, Projectile, vehicles::VehicleDrive,
+              vehicles::VehicleOccupant, world::RegionDormant, world::RegionDormantAnchor>()
+        .write<world::RegionStableIdentity>().readResource<CharacterIndex>()
+        .writeResource<world::RegionEntityLedger, world::RegionDirtyQueue, RegionIdentityIndex,
+                       RegionSeatIndex, world::RegionOwnershipDiagnostics>().changesStructure();
 }
 
 void ActorHost::synchronizeRegionOwnership(Simulation& sim) {

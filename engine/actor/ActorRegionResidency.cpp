@@ -4,7 +4,7 @@
 // Parking and waking use the shared RegionDormancyController and the
 // persisted RegionLifecycleRuntime queue: no second region solver.
 #include "ActorModule.h"
-#include "engine/world/RegionResidencyConfig.h"
+#include "engine/mechanics/world/RegionResidencyConfig.h"
 #include <algorithm>
 #include <map>
 #include <set>
@@ -27,7 +27,7 @@ void ActorHost::setupResidency(Simulation& sim,const Json& block) {
     // An observer must never reach a parked object: raise the radius to the
     // largest interaction reach (weapons, explosions, interaction, melee)
     // plus one region of travel margin. Parked regions are always beyond it.
-    Fixed reach=fxMax(config_.systems.interactRange,fxMax(config_.systems.blastRadius,
+    Real reach=fxMax(config_.systems.interactRange,fxMax(config_.systems.blastRadius,
         fxMax(config_.systems.flashRadius,config_.systems.smokeRadius)));
     for(const auto& weapon:config_.weapons)reach=fxMax(reach,weapon.range);
     reach=fxMax(reach,fxMax(config_.melee.range,config_.melee.lockRange));
@@ -37,7 +37,8 @@ void ActorHost::setupResidency(Simulation& sim,const Json& block) {
     residencyBudget_=uint32_t(budget);
 
     world::RegionDormancyController controller;
-    controller.setPositionReader(regionPositionReader());
+    controller.setPositionReader(regionPositionReader(), SystemAccess{}
+        .read<CharacterBody, Vehicle, Loot, Projectile, world::RegionDormantAnchor>());
     controller.enableDormantAnchors();
     world::RegionLifecycleRuntime::GuardedPolicy guarded;
     // Loot and resting arcade vehicles have no clock: nothing changes them
@@ -47,6 +48,8 @@ void ActorHost::setupResidency(Simulation& sim,const Json& block) {
        !guarded.plan.addPaused<Loot>("aiverse.actor.loot") ||
        !guarded.plan.addPaused<Vehicle>("aiverse.actor.vehicle"))
         throw std::logic_error("regionOwnership.residency: codec registration failed");
+    guarded.admissionAccess.read<CharacterBody, Projectile, Loot, Vehicle, world::RegionDormant,
+                                 vehicles::VehicleDrive, vehicles::VehicleOccupant>();
     guarded.mayPark=[this](const Simulation& s,world::Cell,std::span<const Entity> members) {
         return residencyParkable(s.world(),members);
     };
@@ -57,14 +60,16 @@ void ActorHost::setupResidency(Simulation& sim,const Json& block) {
     residencyController_=std::make_shared<const world::RegionDormancyController>(controller);
     residencyPolicy_=std::make_shared<const world::RegionLifecycleRuntime::GuardedPolicy>(guarded);
     // Selector first, then the shared queue drain, then gameplay systems.
-    sim.addSystem("actor.regionResidency",[this](Simulation& s){stepResidency(s);});
+    sim.addSystem(SystemAccess::named("actor.regionResidency")
+        .include(controller.lifecycleAccess()).include(guarded.admissionAccess)
+        .writeResource<world::RegionActivationQueue>(),[](Simulation& s){host(s).stepResidency(s);});
     world::RegionLifecycleRuntime::installGuarded(sim,std::move(controller),std::move(guarded),residencyBudget_);
 }
 
 world::Bounds ActorHost::residencyCellBounds(world::Cell cell) {
-    const Vec3 min{Fixed::fromInt(int64_t(cell.x)*kRegionCell),Fixed::fromInt(int64_t(cell.y)*kRegionCell),
-                   Fixed::fromInt(int64_t(cell.z)*kRegionCell)};
-    const Fixed edge=Fixed::fromInt(kRegionCell)-Fixed::fromRatio(1,1000);
+    const Vec3 min{Real::fromInt(int64_t(cell.x)*kRegionCell),Real::fromInt(int64_t(cell.y)*kRegionCell),
+                   Real::fromInt(int64_t(cell.z)*kRegionCell)};
+    const Real edge=Real::fromInt(kRegionCell)-Real::fromRatio(1,1000);
     return {min,min+Vec3{edge,edge,edge}};
 }
 

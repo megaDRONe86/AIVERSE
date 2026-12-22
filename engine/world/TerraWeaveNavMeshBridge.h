@@ -45,9 +45,9 @@ inline nav::Config earthworksNavMeshConfig(const EarthworksNavConfig& cfg) {
     nav::Config out;
     out.width=cfg.width;
     out.depth=cfg.depth;
-    out.originX=Fixed::fromRatio(cfg.originXcm,100);
-    out.originZ=Fixed::fromRatio(cfg.originZcm,100);
-    out.cell=Fixed::fromRatio(cfg.cellCm,100);
+    out.originX=Real::fromRatio(cfg.originXcm,100);
+    out.originZ=Real::fromRatio(cfg.originZcm,100);
+    out.cell=Real::fromRatio(cfg.cellCm,100);
     out.tile=cfg.tileColumns;
     out.flat=false; // linked sloped spans merge inside a nav tile
     out.maxSpans=uint32_t(int64_t(cfg.width)*cfg.depth);
@@ -57,7 +57,7 @@ inline nav::Config earthworksNavMeshConfig(const EarthworksNavConfig& cfg) {
 // Optional blocked callback is from an immutable snapshot of authored roads,
 // obstacles or NEREID water contact. Do not query mutable ECS/physics state
 // from a navmesh worker; construction + incremental refresh run at owner phase.
-class EarthworksNavSource final : public nav::Source {
+class EarthworksNavSource final {
 public:
     using Blocked=std::function<bool(int32_t,int32_t)>;
     using HeightOffset=std::function<int32_t(int64_t,int64_t)>;
@@ -107,13 +107,13 @@ public:
             (!blocked_ || !blocked_(x,z));
     }
     void spans(int32_t x,int32_t z,
-               std::vector<nav::Span>& out)const override {
+               std::vector<nav::Span>& out)const {
         if(!walkable(x,z))return;
         const int32_t h=height(x,z);
-        out.push_back({Fixed::fromRatio(h,100),0});
+        out.push_back({Real::fromRatio(h,100),0});
     }
     bool link(int32_t x0,int32_t z0,uint32_t i,
-              int32_t x1,int32_t z1,uint32_t j)const override {
+              int32_t x1,int32_t z1,uint32_t j)const {
         if(i || j || !walkable(x0,z0) || !walkable(x1,z1) ||
            std::abs(int64_t(x0)-x1)+std::abs(int64_t(z0)-z1)!=1)
             return false;
@@ -141,9 +141,9 @@ inline void markEarthworksNavDirty(nav::Mesh& mesh,
     const auto& c=source.config();
     const auto& navCfg=mesh.config();
     if(navCfg.width!=c.width || navCfg.depth!=c.depth ||
-       navCfg.originX!=Fixed::fromRatio(c.originXcm,100) ||
-       navCfg.originZ!=Fixed::fromRatio(c.originZcm,100) ||
-       navCfg.cell!=Fixed::fromRatio(c.cellCm,100))
+       navCfg.originX!=Real::fromRatio(c.originXcm,100) ||
+       navCfg.originZ!=Real::fromRatio(c.originZcm,100) ||
+       navCfg.cell!=Real::fromRatio(c.cellCm,100))
         throw std::invalid_argument("TerraWeave navmesh/source configuration mismatch");
     const auto floorDiv=[](int64_t n,int64_t d)->int64_t {
         int64_t q=n/d;

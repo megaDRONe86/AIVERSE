@@ -10,6 +10,9 @@
 // cameras. Light descriptions (KHR_lights_punctual) are preserved for scene consumers. Compressed geometry / textures (Draco, meshopt, KTX2, WebP) are an error when
 // required and skipped otherwise.
 #include "Model.h"
+#include "GltfRead.h"
+#include "engine/core/WorkerPool.h"
+#include "../data/Base64.h"
 #include "LightmapUv.h"
 #include "Subsurface.h"
 #include "MacroNormalBake.h"
@@ -52,55 +55,12 @@ std::string urlDecode(const std::string& s) {
 }
 
 bool base64(const std::string& in, size_t start, std::string& out) {
-    static int8_t table[256];
-    static bool init = false;
-    if (!init) {
-        std::memset(table, -1, sizeof table);
-        const char* a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for (int i = 0; i < 64; ++i) table[uint8_t(a[i])] = int8_t(i);
-        table[uint8_t('-')] = 62; table[uint8_t('_')] = 63;
-        init = true;
-    }
-    uint32_t acc = 0; int bits = 0;
-    out.clear();
-    out.reserve((in.size() - start) * 3 / 4);
-    for (size_t i = start; i < in.size(); ++i) {
-        const uint8_t c = uint8_t(in[i]);
-        if (c == '=') break;
-        if (c == '\n' || c == '\r' || c == ' ') continue;
-        if (table[c] < 0) return false;
-        acc = (acc << 6) | uint32_t(table[c]);
-        bits += 6;
-        if (bits >= 8) { bits -= 8; out += char((acc >> bits) & 0xff); }
-    }
-    return true;
+    return data::base64DecodeLenient(std::string_view(in).substr(start), out, /*skipWhitespace=*/true);
 }
 
-// Decompose a column-major TRS matrix (glTF guarantees no shear / projection).
-void decompose(const mat4& m, float3& t, quat& r, float3& s) {
-    t = {m.at(0, 3), m.at(1, 3), m.at(2, 3)};
-    float3 c0{m.at(0, 0), m.at(1, 0), m.at(2, 0)}, c1{m.at(0, 1), m.at(1, 1), m.at(2, 1)}, c2{m.at(0, 2), m.at(1, 2), m.at(2, 2)};
-    s = {length(c0), length(c1), length(c2)};
-    if (dot(cross(c0, c1), c2) < 0) s.x = -s.x;
-    if (s.x != 0) c0 = c0 * (1 / s.x);
-    if (s.y != 0) c1 = c1 * (1 / s.y);
-    if (s.z != 0) c2 = c2 * (1 / s.z);
-    const float tr = c0.x + c1.y + c2.z;
-    if (tr > 0) {
-        float k = std::sqrt(tr + 1) * 2;
-        r = {(c1.z - c2.y) / k, (c2.x - c0.z) / k, (c0.y - c1.x) / k, k / 4};
-    } else if (c0.x > c1.y && c0.x > c2.z) {
-        float k = std::sqrt(1 + c0.x - c1.y - c2.z) * 2;
-        r = {k / 4, (c1.x + c0.y) / k, (c2.x + c0.z) / k, (c1.z - c2.y) / k};
-    } else if (c1.y > c2.z) {
-        float k = std::sqrt(1 + c1.y - c0.x - c2.z) * 2;
-        r = {(c1.x + c0.y) / k, k / 4, (c2.y + c1.z) / k, (c2.x - c0.z) / k};
-    } else {
-        float k = std::sqrt(1 + c2.z - c0.x - c1.y) * 2;
-        r = {(c2.x + c0.z) / k, (c2.y + c1.z) / k, k / 4, (c0.y - c1.x) / k};
-    }
-    r = qnormalize(r);
-}
+using gltf::decompose;
+using gltf::compSize;
+using gltf::readComp;
 
 class GltfReader {
 public:
@@ -213,19 +173,6 @@ private:
         if (t == "MAT4") return 16;
         return 0;
     }
-    static int compSize(int ct) { return ct == 5120 || ct == 5121 ? 1 : ct == 5122 || ct == 5123 ? 2 : 4; }
-    static double readComp(const uint8_t* p, int ct, bool norm) {
-        switch (ct) {
-            case 5120: { int8_t v; std::memcpy(&v, p, 1); return norm ? std::max(v / 127.0, -1.0) : v; }
-            case 5121: return norm ? *p / 255.0 : *p;
-            case 5122: { int16_t v; std::memcpy(&v, p, 2); return norm ? std::max(v / 32767.0, -1.0) : v; }
-            case 5123: { uint16_t v; std::memcpy(&v, p, 2); return norm ? v / 65535.0 : v; }
-            case 5125: { uint32_t v; std::memcpy(&v, p, 4); return v; }
-            case 5126: { float v; std::memcpy(&v, p, 4); return v; }
-        }
-        return 0;
-    }
-
     // Accessor as doubles (count x components); handles strides, normalization and sparse data.
     std::vector<double> accessor(int idx, int& comps, size_t& count) {
         const Json& a = doc_["accessors"][size_t(idx)];
@@ -306,10 +253,7 @@ private:
         std::atomic<size_t> next{0};
         const unsigned workers = std::max(1u, std::min<unsigned>(unsigned(sources.size()), std::min(8u, std::thread::hardware_concurrency())));
         auto run = [&] { for (size_t i; (i = next.fetch_add(1)) < slots.size();) if (slots[i].bytesOk) slots[i].ok = decodeImage(slots[i].bytes, slots[i].img); };
-        std::vector<std::thread> pool;
-        for (unsigned w = 1; w < workers; ++w) pool.emplace_back(run);
-        run();
-        for (auto& t : pool) t.join();
+        runOnThreads(workers, [&](size_t) { run(); });
         for (size_t i = 0; i < sources.size(); ++i) {
             if (slots[i].ok) decoded.emplace(sources[i], std::move(slots[i].img));
             // failures fall through to the sequential path, which reports them exactly as before

@@ -7,6 +7,7 @@
 #include "apps/studio-native/StudioScene.h"
 #include "apps/studio-native/StudioLightBakeJob.h"
 #include "apps/studio-native/StudioGameSurface.h"
+#include "apps/studio-native/StudioTelemetry.h"
 #include "apps/studio-native/StudioMarkupReviewedDraft.h"
 #include "apps/studio-native/StudioMarkupFrameDelivery.h"
 #include "apps/studio-native/StudioMarkupAgentRequest.h"
@@ -151,8 +152,7 @@ public:
     void humanOrbit(StudioSurface surface,double dx,double dy);
     void humanZoom(StudioSurface surface,double amount);
     void natureClick(double x,double y,double width,double height);
-    void fxCameraOrbit(StudioSurface surface,double dx,double dy);
-    void fxCameraZoom(StudioSurface surface,double wheel);
+    void fxPointerSample(StudioSurface surface,unsigned buttons,double dx,double dy,double wheel);
     bool projectLoading() const { return projectLoading_; }
     bool htmlComposite() const { return htmlComposite_; }
 
@@ -196,6 +196,14 @@ public:
     void pan(double dx, double dy);
     void moveCamera(double right, double up, double forward);
     void focusSelection();
+    // Collaborative session (C5): publish this view, draw other participants, follow one participant's camera.
+    void pumpCollabPresence();
+    Json collabFollow(const Json& params);
+    std::chrono::steady_clock::time_point lastCollabPresence_{};
+    std::string collabPeersKey_;
+    uint32_t collabFollowActor_=0;
+    uint64_t collabFilesRevision_=0;
+    std::string collabFollowCamera_;
     void focusLiveSelection();
     void resetView();
     void frameAll();
@@ -242,6 +250,13 @@ public:
     void surfaceDetached(StudioSurface surface);
     void startGame(const StudioGameLaunch& plan);
     Json panelInventory_;
+    uint64_t uiAutomationRequest_=0; // editor_ui request counter
+    Json uiAutomationReport_;         // latest editor_ui outcome, filled by the owning WebView
+    Json shaderGraphReport_;          // latest shader_graph_preview outcome (shader_graph_preview_status)
+    // editor_ui and the agent tools that a panel performs (fx_preview, material_preview, ...): send one
+    // ui.automation request; the owning WebView reports the outcome for editor_ui_state.
+    Json requestUiAutomation(Json command,const std::string& summary);
+    void registerEditorToolPorts();   // tools the removed ImGui editor served (docs/agents/mcp-coverage.md)
     void stopGame();
     Json gameState(bool includeScriptErrors = false);
 
@@ -257,6 +272,7 @@ private:
         int width = 0, height = 0;
         std::shared_ptr<const editor::MapDoc> map;
         std::shared_ptr<const StudioSceneDocument> document;
+        std::shared_ptr<const StudioHierarchyFrame> hierarchy;
         std::shared_ptr<const Json> rules;
         std::shared_ptr<const game::TerrainLook> planetLook;
         bool brushArmed=false,editBaseTerrain=false;
@@ -289,6 +305,9 @@ private:
     void tickAnimationPreview(StudioSurface surface);
     void tickCharacterPreview(StudioSurface surface);
     StudioScene* activeHumanRenderer();
+    std::map<StudioSurface,StudioPreviewInput> fxInputs_;
+    void fxCameraOrbit(StudioSurface surface,double dx,double dy);
+    void fxCameraZoom(StudioSurface surface,double wheel);
     void tickAssetPreview(StudioSurface surface);
     void ensureScene();
     void ensurePreviewRenderer();
@@ -461,6 +480,7 @@ private:
     bool gamePostOverride_=false;
     std::shared_ptr<const Json> gamePostSnapshot_;
     std::unique_ptr<StudioGameSurface> game_;
+    StudioTelemetry deviceTelemetry_;   // Device Telemetry window: collection server reader (StudioTelemetry.h)
     struct GameMarkupPreview {
         std::string lease,id,text,png;
         StudioMarkupInspectorGate inspectGate{};

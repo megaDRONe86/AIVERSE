@@ -2,68 +2,82 @@
 #include "Prompts.h"
 #include <algorithm>
 #include "Systems.h"
-#include "Systems.h"
 
 namespace aiverse::game {
 
-PromptStore* Prompts::store(Simulation& sim) const { return active() ? sim.world().resource<PromptStore>() : nullptr; }
+PromptStore* promptStore(Simulation& sim) { return sim.world().resource<PromptStore>(); }
 
-void Prompts::setup(Simulation& sim, GameHost& m, const Json& rulesJson) {
-    m_ = &m;
-    enabled_ = rulesJson.getBool("prompts", false);
-    if (!enabled_) return;
-    sim.world().setResource<PromptStore>().players.assign(m.state(sim).players.size(), {});
+void setupPrompts(Simulation& sim, const Json& rulesJson) {
+    if (!rulesJson.getBool("prompts", false)) { sim.world().eraseResource<PromptStore>(); return; }
+    sim.world().setResource<PromptStore>();
+    assignSides<SidePrompt>(sim.world(), SidePrompt{});
 }
 
-const Prompt* Prompts::of(Simulation& sim, uint8_t player) const {
-    auto* st = store(sim);
-    return st && player < st->players.size() && st->players[player].open() ? &st->players[player] : nullptr;
+const Prompt* promptOf(Simulation& sim, uint8_t player) {
+    auto* st = promptStore(sim);
+    World& w = sim.world();
+    return st && player < sideCount<SidePrompt>(w) && sideOf<SidePrompt>(w, player).prompt.open() ? &sideOf<SidePrompt>(w, player).prompt : nullptr;
 }
 
-std::vector<PromptPick> Prompts::picks(Simulation& sim) const {
+std::vector<PromptPick> promptPicks(Simulation& sim) {
     std::vector<PromptPick> out;
-    if (auto* st = store(sim))
+    if (auto* st = promptStore(sim))
         for (auto& k : st->picks) if (k.tick == sim.tick()) out.push_back(k);
     return out;
 }
 
-bool Prompts::show(Simulation& sim, uint8_t player, Prompt p) {
-    auto* st = store(sim);
-    if (!st || player == 0 || player >= st->players.size() || p.id.empty() || p.id.find(':') != std::string::npos) return false;
+bool showPrompt(Simulation& sim, uint8_t player, Prompt p) {
+    auto* st = promptStore(sim);
+    World& w = sim.world();
+    if (!st || player == 0 || player >= sideCount<SidePrompt>(w) || p.id.empty() || p.id.find(':') != std::string::npos) return false;
     if (p.options.empty() || p.options.size() > 9 || p.lines.size() > 8) return false;
-    st->players[player] = std::move(p);
+    sideOf<SidePrompt>(w, player).prompt = std::move(p);
     return true;
 }
 
-void Prompts::close(Simulation& sim, uint8_t player) {
-    auto* st = store(sim);
-    if (st && player < st->players.size()) st->players[player] = {};
+void closePrompt(Simulation& sim, uint8_t player) {
+    auto* st = promptStore(sim);
+    if (st && player < sideCount<SidePrompt>(sim.world())) sideOf<SidePrompt>(sim.world(), player).prompt = {};
 }
 
-bool Prompts::command(Simulation& sim, const Command& cmd) {
-    if (cmd.type != kCmdPrompt) return false;
-    auto* st = store(sim);
-    if (!st || cmd.player == 0 || cmd.player >= st->players.size() || !m_->scripts()) return true;
-    Prompt& p = st->players[cmd.player];
-    st->picks.erase(std::remove_if(st->picks.begin(), st->picks.end(), [&](const PromptPick& k) { return k.tick != sim.tick(); }), st->picks.end());
+SystemAccess promptCommandAccess() {
+    return SystemAccess::named("commands").readResource<SideRoster, NeutralSideOf<SidePrompt>>()
+        .write<SidePrompt>().writeResource<PromptStore>().hasOrderedEffects();
+}
+
+std::optional<PromptInvocation> consumePrompt(Simulation& sim, const Command& cmd) {
+    if (cmd.type != kCmdPrompt) return {};
+    auto* st = promptStore(sim);
+    if (!st || cmd.player == 0 || cmd.player >= sideCount<SidePrompt>(sim.world())) return {};
+    Prompt& p = sideOf<SidePrompt>(sim.world(), cmd.player).prompt;
+    std::erase_if(st->picks, [&](const PromptPick& k) { return k.tick != sim.tick(); });
     if (cmd.param == kPromptInteract) {
-        if (p.open()) return true;
-        st->picks.push_back({sim.tick(), cmd.player, std::string(), 0});
-        m_->scripts()->allowNamed(sim, "on_interact", cmd.player, "");
-        return true;
+        if (p.open()) return {};
+        st->picks.push_back({sim.tick(), cmd.player, {}, 0});
+        return PromptInvocation{"on_interact", {}};
     }
-    if (!p.open() || cmd.param < 0 || cmd.param >= int64_t(p.options.size())) return true;
-    const std::string arg = p.id + ":" + std::to_string(cmd.param + 1);
-    st->picks.push_back({sim.tick(), cmd.player, p.id, int32_t(cmd.param + 1)});
-    p = {};   // closed before the script answers: it may open the next one
-    m_->scripts()->allowNamed(sim, "on_prompt", cmd.player, arg);
+    if (!p.open() || cmd.param < 0 || cmd.param >= int64_t(p.options.size())) return {};
+    const auto option = int32_t(cmd.param + 1);
+    PromptInvocation call{"on_prompt", p.id + ":" + std::to_string(option)};
+    st->picks.push_back({sim.tick(), cmd.player, std::move(p.id), option});
+    p = {};
+    return call;
+}
+
+bool promptCommand(Simulation& sim, GameCore& m, const Command& cmd) {
+    if (cmd.type != kCmdPrompt) return false;
+    if (auto* vm = m.scripts()) {
+        if (auto call = consumePrompt(sim, cmd))
+            vm->allowNamed(sim, call->function, cmd.player, call->argument);
+    }
     return true;
 }
 
-void Prompts::hash(Simulation& sim, Hasher& h) const {
-    auto* st = store(sim);
+void hashPrompts(Simulation& sim, Hasher& h) {
+    auto* st = promptStore(sim);
     if (!st) return;
-    for (auto& p : st->players) {
+    for (size_t s = 0; s < sideCount<SidePrompt>(sim.world()); ++s) {
+        const Prompt& p = sideOf<SidePrompt>(static_cast<const World&>(sim.world()), s).prompt;
         h.str(p.id); h.str(p.title);
         h.u32(uint32_t(p.lines.size())); for (auto& s : p.lines) h.str(s);
         h.u32(uint32_t(p.options.size())); for (auto& s : p.options) h.str(s);
@@ -71,13 +85,14 @@ void Prompts::hash(Simulation& sim, Hasher& h) const {
     for (auto& k : st->picks) { h.u32(k.tick); h.u32(k.player); h.str(k.id); h.i32(k.option); }
 }
 
-void Prompts::io(Simulation& sim, Archive& a) {
-    auto* st = store(sim);
+void ioPrompts(Simulation& sim, Archive& a) {
+    auto* st = promptStore(sim);
     if (!st) return;
-    uint32_t n = uint32_t(st->players.size());
+    World& w = sim.world();
+    uint32_t n = uint32_t(sideCount<SidePrompt>(w));
     a(n);
-    if (!a.writing() && n != st->players.size()) { a.fail(); return; }
-    for (auto& p : st->players) a(p.id, p.title, p.lines, p.options);
+    if (!a.writing() && n != sideCount<SidePrompt>(w)) { a.fail(); return; }
+    for (size_t s = 0; s < n; ++s) { Prompt& p = sideOf<SidePrompt>(w, s).prompt; a(p.id, p.title, p.lines, p.options); }
     uint32_t np = uint32_t(st->picks.size());
     a(np);
     if (!a.writing()) { if (np > 100000) { a.fail(); return; } st->picks.assign(np, {}); }

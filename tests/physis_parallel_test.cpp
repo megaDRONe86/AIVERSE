@@ -19,17 +19,17 @@ namespace {
 int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("PHYSIS PARALLEL FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
-class Host final : public GameModule {
+class Host final {
 public:
     Host(int size, unsigned lanes, bool cow) : size_(size), lanes_(lanes), cow_(cow) {}
-    std::string name() const override { return "physis-parallel-host"; }
-    void setup(Simulation& sim, const Json&, const Json&) override {
+    std::string name() const { return "physis-parallel-host"; }
+    void setup(Simulation& sim, const Json&, const Json&) {
         if (cow_) sim.world().enableCowSnapshots(true);
         InstallOptions o;
         o.climate.width = size_; o.climate.height = size_ * 3 / 4;
         o.climate.originX = -size_ / 2; o.climate.originZ = -7;
         o.climate.cellSizeMeters = 64; o.climate.seed = 99;
-        o.climate.baseHumidity = Fixed::fromRatio(7, 10);
+        o.climate.baseHumidity = Real::fromRatio(7, 10);
         o.enableDisasters = true; o.enableStorms = true;
         o.workerThreads = lanes_;
         install(sim, o);
@@ -38,39 +38,39 @@ public:
         for (std::size_t i = 0; i < st->cells.size(); ++i) {
             const Entity e = st->cells[i];
             auto* c = w.tryGet<Cell>(e);
-            c->elevation = Fixed::fromRaw(std::int64_t(mix64(i) & 0xfffff) * 9);
-            if (i % 7 == 0) w.tryGet<HazardCell>(e)->waterDepth = Fixed::fromRatio(std::int64_t(i % 13), 4);
+            c->elevation = fromQ16(std::int64_t(mix64(i) & 0xfffff) * 9);
+            if (i % 7 == 0) w.tryGet<HazardCell>(e)->waterDepth = Real::fromRatio(std::int64_t(i % 13), 4);
             if (i % 3 == 0) {
-                ClimateZone z; z.prevailingWind = {Fixed::fromInt(6), Fixed::fromInt(-3)};
-                z.temperatureOffset = Fixed::fromInt(int(i % 11) - 5);
+                ClimateZone z; z.prevailingWind = {Real::fromInt(6), Real::fromInt(-3)};
+                z.temperatureOffset = Real::fromInt(int(i % 11) - 5);
                 w.add<ClimateZone>(e, z);
             }
         }
         for (int k = 0; k < 6; ++k) {
             Entity f = w.create();
             WeatherFront front;
-            front.center = {Fixed::fromInt(-size_ / 2 + k * 9), Fixed::fromInt(k * 5)};
-            front.velocity = {Fixed::fromRatio(1, 4), Fixed::fromRatio(-1, 8)};
-            front.humidityDelta = Fixed::fromRatio(1, 5);
-            front.precipitationBoost = Fixed::fromRatio(1, 3);
-            front.windDelta = {Fixed::fromInt(4), Fixed::fromInt(2)};
+            front.center = {Real::fromInt(-size_ / 2 + k * 9), Real::fromInt(k * 5)};
+            front.velocity = {Real::fromRatio(1, 4), Real::fromRatio(-1, 8)};
+            front.humidityDelta = Real::fromRatio(1, 5);
+            front.precipitationBoost = Real::fromRatio(1, 3);
+            front.windDelta = {Real::fromInt(4), Real::fromInt(2)};
             w.add<WeatherFront>(f, front);
         }
         Entity s = w.create();
-        StormEvent storm; storm.center = {Fixed::fromInt(500), Fixed{}, Fixed::fromInt(900)};
-        storm.driftPerTick = {Fixed::fromInt(30), Fixed{}, Fixed::fromInt(-10)};
+        StormEvent storm; storm.center = {Real::fromInt(500), Real{}, Real::fromInt(900)};
+        storm.driftPerTick = {Real::fromInt(30), Real{}, Real::fromInt(-10)};
         w.add<StormEvent>(s, storm);
         Entity q = w.create();
-        QuakeEvent quake; quake.centerX = 3; quake.centerZ = 4; quake.radiusCells = Fixed::fromInt(20);
-        quake.magnitude = Fixed::fromRatio(3, 4); quake.startTick = 5; quake.durationTicks = 10;
+        QuakeEvent quake; quake.centerX = 3; quake.centerZ = 4; quake.radiusCells = Real::fromInt(20);
+        quake.magnitude = Real::fromRatio(3, 4); quake.startTick = 5; quake.durationTicks = 10;
         w.add<QuakeEvent>(q, quake);
         for (int k = 0; k < 40; ++k)
             (void)ignite(w, -size_ / 2 + int(mix64(k) % std::uint64_t(size_)),
-                         -7 + int(mix64(k + 99) % std::uint64_t(size_ * 3 / 4)), Fixed::fromInt(1));
+                         -7 + int(mix64(k + 99) % std::uint64_t(size_ * 3 / 4)), Real::fromInt(1));
     }
-    void applyCommand(Simulation&, const Command&) override {}
-    void hashState(Simulation&, Hasher&) override {}
-    int result(Simulation&) override { return 0; }
+    void applyCommand(Simulation&, const Command&) {}
+    void hashState(Simulation&, Hasher&) {}
+    int result(Simulation&) { return 0; }
 private:
     int size_; unsigned lanes_; bool cow_;
 };
@@ -121,29 +121,29 @@ void identical() {
         // Something actually burned and flowed.
         bool fire = false;
         const auto* st = serial->world().resourceConst<State>();
-        for (auto e : st->cells) if (serial->world().tryGetConst<HazardCell>(e)->fuel < Fixed::fromInt(1)) fire = true;
+        for (auto e : st->cells) if (serial->world().tryGetConst<HazardCell>(e)->fuel < Real::fromInt(1)) fire = true;
         CHECK(fire);
         if (cow) CHECK(keep.tick == 10);
     }
 }
 
 void executorContract() {
-    ThreadPoolCellExecutor pool(4);
+    WorkerPool pool(cellWorkerCount(4));
     CHECK(pool.lanes() >= 1);
     std::vector<int> hits(100000, 0);
-    pool.run(hits.size(), 1000, [&](std::size_t b, std::size_t e) { for (auto i = b; i < e; ++i) ++hits[i]; });
+    pool.parallelForRanges(hits.size(), 1000, [&](std::size_t b, std::size_t e) { for (auto i = b; i < e; ++i) ++hits[i]; });
     bool once = true;
     for (int h : hits) once = once && h == 1;
     CHECK(once);
     bool threw = false;
     try {
         // Range end, not begin: a single-lane pool (WebAssembly without pthreads) runs [0, count) in one call.
-        pool.run(50000, 100, [](std::size_t, std::size_t e) { if (e > 20000) throw std::runtime_error("lane"); });
+        pool.parallelForRanges(50000, 100, [](std::size_t, std::size_t e) { if (e > 20000) throw std::runtime_error("lane"); });
     } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
     // Usable again after an exception.
     int total = 0; std::mutex m;
-    pool.run(10000, 500, [&](std::size_t b, std::size_t e) { std::lock_guard<std::mutex> l(m); total += int(e - b); });
+    pool.parallelForRanges(10000, 500, [&](std::size_t b, std::size_t e) { std::lock_guard<std::mutex> l(m); total += int(e - b); });
     CHECK(total == 10000);
     // Small passes stay serial, no executor = serial.
     {

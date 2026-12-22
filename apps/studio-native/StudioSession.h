@@ -12,16 +12,19 @@
 #include "apps/studio-native/StudioAssetTransfers.h"
 #include "apps/studio-native/StudioFacialPreviewBinding.h"
 #include "apps/editor/core/Workspace.h"
-#include "apps/studio-native/StudioSceneDocument.h"
+#include "apps/studio-native/StudioHierarchyFrame.h"
 #include "apps/editor/core/SceneScreenshotOptions.h"
 #include "apps/editor/core/WorldInspect.h"
 #include "apps/studio-native/StudioWindPreview.h"
 #include "apps/editor/core/Net.h"
+#include "apps/editor/core/MapCollabSession.h"
+#include "apps/editor/core/MapCollabPresence.h"
 #include "apps/editor/core/WizardAgent.h"
 #include "apps/studio-native/StudioMarkupAgentJournal.h"
 #include "apps/studio-native/StudioLuaPanel.h"
 #include "apps/studio-native/StudioSpectraErrorReport.h"
 #include "apps/studio-native/StudioPluginOpCalls.h"
+#include "apps/studio-native/StudioProjectMigration.h"
 namespace aiverse::studio {
 struct StudioHumanCreatorState;   // StudioHumanCreator.h
 struct StudioHumanCreatorStateDeleter { void operator()(StudioHumanCreatorState*) const noexcept; };
@@ -45,8 +48,8 @@ public:
     // Multi-selection (primary = selectedObjectId(), always last) and editor-only
     // Hierarchy flags: hidden entities are not drawn or picked, locked ones not picked.
     std::vector<std::string> selectedObjectIds() const;
-    const std::set<std::string>& hiddenIds() const { return hidden_; }
-    const std::set<std::string>& lockedIds() const { return locked_; }
+    const std::set<std::string>& hiddenIds() const { refreshHierarchyFlags(); return hidden_; }
+    const std::set<std::string>& lockedIds() const { refreshHierarchyFlags(); return locked_; }
     const std::string& previewMaterialName() const { return previewMaterialName_; }
     const std::string& previewGraphTitle() const { return previewGraphTitle_; }
     const Json& previewGraphFactors() const { return previewGraphFactors_; }
@@ -80,6 +83,12 @@ public:
     // Agent link (docs/mcp-agent-link.md): serves MCP tool calls from aiversemcp; call every frame.
     // True when an agent edit changed the document (the host then refreshes the Scene and panels).
     bool pollAgentLink();
+    // Collaborative session (docs/collab.md): pumps the network and reconciles the map; call every frame.
+    // True when someone else's edit changed the document (the host then refreshes the Scene and panels).
+    bool pollCollab();
+    const editor::MapCollabSession& collab() const { return collab_; }
+    // Publishes this Studio's view (Scene camera + current selection) as presence; false when unchanged.
+    bool publishCollabView(const float eye[3], const float target[3]);
     // Native trusted host only: a journal is correlation evidence, not execution authority.
     Json startMarkupAgent(const Json& request,const std::filesystem::path& journalDir,const std::string& feedbackId);
     void pollMarkupAgentOutcome();
@@ -102,6 +111,9 @@ public:
         std::string type; int owner=0, count=1; double spread=1;
         std::string roadType; double width=6;
         std::string caveMode="carve",caveRegionId; double caveY=-5,caveDepth=2; bool caveSurface=true;
+        // "scatter" (terrain editor, Vegetation & objects): terrain_scatter per dab; Shift erases the chosen types.
+        std::vector<std::string> scatterTypes; double density=8, spacing=1.5, maxSlope=35, minHeight=-10000, maxHeight=10000,
+            scaleMin=.85, scaleMax=1.15; bool randomYaw=true, scatterErase=false;
     };
     const SceneBrush& sceneBrush() const noexcept { return brush_; }
     // Spline editing (Roads / Water panels): "road" or "river" shows the network's handles in the Scene;
@@ -164,6 +176,9 @@ public:
     }
     Json previewExternalAssets(const std::vector<std::filesystem::path>& files,
                                const std::string& destination); // native picker ONLY
+    std::shared_ptr<const StudioHierarchyFrame> hierarchyFrame(const StudioSceneDocument& current) const {
+        return hierarchyFrame_ && hierarchyFrame_->document==current ? hierarchyFrame_ : nullptr;
+    }
     Json resolvePreviewRefs(const Json& refs);
     void setPreviewSelection(Json ids,Json detail) { selectedPreviewIds_=std::move(ids); previewInspector_=std::move(detail); }
     Json editWorldRegions();
@@ -177,10 +192,14 @@ private:
     Json mapProperties(const Json& params,bool write);
     bool prepareHierarchyPreview(const editor::WorldConfig& config,bool refresh);
     Json hierarchyGroups(const Json& params);
+    std::shared_ptr<const StudioHierarchyFrame> hierarchyFrame_;
     editor::WorldPreview hierarchyPreview_;
     std::string hierarchyPreviewVersion_;
     Json selectedPreviewIds_,previewInspector_;
     uint64_t graphDocumentEpoch_=1;
+    StudioProjectMigration migration_;
+    std::string migrationLifetime_;
+    void checkProjectFormat();
     std::string estimateProject_, estimateTarget_, estimateManifest_;
     int estimateRun_ = -1;
     Json buildRequest(const std::string& method, const Json& params);
@@ -209,9 +228,25 @@ private:
     std::map<uint64_t,int> previewAgentConnections_;
     int indexFor(const std::string& id) const;
     editor::Workspace ws_;
+    editor::MapCollabSession collab_;
+    Json collabRequest(const std::string& method, const Json& params);
     std::string selected_;
     std::vector<std::string> selection_;          // extra selected ids (primary kept in selected_)
-    std::set<std::string> hidden_, locked_;
+    // Only the explicit flags and group predicates are authoritative. Re-project after every map edit.
+    struct HierarchyGroup {
+        int owner = -2; // any owner (the lowest actual owner is -1)
+        std::string type; // any type when empty
+        bool operator==(const HierarchyGroup&) const = default;
+        auto operator<=>(const HierarchyGroup&) const = default;
+    };
+    struct GroupFlags { bool hidden = false, locked = false; };
+    std::map<HierarchyGroup, GroupFlags> hierarchyGroupsFlags_;
+    std::set<std::string> individuallyHidden_, individuallyLocked_;
+    mutable std::set<std::string> hidden_, locked_;
+    mutable std::optional<uint64_t> flagsRevision_;
+    void refreshHierarchyFlags() const;
+    void resetHierarchyFlags();
+    void editHierarchy(const Json& params, bool assign);
     void selectOnly(const std::string& id) { selected_=id; selection_.clear(); }
     void clearSelection() { selected_.clear(); selection_.clear();selectedPreviewIds_=Json(); }
     bool documentHas(const std::string& id) const;
@@ -270,6 +305,9 @@ private:
     std::vector<AgentShot> agentShots_;
     SceneBrush brush_;
     std::string splineEdit_;
+    // Granted only by the native CLI/picker after a successful project open.
+    std::filesystem::path inspectorProject_;
+    uint64_t inspectorLifetime_ = 0;
     StudioLuaPanel contextMenus_;
     StudioLuaPanel lua_;   // Extensions panel (editor/extensions.lua)
     StudioLuaContext luaContext() const;

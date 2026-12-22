@@ -51,7 +51,8 @@ public:
 #include "engine/render/Prisma.h"
 #include "engine/fx/AnimatedModelEffectView.h"
 #include "engine/fx/SpectraFxGpuRoutes.h"
-#include "engine/fx/SpectraFxSimulationBridge.h"
+#include "engine/core/SceneRows.h"
+#include "ClientFxEvents.h"
 #include "engine/fx/SpectraFxEntityEffects.h"
 #include <deque>
 #include <unordered_map>
@@ -82,6 +83,17 @@ public:
     // ("ability:<id>"). Call before startMatch with the composed rules JSON.
     void configureEntityEffects(const Json& rulesJson, const Json& map);
     const fx::SpectraFxEntityEffects& entityEffects() const { return entities_; }
+    // LivePatch Stage 49 (target fx-entities): a live "spectraFx" layer read after the rules and the map, so it
+    // overrides them selector by selector. null clears it. Rebuilds the table and restarts the attachments of
+    // every presented entity. False (nothing changed) when the block is invalid, names an effect that resolves to
+    // no fx/gpu/<name>.gpu.json or fx/<name>.json, or entity effects were never configured for this match.
+    bool setEntityEffectsLayer(const Json& block, std::string* why = nullptr);
+    const Json& entityEffectsLayer() const { return entityLayer_; }
+    uint64_t entityEffectsLayerVersion() const { return entityLayerVersion_; }
+    bool entityEffectsConfigured() const { return entityInputsSet_; }
+    // Effect names the current table references (rules, map and live layer).
+    std::vector<std::string> entityEffectNames() const { return entities_.table().effectNames(); }
+    bool entityEffectResolves(const std::string& name);
     // Register native functional definitions before collecting scene sources.
     bool registerFunctionalVolume(const std::string& name,const spectra::functional::SceneFunctionalAsset& asset){return graphVolumes_.registerFunctionalAsset(name,asset);}
     void unregisterFunctionalVolume(const std::string& name){graphVolumes_.unregisterFunctionalAsset(name);}
@@ -219,22 +231,12 @@ public:
     }
 
 private:
-    struct GpuEventInbox {
-        uint8_t viewer=0;
-        bool active=false;
-        std::unordered_set<uint16_t> permitted;
-        std::deque<fx::SpectraFxCue> pending;
-        uint64_t dropped=0;
-    };
+
     fx::SpectraFxGpuRouteAsset::Routes gpuRoutes_;
     std::unique_ptr<fx::SpectraFxGpuEmitterLibrary> gpuLibrary_;
     std::unique_ptr<fx::SpectraFxHybridPlayback> gpuPlayback_;
     std::shared_ptr<GpuEventInbox> gpuInbox_;
-    struct EntityEventInbox {
-        bool active=false;
-        struct Event { uint16_t type; uint64_t a, b; int64_t value; int32_t unitType; };
-        std::deque<Event> pending;
-    };
+
     bool ensureGpuPlayback(gfx::Device& dev);
     void presentEntityEffects(Simulation& sim, const game::GameScene& scene, float dt);
     void presentGraphSources(Simulation& sim,const game::GameScene& scene,const render::Camera& camera,bool allowGpu=false,bool allowVolumes=false);
@@ -242,9 +244,11 @@ private:
     void shutdownGraphPool();
     void clearGraphSources();
     std::string graphSourceAsset(const std::string& name,bool allowGpu);
-    int entityRule(uint64_t key, const std::vector<std::string>& selectors);
+    bool rebuildEntityEffects(const Json& layer, std::string* why, bool live);
     fx::SpectraFxEntityEffects entities_;
-    std::unordered_map<uint64_t,int> entityRules_;
+    Json entityRulesJson_, entityMap_, entityLayer_;
+    uint64_t entityLayerVersion_ = 0;
+    bool entityInputsSet_ = false;
     std::shared_ptr<EntityEventInbox> entityInbox_;
     const game::Rules* rules_ = nullptr;
     gfx::Device* dev_ = nullptr;
@@ -283,7 +287,7 @@ private:
         Entity holder = kNullEntity;
         fx::float3 offset{}, direction{0, 1, 0};
     };
-    std::unordered_map<int64_t, ScriptEmitter> scriptEmitters_;
+    view::SceneRows<ScriptEmitter> scriptEmitters_;
     const game::GameView* matchView_ = nullptr;
     const game::GameView* planet_ = nullptr;   // planet maps: the view placing effects (null on flat maps)
     int planetBody_ = -1;

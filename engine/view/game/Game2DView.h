@@ -15,16 +15,16 @@
 // shooters over the picture (buildings), "shotArc": 0.2 bends the path of its projectiles (docs/game-format.md).
 #pragma once
 #include <cstdint>
-#include <map>
+#include <algorithm>
 #include <memory>
 #include <string>
-#include <unordered_map>
+#include <type_traits>
 #include <vector>
 #include "../../render/Renderer3D.h"
 #include "../../render/SpriteBatch.h"
 #include "../../render/TextureCache.h"
 #include "../../game/GameData.h"
-#include "../../game/MapGrid.h"
+#include "engine/nav/MapGrid.h"
 #include "../../game/Tiles.h"
 #include "GameSpriteShadow.h"
 #include "EntityFx.h"
@@ -66,6 +66,47 @@ struct SpriteLook {
     bool structure = false;
     SpriteShadowSpec shadow;                // blob / cast shadow, lit (GameSpriteShadow.h)
     Anim anims[kActCount];
+};
+
+// Two generations can appear together while a sprite disappears. Expire
+// samples in packed source order to preserve draw order and the corpse cap.
+// SIMD: exempt — ordered identity traversal and sparse structural removals.
+// GPU-TWIN: exempt — view-only lifetime decisions before sprite submission.
+class SpriteHistory {
+public:
+    struct Sample { uint16_t type; uint8_t owner; render::float3 pos, facing; bool visible; uint32_t frame; };
+
+    void put(uint64_t key, Sample sample) {
+        samples_[key] = sample;
+    }
+
+    const Sample* find(uint64_t key) const { return samples_.get(key); }
+
+    // emit(sample) or emit(key, sample) for every object that was not put in this frame
+    template<class Emit> void expire(uint32_t frame, Emit emit) {
+        // Sort only disappearing identities, never the active sprite batch.
+        std::vector<uint64_t> expired;
+        for (const auto& [key, sample] : samples_)
+            if (sample.frame != frame) expired.push_back(key);
+        std::sort(expired.begin(), expired.end());
+        for (uint64_t key : expired) {
+            if constexpr (std::is_invocable_v<Emit&, uint64_t, const Sample&>) emit(key, samples_.at(key));
+            else emit(samples_.at(key));
+            samples_.erase(key);
+        }
+    }
+
+    bool empty() const { return samples_.empty(); }
+    void clear() { samples_.clear(); }
+
+    friend void swap(SpriteHistory& a, SpriteHistory& b) noexcept {
+        static_assert(std::is_nothrow_swappable_v<decltype(samples_)>);
+        using std::swap;
+        swap(a.samples_, b.samples_);
+    }
+
+private:
+    view::SceneRows<Sample> samples_;
 };
 
 class Rts2DView {
@@ -164,7 +205,6 @@ private:
         float fade = 1;
     };
     struct Corpse { uint16_t type; uint8_t owner; render::float3 pos, facing; double start; };
-    struct Seen { uint16_t type; uint8_t owner; render::float3 pos, facing; bool visible; uint32_t frame; };
     struct Shot { double time; float period; };          // last shot and the measured time between shots
     struct Gone { uint16_t type; render::float3 pos; double time; };
     void loadLook(SpriteLook& L, const UnitType& t, const Json& s);
@@ -215,9 +255,9 @@ private:
     GroundSurface surface_;
     std::vector<render::float3> surfTris_;
     double cpuMs_ = 0;                      // AIVERSE_SPRITE_STATS
-    std::map<uint64_t, Seen> seen_;
-    std::unordered_map<uint64_t, Shot> shots_;
-    std::unordered_map<uint64_t, Gone> gone_;
+    SpriteHistory seen_;
+    view::SceneRows<Shot> shots_;
+    view::SceneRows<Gone> gone_;
     std::vector<Corpse> corpses_;
 
     // tiles

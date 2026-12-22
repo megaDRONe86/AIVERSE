@@ -1,5 +1,6 @@
 #include "TimeSeriesPreview.h"
 #include "ModelingOps.h"
+#include "ModelingImageOps.h"
 #include "ShellCommand.h"
 #include "Workspace.h"
 #include "PhysisNatureCommandSchema.h"
@@ -9,9 +10,13 @@
 #include "GraphOps.h"
 #include "AiGraphOps.h"
 #include "FeatureGateOps.h"
+#include "PulseOps.h"
 #include "AnimationOps.h"
 #if AIVERSE_MOTION_DIRECTOR
 #include "MotionDirectorOps.h"
+#endif
+#if AIVERSE_VIDEO_MOCAP
+#include "MocapOps.h"
 #endif
 #include "GeometryOps.h"
 #include "engine/actor/ActorModule.h"
@@ -21,11 +26,20 @@ namespace aiverse::editor { void registerActorOps(Workspace& ws); void registerW
 #ifdef AIVERSE_BATTLE_OPS
 namespace aiverse::editor { void registerBattleNetOps(Workspace& ws); }   // agent-net-mobile
 namespace aiverse::editor { void registerLockstepOps(Workspace& ws); }    // lockstep-module
+namespace aiverse::editor { void registerOnlineOps(Workspace& ws); }      // online-backend
+namespace aiverse::editor { void registerModsOps(Workspace& ws); }        // player-mods
+namespace aiverse::editor { void registerTimeTravelOps(Workspace& ws); }  // time-travel debugger
+namespace aiverse::editor { void registerLiquaOps(Workspace& ws); }       // liqua-fluids (engine/fluid)
 #endif
+namespace aiverse::editor { void registerPlaytestOps(Workspace& ws); }    // agent playtest (docs/playtest.md)
 namespace aiverse::editor { void registerCampaignOps(Workspace& ws); }   // CampaignOps.cpp
 namespace aiverse::editor { void registerStrategicOps(Workspace& ws); }   // StrategicOps.cpp
-namespace aiverse::editor { void registerUiOps(Workspace& ws); }         // UiOps.cpp (screens, ui_preview)
+namespace aiverse::editor { void registerUiOps(Workspace& ws); }
+#include "VideoOps.h"        // video_* (REEL: codecs, file info, picture at a time)
+#include "SplatOps.h"        // splat_* (scans: list, info, .aspl convert, preview, place)
+#include "LocalizationOps.h"   // i18n_* (languages, agent translation, fonts, text fit)         // UiOps.cpp (screens, ui_preview)
 #include "SimTools.h"
+#include "apps/editor/Devices.h"
 #include "TileOps.h"
 #include "TerrainOps.h"
 #include "GenOps.h"
@@ -33,6 +47,11 @@ namespace aiverse::editor { void registerUiOps(Workspace& ws); }         // UiOp
 #include "BalanceOps.h"
 #include "NumberOps.h"
 #include "HapticsOps.h"
+#include "NeuralModelOps.h"
+#include "XrOps.h"
+#include "SoundGenOps.h"
+#include "SpeechOps.h"
+#include "VoiceOps.h"
 #include "LightOps.h"
 namespace aiverse::editor { void registerPhysisOps(Workspace&); }
 #include "ScriptOps.h"
@@ -46,6 +65,7 @@ namespace aiverse::editor { void registerPhysisOps(Workspace&); }
 #include "RaidOps.h"
 #include "RouteOps.h"
 #include "RoadOps.h"
+#include "FogOps.h"
 #include "WaterOps.h"
 #include "WizardOps.h"
 #include "FxOps.h"
@@ -55,9 +75,11 @@ namespace aiverse::editor { void registerPhysisOps(Workspace&); }
 #include "BrandingOps.h"
 #include "DeviceLinkOps.h"
 #include "ToolchainOps.h"
+#include "CloudBuildOps.h"
 #include "NativeBuildOps.h"
 #include "Projects.h"
 #include "ProjectFile.h"
+#include "tools/migrate/ProjectMigrate.h"
 #include "ProjectFileEdits.h"
 #include "ProjectHistoryPersistence.h"
 #include <algorithm>
@@ -77,6 +99,7 @@ namespace aiverse::editor { void registerPhysisOps(Workspace&); }
 #include "engine/sim/Simulation.h"
 #include "engine/game/ComputerPlayer.h"
 #include "engine/game/GameCore.h"
+#include "tools/aiversebuild/WebGraphics.h"
 
 namespace fs = std::filesystem;
 
@@ -436,15 +459,23 @@ bool Project::historyStep(bool redo,const std::string& expectedVersion,std::stri
 // ================================================================= workspace
 
 void registerLensOps(Workspace& ws);
-Workspace::Workspace() { registerLensOps(*this); registerGeometryOps(*this); registerModelingOps(*this); registerAnimationOps(*this);
+Workspace::Workspace() { registerLensOps(*this); registerGeometryOps(*this); registerModelingOps(*this); registerModelingImageOps(*this); registerAnimationOps(*this);
 #if AIVERSE_MOTION_DIRECTOR
     registerMotionDirectorOps(*this);   // 4.1.0 preview, off by default
 #endif
-    registerShaderGraphOps(*this); registerActorOps(*this); registerWorldPersistenceOps(*this); registerCoreOps(); registerPortOps(*this); registerPackageOps(*this); registerTileOps(*this); registerTerrainOps(*this); registerGenOps(*this); registerDataOps(*this); registerBalanceOps(*this); registerNumberOps(*this); registerHapticsOps(*this); registerLightOps(*this); registerPhysisOps(*this); registerFxOps(*this); registerOverlayOps(*this); registerBrandingOps(*this); registerDeviceLinkOps(*this); registerPlanetOps(*this); registerScenarioOps(*this); registerCampaignOps(*this); registerSchemaOps(*this); registerMaterialOps(*this); registerPostFxOps(*this); registerScriptOps(*this); registerToolchainOps(*this); registerNativeBuildOps(*this); registerStrategicOps(*this); registerUiOps(*this); registerFieldOps(*this); registerRaidOps(*this); registerRouteOps(*this); registerRoadOps(*this); registerWaterOps(*this); registerWizardOps(*this); registerLightBakeOps(*this); registerHumanCreatorOps(*this); registerBuildingBridgeOps(*this); registerGraphOps(*this); registerAiGraphOps(*this);
+#if AIVERSE_VIDEO_MOCAP
+    registerMocapOps(*this);            // 4.2.0 preview, off by default
+#endif
+    registerShaderGraphOps(*this); registerActorOps(*this); registerWorldPersistenceOps(*this); registerCoreOps(); registerPortOps(*this); registerPackageOps(*this); registerTileOps(*this); registerTerrainOps(*this); registerGenOps(*this); registerDataOps(*this); registerBalanceOps(*this); registerNumberOps(*this); registerHapticsOps(*this); registerNeuralModelOps(*this); registerXrOps(*this); registerSoundGenOps(*this); registerSpeechOps(*this); registerVoiceOps(*this); registerLightOps(*this); registerPhysisOps(*this); registerFxOps(*this); registerOverlayOps(*this); registerBrandingOps(*this); registerDeviceLinkOps(*this); registerPlanetOps(*this); registerScenarioOps(*this); registerCampaignOps(*this); registerSchemaOps(*this); registerMaterialOps(*this); registerPostFxOps(*this); registerScriptOps(*this); registerToolchainOps(*this); registerCloudBuildOps(*this); registerNativeBuildOps(*this); registerStrategicOps(*this); registerUiOps(*this); registerLocalizationOps(*this); registerVideoOps(*this); registerSplatOps(*this); registerFieldOps(*this); registerRaidOps(*this); registerRouteOps(*this); registerRoadOps(*this); registerFogOps(*this); registerWaterOps(*this); registerWizardOps(*this); registerLightBakeOps(*this); registerHumanCreatorOps(*this); registerBuildingBridgeOps(*this); registerGraphOps(*this); registerAiGraphOps(*this);
 #ifdef AIVERSE_BATTLE_OPS
     registerBattleNetOps(*this);
 #endif
     registerLockstepOps(*this);
+    registerOnlineOps(*this);
+    registerModsOps(*this);
+    registerPlaytestOps(*this);
+    registerTimeTravelOps(*this);
+    registerLiquaOps(*this);
     // Discoverable, genre-independent SpectraFX native Studio tools.
     // Headless MCP hosts retain the schemas but receive an explicit
     // no-native-viewport error from spectraPreview().
@@ -775,7 +806,24 @@ std::vector<GameInfo> Workspace::listGames() const {
     return out;
 }
 
+bool Workspace::isTemplateProject() const {
+    // openGame canonicalizes project.dir. Compare ancestors by identity, including on
+    // case-insensitive filesystems. A sibling named templates-copy is a user project.
+    std::error_code ec;
+    const fs::path catalog = gamesDir();
+    if (!fs::is_directory(catalog, ec)) return bool(ec) && ec != std::errc::no_such_file_or_directory;
+    for (fs::path parent(project.dir); !parent.empty(); parent = parent.parent_path()) {
+        if (fs::equivalent(parent, catalog, ec) || ec) return true;
+        if (parent == parent.root_path()) break;
+    }
+    return false;
+}
+
 bool Workspace::openGame(const std::string& idOrDir, std::string* err) {
+    return openGame(idOrDir, err, DescriptorPolicy::EnsureOnOpen);
+}
+
+bool Workspace::openGame(const std::string& idOrDir, std::string* err, DescriptorPolicy policy) {
     // a .aiverse (double-click / Open with), a project folder, its game.json, or a template id
     std::string why;
     std::string dir = resolveProjectDir(idOrDir, &why);
@@ -797,12 +845,11 @@ bool Workspace::openGame(const std::string& idOrDir, std::string* err) {
     buildingGraphDiagnosticsProvider={}; // never expose the previous project's runtime
     buildingModuleProvider={};
     {   // recent projects (shared with aiversemcp); the engine's own templates aren't user projects
-        const std::string tpl = fs::weakly_canonical(fs::path(gamesDir()), ec).string();
-        const bool isTemplate = dir.rfind(tpl, 0) == 0;
+        const bool isTemplate = isTemplateProject();
         bool created = false;
-        // projects made before project files existed get a .aiverse (migration; a legacy .rtsproj is kept and used);
-        // installed templates (catalog packages) are opened in place and get none
-        project.file = isTemplate ? findProjectFile(dir) : ensureProjectFile(dir, &created);
+        // Keep the legacy editor's create-on-open path. Studio and MCP preview first.
+        project.file = isTemplate || policy == DescriptorPolicy::DeferUntilMigration
+            ? findProjectFile(dir) : ensureProjectFile(dir, &created);
         if (created) log("editor", "Создан файл проекта " + fs::path(project.file).filename().string() + " (двойной клик по нему открывает проект)");
         if (!isTemplate) rememberProject(dir, project.manifest.getStr("name", fs::path(dir).filename().string()), project.file);
     }
@@ -816,8 +863,42 @@ bool Workspace::openGame(const std::string& idOrDir, std::string* err) {
 
 // ================================================================= operations
 
+namespace {
+// device_list (any host): the presets of apps/editor/Devices.h, shared with the Studio Game window.
+Json deviceListJson(const std::string& filter) {
+    auto lower = [](std::string v) { for (auto& c : v) c = char(std::tolower((unsigned char)c)); return v; };
+    const std::string f = lower(filter);
+    static const char* cutNames[] = {"none", "notch", "island", "punch-center", "punch-left", "waterdrop"};
+    auto insets = [](const Insets4& i) {
+        Json j = Json::object();
+        j.set("left", Json::number(double(i.left), 0)); j.set("top", Json::number(double(i.top), 0));
+        j.set("right", Json::number(double(i.right), 0)); j.set("bottom", Json::number(double(i.bottom), 0));
+        return j;
+    };
+    Json arr = Json::array();
+    for (const auto& d : kDevices) {
+        if (!f.empty() && lower(d.name).find(f) == std::string::npos && lower(d.id).find(f) == std::string::npos &&
+            lower(d.group).find(f) == std::string::npos) continue;
+        Json j = Json::object();
+        j.set("id", Json::string(d.id)); j.set("name", Json::string(d.name)); j.set("group", Json::string(d.group));
+        j.set("points", Json::string(std::to_string(d.w) + "x" + std::to_string(d.h)));
+        j.set("pixels", Json::string(std::to_string(int(std::lround(d.w * d.scale))) + "x" + std::to_string(int(std::lround(d.h * d.scale)))));
+        j.set("scale", Json::number(double(d.scale), 3));
+        if (d.w > 0) { j.set("safePortrait", insets(d.portrait)); j.set("safeLandscape", insets(d.landscape)); }
+        j.set("cutout", Json::string(cutNames[int(d.cutout)]));
+        j.set("touch", Json::fromBool(d.touch));
+        j.set("gpuTier", Json::number(int64_t(d.gpuTier)));
+        arr.push(j);
+    }
+    Json r = Json::object();
+    r.set("devices", arr);
+    return r;
+}
+} // namespace
+
 void Workspace::registerCoreOps() {
     registerStudioPlayTools(*this);
+    registerPulseOps(*this, shellQuote);
     auto add = [this](const char* name, const char* desc, const char* sch, OpFn fn) {
         registerOp({name, desc, schema(sch), std::move(fn)});
     };
@@ -923,7 +1004,7 @@ void Workspace::registerCoreOps() {
             auto read=[&](const char* key,uint32_t maximum,uint32_t minimum,bool required){
                 if(!p.has(key)&&!required)return uint32_t(0);
                 const auto& v=p[key];
-                if(!v.isNumber()||v.fx().raw%Fixed::kOne||v.integer()<minimum||uint64_t(v.integer())>maximum)
+                if(!v.isNumber()||q16(v.fx())%kQ16One||v.integer()<minimum||uint64_t(v.integer())>maximum)
                     throw std::runtime_error(std::string("invalid simulation budget field: ")+key);
                 return uint32_t(v.integer());
             };
@@ -1010,7 +1091,7 @@ void Workspace::registerCoreOps() {
     add("open_game", "Open a game project by its .aiverse (or legacy .rtsproj) file or folder path (or a template id from templates/ to edit the template itself); opens its first map.",
         R"({"properties": {"game": {"type": "string", "description": "project .aiverse / .rtsproj file or folder (absolute), or a template id"}}, "required": ["game"]})", [this](const Json& p) {
             std::string err;
-            if (!openGame(ps(p, "game"), &err)) throw std::runtime_error(err);
+            if (!openGame(ps(p, "game"), &err, DescriptorPolicy::DeferUntilMigration)) throw std::runtime_error(err);
             Json r = ok();
             r.set("dir", str(project.dir));
             if (!project.file.empty()) r.set("file", str(project.file));
@@ -1073,6 +1154,38 @@ void Workspace::registerCoreOps() {
             return r;
         });
 
+    add("web_graphics", "Web graphics backend of the open game (docs/webgpu.md): mode auto|webgpu|webgl2 "
+        "(game.json graphics.web; auto = WebGPU when the project ships webgpu/shaders.wgslpack, else WebGL2) and the "
+        "WGSL pack state. Pass mode to change it (saved to game.json immediately); without mode it only reports. "
+        "Record the pack with tools/webgpu/record_pack.sh on a web build of this project, then copy it to webgpu/shaders.wgslpack.",
+        R"({"properties": {"mode": {"type": "string", "enum": ["auto", "webgpu", "webgl2"]}, "expectedManifest": {"type": "string"}}})",
+        [this, needProject](const Json& p) {
+            needProject();
+            if (p.has("mode")) {
+                const std::string mode = p["mode"].isString() ? p.getStr("mode") : std::string();
+                if (mode != "auto" && mode != "webgpu" && mode != "webgl2") throw std::runtime_error("mode must be auto, webgpu or webgl2");
+                if (p.has("expectedManifest") && (!p["expectedManifest"].isString() || p.getStr("expectedManifest") != project.manifest.dump()))
+                    throw std::runtime_error("Project settings changed; reload before saving");
+                if (aiverse::build::webGraphicsMode(project.manifest) != mode) {
+                    Json backup = project.manifest;
+                    const Json g = aiverse::build::withWebGraphicsMode(project.manifest, mode);
+                    if (g.size()) project.manifest.set("graphics", g); else project.manifest.erase("graphics");
+                    std::string err;
+                    if (!project.saveManifest(&err, "Manifest: graphics.web")) { project.manifest = std::move(backup); throw std::runtime_error(err); }
+                }
+            }
+            const auto plan = aiverse::build::webGraphicsPlan(project.manifest, project.dir);
+            Json r = ok();
+            r.set("mode", str(plan.mode));
+            r.set("webgpu", Json::fromBool(plan.webgpu));
+            r.set("pack", Json::fromBool(plan.packBytes > 0));   // present in the project (shipped unless webgl2)
+            r.set("packPath", str(aiverse::build::kWebGpuPackPath));
+            r.set("packBytes", Json::number(int64_t(plan.packBytes)));
+            r.set("summary", str(plan.note));
+            r.set("originalManifest", str(project.manifest.dump()));
+            return r;
+        });
+
     add("project_history_status","Inspect bounded project document history (separate from map history).","{}",[this,needProject](const Json&){
         needProject();return project.historyStatus();
     });
@@ -1095,6 +1208,22 @@ void Workspace::registerCoreOps() {
     };
     const auto requireStudioLink=[](const Json&)->Json{throw std::runtime_error("Requires an authenticated HTML5 Studio agent link");};
     addLinked("view_wind","Control forest and nature in the private PHYSIS viewport.",windShowcaseSchema,requireStudioLink);
+    // Collaborative editing (docs/collab.md): the agent works inside the linked Studio's session as that
+    // Studio's agent (own undo stack, its name on every change, its status shown to everyone).
+    addLinked("collab_status","Collaborative session of the linked Studio: link state, participants with cursors/selections/status, recent changes with authors, invite (host only).",
+        R"({"type":"object","properties":{},"additionalProperties":false})",requireStudioLink);
+    addLinked("collab_host","Start hosting the open map as a collaborative session; returns the invite others join with. address: what others dial (default: this machine's LAN address); port 0 = 47390 or a free one. relay: host:port of the developer's own aiverse_collab_relay to host over the internet instead of the LAN.",
+        R"({"type":"object","properties":{"address":{"type":"string"},"port":{"type":"integer","minimum":0,"maximum":65535},"loopbackOnly":{"type":"boolean"},"relay":{"type":"string"},"name":{"type":"string"}},"additionalProperties":false})",requireStudioLink);
+    addLinked("collab_join","Join a collaborative session with an invite (aiverse-collab:1:...); the linked Studio's map is replaced by the session map.",
+        R"({"type":"object","properties":{"invite":{"type":"string"},"name":{"type":"string"}},"required":["invite"],"additionalProperties":false})",requireStudioLink);
+    addLinked("collab_leave","Leave the collaborative session (the map keeps its current state).",
+        R"({"type":"object","properties":{},"additionalProperties":false})",requireStudioLink);
+    addLinked("collab_presence","Tell the other participants what the agent is doing: name, status line, world cursor {x,y,z} and lease (ids it is working on). Selection comes from the Studio selection.",
+        R"({"type":"object","properties":{"name":{"type":"string"},"status":{"type":"string"},"cursor":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"}}},"lease":{"type":"array","items":{"type":"string"}}},"additionalProperties":false})",requireStudioLink);
+    addLinked("collab_undo","Undo the agent's own last map edit in the session; paths someone else changed since are skipped and counted.",
+        R"({"type":"object","properties":{},"additionalProperties":false})",requireStudioLink);
+    addLinked("collab_redo","Redo the agent's own last undone map edit in the session.",
+        R"({"type":"object","properties":{},"additionalProperties":false})",requireStudioLink);
     addLinked("physis_nature_preview","Inspect or control the PHYSIS nature preview in linked Studio.",
         physisNatureCommandSchema,requireStudioLink);
     for(const char* name:{"animation_runtime_status","rig_runtime_status"})
@@ -1212,7 +1341,7 @@ void Workspace::registerCoreOps() {
         for (auto& t : R.types) {
             Json j = Json::object();
             j.set("id", str(t.id)); j.set("name", str(t.name));
-            j.set("kind", str(t.structure ? "structure" : t.resourceNode >= 0 ? "resource" : t.speed.raw > 0 ? "unit" : "object"));
+            j.set("kind", str(t.structure ? "structure" : t.resourceNode >= 0 ? "resource" : t.speed > Real{} ? "unit" : "object"));
             std::string cost;
             for (auto& c : t.cost) cost += std::to_string(c.value.toInt()) + " " + R.resources[c.res].id + " ";
             if (!cost.empty()) j.set("cost", str(cost));
@@ -1873,9 +2002,7 @@ void Workspace::registerCoreOps() {
                     if (p.has("type") && e.type != ps(p, "type")) continue;
                     if (p.has("owner") && e.owner != pi(p, "owner")) continue;
                     if (p.has("rect")) { Shape s = readShape(p); if (e.x < s.x0 || e.x > s.x1 + 1 || e.z < s.y0 || e.z > s.y1 + 1) continue; }
-                    std::vector<std::pair<int, int>> roads;
-                    for (auto [a, b] : map.data.roads) if (a != i && b != i) roads.emplace_back(a > i ? a - 1 : a, b > i ? b - 1 : b);
-                    map.data.roads = roads;
+                    map.data.removeRoadEndpoint(i);
                     map.data.entities.erase(map.data.entities.begin() + i);
                     ++removed;
                 }
@@ -2002,7 +2129,7 @@ void Workspace::registerCoreOps() {
             Simulation sim(cfg, std::make_unique<game::GameCore>());
             const Json simMap = mapForSim(map.toJson(), project.dir);
             sim.setup(project.simRules(simMap), simMap);
-            auto& mod = *dynamic_cast<game::GameCore*>(&sim.module());
+            auto& mod = sim.module().as<game::GameCore>();
             game::AIConfig ai;
             int diff = pi(p, "difficulty", 1);
             ai.thinkTicks = diff == 0 ? 20 : diff == 2 ? 6 : 10;
@@ -2062,7 +2189,6 @@ void Workspace::registerCoreOps() {
                     Json snap = Json::object();
                     snap.set("t", Json::number(int64_t(sim.tick() / sim.tickRate())));
                     Json ps_ = Json::array();
-                    auto& gs = mod.state(sim);
                     for (auto& pl : sim.players()) {
                         Json pj = Json::object();
                         int units = 0, structs = 0;
@@ -2070,7 +2196,7 @@ void Workspace::registerCoreOps() {
                         pj.set("player", Json::number(int64_t(pl.slot)));
                         pj.set("units", Json::number(int64_t(units))); pj.set("structures", Json::number(int64_t(structs)));
                         Json res = Json::object();
-                        for (size_t r = 0; r < mod.rules().resources.size(); ++r) res.set(mod.rules().resources[r].id, Json::number(gs.players[pl.slot].stock[r].toInt()));
+                        for (size_t r = 0; r < mod.rules().resources.size(); ++r) res.set(mod.rules().resources[r].id, Json::number(game::sideEconomy(sim.world(), pl.slot).stock[r].toInt()));
                         pj.set("resources", res);
                         pj.set("alive", Json::fromBool(pl.alive));
                         ps_.push(pj);
@@ -2132,18 +2258,51 @@ void Workspace::registerCoreOps() {
             return r;
         });
 
+    // ---------------------------------------------------------------- project migration (build/project-migrate-5)
+    static_assert(kApiVersionMajor == 5, "project_migrate description names format 5: update it with the API major");
+    add("project_migrate", "Bring the open project to project format 5 (API 5.0, engine/core/ApiVersion.h): renames legacy names that 5.0 "
+        "removes (map \"royale\" -> \"lastStanding\", CMake target aiverse_fps -> aiverse_actor) and writes format 5 into "
+        "the project file. dryRun (default true) only reports the changes, file by file; notices list what cannot be converted "
+        "(4.x saves and replays). Same steps as `aiversebuild --migrate`. Reopen the project after applying.",
+        R"({"properties": {"dryRun": {"type": "boolean", "description": "report only, write nothing; default true"}}})",
+        [this, needProject](const Json& p) {
+            needProject();
+            if (p.has("dryRun") && p["dryRun"].type() != Json::Type::Bool)
+                throw std::runtime_error("project_migrate requires a boolean dryRun.");
+            const bool dry = p.getBool("dryRun", true);
+            if (!dry && isTemplateProject())
+                throw std::runtime_error("Migrate a copy of the installed template.");
+            if (!dry && (map.dirty || project.manifestDirty || project.rulesDirty || building()))
+                throw std::runtime_error("Save changes and finish the build before migrating.");
+            const migrate::MigrationReport rep = migrate::migrateProject(project.dir, dry, engineVersion());
+            Json r = rep.toJson();
+            r.set("ok", Json::fromBool(rep.errors.empty()));
+            r.set("summary", str(rep.text()));
+            return r;
+        });
+
     // ---------------------------------------------------------------- build
     add("build_start", "Package the open game for a platform in the background: macos, ios, android, web, windows, linux, all. Poll build_status. "
         "A missing toolchain ends the build with exit code 3 and a log line AIVERSE_MISSING_TOOLCHAIN <target>: <ids> (toolchain_check / toolchain_install).",
-        R"({"properties": {"target": {"type": "string"}, "config": {"type": "string", "enum": ["Debug", "Release"]}, "installMissing": {"type": "boolean", "description": "install missing toolchains first, see toolchain_check"}, "markup": {"type": "boolean", "description": "Debug build with MARKUP Send to Agent: uses the running Agent Bridge profile (tools/agent_bridge/run_bridge.py); refused for Release"}, "protect": {"type": "boolean", "description": "Release-only protected build (encrypted content, stripped symbols) even if game.json protection.encryptAssets is off; mode, key source and key server come from game.json protection, see set_manifest path protection and docs/protected-build.md; refused for Debug"}, "shaderWarmup": {"type": "string", "enum": ["all", "visible", "after-first-frame"], "description": "web only: which model shaders link before the first map frame in browsers without KHR_parallel_shader_compile (Android Chrome); overrides game.json packaging.targets.web.shaderWarmup, default all"}}, "required": ["target"]})",
+        R"({"properties": {"target": {"type": "string"}, "config": {"type": "string", "enum": ["Debug", "Release"]}, "installMissing": {"type": "boolean", "description": "install missing toolchains first, see toolchain_check"}, "install": {"type": "boolean", "description": "android only: adb install -r on the connected phone and start the app; with markup the app also pairs with the Agent Bridge by itself, no code to type"}, "markup": {"type": "boolean", "description": "build with MARKUP Send to Agent: uses the running Agent Bridge profile (tools/agent_bridge/run_bridge.py); Debug unless MARKUP in Release is on: markupRelease or game.json markup.release"}, "markupRelease": {"type": "boolean", "description": "Release build that still carries MARKUP, LivePatch and the Agent Bridge client, for testers only: never publish it; refused with protect or a protected project, game.json protection.encryptAssets; game.json markup.release, set in the Studio Build window, does the same, see docs/markup.md"}, "protect": {"type": "boolean", "description": "Release-only protected build (encrypted content, stripped symbols) even if game.json protection.encryptAssets is off; mode, key source and key server come from game.json protection, see set_manifest path protection and docs/protected-build.md; refused for Debug"}, "shaderWarmup": {"type": "string", "enum": ["all", "visible", "after-first-frame"], "description": "web only: which model shaders link before the first map frame in browsers without KHR_parallel_shader_compile (Android Chrome); overrides game.json packaging.targets.web.shaderWarmup, default all"}}, "required": ["target"]})",
         [this](const Json& p) {
             const bool markup = p.getBool("markup");
-            if (markup && ps(p, "config", "Debug") != "Debug") throw std::runtime_error("markup: MARKUP is Debug-only, never in Release");
+            const bool markupRelease = p.getBool("markupRelease") || project.manifest["markup"].getBool("release", false);
+            const std::string config = ps(p, "config", markup && !p.getBool("markupRelease") ? "Debug" : "Release");
+            if (markup && config != "Debug" && !markupRelease)
+                throw std::runtime_error("markup: MARKUP is Debug-only unless MARKUP in Release is on (markupRelease or game.json markup.release)");
             const bool protect = p.getBool("protect");
-            if (protect && (markup || ps(p, "config", "Release") != "Release"))
+            if (protect && (markup || config != "Release"))
                 throw std::runtime_error("protect: protected builds are Release-only (never with MARKUP / Debug)");
+            if (config == "Release" && markupRelease && (protect || project.manifest["protection"].getBool("encryptAssets", false)))
+                throw std::runtime_error("markupRelease: MARKUP in Release cannot be combined with the protected build; turn one of them off");
             std::string extra = p.getBool("installMissing") ? "--install-missing" : "";
             if (markup) extra += std::string(extra.empty() ? "" : " ") + "--markup";
+            if (p.getBool("markupRelease")) extra += std::string(extra.empty() ? "" : " ") + "--markup-release";
+            if (p.getBool("install")) {
+                if (ps(p, "target") != "android") throw std::runtime_error("install: Android target only");
+                extra += std::string(extra.empty() ? "" : " ") + "--install";
+            }
             if (protect) extra += std::string(extra.empty() ? "" : " ") + "--protect";
             if (p.has("shaderWarmup")) {
                 const std::string w = ps(p, "shaderWarmup");
@@ -2151,7 +2310,7 @@ void Workspace::registerCoreOps() {
                     throw std::runtime_error("shaderWarmup: expected all, visible or after-first-frame");
                 extra += std::string(extra.empty() ? "" : " ") + "--shader-warmup " + w;
             }
-            startBuild(ps(p, "target"), markup ? "Debug" : ps(p, "config", "Release"), extra);
+            startBuild(ps(p, "target"), config, extra);
             Json r = ok();
             r.set("summary", str("Сборка " + ps(p, "target") + " запущена"));
             return r;
@@ -2195,7 +2354,7 @@ void Workspace::registerCoreOps() {
     addLinked("play_start","Launch the open map or client menu in the HTML Studio Game window.",
         R"({"properties":{"speed":{"type":"number"},"human":{"type":"integer"},"device":{"type":"string"},"client":{"type":"boolean"}}})",requireStudioLink);
     addLinked("play_stop", "Stop the Studio play-test and return to editing.", "{}",requireStudioLink);
-    gui("region_ownership_diagnostics", "Read last successful live region ownership reconciliation; requires running editor simulation.", "{}");
+    addLinked("region_ownership_diagnostics", "Read the last successful live region ownership reconciliation of the Studio Game window match.", "{}", requireStudioLink);
     addLinked("editor_select","Select map entities by docs with optional focus, inspect a project rule by key, the map, a named area, a region letter, a zero-based entity or a one-based player, or clear selection.",R"({"properties":{"docs":{"type":"array","items":{"type":"integer","minimum":0}},"refs":{"type":"array","items":{"type":["integer","string"]}},"epoch":{"type":"string"},"focus":{"type":"boolean"},"kind":{"type":"string","enum":["entity","player","area","region","type","resource","tech","faction","map","none"]},"key":{"type":"string"},"index":{"type":"integer","minimum":0}}})",requireStudioLink);
     addLinked("geometry_stats","Read the last rendered Studio Scene geometry counters and completed GPU timings.","{}",requireStudioLink);
     addLinked("editor_theme","Set Studio theme and accent.",R"({"properties":{"mode":{"type":"string","enum":["dark","light"]},"accent":{"type":"string","enum":["blue","violet","teal","orange"]}}})",requireStudioLink);
@@ -2204,16 +2363,39 @@ void Workspace::registerCoreOps() {
     addLinked("world_entities","List and group filtered objects in the edit or play world.",R"({"properties":{"filter":{"type":"string"},"group":{"type":"array","items":{"type":"string"}},"limit":{"type":"integer"}}})",requireStudioLink);
     addLinked("world_entity","Inspect a world object by reference or map index.",R"({"properties":{"ref":{"type":"integer","minimum":1},"doc":{"type":"integer","minimum":0}}})",requireStudioLink);
     addLinked("editor_windows","List HTML Studio panels and their open state.", "{}",requireStudioLink);
+    addLinked("editor_ui","Open a Studio panel, press a view toggle in it and choose dropdown options, without the pointer or window focus. Returns a request number; read the outcome and the panel's dropdowns and views with editor_ui_state.",
+        R"({"properties":{"panel":{"type":"string"},"view":{"type":"string"},"model":{"type":"string"},"choose":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label","value"]}}}})",requireStudioLink);
+    addLinked("editor_ui_state","Outcome of the last editor_ui request: done, ok or error, the window and the panel's dropdowns (label, value, options) and views (label, pressed).","{}",requireStudioLink);
     addLinked("play_status", "Current Studio play-test time, players, resources, units and result.", "{}",requireStudioLink);
-    gui("play_units", "Live objects of the running play-test: id (for play_command), map name, type, owner, position, hp, orders, statuses. "
-        "Filter by owner / type; at most 'limit' (default 200).",
-        R"({"properties": {"owner": {"type": "integer"}, "type": {"type": "string"}, "limit": {"type": "integer"}}})");
-    registerOp({"play_command", "Issue a player command in the running play-test, exactly like player input (the user sees it live). command: " +
-        commandNames() + ". " + kCommandHelp, schema((std::string(R"({"properties": {)") + commandSchemaProps() + R"(}, "required": ["command"]})").c_str()),
-        [](const Json&) -> Json { throw std::runtime_error("Open HTML5 Studio and connect its agent link to use this tool"); }, true});
-    gui("device_list", "Device presets for the simulator (phones, tablets, desktops).", "{}");
-    gui("device_set", "Show the viewport in a device frame (resolution, notch/safe area, orientation) like a phone simulator. 'none' turns it off.",
-        R"({"properties": {"device": {"type": "string"}, "orientation": {"type": "string", "enum": ["portrait", "landscape"]}}, "required": ["device"]})");
+    // Play-test and preview tools served by the linked HTML5 Studio (the ImGui editor that served them
+    // was removed in 5.0). Shared logic: SimTools (play_*, regions), Devices.h (device_*).
+    addLinked("play_units", kPlayUnitsDescription, kPlayUnitsSchema, requireStudioLink);
+    registerOp({"play_command", playCommandDescription(), schema(playCommandSchema().c_str()), requireStudioLink, false, true});
+    registerOp({"device_list", "Device presets of the Game window simulator: id, name, group, size in points and pixels, scale, "
+        "safe-area insets (portrait and landscape), cut-out, touch, GPU tier. Optional 'filter' matches name, id or group.",
+        schema(R"({"properties": {"filter": {"type": "string"}}})"), [](const Json& p) { return deviceListJson(p.getStr("filter")); }});
+    addLinked("device_set", "Frame the Studio Game window as a device (phone simulator) or 'none'; orientation portrait | landscape; "
+        "'safeArea' shows the safe-area insets. Keeps the current value of an omitted key.",
+        R"({"properties": {"device": {"type": "string"}, "orientation": {"type": "string", "enum": ["portrait", "landscape"]}, "safeArea": {"type": "boolean"}}})",
+        requireStudioLink);
+    addLinked("animation_assets_open", "Open the Studio Animation Assets panel (Humanoid Avatar, Ragdoll, Montage, Root Motion). "
+        "Returns a request number; read the outcome with editor_ui_state.", "{}", requireStudioLink);
+    addLinked("fx_preview", "Play fx/<effect>.json in the Studio Effects panel preview (its own native viewport), then view_screenshot "
+        "{window: 'all'} shows it. Options: loop, moving (circles the emitter), speed 0.1..2, quality off | low | medium | high. "
+        "{stop: true} closes the preview. Returns a request number; read the outcome with editor_ui_state. Refused while the "
+        "panel has unsaved edits.",
+        R"({"properties": {"effect": {"type": "string"}, "loop": {"type": "boolean"}, "moving": {"type": "boolean"}, "speed": {"type": "number", "minimum": 0.1, "maximum": 2}, "quality": {"type": "string", "enum": ["off", "low", "medium", "high"]}, "stop": {"type": "boolean"}}})",
+        requireStudioLink);
+    addLinked("material_preview", "Show a library material in the Studio Materials panel GPU preview, then call "
+        "view_screenshot {window: 'all'}. Without material the panel previews its selection. Returns a request number; read the outcome "
+        "with editor_ui_state.",
+        R"({"properties": {"material": {"type": "string", "description": "library material name"}}})",
+        requireStudioLink);
+    addLinked("shader_graph_preview", "Open a saved (name) or inline (graph) shader graph in the Studio Shader Graph panel. Refuses to "
+        "replace unsaved edits. Returns a request number; read the outcome with editor_ui_state and shader_graph_preview_status.",
+        R"({"properties": {"name": {"type": "string"}, "graph": {"type": "object"}}})", requireStudioLink);
+    addLinked("shader_graph_preview_status", "Shader Graph panel state reported by Studio (graph name, unsaved edits, compile "
+        "diagnostic) and the native preview GPU diagnostic. Call after the panel rendered a frame.", "{}", requireStudioLink);
 }
 
 } // namespace aiverse::editor

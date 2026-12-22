@@ -3,6 +3,30 @@
   "about": "Intent glossary for tools/skills/catalog.py: the words people use for a feature, in Russian and English, mapped to the owning skills and the supported way to use it. Each phrase is a list of word stems; a query matches when every stem starts some word of the query. Source of the answers: the linked docs; keep them short and update them with the owner doc. Issues #443, #482, #483.",
   "intents": [
     {
+      "id": "weather-simulation",
+      "phrases": [
+        "rain snow wind world",
+        "simulate rain snow",
+        "weather affect world",
+        "weather chang world",
+        "дожд снег ветер мир",
+        "дожд снег ветр мир",
+        "симуляц дожд снег",
+        "погод влия мир",
+        "погод меня мир"
+      ],
+      "skills": [
+        "aiverse-physis"
+      ],
+      "owner": "PHYSIS (engine/physis/PhysisEnvironment.h)",
+      "use": "Configure the map's physis block with a grid and climate. Read wind, rain, snow and surface wetness from the simulation cells.",
+      "webgl2": "Weather state runs in the simulation independently of the renderer.",
+      "fallback": "For presentation-only showers and gusts, see aiverse-weather-timeline.",
+      "docs": [
+        "docs/physis.md"
+      ]
+    },
+    {
       "id": "contact-shadows",
       "phrases": [
         "contact shadow",
@@ -148,7 +172,8 @@
       "webgl2": "Needs half-float colour rendering (EXT_color_buffer_float); auto uses it on High, on also on Medium. This is HDR rendering resolved to SDR, not HDR10 output.",
       "fallback": "Unavailable format or failed allocation falls back to the RGBA8 path automatically.",
       "docs": [
-        "docs/hdr.md"
+        "docs/hdr.md",
+        "skills/visuals/aiverse-prisma/references/bright-sun-and-interiors.md"
       ]
     },
     {
@@ -177,7 +202,8 @@
       "fallback": "Baked lighting for the browser; keep dynamic GI for native targets.",
       "docs": [
         "docs/lightbake.md",
-        "docs/probe-gi.md"
+        "docs/probe-gi.md",
+        "docs/web-lighting-troubleshooting.md"
       ]
     },
     {
@@ -229,7 +255,8 @@
       "fallback": "postfx_estimate for the budget, view_postfx {quality: low} for weak devices.",
       "docs": [
         "docs/prisma.md",
-        "docs/postfx.md"
+        "docs/postfx.md",
+        "skills/visuals/aiverse-prisma/references/bright-sun-and-interiors.md"
       ]
     },
     {
@@ -293,14 +320,15 @@
       "phrases": [
         "first person",
         "fps camera",
-        "walk around",
-        "walkable",
         "camera movement",
         "wasd",
         "от перв лиц",
-        "ходить",
-        "ходьб",
-        "управлен камер"
+        "управлен камер",
+        "ходить от перв",
+        "walk first person",
+        "walkable level",
+        "walk around the level",
+        "walk around the scene"
       ],
       "skills": [
         "aiverse-input",
@@ -340,7 +368,35 @@
       "fallback": "",
       "docs": [
         "docs/overview.md",
-        "skills/workflow/aiverse-release-build/SKILL.md"
+        "skills/workflow/aiverse-release-build/SKILL.md",
+        "examples/web-walk-project/README.md",
+        "docs/renderbench-walk-web.md"
+      ]
+    },
+    {
+      "id": "visual-regression",
+      "phrases": [
+        "regression capture",
+        "before after",
+        "screenshot compar",
+        "frame time",
+        "p95",
+        "visual regress",
+        "регресс",
+        "до и после",
+        "сравн снимк",
+        "время кадр"
+      ],
+      "skills": [
+        "aiverse-qa-pass"
+      ],
+      "owner": "Renderbench walk (apps/renderbench) and tools/web/walk_regress.mjs",
+      "use": "Name poses in walk.poses, then node tools/web/walk_regress.mjs --poses a,b --out before; edit, rebuild, rerun with --out after --compare before. Prints PSNR, changed pixels and frame pacing p50/p95 per pose; summary.json for agents.",
+      "webgl2": "Runs in Chromium against a served web build; GPU pass timings only where the browser exposes timer queries (report says gpuTimingSupported).",
+      "fallback": "Native: --walk --start <pose> --capture still.ppm --output report.json.",
+      "docs": [
+        "docs/renderbench-walk-web.md",
+        "docs/web-lighting-troubleshooting.md"
       ]
     },
     {
@@ -363,7 +419,371 @@
       "webgl2": "",
       "fallback": "",
       "docs": [
-        "docs/agents/using-aiverse.md"
+        "docs/agents/using-aiverse.md",
+        "examples/web-walk-project/README.md",
+        "docs/renderbench-walk-web.md"
+      ]
+    },
+    {
+      "id": "save-game",
+      "phrases": [
+        "save game",
+        "savegame",
+        "autosave",
+        "save progress",
+        "checkpoint",
+        "сохранен",
+        "сохранить игр",
+        "автосохранен",
+        "автосейв",
+        "сохранять прогресс",
+        "запомина прогресс",
+        "чекпоинт",
+        "everything resets",
+        "resets when",
+        "stick for next time",
+        "keep for next time",
+        "when i come back",
+        "всё моё",
+        "все мое",
+        "было на месте",
+        "зайду завтра",
+        "не сбрасывал",
+        "сбрасывается",
+        "сохранялось"
+      ],
+      "skills": [
+        "aiverse-save-migrations",
+        "aiverse-persistent-world"
+      ],
+      "owner": "Saves (aiverse-save-migrations); durable world ledger (aiverse-persistent-world)",
+      "use": "Versioned save state with migrations and checksummed backups; long-running worlds use the persistent world ledger. Simulation state is ECS and saved with the world.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "",
+      "docs": [
+        "docs/native-ecs-persistence.md"
+      ]
+    },
+    {
+      "id": "loot-drops",
+      "phrases": [
+        "loot",
+        "drops",
+        "treasure",
+        "chest",
+        "potion",
+        "лут",
+        "дроп",
+        "выпада",
+        "сундук",
+        "монетк",
+        "зель",
+        "хилк",
+        "сокровищ",
+        "drops loot",
+        "coins",
+        "item drop",
+        "выпадение"
+      ],
+      "skills": [
+        "aiverse-loot-tables",
+        "meta-loot",
+        "aiverse-inventory"
+      ],
+      "owner": "Loot tables (aiverse-loot-tables); meta chests (meta-loot)",
+      "use": "Weighted loot with exclusions and a guaranteed rare threshold; chests with pity and duplicate protection on the meta side. Studio games: call rules_schema without a path and configure the data block before writing Lua.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "",
+      "docs": []
+    },
+    {
+      "id": "inventory-crafting",
+      "phrases": [
+        "inventory",
+        "craft",
+        "crafting",
+        "trade",
+        "trading",
+        "item slot",
+        "инвентар",
+        "крафт",
+        "обмен",
+        "торгов",
+        "ячейк",
+        "стак",
+        "stack items",
+        "stacks",
+        "стаки"
+      ],
+      "skills": [
+        "aiverse-inventory",
+        "aiverse-ecs-inventory",
+        "meta-economy"
+      ],
+      "owner": "Inventory (aiverse-inventory, ECS transactions in aiverse-ecs-inventory)",
+      "use": "Stacked inventory with weight / slot limits, atomic transfer, equipment and crafting; shop and currencies on the meta side (meta-economy). Studio games: call rules_schema without a path and configure the data block before writing Lua.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "",
+      "docs": []
+    },
+    {
+      "id": "building-placement",
+      "phrases": [
+        "construction",
+        "build on grid",
+        "place building",
+        "furniture",
+        "строительств",
+        "строить",
+        "постро",
+        "мебел",
+        "building placement",
+        "размещение построек"
+      ],
+      "skills": [
+        "aiverse-construction",
+        "aiverse-building-gen"
+      ],
+      "owner": "Construction grids (aiverse-construction); procedural buildings (aiverse-building-gen)",
+      "use": "Grid placement checks, resource explanations, refunds and native construction commands; enterable procedural buildings for level geometry.",
+      "webgl2": "Placement is data; generated buildings render on every backend.",
+      "fallback": "",
+      "docs": [
+        "docs/wall-authoring.md"
+      ]
+    },
+    {
+      "id": "bots-ai-opponents",
+      "phrases": [
+        "bots",
+        "ai opponent",
+        "computer player",
+        "flank",
+        "enemy ai",
+        "противник ии",
+        "компьютерн игрок",
+        "обход с фланг",
+        "сбоку",
+        "фланг",
+        "боты",
+        "ботов",
+        "бота",
+        "ботам"
+      ],
+      "skills": [
+        "aiverse-bots-configure",
+        "aiverse-action-bots",
+        "aiverse-behavior"
+      ],
+      "owner": "Computer players (aiverse-bots-configure, docs/bots.md); action bots; behaviour AI",
+      "use": "Configure rules.ai and play styles first; action bots for melee / shooter tactics; GOAP / HTN / BT behaviour for NPCs.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "",
+      "docs": [
+        "docs/bots.md"
+      ]
+    },
+    {
+      "id": "economy-shop",
+      "phrases": [
+        "shop",
+        "store",
+        "currency",
+        "purchase",
+        "in-app",
+        "donate",
+        "skins",
+        "money",
+        "магазин",
+        "валют",
+        "покупк",
+        "донат",
+        "задонат",
+        "скин",
+        "деньг",
+        "dress up",
+        "cosmetic",
+        "paint gun",
+        "paint their gun",
+        "paid with",
+        "pay with card",
+        "одеться",
+        "переодеть",
+        "раскрасить",
+        "косметик",
+        "за монетк",
+        "за карт"
+      ],
+      "skills": [
+        "meta-economy",
+        "aiverse-economy-model"
+      ],
+      "owner": "Meta economy (meta-economy); design-time model (aiverse-economy-model)",
+      "use": "Shop offers, currencies, crafting rewards and payments on the meta server; tune prices and pacing with the economy model.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "",
+      "docs": [],
+      "exclude": [
+        "stock market",
+        "stock price",
+        "котировк",
+        "бирж"
+      ]
+    },
+    {
+      "id": "boss-fight",
+      "phrases": [
+        "boss",
+        "enrage",
+        "boss phase",
+        "босс",
+        "ярост",
+        "фаз босс"
+      ],
+      "skills": [
+        "aiverse-boss-encounters"
+      ],
+      "owner": "rules encounters (docs/encounters.md); telegraphed attacks (aiverse-boss-encounters)",
+      "use": "rules \"encounters.bosses\" gives phases and enrage. It steers only units of monster players (\"monsters\": true) and hostile creeps (owner 255): an enemy boss needs such a player or creep; phases for a unit the player hires stay in Lua.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "Lua for a boss on the player's own side.",
+      "docs": [
+        "docs/encounters.md"
+      ]
+    },
+    {
+      "id": "leaderboard-social",
+      "phrases": [
+        "leaderboard",
+        "ranking",
+        "clan",
+        "guild",
+        "chat",
+        "лидерборд",
+        "таблиц лидер",
+        "рейтинг",
+        "клан",
+        "гильди",
+        "чат"
+      ],
+      "skills": [
+        "meta-social"
+      ],
+      "owner": "Meta social (meta-social)",
+      "use": "Leaderboards, ranking, chat and moderation on the meta server (not a catalog package: package_search will not list it).",
+      "webgl2": "Client calls the meta protocol from the browser.",
+      "fallback": "",
+      "docs": [],
+      "exclude": [
+        "discord",
+        "дискорд",
+        "telegram",
+        "телеграм"
+      ]
+    },
+    {
+      "id": "quests",
+      "phrases": [
+        "quest",
+        "mission",
+        "objective",
+        "квест",
+        "задани",
+        "миссия",
+        "hand out jobs",
+        "active tasks",
+        "list of tasks",
+        "task list",
+        "дают задани",
+        "список задач",
+        "поручени"
+      ],
+      "skills": [
+        "aiverse-quest-journal",
+        "meta-quests"
+      ],
+      "owner": "Quest journal (aiverse-quest-journal); meta quests (meta-quests)",
+      "use": "Quests as data: stages, counted and optional objectives, branches, prerequisites, time limits; daily / compound quests on the meta side.",
+      "webgl2": "No rendering dependency.",
+      "fallback": "",
+      "docs": []
+    },
+    {
+      "id": "sound-music",
+      "phrases": [
+        "sound",
+        "music",
+        "soundtrack",
+        "footstep",
+        "sfx",
+        "звук",
+        "музык",
+        "саундтрек",
+        "топот",
+        "шаги звук"
+      ],
+      "skills": [
+        "aiverse-audio"
+      ],
+      "owner": "audio.json (aiverse-audio)",
+      "use": "Sounds, buses, music and event bindings in audio.json, verified by recording the mix.",
+      "webgl2": "Web Audio in the browser.",
+      "fallback": "",
+      "docs": [
+        "docs/uiwindows-audio-import.md"
+      ]
+    },
+    {
+      "id": "planet-creatures",
+      "phrases": [
+        "populate world",
+        "populate planet",
+        "creatures for",
+        "alien creature",
+        "evolve creature",
+        "predator legs",
+        "заселить мир",
+        "засели мир",
+        "заселить планет",
+        "существ для",
+        "хищник ног",
+        "инопланетн существ",
+        "flora fauna",
+        "plants animals",
+        "animals plants",
+        "procedural animal",
+        "procedural plant",
+        "procedural creature",
+        "generate creature",
+        "generate animal",
+        "creature generat",
+        "planet life",
+        "exoplanet life",
+        "alien life",
+        "флор фаун",
+        "растен животн",
+        "животн растен",
+        "процедурн животн",
+        "процедурн растен",
+        "процедурн существ",
+        "генерац животн",
+        "генерац растен",
+        "генерац существ",
+        "сгенерир животн",
+        "сгенерир растен",
+        "сгенерир существ",
+        "жизн на планет",
+        "жизн экзопланет",
+        "инопланетн жизн"
+      ],
+      "skills": [
+        "aiverse-genesis-world"
+      ],
+      "owner": "GENESIS SDK plugin (external, AIVERSE-SDK-GENESIS repository): Studio plugin for designers, C++ game kit for games",
+      "use": "Studio: MCP genesis_world with preset/planet keys, seed, style, budgetMs and creatures [{role, count, legs, scary, minSizeMm, maxSizeMm}] and summary:true; genesis_describe drafts a request from text, genesis_catalog saves and lists worlds, genesis_share gives world codes, timeline/atEpoch/interventions steer evolution. Report design.requests[].unmet, warnings and evolution.events. Own C++ game: copy templates/planet-game of the GENESIS repository (plugin compiled from plugins/genesis/src/*.cpp, engine runtime at the revision pinned in its AGENTS.md); plugin method world with {\"preset\"|\"planet\":<catalogue id>|own keys, \"schema\":30}, then src/Kit.h: kit::read (reply to plans), kit::bakeAnimal / kit::bakePlant (skinned GLB with gait, swim, flight and emotion clips in 10-100 ms, load with render::loadModel), kit::species + kit::config for living::World (herds, hunters, reactions to the player), kit::Animator for clips. Offline photoreal bake: examples/world.py.",
+      "fallback": "Without the plugin the tools and the world method are absent: install GENESIS (Studio Plugin Manager, or clone it into the game's plugins/genesis); do not imitate creatures with other tools.",
+      "docs": [
+        "skills/world/aiverse-genesis-world/SKILL.md"
       ]
     }
   ]

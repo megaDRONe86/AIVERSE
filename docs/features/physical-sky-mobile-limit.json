@@ -1,0 +1,201 @@
+{
+  "schema": 1,
+  "id": "physical-sky-mobile-limit",
+  "owner": "prisma",
+  "changed_paths": [
+    "demos/physical-sky-mobile/web/.gitattributes",
+    "demos/physical-sky-mobile/web/build.sh",
+    "demos/physical-sky-mobile/web/index.html",
+    "demos/physical-sky-mobile/web/sky.cpp",
+    "demos/physical-sky-mobile/web/viewer.js",
+    "docs/agent-handoffs/physical-sky-mobile-limit-initial.md",
+    "docs/agents/lighting.md",
+    "docs/devlog/entries/2026-12-16-lighting-mobile-sky.json",
+    "docs/devlog/live/entries/2026-12-16.json",
+    "docs/devlog/live/site.json",
+    "docs/devlog/media/2026-12-16-lighting-mobile-sky/02.png",
+    "docs/devlog/systems.json",
+    "docs/evidence/physical-sky-android-web-5.json",
+    "docs/evidence/physical-sky-android-web-5.log.txt",
+    "docs/evidence/physical-sky-browser-5.json",
+    "docs/evidence/physical-sky-browser-5.log.txt",
+    "docs/evidence/physical-sky-native-mobile-5.json",
+    "docs/evidence/physical-sky-native-mobile-5.log.txt",
+    "docs/features/physical-sky-mobile-limit.json",
+    "docs/handoffs/prisma-stage-mobile-sky-616.md",
+    "docs/physical-sky.md",
+    "engine/render/MobileGlslPolicy.h",
+    "engine/render/PhysicalSky.cpp",
+    "tests/render/physical_sky.cpp",
+    "tests/render/physical_sky_web.cjs",
+    "tests/site_web_demos.py"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": true,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "PhysicalSky adds native Android Vulkan and iOS Metal checks before the existing GLSL fallback. All passes share the capped settings.",
+      "evidence": [
+        "engine/render/PhysicalSky.cpp",
+        "tests/render/physical_sky.cpp"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Only the sky budget changes. Renderer3D and other GLSL consumers retain their original classifier. GPU-TWIN: exempt — draw-time selection of an existing shader budget.",
+      "evidence": [
+        "engine/render/MobileGlslPolicy.h",
+        "engine/render/Renderer3D.cpp",
+        "engine/render/PhysicalSky.cpp"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "The renderer and sky public headers match the base. Existing draw calls keep their authored settings.",
+      "evidence": [
+        "docs/evidence/physical-sky-native-mobile-5.json",
+        "tests/render/physical_sky.cpp",
+        "docs/evidence/sky-internal-policy-616.json"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "The existing sky recipe links the updated quality limits and identifies mobile testing guidance.",
+      "evidence": [
+        "skills/visuals/aiverse-physical-sky/SKILL.md",
+        "docs/physical-sky.md"
+      ]
+    },
+    "mcp": {
+      "status": "not_applicable",
+      "note": "Draw-time limit only. No new operation or editable property.",
+      "evidence": []
+    },
+    "studio": {
+      "status": "not_applicable",
+      "note": "No change to the authoring bridge or panel.",
+      "evidence": []
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "The effective GPU budget is derived at draw time and has no inspector setting.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "not_applicable",
+      "note": "No serialized changes. Authored values are kept.",
+      "evidence": []
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "No new effect, node or graph connection.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "pass",
+      "note": "Historical #616 A05s game run with GLES3 showed 398/400 presentations, zero GPU faults and 2.3 fps. Isolated sky draw and glFinish took 689–696 ms at 640 × 360. New Android measurements are pending. Web SIMD128 reduced the staged bundle by 1,006 bytes.",
+      "evidence": [
+        "docs/evidence/physical-sky-android-web-5.json",
+        "docs/agent-handoffs/physical-sky-mobile-limit-2026-12-16.md",
+        "docs/handoffs/prisma-stage-mobile-sky-616.md",
+        "docs/agent-handoffs/physical-sky-mobile-limit-initial.md"
+      ]
+    },
+    "platforms": {
+      "status": "not_run",
+      "note": "Both Android ARM64 probes linked. The A05s was locked and its slot was released. The historical #616 Adreno 610 GLES3 run predates this change. Mac Metal, WebGL 2 and 16-slot WebGPU comparisons passed. New mobile GLES3, Vulkan, iOS Metal, mobile browsers and native higher-slot WebGPU measurements are outstanding.",
+      "evidence": [
+        "docs/evidence/physical-sky-android-web-5.json",
+        "docs/evidence/physical-sky-browser-5.json",
+        "docs/evidence/physical-sky-native-mobile-5.json",
+        "docs/handoffs/prisma-stage-mobile-sky-616.md",
+        "docs/evidence/sky-internal-policy-616.json",
+        "docs/agent-handoffs/physical-sky-mobile-limit-initial.md"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "Uses existing renderer and graphics headers. No extra link target is needed for backend selection.",
+      "evidence": [
+        "engine/render/Renderer3D.h",
+        "docs/evidence/sky-internal-policy-616.json"
+      ]
+    },
+    "headless": {
+      "status": "not_applicable",
+      "note": "This affects the rendering pass only.",
+      "evidence": []
+    },
+    "examples": {
+      "status": "pass",
+      "note": "The standalone WebGL 2 demo compares requested settings with the effective mobile budget in a fixed view. The preset remains applicable.",
+      "evidence": [
+        "examples/render/physical-sky.json",
+        "docs/physical-sky.md",
+        "demos/physical-sky-mobile/web/sky.cpp",
+        "demos/physical-sky-mobile/web/index.html"
+      ]
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Mac physical_sky CTest and NDEBUG host probe with the Android preprocessor flag passed. The separate Metal experiment measured zero maximum RGB error against Low without shafts for both day and night. The focused rerun passed along with all 11 web demo tests. On Mac, four WebGL scenes and 40 WebGPU comparisons matched the Low reference. The synced standalone SIMD128 and fallback builds produced eight identical scene hashes on Mac Chrome.",
+      "evidence": [
+        "docs/evidence/physical-sky-android-web-5.json",
+        "docs/evidence/physical-sky-browser-5.json",
+        "docs/evidence/physical-sky-native-mobile-5.json",
+        "docs/evidence/sky-internal-policy-616.json",
+        "tests/render/physical_sky.cpp",
+        "docs/agent-handoffs/physical-sky-mobile-limit-initial.md",
+        "tests/render/physical_sky_web.cjs",
+        "tests/site_web_demos.py",
+        "docs/evidence/physical-sky-android-web-5-14bc1acc.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "The PRISMA handoff records native target coverage, local HDR comparisons, limits and the remaining device matrix.",
+      "evidence": [
+        "docs/agent-handoffs/physical-sky-mobile-limit-2026-12-16.md",
+        "docs/handoffs/prisma-stage-mobile-sky-616.md",
+        "docs/agent-handoffs/physical-sky-mobile-limit-initial.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "The mobile limit section explains which devices receive the cap and why.",
+      "evidence": [
+        "docs/physical-sky.md"
+      ]
+    },
+    "publishing": {
+      "status": "not_run",
+      "note": "Local RU/EN update separates historical A05s speed and presentation from current results. Retained the original A05s and WebGL captures. Rebuilt and staged the SIMD128 demo. The site check passed 298 entries. Live publishing awaits integration.",
+      "evidence": [
+        "docs/evidence/physical-sky-android-web-5.json",
+        "docs/evidence/physical-sky-browser-5.json",
+        "docs/handoffs/prisma-stage-mobile-sky-616.md",
+        "docs/agent-handoffs/physical-sky-mobile-limit-initial.md",
+        "docs/devlog/media/2026-12-16-lighting-mobile-sky/01.png",
+        "docs/devlog/entries/2026-12-16-lighting-mobile-sky.json",
+        "docs/devlog/media/2026-12-16-lighting-mobile-sky/02.png",
+        "demos/physical-sky-mobile/web/build.sh"
+      ]
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-physical-sky"
+    ],
+    "mcp_tools": [],
+    "studio_panels": [],
+    "studio_methods": []
+  },
+  "test_reports": [
+    "docs/evidence/physical-sky-android-web-5-14bc1acc.json"
+  ]
+}

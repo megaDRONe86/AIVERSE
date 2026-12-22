@@ -46,7 +46,7 @@ inline std::optional<std::uint64_t> observerDistance(const World& w,Entity actor
     const auto* a=w.tryGetConst<Transform>(actor);
     const auto* b=w.tryGetConst<Transform>(observer);
     if(!a||!b)return {};
-    const auto d=[](Fixed a,Fixed b){
+    const auto d=[](Real a,Real b){
         const auto x=a.floorInt(),y=b.floorInt();
         return x>=y?std::uint64_t(x)-std::uint64_t(y):std::uint64_t(y)-std::uint64_t(x);
     };
@@ -70,7 +70,9 @@ inline void prepareCollective(g::GameCore& game,Simulation& sim,const Collective
                 !aiGameOrderActor(game,sim,b.actor,b.owner))return;
             AiGroupMember m;m.id=b.actor.packed();m.leaderEligible=true;
             m.leadership=static_cast<std::int16_t>(p->personality.traits[static_cast<std::size_t>(AiTrait::Discipline)]);
-            const auto& grid=game.state(sim).grid;
+            const auto* state=read.resourceConst<g::GameState>();
+            if(!state)return;
+            const auto& grid=state->grid;
             for(std::size_t k=0;k<route.members.size();++k){
                 const auto& lane=route.members[k];
                 if(grid.passableAt(lane.points[0],game.rules().types[u->type].pathLayer)&&

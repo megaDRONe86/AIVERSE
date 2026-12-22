@@ -243,6 +243,10 @@ docs/handoffs/prisma-stage-night-sky-2026-11-30.md.
 
 - **One governor**: `render::QualityGovernor` (`engine/render/QualityGovernor.h`) stays the only frame-time governor of
   shadow / light / material tiers; `RtQualityGovernor` keeps GPU timings for RT reflections. Do not add another.
+- **Seconds-per-frame devices (2026-12-14)**: a sustained run of long frames (3+ frames clamped to 250 ms) ends the
+  30-frame warmup and counts each frame as 1 s of window / cooldown time (`kLongFrameSeconds`), so software GL or a
+  weak GPU under a heavy scene starts stepping down within a few dozen frames instead of after minutes of wall time.
+  Test: `lighting_quality_governor` (crawl case). Handoff: docs/agent-handoffs/quality-governor-long-frames.md.
 - **Absolute bound = minimum frame rate**: a frame over `absoluteSlowMs()` = 1000 / `minFps()` x 1.1 is slow whatever the
   best frame was, so a device that is slow from its first frame steps down (a 68 ms phone used to keep its start tiers).
   `setMinFps` (default `kDefaultMinFps` = 30, kept across `reset`, 0 = off; env `AIVERSE_ADAPTIVE_MIN_FPS`) is the floor
@@ -466,3 +470,58 @@ baked presentation data that no simulation reads; the user declined a fixed-poin
 is checked against the CPU by tolerance (PSNR >= 40 dB, mean abs <= 0.5 % of peak, mask <= 1/255; tests
 `bake_gpu_*`). Details: docs/compute-gpu.md "Lightmap baker", docs/lightbake.md "GPU path".
 
+
+## Dynamic GI host: WebGL2 controls (2026-12-12, renderbench-gi-webgl2, 4.1.0)
+
+`engine/render/DynamicGiHost.h` recipe keys for CPU GI (WebGL2, no compute): `maxProbesPerFrame` (1..1024;
+default 4 raised to probes/240, at most 64; the `cpuBudgetMs` time budget still caps it), `indirectIntensity`
+(0..16, scales every published GI source; stored sources stay unscaled, so time-of-day and light dimmers keep
+working), `showWhileConverging` (present the partly traced CPU atlas). CPU progress is logged every 10 % and
+exposed as `progress()`. No GPU twin change: the CPU and GPU bridges are untouched; only the host publishes
+scaled copies. Docs: `docs/renderbench-walk-web.md` "Dynamic GI on WebGL2".
+
+### Renderbench light cache: whole-content geometry key (2026-12-12, issue #484, target 4.1.0)
+
+`autoLightCache` (apps/renderbench/Bench.h) keys `lightgrid-<key>.avgic` by the light recipe and a hash of the
+whole content of every scene geometry file (`apps/renderbench/GeometryInputs.h`), replacing the 64 KB head / tail
+sample that missed same-size vertex reorders. Hashes are memoised in `<cache>/geometry-inputs.json` by name, size
+and mtime. Each bake writes `<cache file>.inputs.json`; on a miss the newest earlier one is diffed and the changed
+files are logged (`light cache: stale geometry …`) and reported as `lightCacheChangedInputs`. Existing caches bake
+once more after this change (new key). File I/O and hashing only: `GPU-TWIN: exempt — I/O`. CTest `geometry_inputs`.
+
+### PhysicalSky on mobile GPUs: no god rays, Low budget (2026-12-16)
+
+On an Adreno 610 (Galaxy A05s, GLES3, 1200×540) the Medium sky pass with god rays took 1.8 s per
+frame, which tripped the GPU fault timer (`IOCTL_KGSL_GPU_COMMAND failed: errno 35`): the context was
+lost, draws and swaps became no-ops and the screen froze while the app's frame timer showed 115+ fps.
+`PhysicalSky::draw` now applies `physicalSkyMobileLimit` on `Renderer3D::mobileGlslBackend`: no shafts
+and at most the Low budget (pass under 0.2 s). Desktop is unchanged. CTest `physical_sky` checks both
+paths. Not handled: GLES contexts are not created robust, so a lost context is still not detected.
+
+### PRISMA AO bands on GLES: highp samplers (2026-12-14)
+
+On GL ES (Mesa, mobile GPUs, WebGL2) the graphics prelude set `precision highp float` but left
+`sampler2D`/`samplerCube` at the GLSL ES default `lowp`. Drivers that honour sampler precision fetched
+the scene depth at reduced precision, so `ambientOcclusion` reconstructed terraced ground (world
+positions stepping every ~8 px) and drew parallel bands across grazing terrain; Vulkan and Metal were
+unaffected. `engine/gfx/GlesShaderPrelude.h` now declares `highp` for both sampler types, as the GLES
+compute prelude already did. Checked on llvmpipe GLES with the GENESIS wild scene: AO-on/AO-off ratio
+over bare ground went from row-banded (row std 0.015) to flat (0.0002), matching Vulkan. CTest
+`gles_compute_source` checks the prelude.
+
+### Mobile sky policy implementation (2026-12-16)
+
+The mobile GLSL predicate lives in `engine/render/MobileGlslPolicy.h`.
+Renderer3D keeps its original out-of-line entry point. PhysicalSky uses
+the same predicate directly, preserving the standalone test link and both
+public headers. The reported sub-0.2 s pass came from the original scene.
+A separate 640 × 360 GLES3 pbuffer run measured roughly 0.7 s including
+glFinish. The workloads and timing boundaries differ.
+
+### PhysicalSky native mobile targets (2026-12-16)
+
+The sky adds a native cap for Android Vulkan and iOS/iPadOS Metal in
+MobileGlslPolicy.h. Keep mobileGlslBackend unchanged for unrelated passes.
+GPU-TWIN: exempt — draw-time selection of an existing shader budget.
+The physical_sky test checks the budget and shaft flags on every upload.
+Mobile hardware evidence remains separate from target compilation.

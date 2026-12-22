@@ -73,9 +73,9 @@ versioned Replay Preset import/export, and optional CPU or Metal allocation seed
   carry exact captured-frame identity.
 
 **MCP:** Native Studio's authenticated FX preview bridge may expose the same
-actions through `fx_graph_preview` when routed to Studio. The legacy
-`apps/editor/EditorFxOps.cpp` `fx_graph_preview` is a separate graph-v1
-editor operation; do NOT assume it implements replay/capture commands.
+actions through `fx_graph_preview` when routed to Studio. The legacy ImGui
+`fx_graph_preview` GUI override (removed in 5.0) was a separate graph-v1
+operation; do NOT assume the core fallback implements replay/capture commands.
 Verify the actual MCP tool registry and its schema before invoking. Never
 claim GPU capture works from standalone/headless MCP.
 
@@ -375,7 +375,7 @@ Use the universal editor-core tools when authoring graphs for an open game:
 1. `fx_graph_list` and `fx_graph_get {name}` locate and inspect versioned graph assets.
 2. `fx_graph_validate {graph|text|name, overrides?}` checks the compiled emitter definition without writing.
 3. `fx_graph_set {name, graph|text, expected?}` saves only after strict compile validation. Existing files require the original graph from fx_graph_get; omit expected only when creating. Graph names are lowercase `a-z0-9_`; max 48 chars. Invalid sources are not saved.
-4. `fx_graph_bake {name, effect, overrides?, overwrite?}` creates `fx/<effect>.json`, consumed by the original CPU renderer and `fx_preview {effect}`. Existing baked effects are protected unless `overwrite:true`.
+4. `fx_graph_bake {name, effect, overrides?, overwrite?}` creates `fx/<effect>.json`, consumed by the original CPU renderer and the Studio Effects panel. Existing baked effects are protected unless `overwrite:true`.
 5. `fx_graph_delete {name}` removes only the graph source; baked effects remain separate.
 
 The MCP commands work in editor and headless `aiversemcp` via `Workspace::call`; they do not depend on RTS or FPS modules. Baked effects do **not** automatically track graph changes. The separate **SpectraFX** window adds a basic graph-v1 canvas, but it is not a full Niagara-equivalent programmable editor.
@@ -2355,3 +2355,17 @@ Studio, LENS, Metal/Vulkan, Android A05s and skill catalog NOT RUN.
 SPATIUM's `GpuMeshSdf` (prepare -> upload -> encode -> read values -> finish). Same validation and lattice as the CPU
 (`prepareMeshDistanceGrid`); values within 2e-6 of the lattice extent (`GPU-TWIN: exempt — baked output, not sim
 state; tolerance-verified`). The CPU bake stays the reference and the editor default. See docs/compute-gpu.md.
+
+### GPU twin of the particle evolution kernel (4.1.0)
+`AIVERSE_SPFX_EVOLUTION_BODY` in `engine/fx/SpectraFxComputeShaders.h` is the ONE body of the evolution kernel for
+Metal, Vulkan and GLES 3.1 (catalog `fx.particle_evolution`, Tolerance); edit it and `spectraFxEvolveParticle`
+together, never one dialect string. GLES writes a storage buffer copied into the RGBA32F position texture. Checked by
+the `compute_gpu_*` twin fixture (tests/render/compute_gpu_fx_fixture.h). See docs/compute-gpu.md.
+
+### Add or remove effects on objects while paused (LivePatch fx-entities)
+To give objects an effect they do not carry, or take one away, on a MARKUP pause: Kind `Effect`, target
+`fx-entities`, payload `{"version": "<listed layer version>", "spectraFx": {"entities": {...}}}` (null clears). The
+layer is read after rules and map; `"attach": []` removes a selector's attachments. Names must resolve to existing
+`fx/gpu/<name>.gpu.json` or `fx/<name>.json`. To edit an effect that already plays use the per-effect targets. To keep
+the edit, copy the block into the map or rules `"spectraFx"`. See docs/livepatch.md "Stage 49".
+

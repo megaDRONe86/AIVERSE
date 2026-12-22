@@ -1,6 +1,16 @@
 # MARKUP — visual feedback for agents
 
-Development-only, genre-independent tooling; not a gameplay system and not a second ECS store. Intended for Studio Game, Scene, and native client windows. Release builds must exclude the host, overlay and transport; the standalone model is not yet linked to any target.
+Development-only, genre-independent tooling; not a gameplay system and not a second ECS store. Intended for Studio Game, Scene, and native client windows. Release builds exclude the host, overlay and transport, unless the project turns on "MARKUP in a Release build" (below) for testers; the standalone model is not yet linked to any target.
+
+## MARKUP in a Release build (4.1.0, 2026-12-12)
+
+User rule: a checkbox "MARKUP in Release build" with a red danger sign, so testers can mark a problem on the real Release build and send it to the agent.
+
+- Where: Studio Build window, card "MARKUP in Release" (red warning sign, the risks listed under the checkbox); `game.json` `"markup": {"release": true}`; `aiversebuild --markup-release`; MCP `build_start {markupRelease: true}` (with `markup: true` and the bridge running it also has Send to Agent). Off by default.
+- What it does: the Release build is compiled with `AIVERSE_MARKUP_RELEASE` (CMake option of the same name). Every MARKUP guard is `!defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)`, so the Release build carries the MARKUP host and overlay, LivePatch and, with the bridge identity, the Agent Bridge client; the engine itself stays optimised (asserts stay off). With the bridge CA, the Android release APK trusts the bridge certificate too (`src/release` network security config). Debug builds are unchanged.
+- Risks (shown in Studio and printed in red by `aiversebuild`): anyone who runs the build can pause the game and change it live, and the build talks to the bridge computer and trusts its certificate. Never publish it or hand it to players.
+- Never together with the protected build: Studio refuses to turn on either while the other is on, `aiversebuild` stops with an error, MCP `build_start` refuses, and CMake stops if `AIVERSE_MARKUP_RELEASE` meets any `AIVERSE_PROTECT*` variable.
+- Not covered in Release: the Android image clipboard provider stays in the debug source set (Copy for agent on Android needs a Debug build; Send to Agent works).
 
 ## Owner rule: no rebuild (2026-12-12)
 
@@ -114,6 +124,107 @@ When MARKUP captures the paused frame it records the marked point (tick, authori
 
 Local authority only (no network, city or playback sessions). Paths are logical content paths (absolute, parent or drive paths refused). Bounded: 1,048,576 commands and 64 MiB encoded replay (MatchFiles also caps files at 256 MiB). To reproduce, copy `repro.avreplay` into the game's saved matches folder and open it as a replay in a Debug client: playback stops at the marked tick and fails with "Replay checksum mismatch" if the state differs. `markup_repro` proves the command stream reaches the marked tick and checksum on a fresh simulation, with edits authored by the MARKUP inspector and applied by the LivePatch Object owner. Headless reproduction (`aiverse_headless`) of client match setup is not yet supported.
 
+### Investigate the last marked object
+
+In a local match, pause, mark an unobstructed object, then use **Save bundle** with **Include repro**.
+Open `repro.json` and look for `entityTrace`. The client uses the same last stroke as **Use marked object**.
+Check `selection` first. An `opaquePixel` hit identifies a rendered owner, whereas `projectedCandidate`
+is a spatial suggestion to verify against the marked image. A missing pick or possible UI overlap omits the trace.
+No trace goes to the clipboard or Agent Bridge.
+
+1. Match `entity` by index **and generation**. For example, `entity:12:3` is distinct from `entity:12:4`.
+2. Read `commands` in replay order. Each row gives the zero-based replay command index, tick, numeric type,
+   player slot and role (source, target or both). Recognized LivePatch object commands include their operation
+   and scrubbed component and field names when present. A `setField` row for `Transform.pos` on tick 81
+   points to an edit worth checking. Other systems can also write that field.
+3. Inspect `captureEvents` for direct references in the event buffer frozen at capture. Each has a numeric
+   module type, role (a, b or both) and, when available, a different participant in `other`.
+   They describe the buffer at capture without assuming an emission tick. No messages or payloads are copied.
+4. Replay the local slot as above and check the final checksum before testing a hypothesis. A reference can
+   be an ignored order. `referencesOnly` makes this limitation explicit. The client slot wraps match setup
+   and cannot be passed directly to the Time Travel raw replay reader.
+
+The most recent 24 matches within the last 4,096 commands and matching events within the last 64 buffer
+entries are eligible. `commandsSkipped` and `eventsSkipped` count unexamined prefix entries regardless
+of relevance. Empty results cannot exclude older references or indirect system writes. The binary replay
+remains unmodified and includes original inputs. Keep it private even when the trace labels are scrubbed.
+
+Native API in `engine/markup/MarkupRepro.h` uses `reproPoint`, `reproReplay` and `reproEntityTrace`.
+GPU-TWIN: exempt — bounded diagnostic export on explicit local save.
+
+### Trace a field across local simulation ticks
+
+1. Pause a local match in standalone MARKUP and mark one visible entity. In **…** open
+   **Trace field changes** and choose **Use last mark**. Confirm the generational handle and
+   whether the match came from a projected candidate or a pixel owner.
+2. Select a registered readable field (for example `Transform.pos`). This arms one watch on
+   that entity from now on. A field without a reader or absent on the entity cannot be watched.
+   A failed request keeps the existing watch. Resume the match and pause again.
+3. Expand a change to compare **Before** and **After** and see the named system or command.
+   An instrumented handler includes the delivered event's tick and index, the producer and
+   earlier callers that queued commands. Missing or expired evidence is labelled explicitly.
+   The previous value is history only. A system can replace it without reading it.
+4. To keep evidence, mark the watched entity again, describe it and save a local bundle with
+   **Include repro**. The optional `causalTrace` inside `repro.json` is frozen before previews.
+   The current watch may be stopped from the same menu. The current pause keeps its original
+   snapshot even after stopping or arming a new watch. Restoring state, changing
+   matches or attaching a network command sink invalidates live observation.
+
+The watcher samples a field's existing LiveEdit reader at dispatch boundaries. It records net
+changes per observed invocation, so transient writes inside an invocation and differences below
+the reader's Q16 precision can disappear. Integer values are exact. Unobserved writes have no
+writer. The local trace is diagnostic data outside ECS authority, RNG, replay encoding and hashes.
+When ECS access discovery is on, the observer's own component and resource reads are excluded
+from the command and event handler access lists. Real writes remain subject to the access audit.
+A matching replay checksum verifies the recorded state. It cannot prove a particular gameplay rule
+motivated a write. No debugger may infer a missing origin from matching ticks or entity names.
+
+**Packed client test on macOS.** Use a dedicated test build with the Python SDK pinned
+in `tools/agent_bridge/requirements.txt`. Prepare a disposable scripted fixture with
+`python3 tests/markup/trace_host.py --prepare "$PACKAGER" "$T/skirmish" "$OUT/content.rpak"`.
+Configure a Debug client with tests, a loopback Bridge identity,
+`-DAIVERSE_CONTENT_PACK="$OUT/content.rpak"` and `-DAIVERSE_MARKUP_TRACE_TEST=ON`.
+Build `aiverse_client` and run the `markup_trace_host` CTest. The driver uses a real captured
+frame, arms a field, resumes the match and saves a second mark. The Python harness submits
+the task and two PNGs over local MCP stdio using a disposable device session. It checks the
+agent's readback against the bundle and keeps the replay and cause report local.
+The separate Bridge gateway suite exercises HTTPS pairing.
+On Metal the standalone client prepares a readable drawable before submitting
+the paused frame, then restores the UI readback setting. A capture tagged with
+a different serial cannot be used with the submitted scene or replay point.
+
+**Native integration.** Call `sim.traceField(entity, "Meter", "value")` between ticks after setup.
+Read `sim.executionTrace()` only during that simulation's lifetime, or copy a
+`markup::CauseReport` at a pause. `sim.stopTracing()` preserves the history, and
+`sim.clearTrace()` removes it. To identify a real event delivery inside a registered system,
+wrap only the consumer of the exact entry at index `i` in the current event buffer.
+
+```cpp
+const auto incoming = sim.events();
+for (std::size_t i = 0; i < incoming.size(); ++i)
+    sim.deliverEvent(i, [&] { handle(sim, incoming[i]); });
+```
+
+The callback runs once even with tracing disabled. Both named and generic game Lua event
+handlers use this hook. The execution order remains unchanged. A change points to its actual
+invocation through `parent`. For a delivery, `context` identifies the calling system,
+`parent` the exact event. Its parent is the emitter. A command links back to a recorded
+submitter only through a unique tick, player and sequence key in the pending bucket.
+`previousValue` is separate. The JSON omits unrelated branches and command payloads.
+A missing ID signals a gap. System, component and field labels and values follow text scrubbing.
+The included replay still contains the original inputs and must remain private.
+
+One watch retains 512 nodes over at most 600 ticks. At most 256 event indices per tick,
+128 pending keys and eight nested scopes are tracked. A dropped or ambiguous edge never
+points to a guessed source. Field loss and reader failure stop the watch. The offscreen Metal
+fixture `markup_causes_metal` captures the same history widget with a real simulation.
+The game test `markup_causes_game` loads GameCore and the Skirmish rules, changes `Owner.player`
+with a command and restores it in a Lua `captured` handler. It saves the actual client replay
+slot and manifest. A fresh simulation with the same handler and watch replays the slot and
+compares the complete recorded chain as well as the authoritative checksum.
+
+GPU-TWIN: exempt — optional diagnostic control flow for a single field at a time.
+
 ## Stage 7A: redaction before sending
 
 Everything that leaves the device (Copy for agent, Copy image, Save bundle, Send to Agent) passes through `engine/markup/MarkupRedact.h`:
@@ -142,7 +253,33 @@ Device acceptance driver: a Debug bridge build started with `AIVERSE_MARKUP_E2E=
 
 ## Stage 9A: short clip
 
-Opt-in clip recording (F10 outside MARKUP, or **Record clip** in the panel; not in screenshot/exit-after-frames harnesses) keeps the last 4 seconds of presented frames in a ring (`engine/markup/MarkupClip.h`): sampled at most 15 fps through the existing tagged frame readback, box-downscaled on the CPU to at most 480 px on the longer side, each with device frame serial and simulation tick; at most 150 frames and 48 MiB, oldest evicted first. The clip readback never overlaps the MARKUP capture (single capture slot): MARKUP waits for an in-flight clip frame before requesting its own.
+A readback may arrive for a later drawable than the one active when recording
+was requested. MARKUP matches the tagged image to the submitted frame.
+If the backend has no in-frame serial or the sample has expired, the tick
+is unknown. This is bookkeeping for one pending callback. The image filter
+and simulation are unchanged.
+
+Paused refresh also verifies a serialized state snapshot. On maps without
+video components the client skips the match overlay lookup, which otherwise
+creates an unregistered ECS pool and invalidates the snapshot. Client-owned
+intro playback remains available. The packaged test closes a pending
+capture, reopens from an existing pause and requires a newer verified
+presentation with the same tick before leaving that pause intact.
+
+Opt-in clip recording (F10 outside MARKUP, or **Record clip** in the panel; not in screenshot/exit-after-frames harnesses) keeps the last 4 seconds of presented frames in a ring (`engine/markup/MarkupClip.h`): sampled at most 15 fps through the existing tagged frame readback, box-downscaled on the CPU to at most 480 px on the longer side, each with its device frame serial and the simulation tick of that exact submission when available; at most 150 frames and 48 MiB, oldest evicted first. The clip readback never overlaps the MARKUP capture (single capture slot): MARKUP waits for an in-flight clip frame before requesting its own.
+
+In the same disposable packed Debug test build used for field tracing, run
+`python3 -B tests/markup/host_acceptance.py "$CLIENT"`. The two launches
+use temporary homes and exercise default and rebound controls through
+the host's InputFlow event boundary. The fixture selects tools through
+the host and injects pointer samples. It avoids the system clipboard
+and disables automatic pairing. Use `--capture "$BUILD_ROOT/overlay.png"`
+for a real annotated frame or `--measure` for three pairs of 30-second
+intervals. Frame time includes scheduling. Render CPU sections and the
+last available backend GPU timing are sampled every ten frames. A negative
+timing means unavailable. Sampled process RSS includes the whole client.
+The retained image limit applies to the ring only. For the separate
+native Studio workflow see [interactive acceptance](markup-interactive-acceptance.md).
 
 Inside MARKUP the **Clip frame** slider shows any recorded frame (right end = live paused frame). Selecting a frame rebinds the annotation to that frame (marks on the previous frame are dropped) and exports carry its serial, tick and a "clip frame" note. Scene candidates, GPU ownership, repro and the performance frame belong to the live paused frame and are omitted for clip frames; LivePatch preview and paused refresh are only available on the live frame. Readback of every sampled frame costs GPU bandwidth; keep it off unless needed.
 
@@ -177,6 +314,13 @@ MARKUP copies the existing PRISMA ViewEffectReport after the primary resolve and
 StudioGameSurface exposes beginMarkupCapture / pollMarkupCapture / markupFrame / endMarkupCapture on its existing owner thread. It admits a loaded controllable local non-replay HostedClient match (not the actor adapter or game menu), acquires/acknowledges the existing editor pause, suspends game input, captures the actual tagged drawable after the paused frame and validates runtime epoch, unchanged tick, device serial, dimensions and exact RGBA byte count (4096 per side, 8,388,608 pixels). An existing editor pause is preserved; only a pause acquired by MARKUP is released on close or capture failure. Stop/restart discards the old authority. While active, Game input, speed/device changes, step/resume/checkpoint, runtime field edits and play-change review are blocked. A five-second acquisition watchdog cancels missing/malformed readback. The existing agent Game screenshot and MARKUP use one owner-thread capture slot; dropping a UI request does not free an in-flight callback lease, and late completion cannot release a newer slot. If a backend never completes a submitted capture, the slot remains busy until surface teardown; do not overwrite it. No browser endpoint, annotation UI, Scene adapter or native acceptance yet. Portable slot/readback fixture passed; integrated native Studio build and real pause/capture acceptance pending.
 
 ## Stage 12B: Studio Game HTML annotation and reviewed local export (source implementation)
+
+On Metal, the Game surface temporarily requests a copyable drawable before
+starting the capture frame. It restores the hosted UI's current linear blending
+requirement on exit, including a refused redraw. This covers initial capture
+and same-tick refresh. The screenshot and any independently available opaque
+metadata still have to match the exact serial. A successful screenshot alone
+does not authorize Inspect or an Object transaction.
 
 The Game panel opens MARKUP through the typed `studio.gameMarkup` host RPC. Start is bound to the current project and runtime epoch; later status, frame, preview, copy and close operations require the exact native lease token. The host checks a 15-second heartbeat lease on owner ticks, also when the Game viewport is hidden; abandoned panels expire and release only their acquired pause. The five-second frame acquisition watchdog is unchanged. Panel cleanup attempts close; late start replies are closed, and stale tokens cannot close a new lease. Resume refusal remains explicit and blocks control until retry or Stop.
 
@@ -355,7 +499,7 @@ Every mark's note field has a × button: it deletes that mark and its note; the 
 - **Lua to C++.** After the agent fixes logic in the Lua twin, it ports the same change to the C++ module; the per-tick parity test must pass.
 - **Multiplayer.** When any client enters MARKUP, every client pauses and shows a notice naming who paused. Only that client can resume (and leave MARKUP). If the pausing client disconnects, the pause becomes orphaned and any remaining player takes it over by opening MARKUP (landed in Stage 47, see "Multiplayer" below).
 
-Landed toward it in 4.0: look, entity look, type and owner (#457), any persistent component add/set/remove (#465), .gltf upload (#467), custom shader code (#468), Lua twins (#440). Then: per-object material (#471, Stage 43), PRISMA stack add/enable/disable/remove (`prisma-stack:`, Stage 44; order stays the physical pipeline order, a custom order is a frame compositor through `prisma-graph:`). Lua to C++: an accepted `lua:<id>` edit owes a C++ port that carries the accepted twin and is carried only with a passing `--lua-twin-parity` report (Stage 45). New types from scratch: Kind Logic `types` adds types (with their view) and spawns them; the match reopens at the same paused tick (Stage 46). Multiplayer pause owned by the MARKUP client (Stage 47). Several edits on one pause ("Next edit (stay paused)") and the "new game from an empty project" end-to-end check (Stage 48).
+Landed toward it in 4.0: look, entity look, type and owner (#457), any persistent component add/set/remove (#465), .gltf upload (#467), custom shader code (#468), Lua twins (#440). Then: per-object material (#471, Stage 43), PRISMA stack add/enable/disable/remove (`prisma-stack:`, Stage 44; order stays the physical pipeline order, a custom order is a frame compositor through `prisma-graph:`). Lua to C++: an accepted `lua:<id>` edit owes a C++ port that carries the accepted twin and is carried only with a passing `--lua-twin-parity` report (Stage 45). New types from scratch: Kind Logic `types` adds types (with their view) and spawns them; the match reopens at the same paused tick (Stage 46). Multiplayer pause owned by the MARKUP client (Stage 47); LivePatch edits in a network match reach every client at the stop tick (Stage 50). Several edits on one pause ("Next edit (stay paused)") and the "new game from an empty project" end-to-end check (Stage 48).
 
 Order for the remaining work: (1) per-object material, (2) PRISMA stack enable/disable/reorder, (3) Lua to C++ porting step in the agent loop with the parity gate, (4) new types, meshes and components from scratch on pause (new rules type + view + model in one patch), (5) multiplayer pause owned by the MARKUP client, (6) a "new game" end-to-end check that builds a small game from an empty project on pause.
 
@@ -368,12 +512,26 @@ In a network match MARKUP pauses the match for every player:
 - Only the pausing client resumes: closing its MARKUP sends the resume. Another player may open MARKUP on the paused frame to mark it up, but closing it does not resume the match.
 - If the pausing client disconnects or leaves, every client shows `net.markup.paused_orphaned`; any remaining player opens MARKUP to take the pause over, and closing it resumes. A client that reconnects gets the current pause state.
 - While MARKUP holds the frame the client keeps its network session alive (pings and pause messages), so a long MARKUP session does not drop the player.
-- LivePatch edits stay refused in a network match (the simulation has a command sink): a lockstep match must change on every machine at once, which is not built yet. Marking up, notes and sending to the agent work.
+- LivePatch edits work in a network match (Stage 50, see "Edits in a network match" below): the pausing player's accepted simulation edits reach every client at the stop tick and apply there identically.
 - Spectators never pause.
 
 Code: `engine/net/Protocol.h` (`MarkupPauseMsg`, `MatchPauseMsg`), `engine/net/server/ServerMatch.cpp` (`onMarkupPause`, stop tick, frozen clock), `engine/net/Rollback.h` (`setStopTick`, `atStop`), `engine/net/NetClient.h` (`requestMarkupPause`, `matchPause`, `pauseReached`), `apps/client/Lobby.cpp` (`markupPaused`, `setMarkupPaused`, the notice), `apps/client/MarkupDebugHost.h` (asynchronous pause).
 
 Tests: `aiverse_net_tests` `net_markup_pause_stops_everyone_at_one_tick` (two clients on the in-process server: both stop at the same tick with equal checksums, the other player cannot resume, the pauser resumes, the pauser's link dies and the other player takes the orphaned pause over and resumes, the match finishes without desync and the server replay re-simulates). Live check on Linux (Vulkan, lavapipe): `aiverse_server` and two `AiverseGame` clients matched in the 1v1 queue; Anna opened MARKUP, both stopped at tick 513 with the Russian notice on both screens, held for 15 s without a disconnect, Boris opened and closed MARKUP and the match stayed paused, Anna closed MARKUP and both continued. Not run: Mac, phones, web.
+
+## Edits in a network match (Stage 50, 2026-12-12)
+
+The player who paused the match edits it in MARKUP as in a local game; every other player gets the same change at the same tick:
+
+- Only the pausing player's MARKUP may preview and accept LivePatch edits, and only once every client is at the stop tick. The other players mark up and send to the agent, but their previews are refused.
+- Accept records the edit as system live commands at the stop tick (as in a local game). The client sends the ones not sent yet to the server (`Msg::LivePatchCommit`). The server checks the sender holds the pause at that tick and nothing of it is confirmed, keeps them as the first input of the stop tick and relays them (`Msg::LivePatchApply`) to the other players. Every client applies them at the stop tick before the match runs on (`Simulation::applyAgreedLiveCommands`), so the checksum stays equal, rollback re-simulation runs them again and the server's replay, arbiter and records contain them.
+- The other players see "<name> changed the game in MARKUP" (`net.markup.patch_applied`); a refusal there says the game will desync (`net.markup.patch_refused`), and the desync report follows.
+- Resume waits until the server has acknowledged the edits. After a reconnect the pausing client resends them and the server keeps them once; a player who reconnects during the pause gets them with the pause state. If the server never acknowledges them (15 s on a live link), the client resumes and says the edit was not sent (`net.markup.patch_unsent`).
+- What travels: everything that changes the simulation through live commands: Kind Object (fields, spawn, remove, components, type and owner), Kind Logic live data (`rules`, `native:<id>`, `lua:<id>`). Checked so far: Object field edits (network test) and an Object spawn (live run); Logic live data uses the same commands but was not run in a network match. Presentation edits (Material, `look:`, `entity-look:`, PRISMA, Ui, shaders, models) change only the pausing player's screen. Refused in a network match: `code:<id>` (a native library reload is not in the input) and the `types` patch (it reopens the match).
+
+Code: `engine/net/Protocol.h` (`LivePatchMsg`), `engine/net/server/ServerMatch.cpp` (`onLivePatchCommit`, the first input of the stop tick in `confirmNextTick`), `engine/net/NetClient.h` (`commitLivePatch`, acknowledgement and resend, the stop held until the edits ran), `engine/sim/Simulation.h` (`setNetworkLiveEdits`, `setLiveEditHold`, `applyAgreedLiveCommands`, `boundaryLiveCommands`), `apps/client/Lobby.cpp` (`commitNetLivePatch`).
+
+Tests: `aiverse_net_tests` `net_markup_live_edit_reaches_everyone_at_the_stop_tick` (no edit without the pause, the other player cannot edit or commit, the pauser moves and heals a unit, both links drop while it commits and asks to resume, the pauser resends after its reconnect, the resume waits for the acknowledgement, the other player applies the edits at the stop tick after its own reconnect, the match ends without desync with equal result hashes and the server replay re-simulates with the edits). Live check on Linux (Vulkan, lavapipe): `aiverse_server` and two `AiverseGame` clients in the 1v1 queue; Anna's MARKUP paused both at tick 740 and sent the frame to the agent through the bridge; the agent proposed a Kind Object spawn of five of Anna's mushrooms; Anna previewed and accepted; the server logged the live patch at tick 740 with 5 commands; Boris's screen showed Anna's count go from 20 to 25 while still paused; after Resume the new mushrooms walked on both screens and the match ran without desync. Not run: Mac, phones, web.
 
 ## Several edits on one pause (Stage 48, 2026-12-12)
 

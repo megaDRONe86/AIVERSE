@@ -66,9 +66,9 @@ TEST(bwai_config) {
     CHECK(!bwaiThrows(bwaiRules(), m, "ai"));
     // the built-in profiles carry the BW asset values
     auto sim = bwaiSim(bwaiRules(), bwaiMap(), 1);
-    const auto& cfg = *std::dynamic_pointer_cast<const game::BwAIConfig>(mod(*sim).aiConfig());
-    CHECK(cfg.profiles.at("easy").maxDelay == Fixed::fromInt(12) && cfg.profiles.at("expert").structuredAttacks);
-    CHECK(cfg.profiles.at("hard").attackDistanceSafety == Fixed::fromRatio(3, 4) && cfg.profileFor(2).name == "normal");
+    const auto& cfg = *sim->world().resourceConst<game::BwAIConfig>();
+    CHECK(cfg.profiles.at("easy").maxDelay == Real::fromInt(12) && cfg.profiles.at("expert").structuredAttacks);
+    CHECK(cfg.profiles.at("hard").attackDistanceSafety == Real::fromRatio(3, 4) && cfg.profileFor(2).name == "normal");
 }
 
 TEST(bwai_send_exact_count) {
@@ -107,6 +107,39 @@ TEST(bwai_deterministic) {
 }
 
 // a bot restored from its save state (next to the simulation) plays on exactly like the saved one
+TEST(bwai_typed_seat_rewind) {
+    for (bool cow : {false, true}) {
+        auto sim = bwaiSim(bwaiRules(), bwaiMap("expert", "hard"), 9);
+        sim->world().enableCowSnapshots(cow);
+        const game::ComputerPlayer bot(1, 9);
+        const auto seat = sim->playerEntity(1);
+        bot.update(*sim);
+        sim->step();
+        SimSnapshot before;
+        sim->saveState(before);
+        const auto first = bot.saveState(*sim);
+        CHECK(!first.empty());
+        const auto* memory = sim->world().tryGetConst<game::ComputerPlayerState>(seat);
+        CHECK(memory && std::any_cast<game::BwAI>(&memory->ctl));
+        bot.update(*sim);
+        const auto second = bot.saveState(*sim);
+        CHECK(first != second);
+        sim->loadState(before);
+        CHECK(bot.saveState(*sim) == first);
+        bot.update(*sim);
+        CHECK(bot.saveState(*sim) == second);
+        // Keep the outer slot correct and corrupt only the embedded controller slot.
+        const auto tag = first.find(std::string("\x02\0\0\0bw", 6));
+        const auto offset = tag + 6 + 4 + 2 * sizeof(uint64_t);
+        CHECK(tag != std::string::npos && offset < first.size() && first[offset] == 1);
+        if (tag == std::string::npos || offset >= first.size()) return;
+        auto corrupt = first;
+        corrupt[offset] = 2;
+        CHECK(!bot.loadState(*sim, corrupt));
+        CHECK(bot.saveState(*sim) == second);
+    }
+}
+
 TEST(bwai_save_restore) {
     const Json rules = bwaiRules(), map = bwaiMap("expert", "hard");
     auto sim = bwaiSim(rules, map, 9);
@@ -120,13 +153,13 @@ TEST(bwai_save_restore) {
     play(*sim, bots, 1200);
     const std::string bytes = sim->serialize();
     std::vector<std::string> states;
-    for (auto& b : bots) states.push_back(b.saveState());
+    for (auto& b : bots) states.push_back(b.saveState(*sim));
     const auto expect = play(*sim, bots, 1200);
     auto sim2 = bwaiSim(rules, map, 9);
     std::string err;
     CHECK(sim2->deserialize(bytes, &err));
     std::vector<game::ComputerPlayer> bots2;
-    for (size_t i = 0; i < states.size(); ++i) { bots2.emplace_back(sim2->players()[i].slot, 1234); CHECK(bots2.back().loadState(states[i])); }
+    for (size_t i = 0; i < states.size(); ++i) { bots2.emplace_back(sim2->players()[i].slot, 1234); CHECK(bots2.back().loadState(*sim2,states[i])); }
     CHECK(play(*sim2, bots2, 1200) == expect);
 }
 
@@ -170,13 +203,13 @@ TEST(bwai_point_counters) {
     auto sim = bwaiSim(rules, bwaiMap(), 1);
     for (int i = 0; i < 20 * 30; ++i) sim->step();
     int64_t produced = 0;
-    for (auto v : mod(*sim).state(*sim).modes.pointProduced) produced += v;
+    sim->world().eachExistingConst<game::ModePointStats>([&](Entity, const game::ModePointStats& ps) { produced += ps.produced; });
     CHECK(produced > 0);
     Json plain = Json::parseFile(kBwaiShroom + "/rules.json");
     plain.set("matchStats", Json::fromBool(true));
     auto other = bwaiSim(plain, bwaiMap(), 1);
     for (int i = 0; i < 20 * 30; ++i) other->step();
-    CHECK(mod(*other).state(*other).modes.pointProduced.empty());   // other games keep their checksums
+    CHECK(other->world().countExisting<game::ModePointStats>() == 0);   // other games keep their checksums
 }
 
 // Database/AI ActionSetMorale / ActionAddSkillEnergy / ActionSetProductionCoefficient / ActionSetTimeScale as rules triggers
@@ -191,19 +224,19 @@ TEST(bwai_trigger_actions) {
     auto sim = bwaiSim(rules, bwaiMap(), 1);
     const int ability = mod(*sim).rules().findPlayerAbility("explosive_shells");   // a status: the village stays a village
     const Entity village = findType(*sim, "village3", 1);
-    mod(*sim).state(*sim).players[1].stock[size_t(mod(*sim).rules().findResource("energy"))] = Fixed::fromInt(500);
+    game::sideEconomy(sim->world(), 1).stock[size_t(mod(*sim).rules().findResource("energy"))] = Real::fromInt(500);
     Command cast; cast.player = 1; cast.type = game::kCmdPlayerAbility; cast.param = ability;
     cast.target = village; cast.point = sim->world().get<Transform>(cast.target).pos;
     sim->submit(cast);
     for (int i = 0; i < 10; ++i) sim->step();
-    auto& st = mod(*sim).state(*sim).playerAbilities[1][size_t(ability)];
+    auto& st = game::sideOf<game::SideAbilities>(sim->world(), 1).list[size_t(ability)];
     const bool cooling = st.readyAt > sim->tick();
-    CHECK(mod(*sim).state(*sim).players[1].stock[size_t(mod(*sim).rules().findResource("morale"))] >= Fixed::fromInt(2));
-    CHECK(village.valid() && mod(*sim).stat(*sim, village, game::Stat::ProductionSpeed) == Fixed::fromInt(2));
-    CHECK(mod(*sim).state(*sim).modes.speed == Fixed::fromInt(2));
+    CHECK(game::sideEconomy(sim->world(), 1).stock[size_t(mod(*sim).rules().findResource("morale"))] >= Real::fromInt(2));
+    CHECK(village.valid() && mod(*sim).stat(*sim, village, game::Stat::ProductionSpeed) == Real::fromInt(2));
+    CHECK(mod(*sim).state(*sim).modes.speed == Real::fromInt(2));
     for (int i = 0; i < 20 * 3; ++i) sim->step();
     CHECK(cooling);
-    CHECK(mod(*sim).state(*sim).playerAbilities[1][size_t(ability)].readyAt <= sim->tick());
+    CHECK(game::sideOf<game::SideAbilities>(sim->world(), 1).list[size_t(ability)].readyAt <= sim->tick());
     bool rejected = false;
     Json bad = bwaiRules();
     bad.set("triggers", Json::parse(R"([{"id":"x","event":"start","actions":[{"type":"setResource","amount":1}]}])"));

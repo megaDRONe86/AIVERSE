@@ -46,9 +46,9 @@ inline ForestEcologyClimate nativeRootedPlantClimate(
         throw std::out_of_range("TerraWeave rooted ecology world boundary");
     const int32_t ground=soil.sampleHeightCm(
         plant.anchor.xCm,plant.anchor.zCm);
-    const Vec3 at{Fixed::fromRatio(plant.anchor.xCm,100),
-                  Fixed::fromRatio(ground,100),
-                  Fixed::fromRatio(plant.anchor.zCm,100)};
+    const Vec3 at{Real::fromRatio(plant.anchor.xCm,100),
+                  Real::fromRatio(ground,100),
+                  Real::fromRatio(plant.anchor.zCm,100)};
     const auto sample=water.sample(at);
     ForestEcologyClimate c;
     c.sunPermille=1000; // external sun policy may override
@@ -169,6 +169,7 @@ inline ForestEcologyEcsOutcome advanceForestEcologyEcs(
     // a staged World copy. A partial exception never publishes the new age
     // without the shade-stress/death/recruitment record for that same tick.
     World staged=ecs;
+    staged.setAccessAudit(ecs.accessAudit());
     staged.setResource<ForestEcologyResource>(std::move(ecology));
     if(changed)
         staged.setResource<TerraWeaveAuthorityResource>(std::move(updated));
@@ -194,7 +195,10 @@ inline void addTerraWeaveForestEcologySystem(
         throw std::invalid_argument(
             "TerraWeave forest ecology needs 1..64 authored species policies");
     for(const auto& p:species)validateForestEcologySpecies(p);
-    sim.addSystem(std::move(name),
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .readResource<ForestHarvestResource>()
+        .writeResource<TerraWeaveAuthorityResource, ForestEcologyResource, ForestDeadwoodResource>().hasOrderedEffects()
+        .include(lib::nereid::waterQueryAccess()),
         [cfg=std::move(cfg),species=std::move(species),
          settings,climate=std::move(climate),
          onChanged=std::move(onChanged)](Simulation& current){

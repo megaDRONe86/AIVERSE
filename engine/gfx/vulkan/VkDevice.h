@@ -59,7 +59,9 @@ public:
     // scratch and AS storage buffers can be addressed. Set before the first allocation.
     void setBufferDeviceAddress(bool on) { bufferDeviceAddress_ = on; }
     void shutdown();
-    bool allocate(const VkMemoryRequirements& req, VkMemoryPropertyFlags want, bool linear, Allocation& out);
+    bool allocate(const VkMemoryRequirements& req, VkMemoryPropertyFlags want, bool linear, Allocation& out, bool dedicated = false);
+    // Cached host memory for a readback. False when the device has none, or when the usual host type is cached anyway.
+    bool allocateCachedReadback(const VkMemoryRequirements& req, VkMemoryPropertyFlags want, Allocation& out);
     void release(Allocation& a);
 private:
     struct Range { VkDeviceSize offset, size; };
@@ -334,6 +336,21 @@ public:
     bool copyColor(TextureHandle from, TextureHandle to) override;
     bool readTextureAsync(TextureHandle, TextureReadbackDesc, TextureReadFn) override;
     bool readDepthTextureAsync(TextureHandle, DepthReadFn) override;
+    // Offscreen RGBA8 render-target readback (planar reflection diagnostics): the generic
+    // texture readback already returns tightly packed top-down rows; only RGBA8 is accepted.
+    bool readColorTextureAsync(TextureHandle h, ColorReadFn callback) override {
+        const VTexture* texture = textures_.get(h.id);
+        if (!callback || !texture || texture->format != PixelFormat::RGBA8 ||
+            texture->dimension != TextureDimension::Texture2D) return false;
+        return readTextureAsync(h, {}, [callback = std::move(callback)](TextureReadbackResult r) {
+            if (!r.success() || r.format != PixelFormat::RGBA8 ||
+                r.pixels.size() != size_t(r.width) * size_t(r.height) * 4u) {
+                callback(r.width, r.height, {});
+                return;
+            }
+            callback(r.width, r.height, std::move(r.pixels));
+        });
+    }
     bool gpuHealthy() const override { return healthy_; }
     bool waitIdle() override;
     bool beginGpuScope(uint64_t tag) override;
@@ -591,11 +608,9 @@ private:
     // present() rotates the frame with a compute pass, so the compositor
     // does not rotate every frame. 0 = off, 1 = ROTATE_90, 2 = ROTATE_270.
     int rotatePresent_ = 0;
-    // Backend experiment switches (read once at device creation):
-    // AIVERSE_VK_GPU_TIMING=1  logs GPU time per render pass / present every 120 frames
-    // AIVERSE_VK_DEPS=narrow   render pass dependencies limited to the stages that really touch attachments
-    // AIVERSE_VK_DEPTH_STORE=0 depth/stencil are not written back to memory after a pass
-    bool gpuTiming_ = false, narrowDeps_ = false, depthStore_ = true;
+    // Pass invariants used by resource admission and depth readback.
+    static constexpr bool narrowDeps_ = false, depthStore_ = true;
+    bool gpuTiming_ = false; // AIVERSE_VK_GPU_TIMING=1 logs timing every 120 frames
     int timingPassIndex_ = 0;   // AIVERSE_VK_GPU_TIMING: ordinal of the next ended pass in this frame
     std::string glslPrelude_;   // setGlslPrelude: host #defines put in front of every graphics shader
     bool preUploadAllowed_ = false;   // updateTexture() inside a pass: upload via the pre-frame buffer

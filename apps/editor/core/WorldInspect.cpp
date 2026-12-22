@@ -1,4 +1,5 @@
 // World tree: generic reading of the RTS module's ECS for the editor (see WorldInspect.h).
+#include "engine/game/MapZone.h"
 #include "WorldInspect.h"
 #include "engine/actor/ActorComponents.h"
 #include <algorithm>
@@ -46,7 +47,7 @@ struct J {
     const Rules& R;
     Json o = Json::object();
 
-    static Json num(Fixed v) { return Json::number(v.toDouble(), 3); }
+    static Json num(Real v) { return Json::number(v.toDouble(), 3); }
     static Json vec(Vec3 v) {
         Json a = Json::array();
         a.push(num(v.x)); a.push(num(v.y)); a.push(num(v.z));
@@ -64,7 +65,7 @@ struct J {
         r.set("label", Json::string(label));
         return r;
     }
-    J& f(const char* k, Fixed v) { o.set(k, num(v)); return *this; }
+    J& f(const char* k, Real v) { o.set(k, num(v)); return *this; }
     J& f(const char* k, Vec3 v) { o.set(k, vec(v)); return *this; }
     J& f(const char* k, Entity e) { o.set(k, ref(e)); return *this; }
     J& f(const char* k, bool v) { o.set(k, Json::fromBool(v)); return *this; }
@@ -79,7 +80,7 @@ struct J {
     template <class T> J& list(const char* k, const std::vector<T>& v) {
         Json a = Json::array();
         for (auto& x : v) {
-            if constexpr (std::is_same_v<T, Fixed>) a.push(num(x));
+            if constexpr (std::is_same_v<T, Real>) a.push(num(x));
             else if constexpr (std::is_same_v<T, Vec3>) a.push(vec(x));
             else if constexpr (std::is_same_v<T, Entity>) a.push(ref(x));
             else a.push(Json::number(int64_t(x)));
@@ -87,7 +88,7 @@ struct J {
         o.set(k, a);
         return *this;
     }
-    J& resList(const char* k, const std::vector<Fixed>& v) {   // per resource
+    J& resList(const char* k, const std::vector<Real>& v) {   // per resource
         Json m = Json::object();
         for (size_t i = 0; i < v.size(); ++i) m.set(i < R.resources.size() ? R.resources[i].id : std::to_string(i), num(v[i]));
         o.set(k, m);
@@ -112,7 +113,7 @@ Json orderJson(J& j, const Order& o) {
     r.set("type", Json::string(orderName(o.type)));
     if (o.target.valid()) r.set("target", j.ref(o.target));
     r.set("point", J::vec(o.point));
-    if (o.point2.x.raw || o.point2.z.raw) r.set("point2", J::vec(o.point2));
+    if (q16(o.point2.x) || q16(o.point2.z)) r.set("point2", J::vec(o.point2));
     if (o.param) r.set("param", Json::number(int64_t(o.param)));
     r.set("state", Json::number(int64_t(o.state)));
     if (o.flow) r.set("flow", Json::fromBool(true));
@@ -150,7 +151,7 @@ const std::vector<Desc>& descs() {
         }),
         AIVERSE_C(Mobile, "Движение", j.f("moving", x.moving).f("goal", x.goal).f("goalRadius", x.goalRadius).f("pathLength", x.path.size()).f("pathPos", x.pathPos)
                                      .f("velocity", x.vel).f("stuck", x.stuck).f("flow", x.flow).f("yielded", x.yielded)),
-        AIVERSE_C(Combat, "Бой", j.f("target", x.target).f("autoTarget", x.autoTarget).list("cooldown", std::vector<Fixed>(x.cooldown, x.cooldown + 4))
+        AIVERSE_C(Combat, "Бой", j.f("target", x.target).f("autoTarget", x.autoTarget).list("cooldown", std::vector<Real>(x.cooldown, x.cooldown + 4))
                                  .f("chargeTarget", x.chargeTarget).f("slot", int(x.slot))),
         AIVERSE_C(Cargo, "Груз", j.res("resource", x.res).f("amount", x.amount).f("lastNode", x.lastNode).f("field", x.field)),
         AIVERSE_C(Production, "Производство", {
@@ -203,7 +204,7 @@ const std::vector<Desc>& descs() {
                 if (s.source.valid()) r.set("source", j.ref(s.source));
                 r.set("until", Json::number(int64_t(s.until)));
                 r.set("stacks", Json::number(int64_t(s.stacks)));
-                if (s.shield.raw) r.set("shield", J::num(s.shield));
+                if (q16(s.shield)) r.set("shield", J::num(s.shield));
                 a.push(r);
             }
             j.o.set("list", a);
@@ -265,6 +266,34 @@ const std::vector<Desc>& descs() {
             .f("deck", x.deck).f("autopilot", x.autopilot).ticks("doorUntil", x.doorUntil)
             .f("pitch", x.controller.pitch).f("roll", x.controller.roll).f("heave", lib::mechanics::vehicleBody(x.controller).heave)),   // body pose (suspension, flight)
         AIVERSE_C(vehicles::VehicleOccupant, "За рулём", j.f("vehicle", x.vehicle).f("pos", x.position).f("yaw", x.yaw).f("speed", x.speed).f("deck", x.deck)),
+        // gameplay data written by game code (ECS-only E4.2, engine/game/Components.h)
+        AIVERSE_C(SpeedModifier, "Модификатор скорости", j.f("add", x.add).f("mul", x.mul)),
+        AIVERSE_C(SendGate, "Запрет отправки", j.f("refuseIncoming", x.refuseIncoming != 0).f("refuseOutgoing", x.refuseOutgoing != 0)),
+        AIVERSE_C(DamageTaken, "Получаемый урон", j.f("mul", x.mul)),
+        AIVERSE_C(DefeatGuard, "Защита от поражения", j.f("on", x.on != 0)),
+        AIVERSE_C(GarrisonGrowthMod, "Рост гарнизона", j.f("rate", x.rate).f("cap", x.cap)),
+        AIVERSE_C(UpgradeModifier, "Улучшения", j.f("cost", x.cost).f("time", x.time).f("type", x.replaceType).f("refuse", x.refuse != 0)),
+        AIVERSE_C(MapRegion, "Регион карты", {
+            j.f("slot", x.slot).f("name", x.name).f("owner", x.owner).f("center", x.center).list("adjacent", x.adjacent);
+        }),
+        AIVERSE_C(MapZone, "Зона триггера", {
+            j.f("slot", x.slot).f("name", x.name).f("x", x.bounds.x).f("z", x.bounds.z)
+             .f("width", x.bounds.w).f("height", x.bounds.h);
+        }),
+        AIVERSE_C(MapWave, "Волна подкреплений", {
+            const auto& wd = x.definition;
+            j.f("slot", x.slot).f("player", wd.player).f("at", wd.at).ticks("tick", wd.tick)
+             .ticks("every", wd.every).f("repeats", wd.repeats).f("done", wd.done)
+             .f("spread", wd.spread).f("growth", wd.growth).list("route", wd.route);
+            Json spawn = Json::array();
+            for (const auto& item : wd.spawn) {
+                Json entry = Json::object();
+                entry.set("type", Json::string(j.typeName(item.first)));
+                entry.set("count", Json::number(int64_t(item.second)));
+                spawn.push(entry);
+            }
+            j.o.set("spawn", spawn);
+        }),
     };
     return d;
 }
@@ -285,7 +314,7 @@ size_t decodeValue(const std::string& in, size_t pos, int depth, Json& out) {   
     case 't': out = Json::fromBool(true); return pos;
     case 'f': out = Json::fromBool(false); return pos;
     case 'i': if (pos + 8 > in.size()) return 0; out = Json::number(int64_t(getU64(in, pos))); return pos + 8;
-    case 'x': if (pos + 8 > in.size()) return 0; out = Json::number(Fixed::fromRaw(int64_t(getU64(in, pos))).toDouble(), 3); return pos + 8;
+    case 'x': if (pos + 8 > in.size()) return 0; out = Json::number(fromQ16(int64_t(getU64(in, pos))).toDouble(), 3); return pos + 8;
     case 's': {
         if (pos + 8 > in.size()) return 0;
         const uint64_t n = getU64(in, pos);
@@ -361,10 +390,32 @@ std::vector<WorldComponentField> worldComponentFields(const std::string& compone
         {"energy", "Energy", WorldFieldKind::Number},
         {"facing", "Facing", WorldFieldKind::Number},
     };
+    static const std::vector<WorldComponentField> region = {
+        {"slot", "Map slot", WorldFieldKind::Integer},
+        {"name", "Name", WorldFieldKind::Text},
+        {"owner", "Player", WorldFieldKind::Integer},
+        {"center", "Center", WorldFieldKind::Vec3},
+    };
+    static const std::vector<WorldComponentField> zone = {
+        {"slot", "Map slot", WorldFieldKind::Integer},
+        {"name", "Name", WorldFieldKind::Text},
+        {"x", "X", WorldFieldKind::Number}, {"z", "Z", WorldFieldKind::Number},
+        {"width", "Width", WorldFieldKind::Number}, {"height", "Height", WorldFieldKind::Number},
+    };
+    static const std::vector<WorldComponentField> wave = {
+        {"slot", "Map slot", WorldFieldKind::Integer}, {"player", "Player", WorldFieldKind::Integer},
+        {"at", "Spawn position", WorldFieldKind::Vec3}, {"tick", "First tick", WorldFieldKind::Integer},
+        {"every", "Interval", WorldFieldKind::Integer}, {"repeats", "Repeats", WorldFieldKind::Integer},
+        {"done", "Completed", WorldFieldKind::Integer}, {"spread", "Spread", WorldFieldKind::Number},
+        {"growth", "Growth", WorldFieldKind::Number},
+    };
     static const std::vector<WorldComponentField> empty;
     if (componentId == "Transform") return transform;
     if (componentId == "Owner") return owner;
     if (componentId == "Unit") return unit;
+    if (componentId == "MapRegion") return region;
+    if (componentId == "MapZone") return zone;
+    if (componentId == "MapWave") return wave;
     auto& registry = inspectorExtensions();
     std::lock_guard<std::mutex> lock(registry.mutex);
     if (auto it = registry.components.find(componentId); it != registry.components.end())
@@ -482,6 +533,18 @@ std::vector<uint64_t> linkMapEntities(Simulation& sim, GameCore& mod, const MapD
 }
 
 std::string runtimeEntityName(const World& w, Entity e, const char** category) {
+    if (const auto* region = w.tryGetConst<MapRegion>(e)) {
+        if (category) *category = "Map regions";
+        return region->name;
+    }
+    if (const auto* zone = w.tryGetConst<MapZone>(e)) {
+        if (category) *category = "Trigger areas";
+        return zone->name.empty() ? "Area #" + std::to_string(zone->slot) : zone->name;
+    }
+    if (const auto* wave = w.tryGetConst<MapWave>(e)) {
+        if (category) *category = "Scripted waves";
+        return "Wave #" + std::to_string(wave->slot + 1);
+    }
     if (const auto* character = w.tryGetConst<actor::CharacterId>(e)) {
         if (category) *category = "Runtime Actors";
         return "Actor #" + std::to_string(character->slot);
@@ -517,7 +580,30 @@ void fillRow(Simulation& sim, GameCore& mod, const WorldConfig& cfg, const GameS
     if (auto* tr = w.tryGet<Transform>(e)) {
         r.hasPos = true;
         r.x = float(tr->pos.x.toDouble()); r.y = float(tr->pos.y.toDouble()); r.z = float(tr->pos.z.toDouble());
-        if (gs && !gs->surface && !gs->regionNames.empty()) r.region = mod.regionAt(sim, tr->pos);
+        if (gs && !gs->surface && !gs->regions.empty()) r.region = mod.regionAt(sim, tr->pos);
+    }
+    if (const auto* region = w.tryGetConst<MapRegion>(e)) {
+        r.region = region->slot;
+        r.owner = region->owner;
+        r.hasPos = true;
+        r.x = float(region->center.x.toDouble());
+        r.y = float(region->center.y.toDouble());
+        r.z = float(region->center.z.toDouble());
+    }
+    if (const auto* zone = w.tryGetConst<MapZone>(e)) {
+        const auto& b = zone->bounds;
+        r.hasPos = true;
+        r.x = float((b.x + b.w / 2).toDouble());
+        r.y = 0;
+        r.z = float((b.z + b.h / 2).toDouble());
+    }
+    if (const auto* wave = w.tryGetConst<MapWave>(e)) {
+        const auto& wd = wave->definition;
+        r.owner = wd.player;
+        r.hasPos = true;
+        r.x = float(wd.at.x.toDouble());
+        r.y = float(wd.at.y.toDouble());
+        r.z = float(wd.at.z.toDouble());
     }
     const UnitType* ut = nullptr;
     if (auto* u = w.tryGet<Unit>(e)) {
@@ -577,7 +663,8 @@ void readWorld(Simulation& sim, GameCore& mod, const WorldConfig& cfg, const std
     out.tick = sim.tick();
     ++out.serial;
     out.scriptData = opt.scriptData;
-    out.regionNames = gs ? gs->regionNames : std::vector<std::string>();
+    out.regionNames.clear();
+    if (gs) for (size_t i = 0; i < gs->regions.size(); ++i) out.regionNames.push_back(mapRegion(w, *gs, i).name);
     out.playerNames.assign(1, "Нейтральные");
     for (auto& p : sim.players()) {
         if (out.playerNames.size() <= p.slot) out.playerNames.resize(size_t(p.slot) + 1);
@@ -598,6 +685,9 @@ void readWorld(Simulation& sim, GameCore& mod, const WorldConfig& cfg, const std
     size_t n = 0;
     for (uint32_t k = 0; k < st.alive.size(); ++k) {
         if (!st.alive[k]) continue;
+        // Player seats and the neutral side are entities too (PlayerInfo / PlayerEconomy); the tree lists sides under
+        // players, not as world objects.
+        if (w.has<PlayerInfo>(Entity{k, st.gens[k]}) || w.has<game::PlayerEconomy>(Entity{k, st.gens[k]})) continue;
         if (n == out.rows.size()) out.rows.emplace_back();
         WorldRow& r = out.rows[n];
         fillRow(sim, mod, cfg, gs, Entity{k, st.gens[k]}, r, opt);
@@ -653,15 +743,15 @@ Json inspectEntity(Simulation& sim, GameCore& mod, Entity e, const Json& rulesJs
         const UnitType& t = R.types[u->type];
         r.set("typeName", Json::string(t.name));
         // effective values (techs, levels, buffs, statuses) next to the type's base
-        struct S { const char* id; Stat s; Fixed base; };
+        struct S { const char* id; Stat s; Real base; };
         const S stats[] = {{"maxHp", Stat::MaxHp, t.maxHp}, {"armor", Stat::Armor, t.armor}, {"speed", Stat::Speed, t.speed}, {"sight", Stat::Sight, t.sight},
-                           {"damage", Stat::Damage, t.weapons.empty() ? Fixed{} : t.weapons[0].damage},
-                           {"range", Stat::Range, t.weapons.empty() ? Fixed{} : t.weapons[0].range}};
+                           {"damage", Stat::Damage, t.weapons.empty() ? Real{} : t.weapons[0].damage},
+                           {"range", Stat::Range, t.weapons.empty() ? Real{} : t.weapons[0].range}};
         Json s = Json::object();
         for (auto& x : stats) {
             Json v = Json::object();
             v.set("base", J::num(x.base));
-            Fixed eff = mod.stat(sim, e, x.s);
+            Real eff = mod.stat(sim, e, x.s);
             if (x.s == Stat::Damage) eff = x.base * eff;        // the stat is a multiplier on weapon damage
             else if (x.s == Stat::Range) eff = x.base + eff;    // ... a bonus on weapon range
             v.set("effective", J::num(eff));
@@ -833,7 +923,7 @@ bool worldRowMatches(const WorldModel& m, const Rules& R, const MapData* doc, co
 }
 
 // ---------------------------------------------------------------- preview
-game::GameCore* WorldPreview::module() { return sim_ ? dynamic_cast<game::GameCore*>(&sim_->module()) : nullptr; }
+game::GameCore* WorldPreview::module() { return sim_ ? sim_->module().getIf<game::GameCore>() : nullptr; }
 
 WorldPreview::Result WorldPreview::run(const Json* simRules, const Json* simMap, const Prepare& prepare, const MapData& doc, const WorldConfig& cfg) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -845,7 +935,7 @@ WorldPreview::Result WorldPreview::run(const Json* simRules, const Json* simMap,
         sc.seed = 1;   // fixed: the same data gives the same entity ids, so a selection survives a refresh
         auto sim = std::make_unique<Simulation>(sc, std::make_unique<game::GameCore>());
         sim->setup(*simRules, *simMap);
-        auto* mod = dynamic_cast<game::GameCore*>(&sim->module());
+        auto* mod = sim->module().getIf<game::GameCore>();
         res.links = linkMapEntities(*sim, *mod, doc);
         for (int k = 0; k < cfg.previewTicks; ++k) sim->step();
         sim->module().prepareSnapshot(*sim);   // Lua entity tables into the world (this sim is ours)
@@ -913,7 +1003,7 @@ void WorldPreview::start(Prepare prepare, const MapData& doc, const WorldConfig&
     Request r;
     r.prepare = std::move(prepare);
     r.doc.entities = doc.entities;   // linking needs the entities and whether it is a planet map
-    r.doc.bodies = doc.bodies;
+    for (const auto& body : doc.bodies) r.doc.bodies.push_back(body);
     r.cfg = cfg;
     if (job_) queued_ = std::make_unique<Request>(std::move(r));
     else launch(std::move(r));

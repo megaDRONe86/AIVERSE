@@ -5,6 +5,7 @@
 // know about. Undo/redo are whole-document snapshots (maps are small).
 #pragma once
 #include "ProjectFileEdits.h"
+#include "MapObjectRows.h"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -68,7 +69,7 @@ struct DocBody {
     size_t cornerIndex(int face, int i, int j) const { return (size_t(face) * size_t(faceSize + 1) + size_t(j)) * size_t(faceSize + 1) + size_t(i); }
 };
 
-struct MapData {
+struct MapData : MapObjectStorage<DocBody> {
     // One scene document: grid maps parse their layers into the fields below and keep every other key in `extra`;
     // a world-space scene (colliders + spawns, metres) is kept whole in `extra` and the grid fields stay unused.
     bool worldSpace = false;
@@ -93,10 +94,8 @@ struct MapData {
     std::map<char, std::string> regionNames;
     std::vector<DocPlayer> players{{"Blue", 1}, {"Red", 2}};
     std::vector<DocEntity> entities;
-    std::vector<std::pair<int, int>> roads;   // entity indices
     Json extra = Json::object();               // areas, waves, triggers, victory, ...
     // planet maps (`world` block): the bodies; the flat layers above are then unused (kept at 4x4)
-    std::vector<DocBody> bodies;
     Json worldExtra = Json::object();          // world keys other than bodies (start, ...)
     bool planet() const { return !bodies.empty(); }
     int findBody(const std::string& id) const { for (size_t i = 0; i < bodies.size(); ++i) if (bodies[i].id == id) return int(i); return -1; }
@@ -142,10 +141,17 @@ public:
     void reset(int w, int h);
     // load/save resolve terrain.cornersFile against the game folder (parent of maps/), see cornersPath()
     bool load(const std::string& file, std::string* err);
+    // Compare the main document only. Sidecars have independent baselines.
+    bool matchesSavedMap(const std::string& bytes) const;
     // Detached preview only: bounded project-relative reads, no history IO.
     static std::shared_ptr<const MapDoc> loadPreview(const std::filesystem::path& project,
                                                     const std::string& relativeMap,std::string* err);
     bool loadJson(const Json& j, std::string* err);
+    // Parses map JSON (the toJson() shape) without touching this document or its history.
+    static bool parseJson(const Json& j, MapData& out, std::string* err);
+    // Replaces the data as an edit made elsewhere (collaborative session): no undo snapshot, history kept,
+    // marks dirty and bumps the revision. Not allowed inside a compound edit.
+    void replaceData(MapData&& d);
     bool save(const std::string& file, std::string* err);
     // Prepare map outputs on a detached owner; no live writes.
     std::vector<ProjectFileEdit> stageExistingSave(const std::filesystem::path& project);
@@ -158,7 +164,9 @@ public:
     void finishAtomicSave(){dirty=false;historyPersistenceWarning_.clear();}
     // Big maps carry their corners as terrain.cornersFile + an in-memory terrain.cornersBlob (what the
     // simulation loader reads); save() writes the blob to the .r16 file and never into the JSON.
-    Json toJson() const;
+    // withGrids=false leaves out the flat-map grid layers (terrain rows/levels/heights/corners/detail, field
+    // and region rows): the collaborative session carries those as tiles (MapCollab.h).
+    Json toJson(bool withGrids = true) const;
     std::string cornersFileName() const;                                          // relative, e.g. maps/big.r16
     std::string detailFileName() const;                                           // maps/<map>.detail.r16
     std::string bodyCornersFileName(const DocBody& b) const;                      // maps/<map>.<body>.r16

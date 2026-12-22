@@ -16,14 +16,14 @@ using namespace aiverse::terraweave::caverns;
 static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 static std::shared_ptr<const game::Surface> makeSurface(){
     auto surface=std::make_shared<game::Surface>();
-    game::BodyDef body;body.id="planet";body.radius=Fixed::fromInt(100);body.faceSize=16;
+    game::BodyDef body;body.id="planet";body.radius=Real::fromInt(100);body.faceSize=16;
     surface->bodies.push_back(body);surface->build();return surface;
 }
 static Json region(uint64_t id,int face){
     CaveVolumeSnapshot volume;volume.settings.cellCm=1000;
     volume.settings.tunnelRadiusCm=100;volume.settings.chamberRadiusCm=250;
     volume.settings.minYcm=-600;volume.settings.maxYcm=-100;
-    CavePlanetAnchor anchor{"planet",face,Fixed::fromInt(8),Fixed::fromInt(8),800};
+    CavePlanetAnchor anchor{"planet",face,Real::fromInt(8),Real::fromInt(8),800};
     Json out=Json::object();out.set("version",Json::number(int64_t(1)));
     out.set("id",Json::string(std::to_string(id)));
     out.set("anchor",cavePlanetAnchorToJson(anchor));
@@ -36,15 +36,15 @@ static Json regions(bool overlap=false){
     out.set("activeRegionId",Json::string("9"));out.set("nextRegionId",Json::string("10"));
     out.set("regions",std::move(list));return out;
 }
-struct NativeHost final:GameModule {
-    std::string name()const override{return "planet-cave-authority-test";}
-    void setup(Simulation& sim,const Json&,const Json& map)override{
+struct NativeHost final {
+    std::string name()const {return "planet-cave-authority-test";}
+    void setup(Simulation& sim,const Json&,const Json& map) {
         registerPlanetCaveMap(sim,map[kPlanetCaveMapKey],makeSurface());
     }
-    void applyCommand(Simulation&,const Command&)override{}
-    void hashState(Simulation&,Hasher&)override{}
-    int result(Simulation&)override{return 0;}
-    bool serializeState(Simulation&,Archive& a)override{return a.ok();}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    int result(Simulation&) {return 0;}
+    bool serializeState(Simulation&,Archive& a) {return a.ok();}
 };
 static std::unique_ptr<Simulation> make(Json doc){
     auto sim=std::make_unique<Simulation>(SimConfig{},std::make_unique<NativeHost>());
@@ -60,7 +60,7 @@ static void checkBodyCut(const std::shared_ptr<const game::Surface>& surface){
         plan->anchor=entry.region.anchor;plan->surfaceRevision=7;
         plan->surfaceEpoch=9;plan->authorityRevision=entry.authority.volume.sourceRevision;
         const auto frame=CavePlanetFrame::make(surface,plan->anchor);
-        const auto one=Fixed::fromInt(1),minus=Fixed::fromInt(-1);
+        const auto one=Real::fromInt(1),minus=Real::fromInt(-1);
         const world::Triangle local{{minus,{},minus},{minus,{},one},{one,{},minus}};
         const world::Triangle native{frame.toBody(local.a),frame.toBody(local.b),frame.toBody(local.c)};
         CavePlanetCutSlot slot;slot.key={plan->anchor.face,0,0,1,0};
@@ -106,7 +106,7 @@ static void checkDemand(const std::shared_ptr<const game::Surface>& surface){
     demand=selectPlanetCaveDemand(set,surface,observers,{}, {2,9},cfg);
     check(demand.pinnedOverflow,"pinned overflow must gate host");
     cfg.maxRegions=8;
-    const auto local=first.originBody()+first.east()*Fixed::fromInt(20);
+    const auto local=first.originBody()+first.east()*Real::fromInt(20);
     observers={{0,game::Surface::anchor(0)+local}};
     demand=selectPlanetCaveDemand(set,surface,observers,{},{},cfg);
     check(demand.bodies.empty(),"enter hysteresis");
@@ -126,22 +126,22 @@ static void checkPlanetMotion(const std::shared_ptr<const game::Surface>& surfac
         const CavePlanetAnchor anchor{"planet",face,8_fx,8_fx,800};
         const auto frame=CavePlanetFrame::make(surface,anchor);
         const auto basis=cavePlanetMotionBasis(frame,world,frame.toSimulation({}));
-        check(basis.groundedCompatible&&basis.up.dot(frame.up())>Fixed::fromRatio(99,100),"radial motion up");
+        check(basis.groundedCompatible&&basis.up.dot(frame.up())>Real::fromRatio(99,100),"radial motion up");
         check(basis.magnitude>9_fx&&basis.magnitude<11_fx,"radial magnitude");
         lib::mechanics::MotionState state;
         lib::mechanics::MotionConfig cfg;
-        const auto falling=stepCavePlanetMotion(basis,cfg,state,{},1,Fixed::fromRatio(1,20));
-        check(falling.has_value()&&state.velocity.dot(basis.up)<Fixed{},"radial acceleration");
+        const auto falling=stepCavePlanetMotion(basis,cfg,state,{},1,Real::fromRatio(1,20));
+        check(falling.has_value()&&state.velocity.dot(basis.up)<Real{},"radial acceleration");
         world.get<physis::GravityField>(entity).mode=physis::GravityMode::Repel;
         const auto inverted=cavePlanetMotionBasis(frame,world,frame.toSimulation({}));
-        check(inverted.groundedCompatible&&inverted.up.dot(frame.up())<Fixed::fromRatio(-99,100),"inverted support");
+        check(inverted.groundedCompatible&&inverted.up.dot(frame.up())<Real::fromRatio(-99,100),"inverted support");
         world.get<physis::GravityField>(entity).mode=physis::GravityMode::Attract;
     }
     const auto frame=CavePlanetFrame::make(surface,{"planet",0,8_fx,8_fx,800});
     world.get<physis::GravityField>(entity).enabled=false;
     const auto zero=cavePlanetMotionBasis(frame,world,frame.toSimulation({}));
     lib::mechanics::MotionState state;
-    check(!zero.groundedCompatible&&!stepCavePlanetMotion(zero,{},state,{},1,Fixed::fromRatio(1,20)),"zero gravity refuses grounded motor");
+    check(!zero.groundedCompatible&&!stepCavePlanetMotion(zero,{},state,{},1,Real::fromRatio(1,20)),"zero gravity refuses grounded motor");
     check(!state.initialized,"refused step mutated state");
 }
 static void checkNavigationCoverage(const std::shared_ptr<const game::Surface>& surface){
@@ -187,7 +187,7 @@ static void checkOrientedNavigation(const std::shared_ptr<const game::Surface>& 
     const auto provider=[&](Vec3 up,uint64_t scope=0){
         auto world=std::make_shared<World>();
         physis::GravitySettings settings;
-        settings.baseline=frame.vectorToBody(up)*Fixed::fromInt(-10);
+        settings.baseline=frame.vectorToBody(up)*Real::fromInt(-10);
         world->setResource<physis::GravitySettings>(settings);
         return makeCavePlanetNavigationProvider(frame,index,world,1,{},
             [](PointCm lo,PointCm hi){
@@ -294,12 +294,12 @@ static void checkEnvironmentEpoch(const std::shared_ptr<const game::Surface>& su
 }
 // Exercise the actual fixed-tick installer and persistence; the test motor
 // is a read-only consumer (physical traversal is tested in the Box3D suite).
-struct CanonicalTickHost final:GameModule {
+struct CanonicalTickHost final {
     Entity actor{};
     bool sawIntent=false;
     std::shared_ptr<CavePlanetCanonicalNavigationSources> sources;
-    std::string name()const override{return "planet-cave-canonical-tick";}
-    void setup(Simulation& sim,const Json&,const Json& map)override{
+    std::string name()const {return "planet-cave-canonical-tick";}
+    void setup(Simulation& sim,const Json&,const Json& map) {
         auto surface=makeSurface();
         registerPlanetCaveMap(sim,map[kPlanetCaveMapKey],surface);
         physis::InstallOptions options;
@@ -308,14 +308,16 @@ struct CanonicalTickHost final:GameModule {
         lib::nereid::registerNereidSphereWaterPersistence(sim);
         const auto frame=CavePlanetFrame::make(surface,{"planet",0,8_fx,8_fx,800});
         physis::GravitySettings gravity;
-        gravity.baseline=frame.east()*Fixed::fromInt(-10);
+        gravity.baseline=frame.east()*Real::fromInt(-10);
         sim.world().setResource<physis::GravitySettings>(gravity);
         actor=sim.world().create();
         const auto position=frame.toSimulation(CavePlanetFrame::metres({-250,-350,0}));
         auto router=std::make_shared<CavePathRouter>();
         CaveGraphSolverSettings cfg;cfg.cellCm=10;cfg.regionMarginCells=2;
         registerCaveSharedGraphSolvers(*router,cfg);
-        sim.addSystem("fixture.motor",[this](Simulation& s){
+        sim.addSystem(SystemAccess::named("fixture.motor")
+            .read<nav::CaveRouteFollower, nav::CaveRouteIntent, nav::CaveSteeringRequest, nav::CaveRouteScope>()
+            .readResource<CavePlanetAuthoritySet, CavePlanetEnvironmentEpoch>().hasOrderedEffects(),[this](Simulation& s){
             const auto provider=sources->get(s.world(),2);
             sawIntent=provider&&nav::caveMotorRequest(s.world(),actor,*provider);
         });
@@ -327,10 +329,10 @@ struct CanonicalTickHost final:GameModule {
         check(assignCavePlanetMotorGoal(sim.world(),actor,surface,2,
             frame.toSimulation(CavePlanetFrame::metres({-250,-275,0})),agent),"canonical goal");
     }
-    void applyCommand(Simulation&,const Command&)override{}
-    void hashState(Simulation&,Hasher&)override{}
-    int result(Simulation&)override{return 0;}
-    bool serializeState(Simulation&,Archive& a)override{return a.ok();}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    int result(Simulation&) {return 0;}
+    bool serializeState(Simulation&,Archive& a) {return a.ok();}
 };
 static void checkCanonicalTick(){
     auto item=region(2,0);
@@ -344,6 +346,8 @@ static void checkCanonicalTick(){
     Json map=Json::object();map.set(kPlanetCaveMapKey,std::move(doc));
     auto owner=std::make_unique<CanonicalTickHost>();auto* host=owner.get();
     Simulation sim(SimConfig{},std::move(owner));sim.setup(Json::object(),map);
+    sim.setAccessAudit(true);
+    sim.setAccessDiscovery(true);
     std::vector<std::string> names;
     for(size_t i=0;i<sim.systemCount();++i)names.push_back(sim.systemName(i));
     const auto capture=std::find(names.begin(),names.end(),"caverns.navigation.capture");
@@ -370,6 +374,17 @@ static void checkCanonicalTick(){
     check(nav::caveRouteScope(sim.world(),host->actor)==2,"saved scope");
     check(sim.world().resourceConst<CavePlanetEnvironmentEpoch>()->revision==epoch,"saved epoch");
     sim.step();check(host->sawIntent,"loaded route steering");
+    check(sim.accessViolations().empty(),"canonical access audit");
+    check(SystemAccess::contains(sim.discoveredAccess().at("caverns.navigation.intent").writes,
+                                 accessId<nav::CaveSteeringRequest>()),"steering write discovery");
+    for(size_t i=size_t(capture-names.begin());i<size_t(capture-names.begin())+4;++i){
+        const auto& used=sim.discoveredAccess().at(names[i]);
+        const auto& declared=sim.systemAccess(i);
+        check(used.declared && used.runs==4,"canonical systems declared and replayed");
+        for(auto id:used.reads)check(declared.mayRead(id),"canonical component read");
+        for(auto id:used.resourceReads)
+            check(declared.mayWriteResource(id)||SystemAccess::contains(declared.resourceReads,id),"canonical resource read");
+    }
 }
 int main(){
     checkCanonicalTick();

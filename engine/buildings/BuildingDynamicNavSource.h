@@ -14,7 +14,7 @@
 
 namespace aiverse::building {
 
-class BuildingDynamicNavSource final : public nav::Source {
+class BuildingDynamicNavSource final {
 public:
     // The static source must outlive this view, and may not be rebuilt
     // while a nav::Mesh is refreshing against it.
@@ -66,7 +66,7 @@ public:
         return true;
     }
 
-    void spans(int32_t x,int32_t z,std::vector<nav::Span>& out)const override{
+    void spans(int32_t x,int32_t z,std::vector<nav::Span>& out)const{
         std::vector<nav::Span> original;
         base_.spans(x,z,original);
         for(const auto& span:original)
@@ -78,13 +78,13 @@ public:
     // them back to their original source index before delegating a link.
     // Otherwise removing one lower floor would connect the wrong upper floor.
     bool link(int32_t x0,int32_t z0,uint32_t i,
-              int32_t x1,int32_t z1,uint32_t j)const override{
+              int32_t x1,int32_t z1,uint32_t j)const{
         const auto a=filteredIndex(x0,z0,i);
         const auto b=filteredIndex(x1,z1,j);
         if(!a||!b)return false;
         if(!base_.link(x0,z0,*a,x1,z1,*b))return false;
-        const Fixed wx=(cellCenterX(x0)+cellCenterX(x1))/2;
-        const Fixed wz=(cellCenterZ(z0)+cellCenterZ(z1))/2;
+        const Real wx=(cellCenterX(x0)+cellCenterX(x1))/2;
+        const Real wz=(cellCenterZ(z0)+cellCenterZ(z1))/2;
         // We already validated both standing surfaces. Check the crossing
         // midpoint for a dynamic blocker at the higher surface elevation.
         std::vector<nav::Span> as,bs;
@@ -100,17 +100,17 @@ private:
         return a.min.x==b.min.x&&a.min.y==b.min.y&&a.min.z==b.min.z&&
                a.max.x==b.max.x&&a.max.y==b.max.y&&a.max.z==b.max.z;
     }
-    Fixed cellCenterX(int32_t x)const{
+    Real cellCenterX(int32_t x)const{
         const auto& c=base_.config();
         return c.originX+c.cell*int64_t(2*int64_t(x)+1)/2;
     }
-    Fixed cellCenterZ(int32_t z)const{
+    Real cellCenterZ(int32_t z)const{
         const auto& c=base_.config();
         return c.originZ+c.cell*int64_t(2*int64_t(z)+1)/2;
     }
-    bool blocked(Fixed x,Fixed z,Fixed surface)const{
-        const Fixed head=surface+base_.standingHeight();
-        const Fixed skin=Fixed::fromRatio(1,100);
+    bool blocked(Real x,Real z,Real surface)const{
+        const Real head=surface+base_.standingHeight();
+        const Real skin=Real::fromRatio(1,100);
         for(const auto& box:blockers_){
             if(x<box.min.x||x>=box.max.x||
                z<box.min.z||z>=box.max.z)continue;

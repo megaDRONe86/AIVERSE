@@ -62,9 +62,16 @@ tablets are always fullscreen, the web build fills the page). Editor: **Сбор
 | `macos`, `windows`, `linux` | objects with any of the keys above that override them on that platform |
 
 Runs with `AIVERSE_EXIT_AFTER_FRAMES` (screenshots, CI) and `--size WxH` stay windowed at the asked size.
-On macOS `AIVERSE_BACKGROUND=1` keeps such a run out of the way: no Dock icon, no activation or focus, the window is
-placed off every screen (it still renders and captures) and window modes are not applied; it gets no input.
-Code: `engine/platform/WindowSettings.h` (parser, checks), `AppConfig` window fields, `AppCallbacks::configure`.
+`AIVERSE_NO_FOCUS=1` (macOS, Windows, Linux) opens the window without taking keyboard focus from the person at the
+computer: the window is visible, but the app never activates itself (macOS: no Dock icon, `orderFrontRegardless`;
+Windows: `SW_SHOWNOACTIVATE`; Linux: `_NET_WM_USER_TIME` 0) and window modes are not applied; a click on the window
+activates it as usual. Agent and test runs use it by default (ctest, `run-tests.sh`, Studio started by `aiversemcp`;
+Studio `--no-focus`; any run from an agent or CI shell, detected by `CLAUDECODE`, `CODEX_SANDBOX`, `CI`, `GITHUB_ACTIONS`
+or `AIVERSE_AGENT`, unless `AIVERSE_NO_FOCUS=0`; macOS `open` does not pass the environment, start the bundle's
+executable or use `open -g --env AIVERSE_NO_FOCUS=1`). `AIVERSE_BACKGROUND=1` is stricter: the window never activates, not even on a click, and on macOS
+it is placed off every screen without a Dock icon (it still renders and captures); it gets no input.
+Code: `engine/platform/WindowSettings.h` (parser, checks), `engine/platform/WindowPresence.h` (focus modes),
+`AppConfig` window fields, `AppCallbacks::configure`.
 
 Optional `"ui"` block: how the in-game UI (RmlUi documents) blends.
 `"ui": {"blend": "linear"}` makes translucent UI blend in linear light, as a Unity project in linear colour space does
@@ -75,6 +82,10 @@ in linear light and uploaded as sRGB textures), font atlases stay coverage (alph
 sRGB-encoded layer and one full-screen pass composites it over the scene in linear light (skipped when the UI draws
 nothing). GPUs without sRGB render targets silently keep the default. Code: `engine/ui/UiColor.h` (curves, key),
 `UiLinear.*` (layer + composite, GLSL and MSL), RHI `PixelFormat::RGBA8_sRGB`, `Device::copyColor`.
+
+Optional `"accessibility"` block: `{"screenReader": false, "screenReaderHover": true, "screenReaderVoice": "system"}`
+sets the default of the screen reader that reads the UI aloud (`"engine"` = always the VOCE voice) (VOCE, [docs/speech.md](speech.md#screen-reader)); the player's own choice (Ctrl+Alt+R,
+Lua `game.screenReader(on)`) is saved and wins.
 
 Optional `"camera"` block (2D games, see "2D games" below):
 `{"projection": "ortho", "pitch": 90, "yaw": 0, "fov": 43, "zoom": 20, "zoomMin": 8, "zoomMax": 40, "pixelsPerCell": 32, "rotate": false}`.
@@ -90,13 +101,26 @@ night / moonlight palette (`sunK` 0..1: moon strength, so shadows stay readable 
 `"tonemap": false` (lit shaders clamp instead of the ACES fit; with `sunK` 0 and white sky / ground an unlit material
 shows its colour unchanged), `"modelOutput": "srgb"` (model shaders encode their linear result with the exact sRGB curve,
 as a Unity project in linear colour space does, instead of the engine's default sqrt, which renders midtones darker; GLSL
-and MSL). Map keys win over game keys.
+and MSL), `"skyDome": true` or `{"zenith": [r, g, b], "glow": [r, g, b], "glowStrength": k, "height": h, "disc": bool}`
+(a gradient sky drawn first in the main pass, behind all geometry, instead of the flat clear colour: the fog colour at
+the horizon, the zenith colour from `height` = sin(elevation) up, two additive sun glow lobes and a sun disc; display
+colours like `fog`; the zenith darkens with the night palette and the glow warms at dusk, fades in storms and goes out
+below the horizon; every quality tier and backend, `Renderer3D::drawSkyDome`; the PRISMA physical sky still paints over
+it where it runs), `"snowFog": [r, g, b]` with `"snowFogAmount"` (0.6): the air (fog and the sky dome horizon) moves
+towards that colour by amount x the snow coat of models (`terrain.cover` `"models"`), so the winter haze pales. Map keys
+win over game keys.
 
 Optional `"editor": {"hierarchy": {...}}`: how the editor's world tree (Hierarchy / Inspector «Детали») shows this
 game's objects — `previewTicks` (ticks the edit-mode preview runs after setup, default 2), `label` (a `game.data(h)` key
 naming the row), `categories` (tags in priority order: an object's category), `groupings` (`[{"title", "by": [keys]}]`,
 keys `owner`, `type`, `kind`, `category`, `origin`, `region`, `parent`, `tag`, `component`, `data:<key>`). Only the
 editor reads it. Details: docs/editor-world-tree.md § Game hooks.
+
+Optional `"voice": true` or `"voice": {"enabled": true, "microphoneReason": "..."}`: the game uses multiplayer voice chat
+(docs/voice-chat.md). aiversebuild then adds the microphone permission: `NSMicrophoneUsageDescription` (the reason text,
+default "Talk to other players with voice chat.") on iOS and macOS, `RECORD_AUDIO` + `MODIFY_AUDIO_SETTINGS` on Android
+(asked at run time through `engine/platform/Microphone.h`). The web build needs no key: the browser asks on the first
+capture (HTTPS only). Without the key no permission is requested and the microphone never opens.
 
 ## rules.json — top level
 
@@ -114,7 +138,7 @@ editor reads it. Details: docs/editor-world-tree.md § Game hooks.
 | `waveClock` | seconds; structures with `waveSpawn` release their units together on this clock (lane battlers) |
 | `autoBuild` | `{"pool": [types], "cost": {res: n}, "growth": 0.5}` — a BUILD button: the sim picks a type from the pool and a spot next to the base automatically; cost grows by `growth` per structure already auto-built |
 | `victory` | `"noStructures"` (default), `"noUnits"`, `"noEntities"`, `"keyUnits"` (lose when all `key` objects die), or an object: `{"mode": "tickets", "tickets": 500, "drain": 1}`, `{"mode": "survive", "seconds": 600}`, `{"mode": "score", "seconds": 240, "keyLoses": true}`, `{"mode": "territory", "share": 0.9}` (a team owning that share of all claimable cells wins; a player with no territory is out) |
-| `fogOfWar` | `{"mode": "full"}` — fog of war: `full` (default: unexplored black, explored dim), `explored` (the whole map starts explored, enemies only in sight), `none` (no fog, everyone sees everything); `shareAllies` (true); `lineOfSight` (false: 3D visibility by heights and blockers, see "3D line of sight"); `rockHeight` (2: undug rock as an occluder). A map may override `mode`. The other keys are visual, see "Fog of war look" |
+| `fogOfWar` | `{"mode": "full"}` — fog of war: `full` (default: unexplored black, explored dim), `explored` (the whole map starts explored, enemies only in sight), `none` (no fog, everyone sees everything); `shareAllies` (true); `lineOfSight` (false: 3D visibility by heights and blockers, see "3D line of sight"); `rockHeight` (2: undug rock as an occluder); `memory` (optional, off: `structures` / `all` / `units` / `none` — players keep the last state they saw of others' objects and may order attacks on these ghosts, docs/fog-of-war.md). A map may override `mode`. The other keys are visual, see "Fog of war look" |
 | `heights` | `{"blockVision": true, "missUphill": 0.3, "rangePerLevel": 1, "damagePerLevel": 0.1}` — cliff levels: lower ground can't see up, shots uphill can miss, higher ground adds range and damage. With `terrain.model: "heightfield"` the advantage is the height difference / `levelHeight` (fractional), `missUphill` scales with it (full chance from one level below) and vision follows real line of sight |
 | `targeting` | `{"overkill": false}` — `overkill: true` (StarCraft II): automatic targeting skips enemies whose hp + shields are already covered by shots in flight and by the next shots of units that chose them earlier in the same pass, so a volley spreads over several targets. Manual attack orders are not affected; the estimate uses the weapon's raw damage (before armor)  `acquireOrder` accepts `nearest` (default, distance plus four cells for unarmed candidates) or `rowMajor` (armed candidates first, then map cells by row and column, then packed entity ID within a cell). Off-grid candidates follow mapped cells in their group. |
 | `terrain` | `{"model": "heightfield", "maxSlope": {"ground": 0.8, "sand": 0.6}, "buildSlope": 0.35, "uphillSpeed": 0.5, "downhillSpeed": 0.2, "eyeHeight": 1, "targetHeight": 0.5}` — terrain model, see "Heightfield terrain". `model`: `"levels"` (default: cliff levels + ramps), `"flat"` (levels ignored), `"heightfield"`. Other keys of this block are visual (view) and ignored by the simulation |
@@ -316,6 +340,12 @@ any tag in `deficitDisables`).
   the unit's position at that tick. Waiting requests live on the unit (`Mobile`), so saves and replays restore them
   exactly. For maps where many units order paths at once and a tick must not pay for all of them; units start a few
   ticks later under load, so it is opt-in.
+- `movement.avoidanceTiming: "pipelined"` (rules, default `"sync"`): the ORCA velocities solved from a tick's state
+  are applied on the next tick (kept on the unit as `Mobile::plan`, save version 17), so the solve can run between
+  ticks as an asynchronous GPU twin on the window's device (`AIVERSE_ASYNC_COMPUTE=1`; the way twins can run in the
+  web game on WebGPU, where blocking GPU reads do not exist; docs/webgpu.md W6d). A batch whose result has not come back by the next
+  tick is solved on the CPU; both give the same velocities, so checksums, saves and replays do not depend on the GPU.
+  Units react to neighbours one tick later than with `"sync"`, so it is opt-in.
 - `movement.airOverRock: false` (default `true`): fliers are confined to open cells - ground and water - so they
   follow tunnels like everyone else instead of crossing undug rock and `#` (`MapGrid::airSolid`; their paths are
   searched like walkers', structures and units still don't block them). Dungeon games (`underlord`).
@@ -470,7 +500,7 @@ values fail loading with `map players[i].ai...`. Only decisions change, never st
   "waves": [{"time": 60, "player": 2, "at": [60, 24], "spread": 3, "spawn": [{"type": "zombie", "count": 10}],
              "every": 45, "growth": 1.3, "repeats": 10}],
   "victory": {"mode": "survive", "seconds": 900},                     // overrides rules.victory
-  "rules": {"topDown": {"escape": null}},                              // per-map overrides of rules blocks (below)
+  "rules": {"directControl": {"escape": null}},                              // per-map overrides of rules blocks (below)
   "triggers": []
 }
 ```
@@ -484,14 +514,14 @@ replaces the rules value; `null` removes the key (`"escape": null` switches the 
 
 ```json
 "rules": {
-  "topDown": {"escape": {"cooldown": 45}, "squad": {"fireWhileMoving": true}, "bot": {"orbRange": "weapon"}},
+  "directControl": {"escape": {"cooldown": 45}, "squad": {"fireWhileMoving": true}, "bot": {"orbRange": "weapon"}},
   "raid": {"duration": 300, "pickupRadius": 2},
   "progression": {"offerAt": "summonPoints", "xp": {"toNext": [10, 20, 35]}, "pauseOnOffer": true},
   "encounters": {"mobs": {"zombie": {"aggroRange": 12}}, "preferTags": ["cargo"]}
 }
 ```
 
-Patchable: `topDown.{respawn, move, aim, abilities, squad, escape, autoFire, bot}` (not `heroes`/`input`: they decide
+Patchable: `directControl.{respawn, move, aim, abilities, squad, escape, autoFire, bot}` (not `heroes`/`input`: they decide
 who is steered and how commands are quantized), the whole `raid`, `progression` and `encounters` blocks. Any other
 block (types, resources, abilities, ...) is an error: `map rules.types: this block cannot be overridden per map
 (allowed: ...)`. The map's own `raid` block (points, objectives by id) and `progression.summonPoints` still apply on top.
@@ -540,6 +570,12 @@ a bus off without changing its volume; saved in the user folder's audio.cfg).
 the client never plays the `menu` / `match` / `battle` / `victory` / `defeat` playlists by itself, and starting or
 leaving a match stops only voices on the `sfx` bus.
 
+`"speech"`: voices for lines synthesized from text (VOCE): `{"voices": {"guard": {"preset": "male", "vary": true}},
+"sound": "speech", "cache": 64}`. With this section the bank gets a built-in `speech` sound (voice bus, 8 at once,
+music ducked by 40 %) unless it defines one. Lua `sound.say(text, {voice, seed, x, z})`; keys and presets in
+[docs/speech.md](speech.md). The game client adds an empty section when the bank has none, so the screen reader always
+has a voice; a voice named `narrator` reads the UI when present.
+
 ### spatial — 3D sound and distance
 
 Positional sounds are placed in 3D around the listener (the RTS client puts the ear on the view
@@ -556,6 +592,8 @@ grows with the square root of the zoom.
 | `reverb` | `false`, or `{"size": 0.5, "damping": 0.5, "wet": 0.35, "near": 0.05, "far": 0.6}` — `near` / `far` = reverb send at min / max distance: far sounds get roomy and lose their attack |
 | `speedOfSound` | world units per second; distant sounds arrive late (0 = off; capped at 3 s) |
 | `rear` | 0..1: sources behind the listener get duller and a bit quieter (0) |
+| `binaural` | headphone 3D: a per-ear delay (up to 0.66 ms), head shadow on the far ear and a duller sound from below, so direction is heard, not only left/right (false; the player can override it with the headphones setting, `AudioEngine::setHeadphones`) |
+| `doppler` | 0..2: moving sources change pitch from how fast their distance changes, using `speedOfSound` (343 when 0); 1 = physical, 0 = off (0) |
 
 The distance keys (`model`, `minDistance`, `maxDistance`, `rolloff`) are defaults for every sound;
 a sound can override them and add `air` / `reverb` multipliers (below).
@@ -564,7 +602,7 @@ a sound can override them and add `air` / `reverb` multipliers (below).
 
 | key | meaning |
 |---|---|
-| `file` / `files` / `synth` | exactly one. Files: WAV, OGG Vorbis, MP3, FLAC, paths relative to the game folder; `files` = variations, a random one per play, never the same twice in a row |
+| `file` / `files` / `synth` / `generate` | exactly one. Files: WAV, OGG Vorbis, MP3, FLAC, paths relative to the game folder; `files` = variations, a random one per play, never the same twice in a row |
 | `bus` | `sfx` (default), `ambient`, `voice`, `ui`, `music` |
 | `spatial` | attenuated and panned around the camera when the event has a position; default true for `sfx` / `ambient`, false otherwise (announcements are heard anywhere) |
 | `volume` | 0..4 (1) |
@@ -599,6 +637,10 @@ array of layers that are mixed:
 | `lowpass` | cutoff Hz (off) |
 | `crush` | keep only N bits, 1..15 (off) |
 | `delay` | seconds before this layer starts (0) |
+
+`generate` — a sound made from a description (see "Sound generation" below): `"generate": "heavy
+explosion, distant"` or an object `{"text", "variations", "seed", "duration", "provider"}`. Each take is
+a variation (like `files`). A looping sound or one on the `ambient` bus is generated as ambience.
 
 ### groups
 
@@ -667,9 +709,32 @@ A playlist is a file name, an array of entries, or an object:
 | `bpm`, `beatsPerBar`, `offset` | beat grid (`offset`: seconds before the first beat); used by `transition` and by synced stingers |
 | `transition` | switching away from this playlist waits for the next `beat` or `bar` (default `bar` when `bpm` is set, else `now`) |
 
+A playlist can also be generated: `"generate": "calm mysterious exploration, 90 bpm, 8 bars"` (or an
+object with `text`, `bpm`, `bars`, `beatsPerBar`, `key`, `scale`, `seed`, `provider`) gives adaptive
+`layers` (pad, bass, melody, drums with growing `intensity`) and the beat grid; `files` / `layers`
+cannot be combined with it.
+
 Stingers are sounds on the `music` bus: `"sync": "beat"` or `"bar"` starts them on the playing
 music's grid. Any sound can duck the music while it plays: `"duckMusic": 0.5` lowers it by half
 (default 0.4 for the `voice` bus, so announcements are always heard; 0 otherwise).
+
+### Sound generation
+
+Effects, ambience and music from a short text, English or Russian ("laser shot, retro",
+"тяжёлый взрыв вдали", "battle music, epic, 140 bpm"). The built-in providers `sfx.procedural` and
+`music.procedural` are repeatable (the same text and seed give the same sound), run at
+load time in any build and need no network. Effects know ~30 kinds of sound (explosion, laser, coin,
+jump, footstep, sword, door, rain, wind, engine, ...) and modifiers (heavy, short, distant, retro,
+metallic, soft, ...); music knows moods (calm, happy, sad, tense, epic, battle, mysterious, victory,
+menu, explore), styles (soft, retro, electronic, orchestral, ambient, lofi), tempo, bars, key, minor /
+major and waltz. The seed defaults to a hash of the sound name.
+
+External generators (ML models, cloud services) plug in through `<game>/audio/providers.json` and run
+only in the editor: `audio_generate_sound` / `audio_generate_music` with `"mode": "bake"` save their
+output as files in the game folder and write a normal `file` / `files` / `layers` entry; a game build
+refuses a non-runtime provider in `generate`. Music notes are rendered by a closed-form renderer
+with a GPU twin (`audio.note_render` in the compute twin catalog). On pause, MARKUP can replace a
+generated sound or playlist live (LivePatch targets `sound-gen:<name>` and `music-gen:<name>`).
 
 ### Compression at build time
 
@@ -1704,7 +1769,7 @@ Type keys (all optional; `engine/game/Sensors.h`). Radii are in cells.
 - A contact is an enemy inside the radar (sonar, for underwater units) circle of the viewer or an ally, not inside a
   jammer circle of its own side and not stealthy. Unpowered (`kUnitDisabled`), unfinished or carried sources are off.
 - The view draws contacts outside sight as red dots (no model: the viewer does not know the type). Native code:
-  `GameCore::sensors()->onRadar(sim, e, viewer)`, `blips(sim, viewer)`.
+  `game::onRadar(sim, module, e, viewer)`, `game::radarBlips(sim, module, viewer)` (rules: resource `SensorRules`, `game::sensorRules(world)`).
 - `radar.targeting`: artillery and long-range towers fire at what radar or allies see. Without it nothing changes.
 - Bots build one structure with `radar` once their base runs (`ComputerPlayer`); contacts feed their long-range guns.
 - No state: contacts are recomputed from the units, so saves and replays carry nothing extra; games without these
@@ -1859,7 +1924,7 @@ player = triggering slot) — presentation/tools only, not hashed. `rules_lint` 
 `native_status` compares rules.json `nativeModules` with what the running editor binary has compiled in
 (`required`, `compiled`, `missing`) and describes the per-project editor build in `<project>/Builds/.temp/editor-<host>`
 (`editor`, `headless`, `built`, `buildModules`, `upToDate`, `ready`, `why`). `native_build` configures and builds
-`aiverse_editor` + `aiverse_headless` there with `-DAIVERSE_CONTENT_DIR=<project>` (Release), streaming into the build log
+`aiverse_studio`, `aiverse_headless` and `aiverse_client` there with `-DAIVERSE_CONTENT_DIR=<project>` (Release), streaming into the build log
 (`build_status`); `wait: true` blocks until it ends and returns the binary paths. See docs/native-modules.md.
 
 ## Texture atlases (game.json `atlas`, optional)
@@ -2180,6 +2245,7 @@ colours per cell kind, plateaus with sharp cliff walls, ramps, soft colour trans
 | `cliff` | texture on cliff walls and steep slopes (Medium: one projection, High: triplanar + normal map) |
 | `water.mode` | `sheet` = one plane under the whole map (classic, default for cliff-level maps), `bodies` = each connected water area gets its own surface just below its lowest shore (lakes on plateaus, valleys of heightfield maps; default for heightfield maps), `auto` |
 | `lod`, `lodRange` | big heightfield maps: chunks drawn with 2^k cell steps (k ≤ 4) by camera distance, geomorphing in the vertex shader, skirts against cracks |
+| `water.floodMax` | highest rise (metres) of the map water the banks are prepared for. The rise itself is NEREID state: the game writes it with `lib::nereid::setMapWaterRise(world, metres)` (`engine/world/nereid/NereidMapWaterLevel.h`; floods, tides, a module's surge) and the view raises the legacy mesh and NEREID surfaces by it, clamped to ±`floodMax`. The surfaces also span the banks lower than level + `floodMax`, so a raised level covers them (at the normal level that ground hides the water). Without `floodMax` the water never rises |
 
 **Map key `terrainMaterial`** (optional, visual): rows of `0`..`3` (layer index) per cell, other characters = by cell
 kind. Painted with the editor's **Рельеф** window or `terrain_material`.
@@ -2188,6 +2254,101 @@ kind. Painted with the editor's **Рельеф** window or `terrain_material`.
 `AIVERSE_TERRAIN=low|medium|high` overrides for testing): Low = vertex colours (weak Mali / Adreno / PowerVR, also every
 game without `layers`), Medium = splat textures + cliff texture, High = + normal maps and triplanar cliffs. Shaders:
 `engine/view/game/GameTerrainShaders.h` (GLSL + MSL, sun + soft shadows + point lights + clouds as the lit shader).
+
+### Ground cover
+
+Optional `terrain.groundCover` (visual, heightfield maps): small models scattered over the ground around the camera by
+the cell's terrain layer (`terrainMaterial` row value, otherwise the layer of the cell kind in `cells`) - undergrowth,
+moss cushions, leaf litter, pebbles. Presentation only: no entities, nothing in the simulation, the checksum or a save
+(like TerraWeave grass); the same cell always shows the same plants (hash of `seed`, cell and kind). Water cells and
+cells steeper than a kind's `maxSlope` get none. Without the block nothing changes.
+
+```jsonc
+"terrain": {
+  "groundCover": {
+    "radius": 30,                          // world units around the camera at High materials (x0.7 Medium, x0.45 Low as the QualityGovernor steps down)
+    "chunk": 8,                            // cells per chunk side (placements of a chunk are built once, <= 6 chunks a frame)
+    "seed": 909,
+    "kinds": [
+      {"id": "fern", "model": ["models/fern_0.glb", "models/fern_1.glb"],   // one picked per placement
+       "perCell": {"moss": 0.25, "litter": 0.1},   // expected placements per cell on each terrain.layers id
+       "scale": [0.8, 1.2], "maxSlope": 0.7,       // rise per cell unit
+       "sink": 0.01,                               // world units below the ground (x scale)
+       "castShadow": false}                        // default: receives shadows, casts none
+    ]
+  }
+}
+```
+
+A kind with many small plants is best authored as a patch model (a square metre or more of plants) with `perCell`
+below 1, so a frame draws hundreds of instances rather than thousands. Code: `engine/view/game/GameGroundCover.h`
+(`parseGroundCover`, `groundCoverCell`), drawn from `GameView` as the "ground cover" surface layer; test
+`tests/view/ground_cover.cpp`. Sample: the Bear demo (`taiga/game.json`, patches baked from its original three.js
+`forest.js`).
+
+### Season cover
+
+On an elevated lake, omit `cover.ice.top` to follow the lowest water surface plus
+0.034 m. The current bounded rise is added to either the default or an explicit
+top. A raised water mesh extends into a partially submerged bank up to the slope.
+A dry cell centre still stops the spread. This does not change navigation or
+the stored water mask.
+
+Optional `terrain.cover` (visual, every tier): snow on land cells and ice on water cells. How much snow and ice there
+is comes from **PHYSIS** (`Surface.snowpack`, `Surface.ice` of the climate grid, `docs/physis.md`); where it shows is
+a **grid field** per cover (`docs/fields.md`) that the simulation writes. Read only: the view never writes PHYSIS,
+the fields, the map or the checksum. Without the block nothing changes.
+
+```jsonc
+"terrain": {
+  "cover": {
+    "field": "snow_line",                  // land cells; value / field max = 0..1
+    "level": "physis",                     // optional: threshold mode, level from PHYSIS (below)
+    "range": 1, "band": [-0.04, 0.91],     // threshold t = value x range; depth = smoothstep(band, level - t)
+    "lift": 0.15,                          // metres of snow at depth 1 (vertices lift)
+    "slope": 0.75,                         // 1 - normal.y above which snow slides off
+    "color": [0.73, 0.79, 0.87], "specular": 0.06,
+    "models": 0.25,                        // optional: mean snowpack of a full snow coat on scenery models
+    "ice": {"field": "ice_edge", "level": "physis", "range": 1, "band": [-0.046, 0.046],
+            "top": 0.514,                  // world height of the frozen surface (default: lowest water level + 0.034)
+            "color": [0.6, 0.79, 0.84], "specular": 0.5}
+  }
+}
+```
+
+| mode | field holds | drawn |
+|---|---|---|
+| amount (no `level` or `"level": "amount"`) | the cover amount 0..1 per cell | snow depth = amount (lift, colour with ragged edges), ice = amount |
+| threshold (`"level": "physis"`) | a static per-cell threshold, `0` = never | level = PHYSIS `Surface.snowpack` (metres SWE) / `Surface.ice` (0..1) under the cell; snow depth = smoothstep(band, level - t), the colour follows the margin level - t with ragged static edges; ice = smoothstep(ice band, level - t) |
+
+`"models"` (threshold mode only) also whitens scenery models: the coat is the mean PHYSIS snowpack / `models`, 0..1
+(`render::Lighting::snowCoat`). On PBR model materials, upward faces and green foliage take a powder colour broken by
+world-fixed wind drifts and crystals (GLSL and MSL model shaders, every tier); units that move (`speed` > 0, not
+structures) keep their colour (`kDrawNoSnowCoat`). MCP: `terrain_season_set {"modelSnow": 0.25}`.
+
+In Studio open **Terrain → Seasonal cover** on a map, choose shared fields and sources for snow and ice,
+then set snow lift (0–2 m) and maximum water rise (0–10 m). **Apply seasonal cover** saves one project
+history step in game.json. A map field can provide the amount directly or define a PHYSIS threshold.
+Choose Off to clear a binding. Explicit `"level": "amount"` overrides a threshold inherited from rules.json.
+Changing the rise limit leaves the live level under NEREID control.
+
+For MCP, call `terrain_season_get` for current bindings and available field IDs. Then call
+`terrain_season_set` with any subset of the following settings. Empty field IDs clear bindings.
+
+```json
+{"snowField":"snow","snowMode":"physis","snowLift":0.15,"iceField":"ice","iceMode":"amount","floodMax":1}
+```
+
+Threshold mode is a deposition model: the module writes the thresholds once (a snow line from wind, paths and tree
+shade; a freeze point per shore cell) and PHYSIS drives the season. A game whose seasons follow its own calendar
+sets `"physis": {"snowIce": "external"}` in the map and writes the values with `physis::writeSnowIce` (whole grid or a
+cell); PHYSIS then keeps the climate and wetness and never writes snowpack or ice itself. An even PHYSIS grid only
+moves the shader's level (the grid mean), so nothing is recomposed while snow falls; an uneven one shifts each
+cell's threshold by its deviation from the mean (the bytes then hold threshold - deviation over 2 x `range`).
+Ice raises water cells to `top` (a flat frozen surface over the water, normal up), snow lifts land vertices by
+`lift` x depth. Per-cell bytes go to the alpha channel of the terrain's dynamic texture (`tex3.a`, vertex stage;
+bits 0..6 amount or threshold, bit 7 water); no extra sampler. Shadow casters keep the uncovered surface (at most
+`lift`). Code: `TerrainLook::Cover`, `composeSeasonCover` (GameTerrainRender.cpp), `GameView::applySeasonPresentation`, `seasonFromSim` (GameView.cpp: copies the PHYSIS grid, at most 256 cells a side).
 
 **Performance**: the terrain is cut into 32x32-cell chunks, frustum-culled; the editor rebuilds only chunks whose cells
 changed; during a match nothing is rebuilt: resource fields, creep and (heightfield maps) fog of war are read by the
@@ -2695,15 +2856,15 @@ importer copies source values verbatim and sets `scale`. Times are seconds. Skil
 | wind | idle, then blows in the next of 8 directions (angle = dir * 45 degrees from +z toward +x) with a random force: speed + dot(facing, force) |
 | zones | speed / `slowdown` in the first zone containing a ground unit; road zones skip the trample speed tables. `kind` is kept as the zone's tag, so a game's native module can give its own kinds a meaning |
 | splines | paths (Catmull-Rom through the points). With `skill`: the ability is cast at the first point every `emitPeriod` and its areas ride the spline at `velocity` (moving hazards); on multiscreen maps only while the whole spline is on the screen |
-| trample | moving ground units add `perSecond` to a grid field (`docs/fields.md`); `speed` table (last row with value <= first wins), `lerpSpeed`, `killField` (units on burning cells die; with rain its spread kernels succeed with `grassRainBurnRandomFactor`, `GridFields::setSpreadScale`), `hideStatus` |
+| trample | moving ground units add `perSecond` to a grid field (`docs/fields.md`); `speed` table (last row with value <= first wins), `lerpSpeed`, `killField` (units on burning cells die; with rain its spread kernels succeed with `grassRainBurnRandomFactor`, `gridFieldSetSpreadScale`), `hideStatus` |
 | fog | `memory: false` turns cells that leave sight back into unexplored; `startFowSize` reveals a disc around each player's first building that shrinks to nothing over `startDuration`. `fogOfWar.ellipse` (rules) squashes every sight disc (fast and reference vision passes) |
 
 Events: `kEvEnv` (value = `EnvEventKind << 16 | data`): weather phases, lightning, wind. `kEvGarrisonChanged`
 for lightning on buildings.
 
 Game-specific actors on top of the environment (bosses, scripted directors, special buildings) are native modules
-(`docs/native-modules.md` § Gameplay hooks): they read `GameCore::environment()` (zones, splines, weather state,
-`killedByWeather`) and their own keys of the same map block through `mapData()`.
+(`docs/native-modules.md` § Gameplay hooks): they read `environmentDef(world)` / `envState(sim)` (zones, splines, weather state,
+`envKilledByWeather`) and their own keys of the same map block through `mapData()`.
 
 ## Fog of war look
 
@@ -2723,18 +2884,22 @@ Visual keys of rules.json `"fogOfWar"` (game.json `"fogOfWar"` overrides key by 
   "height": 1.3,                  // sheet height above the ground (covers units and low buildings)
   "maxSlope": 0,                  // > 0: the sheet rises at most this much per world unit, so next to cliffs it is a
                                   // slope over several cells instead of a wall (0.5..1 on maps with tall cliffs); 0 = off
-  "remember": false,              // true: enemy structures seen once stay drawn as they were last seen until their
-                                  // spot is in sight again (also when destroyed meanwhile); neutral objects that
-                                  // cannot move (scenery, decals) are drawn wherever the map is explored
   "grid": {"show": "fog", "color": [255, 255, 255], "alpha": 0.15}   // none | fog | all
 }
 ```
 
-Weak GPUs (shadow quality off/low, also after the adaptive quality ladder stepped the shadows down) draw `smooth`
-without noise and with one bilinear tap of the field instead of the cubic B-spline (until 2026-12-21 they drew it as
-`cells`, which read as a grid of squares). Heightfield maps draw
-the fog in the terrain shader (colour, transparency, cells, grid; `pattern` and `noise` are
-sheet-only).
+Presets and the rest of the look (cover pattern, rim, remembered ground, ghosts of remembered objects):
+`"preset": "classic" | "memory" | "clouds" | "paper" | "tactical" | "pixel"`, then any key overrides it.
+Full key list and pictures: [docs/fog-of-war.md](fog-of-war.md).
+
+Weak GPUs (shadow quality off/low) keep the smooth look without noise or animated patterns (one bilinear field tap
+instead of the cubic lookup). Optional 3D layer: `"volume": {"enabled": true, "height", "density", "explored",
+"color", "scale", "coverage", "softness", "wind": [x, z], "selfShadow", "ambient", "style": "clouds" | "shroud",
+"edge"}` (off by default; `clouds`: a lit cloud bank, `shroud`: a low dark layer with smoke on the sight edge; drawn
+by PRISMA local fog on HDR frames, see docs/fog-of-war.md "3D fog"). Heightfield
+maps and planets draw the fog in the terrain shader with the same style function as the flat sheet
+(`engine/view/FogStyle.h`); only there is remembered ground really desaturated (the sheet washes it with
+the memory tint instead).
 
 ### 3D line of sight
 
@@ -3022,14 +3187,14 @@ knobs in rules `ai` (above). What it does with the terrain:
   reached only through orbit; towers that hit the orbit when attacks come from there.
 - **Per-slot styles**: map `players[i].ai` (see "Maps") gives one slot a preset and its own knobs; applied before
   the first think (and again identically after a load), so `thinkTicks` from the slot is used from the start.
-- **Save states**: `ComputerPlayer::saveState()` / `loadState()` (headless `--save F` writes `F.ai` next to the sim state,
+- **Save states**: `ComputerPlayer::saveState(sim)` / `loadState(sim, bytes)` (headless `--save F` writes `F.ai` next to the sim state,
   `--load F` reads it): a restored bot plays on exactly like the saved one.
 
 
 ## Top-down heroes
 
-Rules block `topDown` (one directly controlled hero per player: stick movement with acceleration and wall sliding,
-aim snap cone, auto-fire policy, abilities along the aim, respawn) and game.json block `topDown` (virtual joystick,
+Rules block `directControl` (one directly controlled hero per player: stick movement with acceleration and wall sliding,
+aim snap cone, auto-fire policy, abilities along the aim, respawn) and game.json block `directControl` (virtual joystick,
 aim stick, ability buttons, keyboard / mouse / gamepad, follow camera). Keys, defaults and behaviour:
 [docs/direct-control.md](direct-control.md). Sample: `templates/topdown_arena`.
 
@@ -3061,7 +3226,7 @@ sample `templates/boss_arena`). Map players with `"monsters": true` and hostile 
   (source / aim), `offset`, `windup`, `active`, `recovery`, `interval`, `cooldown`, `damage`, `damageMin`, `falloff`,
   `damageType`, `statuses` (rules status ids or `{"status", "duration"}`), `statusDuration`, `oncePerTarget`,
   `trackAim`, `sweep`, `cancelOnDeath`, `friendlyFire`, `minRange`, `maxRange`, `ability` (a unit ability starts it).
-- `bosses.<unit type>`: `engageRange`, `loseRange`, `approach`, `immune`, `archetype`, `phases[]` (`hpBelow`, `after`,
+- `bosses.<unit type>`: `engageRange`, `loseRange`, `approach`, `immune`, `archetype`, `weaponDamage`, `phases[]` (`hpBelow`, `after`,
   `damage`, `speed`, `cooldown`, `globalCooldown`, `transition`, `mode` byRange / sequence / weighted, `pattern[]`
   (`attack`, `alternate`, `minRange`, `maxRange`, `weight`), `adds[]` (`unit`, `count`, `every`, `maxAlive`,
   `minRadius`, `maxRadius`)), `enrage` (`after`, `hpBelow`, `damage`, `speed`, `cooldown`).
@@ -3074,7 +3239,7 @@ Lua events `boss_engaged`, `boss_phase`, `boss_enraged`, `boss_adds`, `boss_defe
 `telegraph_start`, `telegraph_strike`, `telegraph_end` (statuses: `status_start`); table `encounters`.
 ## City traffic
 
-Rules block `traffic` (with `topDown` + `driving`): computer-driven cars on lanes built from the map's tile
+Rules block `traffic` (with `directControl` + `driving`): computer-driven cars on lanes built from the map's tile
 characters, signalised junctions with light props, pedestrians on the sidewalks who cross on "walk" and panic at
 gunfire; map `"traffic": false` switches it off. Keys, defaults and behaviour: [docs/traffic.md](traffic.md).
 

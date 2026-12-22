@@ -23,7 +23,7 @@ manager, genre-specific renderer or new simulation world.
   `engine/render/CameraRenderPipeline.h`. Retain separate per-camera temporal
   state and declare dependencies. Do not sample the same target being written.
 - Update simulation and animation once. Capture a successfully prepared visual
-  epoch and replay it using `engine/render/CameraModelSnapshot.h`. Never call a
+  epoch and replay it using `engine/view/CameraModelSnapshot.h`. Never call a
   stateful draw/update again for each secondary view. Prepare all participating
   owners before publication; failure must preserve last-good state.
 - Mesh metadata ownership is distinct from GPU ownership. Retain buffers,
@@ -32,8 +32,8 @@ manager, genre-specific renderer or new simulation world.
   resize and re-enable must invalidate relevant temporal history.
 - Use `engine/render/CameraFrameRecorder.h` for asynchronous readback and PNG.
   Check pending/error state and retain callback owners through completion.
-  Native Studio's working example is
-  `apps/editor/windows/StudioCamerasWindow.cpp`. `CameraHdrFrameRecorder` in the
+  Native Studio's working example is the Actors & Cameras panel (legacy
+  window ID lens_cameras). `CameraHdrFrameRecorder` in the
   same header records an RGBA16F target into linear EXR (`engine/render/CameraExr.h`,
   half, uncompressed, no external library) through `Device::readTextureAsync`;
   backends without RGBA16F readback (GL/WebGL today) reject instead of writing

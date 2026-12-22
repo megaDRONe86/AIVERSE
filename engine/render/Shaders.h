@@ -916,8 +916,10 @@ void main() {
 
 // Assemble independent literal fragments once; MSVC limits the size of
 // a single string literal (and adjacent literal concatenation). The immutable
-// storage owns the bytes for all existing const char* consumers.
-inline const std::string kLitFSStorage = [] {
+// storage owns the bytes for all existing const char* consumers. It is local to the initializer: MSVC may run
+// the initializers of two inline variables in the wrong order, and the pointer then missed the text.
+inline const char* kLitFS = [] {
+    static const std::string text = [] {
     std::string source;
     source.reserve(65536);
     source.append("#ifndef AIVERSE_NEREID_DIAGNOSTIC\n#define AIVERSE_NEREID_DIAGNOSTIC 0\n#endif\n");
@@ -1506,18 +1508,19 @@ void main() {
 }
 )");
     return source;
+    }();
+    return text.c_str();
 }();
-inline const char* kLitFS = kLitFSStorage.c_str();
 
 // Assemble independent literal fragments once; MSVC limits the size of
 // a single string literal (and adjacent literal concatenation). The immutable
 // storage owns the bytes for all existing const char* consumers.
 #if defined(__EMSCRIPTEN__)
 // No Metal runtime in WebGL. Do not initialize the shared MSL source storage.
-inline const std::string kLitMSLStorage{};
-inline const char* kLitMSL = kLitMSLStorage.c_str();
+inline const char* kLitMSL = "";
 #else
-inline const std::string kLitMSLStorage = [] {
+inline const char* kLitMSL = [] {
+    static const std::string text = [] {
     std::string source;
     source.reserve(65536);
     source.append("#ifndef AIVERSE_NEREID_DIAGNOSTIC\n#define AIVERSE_NEREID_DIAGNOSTIC 0\n#endif\n");
@@ -1863,8 +1866,9 @@ fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]], cons
 }
 )");
     return source;
+    }();
+    return text.c_str();
 }();
-inline const char* kLitMSL = kLitMSLStorage.c_str();
 #endif
 
 // ---------------- scene blit (trace tier) ----------------
@@ -1895,7 +1899,7 @@ void main() {
     }
 }
 )";
-#if defined(__EMSCRIPTEN__)
+#if !AIVERSE_MSL_SOURCE_KEPT  // engine/gfx/MetalShaderSource.h: web and size-optimised non-Apple builds
 inline constexpr const char* kBlitMSL = "";
 #else
 inline const char* kBlitMSL = R"(
@@ -1925,7 +1929,7 @@ void main() { gl_Position = u_lightViewProj * (u_model * vec4(a_pos, 1.0)); }
 inline const char* kShadowFS = R"(
 void main() {}
 )";
-#if defined(__EMSCRIPTEN__)
+#if !AIVERSE_MSL_SOURCE_KEPT  // engine/gfx/MetalShaderSource.h: web and size-optimised non-Apple builds
 inline constexpr const char* kShadowMSL = "";
 #else
 inline const char* kShadowMSL =
@@ -1955,7 +1959,7 @@ in vec4 v_col;
 out vec4 o_color;
 void main() { o_color = rtsDisplay(v_col); }
 )";
-#if defined(__EMSCRIPTEN__)
+#if !AIVERSE_MSL_SOURCE_KEPT  // engine/gfx/MetalShaderSource.h: web and size-optimised non-Apple builds
 inline constexpr const char* kColorMSL = "";
 #else
 inline const char* kColorMSL =
@@ -1993,7 +1997,7 @@ void main() {
     o_color = rtsDisplay(v_col * t);
 }
 )";
-#if defined(__EMSCRIPTEN__)
+#if !AIVERSE_MSL_SOURCE_KEPT  // engine/gfx/MetalShaderSource.h: web and size-optimised non-Apple builds
 inline constexpr const char* kImGuiMSL = "";
 #else
 inline const char* kImGuiMSL = R"(

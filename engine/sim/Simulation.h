@@ -10,6 +10,8 @@
 #include "../core/Archive.h"
 #include <cstdint>
 #include <functional>
+#include <iterator>
+#include <type_traits>
 #include <map>
 #include <memory>
 #include <string>
@@ -24,10 +26,13 @@
 #include "LiveData.h"
 #include "LiveEdit.h"
 #include "PersistentEcs.h"
+#include "SystemAccess.h"
+#include "SystemRegistration.h"
 
 namespace aiverse {
 
 class Simulation;
+class ExecutionTrace;
 
 // Something that happened during a tick, for the presentation layer (sounds, VFX, UI).
 struct MatchMessage {
@@ -61,6 +66,8 @@ struct SimEvent {
     }
 };
 
+// A player seat. Since ECS-only E1 every seat is an entity in the Simulation's World with this component;
+// PlayerRoster (a World resource) maps slot -> entity. Saves, snapshots and the checksum carry them with the World.
 struct PlayerInfo {
     uint8_t slot = 0;       // 1..N
     std::string name;
@@ -69,45 +76,64 @@ struct PlayerInfo {
     SeatController controller = SeatController::Human;
 };
 
-class GameModule {
-public:
-    virtual ~GameModule() = default;
-    virtual std::string name() const = 0;
-    // Build the initial state from rules + map; register systems.
-    virtual void setup(Simulation& sim, const Json& rules, const Json& map) = 0;
-    // Validate and apply one command. Invalid commands must be ignored (never assert): they may
-    // come from a cheating or lagging client.
-    virtual void applyCommand(Simulation& sim, const Command& cmd) = 0;
-    // Feed every piece of gameplay state into the hasher in a fixed order.
-    virtual void hashState(Simulation& sim, Hasher& h) = 0;
-    virtual void hashArchivedState(Simulation& sim, Hasher& h, uint32_t) { hashState(sim, h); }
-    // 0 while the game is running; winning team id (>0) when finished; -1 for a draw.
-    virtual int result(Simulation& sim) = 0;
-    // Save states: write / read the module's dynamic state (World pools and resources). The reading side runs
-    // on a simulation set up from the same rules and map. Default: not supported.
-    virtual bool serializeState(Simulation&, Archive&) { return false; }
-    // Optional module layout extension; zero keeps the legacy save selection.
-    virtual uint32_t minimumSaveVersion(const Simulation&) const { return 0; }
-    // Called before the world is copied or hashed (rollback snapshots, checksums): a module that keeps
-    // state outside the World lazily (scripting VM) writes it in now.
-    virtual void prepareSnapshot(Simulation&) {}
-    // Host resource gate. False must not consume a tick, commands, RNG or gameplay state.
-    // Immutable content readiness may delay wall time, never the outcome of a completed tick.
-    virtual bool readyToStep(Simulation&) { return true; }
-    // Game speed derived from the simulation state (match modes speed the game up or slow it down). advance()
-    // runs that many ticks per real tick; the simulation itself is unchanged (presentation pacing only).
-    virtual double speedScale(Simulation&) { return 1.0; }
-    // Damage from shared engine systems that know no game (PHYSIS tornadoes, engine/physis/PhysisTornado.h):
-    // `target` is any entity with a Transform near the hazard, `amount` is in the module's health units,
-    // `source` the hazard entity. The module applies its own health / armour / invulnerability rules and
-    // ignores entities it does not damage. Called inside a simulation system, in stable entity order; it
-    // must be deterministic. Default: the game takes no environmental damage.
-    virtual void environmentDamage(Simulation&, Entity /*target*/, Fixed /*amount*/, Entity /*source*/) {}
-    // Open surface water (lakes, rivers, sea; metres of depth, 0 = dry land) at world point (x, z), for shared
-    // engine systems that know no game (PHYSIS tornadoes weaken over water, waterspouts form on it). Must be a
-    // deterministic function of simulation state. Default: no water known to the module.
-    virtual Fixed environmentWaterDepth(Simulation&, Fixed /*x*/, Fixed /*z*/) { return Fixed{}; }
+// Derived index of the player entities, by slot (bySlot[slot - 1]). Written only by Simulation (setup, loads).
+struct PlayerRoster {
+    std::vector<Entity> bySlot;
 };
+
+// View of the player entities in slot order, so callers keep indexing and iterating players like a list.
+// It reads PlayerInfo components from the World; writes through it are component writes.
+template <class WorldT, class InfoT>
+class BasicPlayerList {
+public:
+    class iterator {
+    public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = PlayerInfo;
+        using difference_type = std::ptrdiff_t;
+        using pointer = InfoT*;
+        using reference = InfoT&;
+        iterator() = default;
+        iterator(const BasicPlayerList* list, size_t i) : list_(list), i_(i) {}
+        reference operator*() const { return (*list_)[i_]; }
+        pointer operator->() const { return &(*list_)[i_]; }
+        iterator& operator++() { ++i_; return *this; }
+        iterator operator++(int) { iterator t = *this; ++i_; return t; }
+        bool operator==(const iterator& o) const { return i_ == o.i_; }
+        bool operator!=(const iterator& o) const { return i_ != o.i_; }
+    private:
+        const BasicPlayerList* list_ = nullptr;
+        size_t i_ = 0;
+    };
+    explicit BasicPlayerList(WorldT* w = nullptr) : world_(w) {}
+    // A view, not a copy: keep std::vector<PlayerInfo> (toVector()) when the seats must outlive this tick.
+    BasicPlayerList(const BasicPlayerList&) = delete;
+    BasicPlayerList& operator=(const BasicPlayerList&) = delete;
+    void bind(WorldT* w) { world_ = w; }
+    size_t size() const { const auto* r = roster(); return r ? r->bySlot.size() : 0; }
+    bool empty() const { return size() == 0; }
+    InfoT& operator[](size_t i) const {
+        const Entity e = roster()->bySlot[i];
+        if constexpr (std::is_const_v<InfoT>) return *world_->template tryGetConst<PlayerInfo>(e);
+        else return world_->template get<PlayerInfo>(e);
+    }
+    InfoT& at(size_t i) const {
+        if (i >= size()) throw std::out_of_range("player index");
+        return (*this)[i];
+    }
+    InfoT& front() const { return (*this)[0]; }
+    InfoT& back() const { return (*this)[size() - 1]; }
+    Entity entity(size_t i) const { return i < size() ? roster()->bySlot[i] : kNullEntity; }
+    iterator begin() const { return iterator(this, 0); }
+    iterator end() const { return iterator(this, size()); }
+    std::vector<PlayerInfo> toVector() const { return std::vector<PlayerInfo>(begin(), end()); }
+    operator std::vector<PlayerInfo>() const { return toVector(); }
+private:
+    const PlayerRoster* roster() const { return world_ ? world_->template resourceConst<PlayerRoster>() : nullptr; }
+    WorldT* world_ = nullptr;
+};
+using PlayerList = BasicPlayerList<World, PlayerInfo>;
+using ConstPlayerList = BasicPlayerList<const World, const PlayerInfo>;
 
 // Everything that changes while the simulation runs (rollback netcode saves one per tick).
 // GameModule implementations keep all mutable state in the World; module members are read-only
@@ -118,6 +144,8 @@ struct SimSnapshot {
     uint32_t tick = 0;
     std::map<uint32_t, std::vector<Command>> pending;
     size_t executedCount = 0;
+    // Optional override of the player seats on load (staged worlds rebuilt from region data). Empty: the
+    // player entities in `world` are used as they are. saveState leaves it empty.
     std::vector<PlayerInfo> players;
     std::map<uint8_t, uint32_t> seqByPlayer;
     // LivePatch live data (LiveData.h): the state blob of every reloaded target at the snapshot (shared, cheap).
@@ -138,7 +166,7 @@ class Simulation {
 public:
     using SystemFn = std::function<void(Simulation&)>;
 
-    Simulation(SimConfig cfg, std::unique_ptr<GameModule> module);
+    Simulation(SimConfig cfg, GameModule module);
 
     void setup(const Json& rules, const Json& map);
     // Long-lived storage selection is independent of rollback registration.
@@ -181,8 +209,26 @@ public:
     // player's next seq) instead of queuing it; the sink returns the tick it will execute on.
     // The net session feeds confirmed/predicted commands back through inject().
     using CommandSink = std::function<uint32_t(Command&&)>;
-    void setCommandSink(CommandSink sink) { sink_ = std::move(sink); }
+    void setCommandSink(CommandSink sink) { if(sink)executionTrace_.reset(); sink_ = std::move(sink); }
     bool hasCommandSink() const { return bool(sink_); }
+    // Lockstep LivePatch (docs/livepatch.md Stage 50): the session lets live edits through its command sink while the
+    // whole match is paused for MARKUP at one stop tick; the server relays them so every client applies them there.
+    // setNetworkLiveEdits: the session runs agreed live commands (relayed or in the confirmed input).
+    // setLiveEditHold: this client holds the match pause at the stop tick and may author live edits now.
+    void setNetworkLiveEdits(bool on) { networkLiveEdits_ = on; }
+    bool networkLiveEdits() const { return networkLiveEdits_; }
+    void setLiveEditHold(bool on) { liveEditHold_ = on; }
+    // Live edits may be authored here: no network sink, or this client holds the agreed match pause.
+    bool liveEditsAllowed() const { return !sink_ || (networkLiveEdits_ && liveEditHold_); }
+    // Agreed live commands run here: no network sink, or a session that agrees on them.
+    bool agreedLiveEdits() const { return !sink_ || networkLiveEdits_; }
+    // Another client's live edits of this tick, relayed by the server: player-0 live commands (kLiveEditCommand,
+    // edits and live data chunks) applied NOW at the tick boundary exactly as the step would run them at the start of
+    // the tick, and recorded. When the tick is stepped later, the same commands in the confirmed input are not run
+    // again. Refused (nothing applied) unless agreedLiveEdits(), at an empty boundary, for non-live commands.
+    LiveEditResult applyAgreedLiveCommands(const std::vector<Command>& cmds);
+    // Player-0 live commands recorded at the current tick (applied at this boundary, not yet stepped).
+    std::vector<Command> boundaryLiveCommands() const;
     // Queue a command exactly as given (tick and seq kept), bypassing the sink.
     void inject(Command cmd);
 
@@ -270,7 +316,8 @@ public:
     // Desync diagnosis (engine/net/lockstep): the same pass as checksum(), split into named sections (header parts,
     // module systems / pools, persistent ECS entries; detail 2 adds one section per entity where the module marks
     // them). Comparing two machines' lists names the parts of the state that diverged.
-    HashSections checksumSections(int detail = 1);
+    // captureValues: also every hashed primitive per section, with component labels (time-travel debugger).
+    HashSections checksumSections(int detail = 1, bool captureValues = false);
 
     // Rollback support. loadState() also drops executed commands recorded after the snapshot.
     void saveState(SimSnapshot& out);
@@ -284,11 +331,69 @@ public:
     std::string serialize();
     bool deserialize(const std::string& bytes, std::string* err = nullptr);
 
-    void addSystem(std::string name, SystemFn fn) { invalidateProfileWindow(); systems_.push_back({std::move(name), std::move(fn)}); }
+    // Undeclared system (ECS-only debt: tools/ecs/check_ecs.py counts these calls and the count only shrinks).
+    // New systems declare their access with the SystemAccess overload below.
+    void addSystem(std::string name, SystemFn fn) { invalidateProfileWindow(); systems_.push_back({std::move(name), std::move(fn), {}, false}); }
     void insertSystem(size_t at, std::string name, SystemFn fn) {
         invalidateProfileWindow();
-        systems_.insert(systems_.begin() + std::ptrdiff_t(std::min(at, systems_.size())), System{std::move(name), std::move(fn)});
+        systems_.insert(systems_.begin() + std::ptrdiff_t(std::min(at, systems_.size())), System{std::move(name), std::move(fn), {}, false});
     }
+    // Declared system: explicit component / resource reads and writes, structural and ordered effects, stage.
+    void addSystem(SystemAccess access, SystemFn fn) {
+        invalidateProfileWindow();
+        std::string name = access.name;
+        systems_.push_back({std::move(name), std::move(fn), std::move(access), true});
+    }
+    void insertSystem(size_t at, SystemAccess access, SystemFn fn) {
+        invalidateProfileWindow();
+        std::string name = access.name;
+        systems_.insert(systems_.begin() + std::ptrdiff_t(std::min(at, systems_.size())),
+                        System{std::move(name), std::move(fn), std::move(access), true});
+    }
+    bool systemDeclared(size_t i) const { return i < systems_.size() && systems_[i].declared; }
+    // Empty access for an undeclared system.
+    const SystemAccess& systemAccess(size_t i) const { static const SystemAccess none; return i < systems_.size() ? systems_[i].access : none; }
+    size_t declaredSystemCount() const { size_t n = 0; for (const auto& s : systems_) n += s.declared ? 1 : 0; return n; }
+    // Groups of neighbouring systems (registration order kept) whose declared access does not conflict, so they
+    // could run in one wave. An undeclared system is a group of its own and a barrier. Diagnostics and tools only:
+    // step() always runs systems one after another.
+    std::vector<std::vector<size_t>> dependencyWaves() const;
+    // A local, opt-in field watch. Use between ticks. Reports expire at restore,
+    // a new match or network handoff. No callbacks are stored in the World.
+    bool traceField(Entity entity,const std::string& component,const std::string& field);
+    const ExecutionTrace* executionTrace() const { return executionTrace_.get(); }
+    void stopTracing();
+    void clearTrace() { executionTrace_.reset(); }
+    // Wrap an actual consumer of events()[index] inside an executing system.
+    // The consumer still runs exactly once, with or without a watch.
+    template<class Fn> void deliverEvent(std::size_t index,Fn&& consumer) {
+        if(!executionTrace_){consumer();return;}
+        beginDelivery(index);
+        try { consumer(); } catch(...) { executionTrace_.reset();throw; }
+        endDelivery();
+    }
+
+    // Access audit (tests, Studio profiler, headless tools; never changes the simulation): while on, step() records
+    // the mutable World access of each declared system and reports every component or resource it changed without
+    // declaring it as written. Undeclared systems are not audited (they are counted as debt instead).
+    void setAccessAudit(bool on) { accessAuditOn_ = on; }
+    // Declared access of the command phase (ECS-only E4.2b): the game module's command handling runs as the system
+    // "commands" before the tick systems; without a declaration it is undeclared (audited only by discovery).
+    void setCommandAccess(SystemAccess access) {
+        access.name = "commands";
+        commandSystem_.access = std::move(access);
+        commandSystem_.declared = true;
+    }
+    const SystemAccess* commandAccess() const { return commandSystem_.declared ? &commandSystem_.access : nullptr; }
+    bool accessAudit() const { return accessAuditOn_; }
+    const std::vector<SystemAccessViolation>& accessViolations() const { return accessViolations_; }
+    void clearAccessViolations() { accessViolations_.clear(); }
+    // Access discovery (tools; never changes the simulation): while on, step() records the World access of every
+    // system, declared or not, by system name. AIVERSE_ECS_ACCESS_DISCOVERY=<file> turns it on for every Simulation
+    // and appends one JSON line per system to <file> when the Simulation ends (tools/ecs/declare_access.py).
+    void setAccessDiscovery(bool on) { accessDiscovery_.on = on; }
+    bool accessDiscovery() const { return accessDiscovery_.on; }
+    const std::map<std::string, DiscoveredAccess>& discoveredAccess() const { return accessDiscovery_.systems; }
     // Replaces every system's function by wrap(name, fn) (e.g. a gate that skips gameplay systems).
     template <class F> void wrapSystems(F&& wrap) { invalidateProfileWindow(); for (auto& s : systems_) s.fn = wrap(s.name, std::move(s.fn)); }
     // Profiling (tools only, never affects the simulation): with a clock set, step() adds each system's
@@ -324,39 +429,70 @@ public:
     // Durable adapters must translate Entity handles in pending commands.
     const std::map<uint32_t,std::vector<Command>>& pendingCommands()const{return pending_;}
     const std::map<uint8_t,uint32_t>& commandSequences()const{return seqByPlayer_;}
-    GameModule& module() { return *module_; }
-    const GameModule& module() const { return *module_; }
+    GameModule& module() { return module_; }
+    const GameModule& module() const { return module_; }
     uint32_t tick() const { return tick_; }
     // Local presentation/cache discontinuity; excluded from snapshots and checksum.
     uint64_t stateRestoreSerial() const { return stateRestoreSerial_; }
-    Fixed dt() const { return dt_; }
+    Real dt() const { return dt_; }
     uint32_t tickRate() const { return tickRate_; }
     const SimConfig& config() const { return cfg_; }
-    std::vector<PlayerInfo>& players() { return players_; }
-    const std::vector<PlayerInfo>& players() const { return players_; }
+    // Component pools the Simulation owns and saves itself (PlayerInfo); module savers count them as known.
+    static constexpr size_t kCorePools = 1;
+    // Player seats are entities (PlayerInfo component, PlayerRoster resource); this is a view over them.
+    const PlayerList& players() { players_.bind(&world_); return players_; }
+    const ConstPlayerList& players() const { constPlayers_.bind(&world_); return constPlayers_; }
+    Entity playerEntity(uint8_t slot) const;
     PlayerInfo* player(uint8_t slot);
     bool allied(uint8_t a, uint8_t b);
     const std::vector<SimEvent>& events() const { return events_; }       // events of the last tick
     const std::vector<Command>& executedCommands() const { return executed_; } // all commands so far
-    int result() { return module_->result(*this); }
+    int result() { return module_.result(*this); }
 
 private:
     bool deserializeArchive(Archive& archive, uint32_t version, std::string* err);
     Hasher checksumHeader(bool liveDataMarks = true) const;
     void hashHeader(Hasher& h, bool liveDataMarks) const;
-    struct System { std::string name; SystemFn fn; };
+    struct System { std::string name; SystemFn fn; SystemAccess access; bool declared = false; };
+    void runSystem(System& s);
+    void beginDelivery(std::size_t index);
+    void endDelivery();
+    std::shared_ptr<ExecutionTrace> executionTrace_;
+    System commandSystem_{"commands", {}, SystemAccess::named("commands"), false};
 
     SimConfig cfg_;
-    std::unique_ptr<GameModule> module_;
+    GameModule module_;
     World world_;
     PersistentEcsRegistry persistentEcs_;
     Random rng_;
     uint32_t tick_ = 0;
     uint64_t stateRestoreSerial_ = 0;
     uint32_t tickRate_ = 20;
-    Fixed dt_;
+    Real dt_;
     double accumulator_ = 0.0; // real-time only, never affects the simulation
     std::vector<System> systems_;
+    bool accessAuditOn_ = false;
+    WorldAccessAudit accessAuditScratch_;
+    struct AccessDiscoveryLog {
+        bool on = false;
+        std::string file;   // AIVERSE_ECS_ACCESS_DISCOVERY: written by the destructor
+        std::map<std::string, DiscoveredAccess> systems;
+        std::map<AccessId, const char*> names;
+        AccessDiscoveryLog();
+        AccessDiscoveryLog(AccessDiscoveryLog&& o) noexcept
+            : on(o.on), file(std::move(o.file)), systems(std::move(o.systems)), names(std::move(o.names)) { o.file.clear(); }
+        AccessDiscoveryLog& operator=(AccessDiscoveryLog&& o) noexcept {
+            if (this != &o) { flush(); on = o.on; file = std::move(o.file); systems = std::move(o.systems);
+                              names = std::move(o.names); o.file.clear(); }
+            return *this;
+        }
+        AccessDiscoveryLog(const AccessDiscoveryLog&) = delete;
+        AccessDiscoveryLog& operator=(const AccessDiscoveryLog&) = delete;
+        ~AccessDiscoveryLog() { flush(); }
+        void flush();
+    };
+    AccessDiscoveryLog accessDiscovery_;
+    std::vector<SystemAccessViolation> accessViolations_;
     std::vector<SystemFn> stateRestoredHooks_;
     std::vector<SystemFn> setupCompletedHooks_;
     std::vector<StepGate> stepGates_;
@@ -389,9 +525,14 @@ private:
     std::map<uint32_t, std::vector<Command>> pending_;
     std::vector<Command> executed_;
     std::vector<SimEvent> events_;
-    std::vector<PlayerInfo> players_;
+    PlayerList players_;
+    mutable ConstPlayerList constPlayers_;
+    // Replace the player seats: reuses existing player entities by slot, creates or destroys the rest.
+    void setPlayerSeats(const std::vector<PlayerInfo>& seats);
+    bool restorePlayerSeatsAfterLoad(const std::vector<PlayerInfo>& seats);
     std::map<uint8_t, uint32_t> seqByPlayer_;
     CommandSink sink_;
+    bool networkLiveEdits_ = false, liveEditHold_ = false;
 };
 
 } // namespace aiverse

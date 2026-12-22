@@ -1,5 +1,5 @@
-#include "engine/physis/PhysisAdminEndpoint.h"
-#include "engine/physis/PhysisRemoteClient.h"
+#include "engine/net/physis/PhysisAdminEndpoint.h"
+#include "engine/net/physis/PhysisRemoteClient.h"
 #include "engine/net/Conn.h"
 #include <cstdio>
 #include <filesystem>
@@ -39,18 +39,18 @@ Json map() {
       "windZones":[{"id":"wind-one","center":[0,0,0],"radiusMeters":70,"velocity":[1,0,0]}]
     }})");
 }
-class Host final:public GameModule {
+class Host final {
 public:
-    std::string name()const override{return "physis-admin-journal-test";}
-    void setup(Simulation& sim,const Json&,const Json& m)override{
+    std::string name()const{return "physis-admin-journal-test";}
+    void setup(Simulation& sim,const Json&,const Json& m){
         if(!installEditableFromMap(sim,m))throw std::runtime_error("PHYSIS install");
     }
-    void applyCommand(Simulation& sim,const Command& cmd)override{
+    void applyCommand(Simulation& sim,const Command& cmd){
         if(cmd.type==kEdit)(void)applyFieldEditCommand(sim,cmd,kEdit);
     }
-    void hashState(Simulation&,Hasher&)override{}
-    int result(Simulation&)override{return 0;}
-    bool serializeState(Simulation&,Archive& a)override{return a.ok();}
+    void hashState(Simulation&,Hasher&){}
+    int result(Simulation&){return 0;}
+    bool serializeState(Simulation&,Archive& a){return a.ok();}
 };
 std::unique_ptr<Simulation> make() {
     auto sim=std::make_unique<Simulation>(SimConfig{},std::make_unique<Host>());
@@ -61,7 +61,7 @@ FieldEditBatch desired(int speed=15,std::uint64_t revision=0) {
     const auto j=map();
     auto assets=parseFieldAssets(j["physis"],*optionsFromMap(j));
     auto wind=std::get<WindZone>(assets.front().data);
-    wind.velocity.x=Fixed::fromInt(speed);
+    wind.velocity.x=Real::fromInt(speed);
     assets.front().data=wind;
     return {revision,std::move(assets)};
 }

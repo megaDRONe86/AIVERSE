@@ -152,7 +152,11 @@ public:
         });
         sim.addSetupCompletedHook([weak](Simulation& s){
             if(auto h=weak.lock()){
-                s.addSystem("building.world",[weak](Simulation& owner){
+                s.addSystem(SystemAccess::named("building.world")
+                    .include(BuildingCirculationEcsScene<Transform>::advanceAccess())
+                    .read<Owner>().writeResource<BuildingModuleEventLog, BuildingEcsSceneCollection,
+                        BuildingLiftWorldCheckpoints, BuildingAuthoredLiftWorldCheckpoints,
+                        BuildingLockstepWorldState>(),[weak](Simulation& owner){
                     if(auto active=weak.lock()){active->advance(owner);active->publishGraphMonitor();}
                 });
                 h->activateInitial();h->publishGraphMonitor();h->publishModuleMonitor();
@@ -239,7 +243,7 @@ public:
             expand(scene->bounds,{box.min+scene->def.origin,box.max+scene->def.origin});
         for(const auto& pose:scene->poses){
             auto b=pose.bounds;
-            const Fixed dx=b.max.x-b.min.x,dz=b.max.z-b.min.z;
+            const Real dx=b.max.x-b.min.x,dz=b.max.z-b.min.z;
             if(dx>=dz){b.min.x-=dx/2;b.max.x+=dx/2;}
             else{b.min.z-=dz/2;b.max.z+=dz/2;}
             expand(scene->bounds,b);
@@ -354,8 +358,8 @@ public:
         }
         // Canonical static ordering for stable ID assignment and identity.
         const auto key=[](const world::Bounds& b){
-            return std::array<int64_t,6>{b.min.x.raw,b.min.y.raw,b.min.z.raw,
-                                         b.max.x.raw,b.max.y.raw,b.max.z.raw};
+            return std::array<int64_t,6>{q16(b.min.x),q16(b.min.y),q16(b.min.z),
+                                         q16(b.max.x),q16(b.max.y),q16(b.max.z)};
         };
         std::sort(staticBoxes.begin(),staticBoxes.end(),[&](const auto& a,const auto& b){
             return key(a)<key(b);
@@ -391,7 +395,7 @@ public:
     // horizontal nav connection. Call before Simulation setup completes.
     bool configureAuthoredNavigation(uint64_t id,nav::Mesh& mesh,nav::Config cfg,
                                      const std::vector<world::Bounds>& floorSupports,
-                                     Fixed actorHeight=Fixed::fromRatio(9,5),
+                                     Real actorHeight=Real::fromRatio(9,5),
                                      std::string* error=nullptr){
         auto* s=find(id);
         if(sim_->setupComplete()||!s||!s->authoredResource||!s->importedStatics||
@@ -404,8 +408,8 @@ public:
                 return fail(error,"Shared regional navigation mesh");
         std::set<size_t> supports;
         const auto key=[](const world::Bounds& b){
-            return std::array<int64_t,6>{b.min.x.raw,b.min.y.raw,b.min.z.raw,
-                                         b.max.x.raw,b.max.y.raw,b.max.z.raw};
+            return std::array<int64_t,6>{q16(b.min.x),q16(b.min.y),q16(b.min.z),
+                                         q16(b.max.x),q16(b.max.y),q16(b.max.z)};
         };
         for(const auto& floor:floorSupports){
             const auto& statics=*s->importedStatics;
@@ -478,7 +482,7 @@ public:
            !validAuthoredLandingAnchor(*s,toFloor,toLanding))return false;
         const auto& mesh=*s->def.regionalNavigation;
         if(!mesh.built()||mesh.dirty())return false;
-        nav::Query query;query.yTolerance=Fixed::fromRatio(20,1000);
+        nav::Query query;query.yTolerance=Real::fromRatio(20,1000);
         const auto fromPoly=mesh.locate(fromLanding,query.yTolerance);
         const auto toPoly=mesh.locate(toLanding,query.yTolerance);
         const auto startPoly=mesh.locate(start,query.yTolerance);
@@ -519,7 +523,7 @@ public:
            !s->circulation.scene().fitsAuthoredLandingPassage(s->authoredFeature,floor,from,to))
             return false;
         return s->circulation.scene().admitsAuthoredPassenger(s->authoredFeature,floor,
-            boarding?to:from,Fixed::fromRatio(20,1000));
+            boarding?to:from,Real::fromRatio(20,1000));
     }
     bool enqueueAuthoredTrip(uint64_t id,Entity actor,uint32_t fromFloor,uint32_t toFloor){
         auto* s=find(id);
@@ -584,7 +588,7 @@ public:
         const auto volume=s->authoredBodyBounds(actor,*body);
         const auto feature=s->authoredFeature;
         const auto floor=s->circulation.scene().host().lifts().at(feature).snapshot().currentFloor;
-        if(!volume||!s->circulation.scene().admitsAuthoredPassenger(feature,floor,*volume,Fixed::fromRatio(20,1000)))
+        if(!volume||!s->circulation.scene().admitsAuthoredPassenger(feature,floor,*volume,Real::fromRatio(20,1000)))
             return false;
         for(const auto& [key,otherFeature]:s->circulation.scene().host().riderBindings()){
             if(otherFeature!=feature)continue;
@@ -1102,7 +1106,7 @@ public:
            !s->def.regionalNavigation)return false;
         const auto& mesh=*s->def.regionalNavigation;
         if(!mesh.built()||mesh.dirty())return false;
-        nav::Query query;query.yTolerance=Fixed::fromRatio(2,5);
+        nav::Query query;query.yTolerance=Real::fromRatio(2,5);
         if(!mesh.findPath(from,to,query,path))return false;
         revision=mesh.revision();return true;
     }
@@ -1401,7 +1405,7 @@ private:
         std::optional<Json> authoredResource;
         std::optional<std::vector<world::Bounds>> importedStatics;
         std::optional<nav::Config> authoredNavConfig;
-        Fixed authoredNavHeight{};
+        Real authoredNavHeight{};
         std::set<size_t> authoredNavSupports;
         std::map<uint32_t,world::Bounds> authoredNavCommitted;
         uint32_t authoredFeature=0;
@@ -1748,7 +1752,7 @@ private:
         if(s.session.attached())s.session.detach();
         // The World may already contain restored passenger markers.
         // Do not clear them while destroying the previous derived owner.
-        if(s.circulation.scene().attached())s.circulation.detach(*spatial_,nullptr,false);
+        if(s.circulation.scene().attached())s.circulation.detach(*spatial_,nullptr,false,recovering_);
         if(s.physics.attached())s.physics.detach(*spatial_);
         for(const auto& [id,b]:s.statics){(void)b;spatial_->remove(id);}
         s.statics.clear();
@@ -1837,7 +1841,7 @@ private:
         auto layout=BuildingLiftAuthoredLayout::read(motion,s.authoredFeature);
         const auto pair=layout?layout->landingDoorPair(floor):std::nullopt;
         if(!pair)return false;
-        const auto mm=[](int64_t n){return Fixed::fromRatio(n,1000);};
+        const auto mm=[](int64_t n){return Real::fromRatio(n,1000);};
         const auto& lift=s.circulation.scene().host().lifts().at(s.authoredFeature);
         const auto y=lift.floorHeightMm(floor);
         const auto tolerance=mm(20);
@@ -1863,7 +1867,7 @@ private:
         const auto& xz=motion["platformXZMm"];
         const auto cx=(mm(xz[0].integer())+mm(xz[2].integer()))/2;
         const auto cz=(mm(xz[1].integer())+mm(xz[3].integer()))/2;
-        const auto reach=Fixed::fromInt(2);
+        const auto reach=Real::fromInt(2);
         if(pair->alongX){
             if(p.x<door->min.x||p.x>door->max.x)return false;
             if(cz>door->max.z)return p.z<=door->min.z&&door->min.z-p.z<=reach&&p.z<mm(xz[1].integer());
@@ -2082,7 +2086,7 @@ private:
             // Restore only derived dynamic owners, no GPU release/upload.
             s->runtime->suspend();
             s->physics.detach(*spatial_);
-            s->circulation.detach(*spatial_,nullptr,false);
+            s->circulation.detach(*spatial_,nullptr,false,true);
             s->router.forgetScene(id);
             if(s->def.regionalNavigation)*s->def.regionalNavigation=nav::Mesh{};
             if(s->def.resetDerivedGraphs&&!s->def.resetDerivedGraphs())

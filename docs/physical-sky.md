@@ -45,6 +45,27 @@ one. No FPS/RTS gameplay or ECS save format is changed.
 | anisotropy | Cloud phase asymmetry, -0.9..0.9 (0.65) |
 | windX / windZ | Visual advection in metres per second (12 / 4) |
 | haze / rayDistance | Air extinction per metre (0.00001); shaft reach cap (8000 m) |
+| planetRadius / atmosphereHeight | Ground radius (6 360 000 m) and air shell thickness (100 000 m, never below 6 scale heights) |
+| rayleighHeight / mieHeight | Exponential scale heights of the gas (8000 m) and of the aerosols (1200 m) |
+| mieTint | Aerosol single-scattering albedo per channel, `[r, g, b]` 0..1 (`[1, 1, 1]` grey water haze); orange dust such as `[1, 0.75, 0.5]` scatters less blue than it absorbs, which also tints the god-ray haze |
+| groundAlbedo | Albedo of the planet's ground where view rays end below the horizon (land beyond the drawn scene), `[r, g, b]` 0..1, lit by the transmitted sun; `[0, 0, 0]` (default) keeps the former dark band |
+
+### Other planets
+
+The defaults are Earth. A host that simulates another world sets the planet
+fields from its physics: scale height `H = R T / (M g)` (temperature, mean molar
+mass, gravity), `rayleigh` = surface number density times the gas mix's Rayleigh
+cross section relative to Earth air (CO2 is about 2.5x N2), `mie` and `mieTint`
+from water haze and mineral dust, and the star's colour through
+`Renderer3D::lighting.sunColor` (the atmosphere is lit by it). The Rayleigh
+spectral shape stays the lambda^-4 of any gas. The AIVERSE GENESIS plugin derives
+all of these from its planet parameters.
+
+`render::physicalSkyRadiance(settings, sunDir, dir, altitude)` is the CPU twin of
+the clear-sky single scattering (same model and constants as the shader, before
+the sun colour and intensity, times `sunRadiance`). Hosts use it to match the
+forward renderer's fog, sky and ground ambient colours to the drawn sky, e.g.
+`physicalSkyRadiance(s, sun, {0, 0.02, -1})` for the horizon fog colour.
 
 Nonfinite settings are replaced with defaults; finite out-of-range values are
 clamped. Wrong JSON types and unknown fields produce configuration issues.
@@ -196,6 +217,27 @@ the complete World -> bridge -> Prisma path with `physis-dry` / `physis-storm`.
 
 Tests: `./run-tests.sh --filter '^(physical_sky|physis_sky|physis_presentation)$'`.
 
+### Mobile GPUs: no god rays, Low budget at most
+
+With HDR active at Medium or High, the sky uses at most the Low sampling budget on
+GLES3, Android Vulkan, Vulkan on a recognized mobile GPU, iOS and iPadOS Metal,
+and WebGPU with up to 16 fragment texture slots. This means 8 atmosphere,
+24 cloud and 3 cloud-light steps. The shaft loop and its transmission texture
+are skipped. The limit applies to both the cloud layer and the final pass.
+Desktop Metal, desktop Vulkan on a desktop GPU, GL33 and the explicit WebGPU
+desktop tier keep the requested quality and shaft setting. The native mobile
+target takes precedence over device names, including M-series iPads. This
+selection only affects PhysicalSky. The separate screen-space sunShafts effect
+keeps its own settings.
+
+The shafts march the sun shadow and the cloud light at every
+step of every pixel. On an Adreno 610 (Galaxy A05s, 1200×540) the Medium pass took 1.8 s and the
+Low one 0.9 s. A frame that long trips the GPU fault timer (`IOCTL_KGSL_GPU_COMMAND failed:
+errno 35`); the driver drops the context, later draws and swaps do nothing and the screen stays
+on the last presented frame while the app's own frame timer reports high rates. Without shafts the
+Low pass takes under 0.2 s. Atmosphere, clouds, stars and moon are drawn as before; authored
+settings are not changed, so desktop backends keep the shafts.
+
 Local sphere/OBB fog with runtime reveal is a separate opt-in pass; see
 [local volumetric fog](local-volumetric-fog.md). It works with or without sky.
 
@@ -215,3 +257,9 @@ At 1024×768 and above, a perspective view of the cloud deck from below evaluate
 Open **Post FX → Night sky** and select **Game** or **This map**. Physical sky enables the atmospheric pass. Stars and Moon can be switched independently. Adjust latitude and north in degrees, star density, brightness and rotation, twinkle, the Milky Way, airglow, and the Moon's phase, size, brightness and tilt. Phase runs from new at 0 through full at 0.5 and back to new at 1. The existing scene sun drives the celestial frame. Reset removes the individual override and displays the value inherited from the game or renderer defaults.
 
 Read settings and ranges with `postfx_physical_sky_get {"scope":"map"}`. For example, `postfx_physical_sky_set {"scope":"map","settings":{"enabled":true,"moonPhase":0.5}}` changes two fields. `postfx_physical_sky_set {"scope":"map","inherit":["moonPhase"]}` restores the game phase. Map edits use normal map save and undo; game edits save the project manifest. Invalid fields and out-of-range values are rejected together.
+
+### Try the mobile limit in WebGL 2
+
+Build the [standalone view](../demos/physical-sky-mobile/web/) with Emscripten using `sh demos/physical-sky-mobile/web/build.sh "$OUT"` in the repository root. Choose an empty output directory on the build volume. The standalone build enables WebAssembly SIMD128 by default. Use `AIVERSE_WEB_SIMD=OFF` for the fallback build in a second directory. Run the pixel check below on both builds with the same browser and adapter and compare the four scene hashes. Serve that directory over local HTTP with the WebAssembly MIME type. The demo needs WebGL 2 and renderable RGBA16F. It renders a fixed instant through the GLES3 backend, even on a desktop browser. Change the sun and clouds, then compare High with shafts requested against Low with shafts off. The rendered sky should stay identical for a fixed view.
+
+With Chrome installed and Playwright available to Node, run `AIVERSE_SKY_WEB_DIR="$OUT" python3 tests/site_web_demos.py MobileSky`. The test serves the build on loopback and compares RGBA8 readbacks across four scenes, reset and cold and repeat visits. Its touch layout uses the host GPU.

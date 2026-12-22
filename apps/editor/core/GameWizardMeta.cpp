@@ -381,7 +381,7 @@ RunResult runMap(Workspace& ws, const std::string& mapFile, uint32_t maxSeconds,
         cfg.seed = seed;
         Simulation sim(cfg, std::make_unique<game::GameCore>());
         sim.setup(ws.project.simRules(simMap), simMap);
-        auto& mod = *dynamic_cast<game::GameCore*>(&sim.module());
+        auto& mod = sim.module().as<game::GameCore>();
         game::AIConfig ai;
         ai.thinkTicks = 10;
         std::vector<game::ComputerPlayer> bots;
@@ -395,7 +395,7 @@ RunResult runMap(Workspace& ws, const std::string& mapFile, uint32_t maxSeconds,
         r.seconds = double(sim.tick()) / sim.tickRate();
         if (auto* se = mod.scripts())
             for (auto& e : se->log()) if (e.error) { if (!r.scriptErrors++) r.firstScriptError = e.text; }
-        auto& vars = mod.state(sim).trig.vars;
+        auto& vars = game::triggerState(sim.world()).vars;
         auto it = vars.find("wiz_tutorial_step");
         if (it != vars.end()) r.tutStep = it->second.toInt();
         r.ok = true;
@@ -451,7 +451,8 @@ void verifyGame(Workspace& ws, GameMaker::Ctx& c) {
 
 void writeReport(GameMaker::Ctx& c) {
     std::string md = "# " + c.spec.title + "\n\nСделано мастером «Сделать игру» (AIVERSE). Шаблон: **" + c.plan.getStr("templateName") +
-                     "** (`" + c.templ + "`) — " + c.plan.getStr("reason") + ".\n\n## Что сделано\n\n";
+                     "** (`" + c.templ + "`) — " + c.plan.getStr("reason") + ".\n\n" +
+                     (c.plan.getStr("warning").empty() ? std::string() : "> " + c.plan.getStr("warning") + "\n\n") + "## Что сделано\n\n";
     for (auto& d : c.done.items()) md += "- " + d.str() + "\n";
     if (c.assigned.size()) {
         md += "\n## Контент\n\n| Файл | Куда | Почему |\n|---|---|---|\n";

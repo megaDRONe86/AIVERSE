@@ -80,6 +80,41 @@ bool ClientFx::ensureGpuPlayback(gfx::Device& dev) {
 }
 
 void ClientFx::configureEntityEffects(const Json& rulesJson, const Json& map) {
+    entityRulesJson_=rulesJson;entityMap_=map;entityInputsSet_=true;
+    entityLayer_=Json{};entityLayerVersion_=0;   // a new match starts without a live layer
+    rebuildEntityEffects(entityLayer_,nullptr,false);
+}
+
+bool ClientFx::entityEffectResolves(const std::string& name) {
+    if(name.empty()||!dev_) return false;
+    ensureGpuPlayback(*dev_);
+    return (gpuLibrary_&&gpuLibrary_->load(name).valid)||ps_.effect(name)>=0;
+}
+
+bool ClientFx::setEntityEffectsLayer(const Json& block, std::string* why) {
+    if(!entityInputsSet_||!dev_){if(why)*why="entity effects are not configured for this match";return false;}
+    if(!block.isNull()) {
+        fx::SpectraFxEntityTable probe;
+        std::string error;
+        if(!probe.read(block,&error)){if(why)*why=error;return false;}
+        for(const auto& name:probe.effectNames())
+            if(!entityEffectResolves(name)){
+                if(why)*why="effect '"+name+"' resolves to no fx/gpu/"+name+".gpu.json or fx/"+name+".json";
+                return false;
+            }
+    }
+    if(!rebuildEntityEffects(block,why,true)) {
+        rebuildEntityEffects(entityLayer_,nullptr,true);   // keep the previous table
+        return false;
+    }
+    entityLayer_=block;
+    ++entityLayerVersion_;
+    return true;
+}
+
+bool ClientFx::rebuildEntityEffects(const Json& layer, std::string* why, bool live) {
+    const Json& rulesJson=entityRulesJson_;
+    const Json& map=entityMap_;
     fx::SpectraFxEntityTable table;
     std::string error;
     bool ok=true;
@@ -91,11 +126,12 @@ void ClientFx::configureEntityEffects(const Json& rulesJson, const Json& map) {
             ok=ok && table.readInline(type["weapons"],"weapon:","id",&error);
             ok=ok && table.readInline(type["abilities"],"ability:","id",&error);
         }
-    ok=ok && table.read(rulesJson["spectraFx"],&error) && table.read(map["spectraFx"],&error);
+    ok=ok && table.read(rulesJson["spectraFx"],&error) && table.read(map["spectraFx"],&error) &&
+        table.read(layer,&error);
     if(!ok) std::fprintf(stderr,"SpectraFX entity effects: %s\n",error.c_str());
-    entities_.reset(true);
-    entityRules_.clear();
-    if(!ok || table.empty() || !dev_) {entities_.configure({}, {});return;}
+    if(!ok&&why) *why=error;
+    entities_.reset(!live);
+    if(!ok || table.empty() || !dev_) {entities_.configure({}, {}, live);return ok;}
     ensureGpuPlayback(*dev_);
     fx::SpectraFxEntityEffects::Backend backend;
     backend.cpu=&ps_;
@@ -109,16 +145,9 @@ void ClientFx::configureEntityEffects(const Json& rulesJson, const Json& map) {
         route.oneShotSeconds=seconds;
         gpuPlayback_->route(id,route);
     };
-    entities_.configure(std::move(table),std::move(backend));
+    entities_.configure(std::move(table),std::move(backend),live);
     std::printf("[spectrafx-entities] %zu selector rules\n",entities_.table().size());
-}
-
-int ClientFx::entityRule(uint64_t key, const std::vector<std::string>& selectors) {
-    const auto it=entityRules_.find(key);
-    if(it!=entityRules_.end()) return it->second;
-    const int rule=entities_.rule(selectors);
-    entityRules_.emplace(key,rule);
-    return rule;
+    return true;
 }
 
 void ClientFx::presentEntityEffects(Simulation& sim, const game::GameScene& scene, float dt) {
@@ -133,12 +162,10 @@ void ClientFx::presentEntityEffects(Simulation& sim, const game::GameScene& scen
         if(o.isProjectile && o.firerType<types.size() && o.shotWeapon>=0 &&
            size_t(o.shotWeapon)<types[o.firerType].weapons.size())
             weapon=types[o.firerType].weapons[size_t(o.shotWeapon)].id;
-        const uint64_t key=(uint64_t(o.type)<<32)|(uint64_t(o.isProjectile)<<31)|
-            (uint64_t(o.firerType)<<12)|(uint64_t(uint8_t(o.shotWeapon+1))<<4)|uint64_t(o.owner&15);
         std::vector<std::string> selectors{"*",o.isProjectile?"projectile":type.structure?"structure":"unit",
                                            "type:"+type.id,"player:"+std::to_string(o.owner)};
         if(!weapon.empty()) selectors.push_back("weapon:"+weapon);
-        const int rule=entityRule(key,selectors);
+        const int rule=entities_.rule(selectors);
         fx::SpectraFxEntityEffects::Pose pose{o.pos,o.facing};
         entities_.entity(o.entity.packed(),rule,pose,o.isProjectile||o.hp>0,o.isProjectile?-1.0f:o.hp);
     }
@@ -155,8 +182,7 @@ void ClientFx::presentEntityEffects(Simulation& sim, const game::GameScene& scen
                 if(ev.unitType>=0 && size_t(ev.unitType)<types.size() && ev.value>=0 &&
                    size_t(ev.value)<types[size_t(ev.unitType)].weapons.size()) {
                     const auto& id=types[size_t(ev.unitType)].weapons[size_t(ev.value)].id;
-                    entities_.cueAt(entityRule((uint64_t(1)<<62)|(uint64_t(ev.unitType)<<16)|uint64_t(ev.value),
-                                               {"weapon:"+id}),"fired",pose);
+                    entities_.cueAt(entities_.rule({"weapon:"+id}),"fired",pose);
                 }
                 break;
             case game::kEvAbility:
@@ -165,8 +191,7 @@ void ClientFx::presentEntityEffects(Simulation& sim, const game::GameScene& scen
                 if(ev.unitType>=0 && size_t(ev.unitType)<types.size() && ev.value>=0 &&
                    size_t(ev.value)<types[size_t(ev.unitType)].abilities.size()) {
                     const auto& id=types[size_t(ev.unitType)].abilities[size_t(ev.value)].id;
-                    entities_.cueAt(entityRule((uint64_t(2)<<62)|(uint64_t(ev.unitType)<<16)|uint64_t(ev.value),
-                                               {"ability:"+id}),"cast",pose);
+                    entities_.cueAt(entities_.rule({"ability:"+id}),"cast",pose);
                 }
                 break;
             default: break;
@@ -226,21 +251,7 @@ void ClientFx::startMatch(Simulation& sim, uint8_t viewer, const game::GameView&
     if(entities_.enabled()) {
         entityInbox_=std::make_shared<EntityEventInbox>();
         entityInbox_->active=true;
-        const std::weak_ptr<EntityEventInbox> weak=entityInbox_;
-        sim.addSystem("spectrafx_entities.collect",[weak](Simulation& observed) {
-            const auto inbox=weak.lock();
-            if(!inbox || !inbox->active) return;
-            for(const auto& event:observed.events()) {
-                const auto cue = game::weaponCueEventType(event.type, event.flags);
-                if(cue!=game::kEvDied && cue!=game::kEvHit &&
-                   cue!=game::kEvAttack && cue!=game::kEvAbility) continue;
-                if(inbox->pending.size()>=4096) inbox->pending.pop_front();
-                World& w=observed.world();
-                const auto* unit=w.alive(event.a)?w.tryGet<game::Unit>(event.a):nullptr;
-                inbox->pending.push_back({cue,event.a.packed(),event.b.packed(),
-                                          event.value,unit?int32_t(unit->type):-1});
-            }
-        });
+        collectEntityFxEvents(sim,entityInbox_);
     }
     if(gpuPlayback_ && !gpuRoutes_.empty()) {
         gpuPlayback_->reset();
@@ -252,25 +263,7 @@ void ClientFx::startMatch(Simulation& sim, uint8_t viewer, const game::GameView&
                 gpuInbox_->permitted.insert(type);
         // Capture only weak ownership: a stale Simulation must never call
         // into a destroyed ClientFx after match teardown.
-        const std::weak_ptr<GpuEventInbox> weak=gpuInbox_;
-        sim.addSystem("spectrafx_gpu.collect",[weak](Simulation& observed) {
-            const auto inbox=weak.lock();
-            if(!inbox || !inbox->active || inbox->viewer==0) return;
-            for(const auto& event:observed.events()) {
-                if(event.player!=inbox->viewer ||
-                   inbox->permitted.find(event.type)==inbox->permitted.end())
-                    continue;
-                if(inbox->pending.size()>=1024) {
-                    ++inbox->dropped;
-                    continue;
-                }
-                fx::SpectraFxCue cue;
-                cue.id=event.type;
-                cue.action=fx::SpectraFxCue::Action::Play;
-                cue.position=fx::spectraFxPosition(event.pos);
-                inbox->pending.push_back(cue);
-            }
-        });
+        collectGpuFxEvents(sim,gpuInbox_);
     }
 }
 
@@ -591,9 +584,9 @@ void ClientFx::presentGraphSources(Simulation& sim,const game::GameScene& scene,
         const Vec3 offset=planet_?game::Surface::anchor(planetBody_):Vec3{};
         const auto geometry=planet_?aiverse::world::SpectraWaterGeometry::Sphere:
                                     aiverse::world::SpectraWaterGeometry::Plane;
-        const Fixed seconds=Fixed::fromRatio(sim.tick(),std::max<uint32_t>(1,sim.tickRate()));
+        const Real seconds=Real::fromRatio(sim.tick(),std::max<uint32_t>(1,sim.tickRate()));
         const auto registry=liveFields_.publish(world,graphSourceEpoch_,sim.tick(),region,geometry,
-            planet_?seconds:Fixed{},offset,planet_?std::optional<Vec3>(offset):std::nullopt);
+            planet_?seconds:Real{},offset,planet_?std::optional<Vec3>(offset):std::nullopt);
         // CPU presenter samples at the exact prepared source pose. Copy only
         // those terrain values; never retain a GameView or grid in a callback.
         struct TerrainValue {float height=0,clearance=0;render::float3 up{0,1,0};};
@@ -637,7 +630,7 @@ void ClientFx::presentGraphSources(Simulation& sim,const game::GameScene& scene,
         std::array<float,8> parameters{};
         if(allowGpu && graphPool_.ready()&&!graphPoolResetPending_&&
            !graphPool_.presentationBlocked()&&schema!=graphGpuSchemas_.end()&&
-           graphPool_.isGpuEffect(row.source.effect)&&row.source.scale.raw==(1_fx).raw&&
+           graphPool_.isGpuEffect(row.source.effect)&&q16(row.source.scale)==q16((1_fx))&&
            lib::mechanics::resolveSpectraSourceParameters(row.source,schema->second,parameters))
             gpuRows.push_back(std::move(row));
         else cpuRows.push_back(std::move(row));
@@ -706,7 +699,7 @@ void ClientFx::update(Simulation& sim, const game::GameScene& scene, const rende
     // presentation sub-effects bounded and submit after current camera setup.
     if(gpuPlayback_ && !planet_) gpuPlayback_->playGpuImpactEffects(32);
     if (attached_ && dt > 0) {
-        bridge_.update(sim, &scene.objects, dt);
+        bridge_.update(sim, &scene.objects.values(), dt);
         bridge_.updateViewAnchors(matchView_->effects());
     }
     for (auto it = scriptEmitters_.begin(); it != scriptEmitters_.end();) {

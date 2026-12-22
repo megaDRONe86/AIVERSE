@@ -36,17 +36,17 @@ std::string costText(const Rules& r, const std::vector<Amount>& cost) {
     std::string c;
     for (auto& x : cost) {
         if (x.res >= r.resources.size()) continue;
-        const Fixed v = x.value;
+        const Real v = x.value;
         char b[48];
         // per-cell prices are often fractional (road: 0.2 stone)
-        if (v.raw % Fixed::fromInt(1).raw == 0) std::snprintf(b, sizeof b, "%lld", (long long)v.toInt());
+        if (q16(v) % q16(Real::fromInt(1)) == 0) std::snprintf(b, sizeof b, "%lld", (long long)v.toInt());
         else std::snprintf(b, sizeof b, "%.1f", v.toDouble());
         c += (c.empty() ? "" : "  ") + std::string(b) + " " + r.resources[x.res].name;
     }
     return c;
 }
 
-Fixed fx(float v) { return Fixed::fromRatio(int64_t(std::lround(v * 256.0f)), 256); }
+Real fx(float v) { return Real::fromRatio(int64_t(std::lround(v * 256.0f)), 256); }
 
 bool instantTarget(TargetKind k) { return k == TargetKind::None || k == TargetKind::Self || k == TargetKind::Player; }
 
@@ -59,8 +59,8 @@ bool GameClient::rectMode() const {
 Entity GameClient::possessedUnit() const {
     if (!sim_ || spectator_) return kNullEntity;
     auto* gs = sim_->world().resource<GameState>();
-    if (!gs || human_ >= gs->possessed.size()) return kNullEntity;
-    Entity e = gs->possessed[human_];
+    if (!gs || human_ >= game::sideCount<game::SidePossessed>(sim_->world())) return kNullEntity;
+    Entity e = game::sideOf<game::SidePossessed>(sim_->world(), human_).unit;
     return e.valid() && sim_->world().alive(e) ? e : kNullEntity;
 }
 
@@ -77,16 +77,15 @@ bool GameClient::cellAt(float sx, float sy, int& x, int& y) const {
 
 void GameClient::buildTools(UiState& s) {
     if (spectator_ || !sim_) return;
-    auto& gs = mod().state(*sim_);
     const uint32_t tick = sim_->tick(), rate = std::max<uint32_t>(1, sim_->tickRate());
 
-    if (human_ < gs.playerAbilities.size()) {
-        const auto& mine = gs.playerAbilities[human_];
+    if (human_ < game::sideCount<game::SideAbilities>(sim_->world())) {
+        const auto& mine = game::sideOf<game::SideAbilities>(sim_->world(), human_).list;
         for (size_t i = 0; i < rules_.playerAbilities.size() && i < mine.size(); ++i) {
             if (game::scriptHudAbility(manifest_, rules_.playerAbilities[i].id)) continue;
             const PlayerAbilityState& st = mine[i];
             const PlayerAbilityDef& a = rules_.advancedEffects ? mod().playerAbilityFor(*sim_, human_, int(i)) : rules_.playerAbilities[i];
-            if (!st.owned || a.passive || a.autoEvery.raw > 0) continue;
+            if (!st.owned || a.passive || a.autoEvery > Real{}) continue;
             UiAction b;
             b.label = rules_.playerAbilities[i].name;   // display copy: localized name (levels share it)
             b.cost = costText(rules_, a.cost);
@@ -125,9 +124,9 @@ void GameClient::buildTools(UiState& s) {
         tool(tr("hud.road"), costText(rules_, rules_.roadNetwork.cost), mode_ == Mode::Road, [this] { mode_ = Mode::Road; });
         tool(tr("hud.remove_road"), "", mode_ == Mode::Unroad, [this] { mode_ = Mode::Unroad; });
     }
-    if (rules_.hand.max > 0 && human_ < gs.hand.size()) {
+    if (rules_.hand.max > 0 && human_ < game::sideCount<game::SideHand>(sim_->world())) {
         int n = 0;
-        for (Entity e : gs.hand[human_]) if (sim_->world().alive(e)) ++n;
+        for (Entity e : game::sideOf<game::SideHand>(sim_->world(), human_).units) if (sim_->world().alive(e)) ++n;
         if (n == 0 && mode_ == Mode::Drop) mode_ = Mode::Normal;
         tool(tr("hud.drop", Args().num("count", n).num("max", rules_.hand.max)), "", mode_ == Mode::Drop, [this] { mode_ = Mode::Drop; }, n > 0);
     }
@@ -178,9 +177,8 @@ std::string GameClient::toolHint() const {
 bool GameClient::toolMouseDown(const Event& e) {
     if (possessedUnit().valid()) {
         if (rules_.possession.firstPerson && !platform::pointerLocked()) platform::setPointerLock(true);
-        if (e.button == 0) fireHeld_ = true;
-        if (e.button == 1) walkHeld_ = true;
-        return e.button != 2;   // middle button still pans
+        const auto* drag=inputShortcuts_.system().state("CameraDragHold");
+        return !drag || !drag->active;
     }
     if (e.button != 0) return false;
     if (mode_ == Mode::Skill) {
@@ -193,8 +191,8 @@ bool GameClient::toolMouseDown(const Event& e) {
         }
         if (pair && groundAt(e.x, e.y, g)) {
             Command c; c.type = kCmdPlayerAbility;
-            c.param = abilityIndex_ | GameCore::packPoint2({fx(g.x), Fixed{}, fx(g.z)});
-            c.point = {fx(pairX_), Fixed{}, fx(pairZ_)};
+            c.param = abilityIndex_ | GameCore::packPoint2({fx(g.x), Real{}, fx(g.z)});
+            c.point = {fx(pairX_), Real{}, fx(pairZ_)};
             issue(c);
             pairFirst_ = false;
             mode_ = Mode::Normal;
@@ -202,7 +200,7 @@ bool GameClient::toolMouseDown(const Event& e) {
         }
         if (!pair && groundAt(e.x, e.y, g)) {
             Command c; c.type = kCmdPlayerAbility; c.param = abilityIndex_;
-            c.point = {fx(g.x), Fixed{}, fx(g.z)};
+            c.point = {fx(g.x), Real{}, fx(g.z)};
             if (planet()) c.point = simPoint(g);
             c.target = pick(e.x, e.y);
             issue(c);
@@ -213,7 +211,7 @@ bool GameClient::toolMouseDown(const Event& e) {
     if (mode_ == Mode::Drop) {
         float3 g;
         if (groundAt(e.x, e.y, g)) {
-            Command c; c.type = kCmdDrop; c.point = {fx(g.x), Fixed{}, fx(g.z)};
+            Command c; c.type = kCmdDrop; c.point = {fx(g.x), Real{}, fx(g.z)};
             if (planet()) c.point = simPoint(g);
             c.param = (e.mods & platform::kModShift) ? rules_.hand.max : 1;   // shift: the whole hand
             issue(c);
@@ -229,11 +227,7 @@ bool GameClient::toolMouseDown(const Event& e) {
 }
 
 bool GameClient::toolMouseUp(const Event& e) {
-    if (possessedUnit().valid() || fireHeld_ || walkHeld_) {
-        if (e.button == 0) fireHeld_ = false;
-        if (e.button == 1) walkHeld_ = false;
-        if (possessedUnit().valid() && e.button != 2) return true;
-    }
+    if (possessedUnit().valid() && !panning_) return true;
     if (e.button != 0 || !rectDrag_) return false;
     rectDrag_ = false;
     int ax, ay, bx, by;
@@ -241,7 +235,7 @@ bool GameClient::toolMouseUp(const Event& e) {
     const int x0 = std::min(ax, bx), y0 = std::min(ay, by);
     const int w = std::min(64, std::abs(bx - ax) + 1), h = std::min(64, std::abs(by - ay) + 1);
     Command c;
-    c.point = {Fixed::fromInt(x0) + Fixed::fromRatio(1, 2), Fixed{}, Fixed::fromInt(y0) + Fixed::fromRatio(1, 2)};
+    c.point = {Real::fromInt(x0) + Real::fromRatio(1, 2), Real{}, Real::fromInt(y0) + Real::fromRatio(1, 2)};
     switch (mode_) {
     case Mode::Dig: c.type = kCmdDig; c.param = rectParam(w, h, 0); break;
     case Mode::Undig: c.type = kCmdDig; c.param = rectParam(w, h, 1); break;
@@ -258,11 +252,12 @@ bool GameClient::toolMouseUp(const Event& e) {
 // state is re-sent every few ticks while the player holds it.
 void GameClient::steerPossessed() {
     Entity p = possessedUnit();
-    if (!p.valid()) { fireHeld_ = walkHeld_ = false; return; }
+    if (!p.valid()) return;
     World& w = sim_->world();
     const Vec3 pos = w.get<Transform>(p).pos;
     const float px = float(pos.x.toDouble()), pz = float(pos.z.toDouble());
-    const bool crouching = rules_.possession.firstPerson && (keys_[int(Key::LeftCtrl)] || keys_[int(Key::RightCtrl)]);
+    const auto* crouch = inputShortcuts_.system().state("PossessedCrouch");
+    const bool crouching = rules_.possession.firstPerson && crouch && crouch->active;
     if (rules_.possession.firstPerson) {
         if (!campaignCamera_) {
             campaignCamera_ = cam_;
@@ -288,18 +283,11 @@ void GameClient::steerPossessed() {
         if(const auto* move=inputShortcuts_.system().state("PossessedMove")){
             dx+=fwdX*move->value.y+rightX*move->value.x;
             dz+=fwdZ*move->value.y+rightZ*move->value.x;
-        }else{
-            // Old custom input assets may not define a possession context.
-            auto key=[&](Key k){return keys_[int(k)];};
-            if(key(Key::W)||key(Key::Up)){dx+=fwdX;dz+=fwdZ;}
-            if(key(Key::S)||key(Key::Down)){dx-=fwdX;dz-=fwdZ;}
-            if(key(Key::D)||key(Key::Right)){dx+=rightX;dz+=rightZ;}
-            if(key(Key::A)||key(Key::Left)){dx-=rightX;dz-=rightZ;}
         }
     }
     float3 g;
     const auto* walking=inputShortcuts_.system().state("PossessedWalk");
-    const bool wantsWalk=walking?walking->active:walkHeld_;
+    const bool wantsWalk=walking && walking->active;
     if (!rules_.possession.firstPerson && wantsWalk && dx == 0 && dz == 0 && groundAt(mouseX_, mouseY_, g)) {
         dx = g.x - px; dz = g.z - pz;
         if (std::hypot(dx, dz) < 0.3f) dx = dz = 0;
@@ -311,7 +299,7 @@ void GameClient::steerPossessed() {
     }
     Entity target = kNullEntity;
     const auto* firing=inputShortcuts_.system().state("PossessedFire");
-    const bool fire=firing?firing->active:fireHeld_;
+    const bool fire=firing && firing->active;
     if (!rules_.possession.firstPerson && fire && hover_.valid() && w.alive(hover_) && w.has<Owner>(hover_)) {
         const uint8_t o = w.get<Owner>(hover_).player;
         if (o != human_ && o != 0) target = hover_;
@@ -325,7 +313,7 @@ void GameClient::steerPossessed() {
     steerYaw_ = encounterLook_.yaw;
     steerCrouching_ = crouching;
     lastSteerTick_ = sim_->tick();
-    Command c; c.type = kCmdDirect; c.point = {fx(dx), Fixed{}, fx(dz)}; c.param = fire ? 1 : 0; c.target = target;
+    Command c; c.type = kCmdDirect; c.point = {fx(dx), Real{}, fx(dz)}; c.param = fire ? 1 : 0; c.target = target;
     if (rules_.possession.firstPerson) {
         c.point.y = fx(steerYaw_);
         if (crouching) c.param |= 2;

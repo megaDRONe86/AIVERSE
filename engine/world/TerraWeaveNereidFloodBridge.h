@@ -59,15 +59,15 @@ inline lib::nereid::WaterFloodResource makeNereidFloodGrid(
             const int64_t pz=z*spacing+spacing/2;
             const int32_t height=ground.sampleHeightCm(px,pz);
             const auto water=lib::nereid::sampleWater(ecs,{
-                Fixed::fromRatio(px,100),Fixed::fromRatio(height,100),
-                Fixed::fromRatio(pz,100)});
+                Real::fromRatio(px,100),Real::fromRatio(height,100),
+                Real::fromRatio(pz,100)});
             lib::nereid::WaterFloodCell cell;
             cell.x=int32_t(x);
             cell.z=int32_t(z);
             cell.groundCm=height;
-            if(water.found && water.surfaceY>Fixed::fromRatio(height,100)) {
-                const int64_t surface=int64_t(water.surfaceY.raw)*100/
-                    Fixed::kOne;
+            if(water.found && water.surfaceY>Real::fromRatio(height,100)) {
+                const int64_t surface=int64_t(q16(water.surfaceY))*100/
+                    kQ16One;
                 const int64_t depthCm=surface-height;
                 if(depthCm>100000u)
                     throw std::length_error(
@@ -187,7 +187,9 @@ inline void addTerraWeaveFloodGroundSyncSystem(
         Simulation& sim,std::string name,
         TerraWeaveEcsAuthorityConfig cfg) {
     validateEcsAuthorityConfig(cfg);
-    sim.addSystem(std::move(name),
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .readResource<TerraWeaveAuthorityResource>()
+        .writeResource<lib::nereid::WaterFloodResource>(),
         [cfg=std::move(cfg)](Simulation& current){
             const auto* authority=current.world().resourceConst<
                 TerraWeaveAuthorityResource>();

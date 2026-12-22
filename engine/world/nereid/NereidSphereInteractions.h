@@ -18,16 +18,16 @@ inline WaterInteractionOutputComponent evaluateSphereWaterInteraction(const Sphe
     WaterInteractionOutputComponent output;
     output.tick = tick;
     const bool wet = water.found && water.submerged;
-    if (!config.enabled || config.strength <= Fixed{} || config.strength > 16_fx ||
-        config.wakeSpacing <= Fixed{} || config.wakeSpacing > 1000_fx ||
-        config.surfaceWakeDepth <= Fixed{} || config.surfaceWakeDepth > 1000_fx ||
-        config.wakeRadius <= Fixed{} || config.wakeRadius > 1000_fx ||
-        config.splashRadius <= Fixed{} || config.splashRadius > 1000_fx) {
+    if (!config.enabled || config.strength <= Real{} || config.strength > 16_fx ||
+        config.wakeSpacing <= Real{} || config.wakeSpacing > 1000_fx ||
+        config.surfaceWakeDepth <= Real{} || config.surfaceWakeDepth > 1000_fx ||
+        config.wakeRadius <= Real{} || config.wakeRadius > 1000_fx ||
+        config.splashRadius <= Real{} || config.splashRadius > 1000_fx) {
         state.initialized = false;
         state.previouslySubmerged = false;
         return output;
     }
-    auto emit = [&](WaterInteractionKind kind, Entity body, Vec3 at, Fixed radius) {
+    auto emit = [&](WaterInteractionKind kind, Entity body, Vec3 at, Real radius) {
         output.kind = kind; output.water = body; output.position = at;
         output.radius = radius; output.strength = config.strength;
         state.wakeAnchor = probe;
@@ -48,7 +48,7 @@ inline WaterInteractionOutputComponent evaluateSphereWaterInteraction(const Sphe
     if (!wet || !state.previouslySubmerged) { if (output.kind == WaterInteractionKind::None) state.wakeAnchor = probe; }
     state.previouslySubmerged = wet;
     state.previousBody = wet ? water.body : kNullEntity;
-    state.previousSurfaceY = wet ? water.surfaceRadius : Fixed{};
+    state.previousSurfaceY = wet ? water.surfaceRadius : Real{};
     state.previousPosition = probe;
     return output;
 }
@@ -56,7 +56,9 @@ inline WaterInteractionOutputComponent evaluateSphereWaterInteraction(const Sphe
 // Entities with a WaterSphereContactComponent (+ WaterInteractionComponent, WaterSphereInteractionStateComponent,
 // WaterInteractionOutputComponent) get their output from it. With plane water too, run it after the plane system.
 inline void addSphereWaterInteractionSystem(Simulation& sim, std::string name) {
-    sim.addSystem(std::move(name), [](Simulation& current) {
+    sim.addSystem(SystemAccess::named(std::move(name))
+        .read<WaterSphereContactComponent, WaterInteractionComponent, WaterProbeComponent>()
+        .write<WaterInteractionOutputComponent, WaterSphereInteractionStateComponent>(), [](Simulation& current) {
         World& world = current.world();
         if (!world.countExisting<WaterSphereContactComponent>()) return;
         auto* outputs = world.prepareExistingWrite<WaterInteractionOutputComponent>();
@@ -68,6 +70,7 @@ inline void addSphereWaterInteractionSystem(Simulation& sim, std::string name) {
             if (!read.alive(e)) continue;
             const auto* contact = read.tryGetConst<WaterSphereContactComponent>(e);
             if (!contact) continue;
+            world.notifyComponentChange<WaterInteractionOutputComponent>(e);
             auto& output = outputs->dataAt(i);
             output = {};
             output.tick = current.tick();
@@ -75,6 +78,7 @@ inline void addSphereWaterInteractionSystem(Simulation& sim, std::string name) {
             const auto* config = read.tryGetConst<WaterInteractionComponent>(e);
             const auto* probe = read.tryGetConst<WaterProbeComponent>(e);
             if (!state) continue;
+            world.notifyComponentChange<WaterSphereInteractionStateComponent>(e);
             if (!config || !probe || contact->sampledTick != current.tick()) { state->initialized = false; continue; }
             output = evaluateSphereWaterInteraction(contact->sample, probe->position, *config, *state, current.tick());
         }

@@ -1,6 +1,44 @@
 // Engine and client strings (menu, HUD, command card). English is the base language: every other
 // table is checked against this one (aiverse_i18n check). A game can override any key in lang/<tag>.json.
 {
+  "markup.trace.title": "Trace field changes",
+  "markup.trace.unobserved": "Unknown writer. The value changed outside an observed invocation.",
+  "markup.trace.expired": "Earlier evidence expired (#{id}).",
+  "markup.trace.delivery": "Tick {tick}   {system} handled event [{index}]",
+  "markup.trace.handler": "Tick {tick}   Handler [{index}], caller #{id}",
+  "markup.trace.missingEvent": "Event origin unavailable.",
+  "markup.trace.system": "Tick {tick}   System {system}",
+  "markup.trace.inputs": "Inputs to this system were not observed.",
+  "markup.trace.event": "Tick {tick}   Event {type} [{index}]",
+  "markup.trace.missingProducer": "Event producer unavailable.",
+  "markup.trace.command": "Tick {tick}   Command {type}, slot {slot}, sequence {seq}",
+  "markup.trace.submitter": "Earlier submitter unknown.",
+  "markup.trace.previous": "Previous value at tick {tick} (#{id}).",
+  "markup.trace.missingPrevious": "Previous value expired.",
+  "markup.trace.range": "Ticks {start} to {end}   {state}",
+  "markup.trace.gaps": "Expired records {evicted}, missing links {gaps}",
+  "markup.trace.change": "Tick {tick}   Change #{id}",
+  "markup.trace.before": "Before   {value}",
+  "markup.trace.after": "After      {value}",
+  "markup.trace.empty": "No field changes in the retained interval.",
+  "markup.trace.save": "For export, mark this entity and save with Include repro.",
+  "markup.trace.watch": "Watching {property} on {entity}",
+  "markup.trace.stop": "Stop watching",
+  "markup.trace.pick": "Use last mark",
+  "markup.trace.missingPick": "Mark one unobstructed object first.",
+  "markup.trace.projection": "projected candidate",
+  "markup.trace.pixel": "pixel owner",
+  "markup.trace.arm": "Pick a field, resume, then pause again within {limit} ticks.",
+  "markup.trace.armed": "Watching. Resume to record changes.",
+  "markup.trace.unreadable": "Cannot read this field on that entity.",
+  "markup.trace.noFields": "This simulation exposes no readable fields.",
+  "markup.trace.stale": "Stale selection. Mark a current entity.",
+  "markup.trace.recording": "recording",
+  "markup.trace.stopped": "stopped",
+  "markup.trace.tickLimit": "tick limit reached",
+  "markup.trace.unavailable": "entity or field unavailable",
+  "markup.trace.readerFailed": "field reader failed",
+  "markup.trace.depthLimit": "nested delivery limit reached",
   "actor.royale.waiting": "The zone starts in {time}",
   "actor.royale.wait": "Phase {phase}: the zone shrinks in {time}",
   "actor.royale.shrink": "Phase {phase}: the zone is shrinking ({time})",
@@ -118,6 +156,11 @@
 
   "matchfiles": {"finished": "End of replay", "save": "Save in a new slot", "load": "Load match", "record": "Save replay", "watch": "Watch replay", "play": "Play", "pause": "Pause"},
   "menu": {
+    "accessibility": "Accessibility",
+    "reader_voice": "Reader voice:",
+    "voice_system": "system",
+    "voice_engine": "game",
+    "reader_hover": "Read under pointer:",
     "difficulty": "Difficulty",
     "easy": "Easy",
     "normal": "Normal",
@@ -140,6 +183,7 @@
     "region_claimed": "Region claimed",
     "defeated": "You have been defeated"
   },
+  "clip": {"recording": "Recording a clip", "saved": "Clip saved: {name}", "failed": "Could not record the clip: {reason}", "replay": "Replay saved: {name}"},
 
   "hud": {
     "idle_worker": "Idle worker",
@@ -243,6 +287,8 @@
     "sound": "Sound:",
     "music": "Music:",
     "off": "off",
+    "on": "on",
+    "screen_reader": "Screen reader:",
     "particles": "Particles:",
     "materials": "Ground textures:",
     "low": "low",
@@ -330,7 +376,10 @@
     "markup": {
       "paused": "{name} opened MARKUP: the game is paused for everyone",
       "paused_orphaned": "{name} left during MARKUP: any player can resume the game",
-      "resumed": "{name} resumed the game"
+      "resumed": "{name} resumed the game",
+      "patch_applied": "{name} changed the game in MARKUP",
+      "patch_refused": "{name}'s MARKUP change could not be applied here: the game will desync",
+      "patch_unsent": "Could not send the MARKUP change to the other players"
     },
     "player": {
       "back": "{name} is back",

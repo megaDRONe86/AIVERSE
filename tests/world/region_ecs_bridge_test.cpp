@@ -1,4 +1,4 @@
-#include "engine/world/RegionEcsBridge.h"
+#include "engine/mechanics/world/RegionEcsBridge.h"
 #include "engine/sim/Simulation.h"
 #include "tests/AlwaysCheck.h"
 #include <array>
@@ -21,12 +21,12 @@ inline void io(Archive& ar,Transform& transform) {
 }
 namespace {
 constexpr Cell west{0,0,0},east{1,0,0};
-const auto at=[](int x){return Vec3{Fixed::fromInt(x),{},Fixed{}};};
+const auto at=[](int x){return Vec3{Real::fromInt(x),{},Real{}};};
 
-struct Host final: GameModule {
+struct Host final {
     std::array<Entity,2> initial{};
-    std::string name()const override{return "region-ecs-bridge-test";}
-    void setup(Simulation& simulation,const Json&,const Json&)override {
+    std::string name()const{return "region-ecs-bridge-test";}
+    void setup(Simulation& simulation,const Json&,const Json&) {
         registerRegionEntityLedger(simulation);
         registerRegionStableIdentity(simulation);
         simulation.registerPersistentComponent<Transform>("test.region_transform",1);
@@ -35,13 +35,13 @@ struct Host final: GameModule {
         for(size_t i=0;i<initial.size();++i) {
             const Entity e=w.create();
             initial[i]=e;
-            w.add<Transform>(e,Transform{at(6+int(i)),at(6+int(i)),Fixed{}});
+            w.add<Transform>(e,Transform{at(6+int(i)),at(6+int(i)),Real{}});
         }
     }
-    void applyCommand(Simulation&,const Command&)override {}
-    void hashState(Simulation&,Hasher&)override {}
-    bool serializeState(Simulation&,Archive&)override{return true;}
-    int result(Simulation&)override{return 0;}
+    void applyCommand(Simulation&,const Command&) {}
+    void hashState(Simulation&,Hasher&) {}
+    bool serializeState(Simulation&,Archive&){return true;}
+    int result(Simulation&){return 0;}
 };
 std::unique_ptr<Simulation> createSim() {
     auto sim=std::make_unique<Simulation>(SimConfig{},std::make_unique<Host>());
@@ -49,7 +49,7 @@ std::unique_ptr<Simulation> createSim() {
     return sim;
 }
 std::array<Entity,2> initial(Simulation& sim) {
-    return static_cast<Host&>(sim.module()).initial;
+    return sim.module().as<Host>().initial;
 }
 void testLiveBindings() {
     auto sim=createSim();

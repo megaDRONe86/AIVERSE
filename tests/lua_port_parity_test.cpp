@@ -4,7 +4,7 @@
 //   <project> seed <s> tick=<t> result=<r> messages=<n> digest=<16 hex>
 // The digest covers the gameplay state (players, stocks, trigger variables, message texts, every unit with
 // type / hp / flags / owner / position / buffs / hero level), not the script or native module storage: the Lua
-// version kept its state in ScriptStore, the C++ version in NativeStore, so Simulation::checksum differs by
+// version kept its state in ScriptStore, the C++ version in typed ECS resources, so Simulation::checksum differs by
 // design. Usage:
 //   aiverse_lua_port_parity_test <projects root> [--expect FILE]
 // <projects root> holds examples/genres/rts/... and demos/... . Run it on a tree of the Lua version (before
@@ -22,6 +22,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -71,7 +72,7 @@ struct Project {
 };
 
 Step rulesCommand(uint32_t s, const char* id) { return {s, id, {}, false, {}}; }
-Step pointCommand(uint32_t s, const char* id, int x, int z) { return {s, id, Vec3{Fixed::fromInt(x), Fixed{}, Fixed::fromInt(z)}, true, {}}; }
+Step pointCommand(uint32_t s, const char* id, int x, int z) { return {s, id, Vec3{Real::fromInt(x), Real{}, Real::fromInt(z)}, true, {}}; }
 
 std::vector<Project> projects() {
     std::vector<Project> out;
@@ -99,7 +100,7 @@ std::vector<Project> projects() {
             c.player = 1;
             c.type = g::kCmdPossess;
             if (enter) {
-                auto& gc = static_cast<g::GameCore&>(sim.module());
+                auto& gc = sim.module().as<g::GameCore>();
                 const auto scouts = gc.unitsOf(sim, 1, gc.rules().findType("scout"));
                 if (!scouts.empty()) c.units = {scouts[0]};
             }
@@ -141,7 +142,7 @@ std::unique_ptr<Simulation> make(const Loaded& l, uint64_t seed) {
 
 void submitSteps(Simulation& sim, const Project& p) {
     if (sim.tick() % sim.tickRate() != 0) return;
-    auto& gc = static_cast<g::GameCore&>(sim.module());
+    auto& gc = sim.module().as<g::GameCore>();
     for (const Step& s : p.steps) {
         if (s.second * sim.tickRate() != sim.tick()) continue;
         Command c;
@@ -152,7 +153,7 @@ void submitSteps(Simulation& sim, const Project& p) {
             c.player = 1;
             c.type = g::kCmdScript;
             c.param = index;
-            if (s.hasPoint) c.args = {s.point.x.raw, s.point.z.raw};
+            if (s.hasPoint) c.args = {q16(s.point.x), q16(s.point.z)};
         }
         sim.submit(c);
     }
@@ -160,15 +161,15 @@ void submitSteps(Simulation& sim, const Project& p) {
 
 // Gameplay state only (see the file comment).
 uint64_t digest(Simulation& sim) {
-    auto& gc = static_cast<g::GameCore&>(sim.module());
+    auto& gc = sim.module().as<g::GameCore>();
     World& w = sim.world();
     const g::GameState& gs = gc.state(sim);
     Hasher h;
     h.u32(sim.tick()); h.i32(sim.result()); h.i32(gs.winnerTeam);
     for (const auto& p : sim.players()) { h.u32(p.slot); h.u32(p.alive ? 1 : 0); }
-    for (const auto& p : gs.players) for (Fixed s : p.stock) h.fx(s);
-    for (const auto& [k, v] : gs.trig.vars) { h.str(k); h.fx(v); }
-    for (const auto& m : gs.trig.messages) h.str(m);
+    for (const auto& p : g::sideEconomies(w)) for (Real s : p.stock) h.fx(s);
+    for (const auto& [k, v] : game::triggerState(w).vars) { h.str(k); h.fx(v); }
+    for (const auto& m : game::triggerState(w).messages) h.str(m);
     w.each<g::Unit, Owner, Transform>([&](Entity e, g::Unit& u, Owner& o, Transform& t) {
         h.u64(e.packed()); h.u32(u.type); h.fx(u.hp); h.u32(u.flags); h.u32(o.player); h.v3(t.pos);
         if (auto* b = w.tryGet<g::Buffs>(e)) {
@@ -185,8 +186,12 @@ std::string run(const std::string& root, const Project& p, uint64_t seed) {
     const Loaded l = load(root + "/" + p.dir);
     const bool native = l.rules["nativeModules"].isArray();
     auto sim = make(l, seed);
-    auto& gc = static_cast<g::GameCore&>(sim->module());
+    // ECS-only E4.1: every module tick runs as its declared system "native.<id>"; the audit reports any write
+    // outside the declarations (the GameCore systems' and the modules', see NativeModule::tickAccess).
+    sim->setAccessAudit(true);
+    auto& gc = sim->module().as<g::GameCore>();
     if (native) {
+        EXPECT(!sim->world().resourceConst<g::NativeStore>(), "ported sample still has a legacy store");
         for (const auto& m : l.rules["nativeModules"].items()) EXPECT(gc.native().loaded(m.getStr("id")), "module not loaded");
         EXPECT(!gc.scripts() || !gc.scripts()->hasUserScripts(), "simulation Lua left in a ported project");
     }
@@ -196,11 +201,11 @@ std::string run(const std::string& root, const Project& p, uint64_t seed) {
     // save / restore check point: mid-match, away from the scripted command ticks
     const uint32_t saveAt = (p.maxSeconds / 2) * sim->tickRate() + sim->tickRate() / 2 + 1;
     std::string saved;
-    std::vector<g::ComputerPlayer> savedBots;
+    std::vector<std::string> savedBots;
     std::vector<uint64_t> after;
     int messages = 0;
     while (sim->result() == 0 && sim->tick() < maxTicks) {
-        if (sim->tick() == saveAt) { saved = sim->serialize(); savedBots = bots; }
+        if (sim->tick() == saveAt) { saved = sim->serialize(); for (const auto& bot : bots) savedBots.push_back(bot.saveState(*sim)); }
         submitSteps(*sim, p);
         for (auto& b : bots) b.update(*sim);
         sim->step();
@@ -208,13 +213,19 @@ std::string run(const std::string& root, const Project& p, uint64_t seed) {
         if (!saved.empty()) after.push_back(sim->checksum());
     }
     if (gc.scripts()) EXPECT(gc.scripts()->errorCount() == 0, "script errors");
+    std::set<std::string> undeclared;
+    for (const auto& v : sim->accessViolations())
+        undeclared.insert(v.system + " writes undeclared " + (v.resource ? "resource " : "") + v.typeName());
+    for (const auto& u : undeclared) EXPECT(false, u.c_str());
     if (native && !saved.empty()) {
         auto restored = make(l, seed);
         std::string error;
         EXPECT(restored->deserialize(saved, &error), ("restore: " + error).c_str());
+        for (size_t i = 0; i < bots.size(); ++i)
+            EXPECT(bots[i].loadState(*restored, savedBots[i]), "bot restore");
         for (size_t i = 0; i < after.size() && failures == 0; ++i) {
             submitSteps(*restored, p);
-            for (auto& b : savedBots) b.update(*restored);
+            for (auto& b : bots) b.update(*restored);
             restored->step();
             if (restored->checksum() != after[i]) { EXPECT(false, ("restored desync at tick " + std::to_string(restored->tick())).c_str()); break; }
         }

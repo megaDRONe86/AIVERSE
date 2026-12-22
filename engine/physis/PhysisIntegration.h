@@ -8,6 +8,7 @@
 #include "PhysisGravity.h"
 #include "PhysisStorm.h"
 #include "PhysisTornado.h"
+#include "PhysisTornadoAccess.h"
 #include "PhysisForces.h"
 #include "PhysisNatureSampling.h"
 #include "PhysisNatureStress.h"
@@ -249,6 +250,9 @@ struct InstallOptions {
     // install(), not by wall time. No additional schemas when disabled.
     bool enableSnowpack = false;
     SnowpackConfig snowpack{};
+    // The game owns Surface.snowpack / Surface.ice (Physis.h SurfaceAuthority, writeSnowIce); PHYSIS keeps
+    // the climate and wetness. Map: "physis.snowIce": "external". Excludes the snowpack model.
+    bool externalSnowIce = false;
 };
 
 inline void install(Simulation& simulation, const InstallOptions& options = {}) {
@@ -262,6 +266,8 @@ inline void install(Simulation& simulation, const InstallOptions& options = {}) 
     if (options.floodMode != FloodMode::LocalShallow &&
         options.floodMode != FloodMode::ExternalAuthority)
         throw std::invalid_argument("invalid PHYSIS flood authority");
+    if (options.externalSnowIce && options.enableSnowpack)
+        throw std::invalid_argument("PHYSIS snowIce external excludes the snowpack model");
     if (options.enableNatureStress &&
         (!options.enableForces || !options.enableNatureContacts))
         throw std::invalid_argument(
@@ -281,6 +287,7 @@ inline void install(Simulation& simulation, const InstallOptions& options = {}) 
     // authoritative World. The host controls the order of systems it registers.
     initialize(simulation.world(), options.climate);
     if(options.enableSnowpack)initializeSnowpack(simulation.world(),snowConfig);
+    if(options.externalSnowIce)simulation.world().setResource<SurfaceAuthority>(SurfaceAuthority{true});
     if (options.enableDisasters)
         initializeDisasters(simulation.world(), options.disasters);
     registerPersistence(simulation, options.enableDisasters,
@@ -303,14 +310,27 @@ inline void install(Simulation& simulation, const InstallOptions& options = {}) 
         simulation.registerPersistentResource<ActiveChunks>("physis.active_chunks", 1);
         simulation.registerPersistentComponent<ActivityAnchor>("physis.activity_anchor", 1);
         // Before the climate pass, so the whole tick sees one mask.
-        simulation.addSystem("physis.streaming", [](Simulation& sim) {
+        simulation.addSystem(SystemAccess::named("physis.streaming")
+            .read<ActivityAnchor>()
+            .readResource<State>()
+            .writeResource<ActiveChunks>(), [](Simulation& sim) {
             updateActiveChunks(sim.world());
         });
     }
-    std::shared_ptr<const CellExecutor> lanes;
+    std::shared_ptr<WorkerPool> lanes;
     if (options.workerThreads != 1)
-        lanes = std::make_shared<ThreadPoolCellExecutor>(options.workerThreads);
-    simulation.addSystem("physis.environment",
+        lanes = std::make_shared<WorkerPool>(cellWorkerCount(options.workerThreads));
+    auto environmentAccess = SystemAccess::named("physis.environment")
+        .read<Cell, ClimateZone, SurfaceMaterial>()
+        .write<WeatherFront, Atmosphere, Surface>()
+        .readResource<ActiveChunks, SurfaceAuthority>()
+        .writeResource<State>();
+    // advanceSurface probes for optional snow even in a dry project.
+    if (options.enableSnowpack) environmentAccess.write<SnowpackLayer>().writeResource<SnowpackState>();
+    else environmentAccess.readResource<SnowpackState>();
+    if (options.enableStorms || options.enableTornadoes) environmentAccess.write<StormEvent>();
+    if (options.enableDisasters) environmentAccess.read<QuakeEvent>().write<HazardCell>().writeResource<DisasterState>();
+    simulation.addSystem(std::move(environmentAccess),
         [hazards=options.enableDisasters,
          storms=options.enableStorms || options.enableTornadoes,
          flood=options.floodMode, lanes](Simulation& sim) {
@@ -322,43 +342,64 @@ inline void install(Simulation& simulation, const InstallOptions& options = {}) 
         });
     // Tornado life/path/effects after the climate tick moved storm tracks and
     // before forces sample the wind, so every later pass sees one vortex.
-    if (options.enableTornadoes)
-        simulation.addSystem("physis.tornadoes", [](Simulation& sim) {
+    if (options.enableTornadoes) {
+        auto tornadoAccess = SystemAccess::named("physis.tornadoes")
+            .read<Cell, Atmosphere, WindZone, WindShelter, GravityField>()
+            .write<TornadoTrack, StormEvent, TornadoNature, HazardCell, NatureCarriable, Transform>()
+            .readResource<State, DisasterState, GravitySettings>()
+            .writeResource<GroundScourField, TornadoDebrisField, TornadoEmberField>()
+            .hasOrderedEffects();
+        if (const auto* host = simulation.world().resourceConst<TornadoHookAccess>())
+            tornadoAccess.include(host->access);
+        simulation.addSystem(std::move(tornadoAccess), [](Simulation& sim) {
             TornadoHooks hooks;
-            hooks.secondsPerTick = Fixed::fromRatio(1, std::max<std::int64_t>(1, sim.tickRate()));
+            hooks.secondsPerTick = Real::fromRatio(1, std::max<std::int64_t>(1, sim.tickRate()));
             hooks.user = &sim;
-            hooks.damage = [](void* user, Entity target, Fixed amount, Entity source) {
+            hooks.damage = [](void* user, Entity target, Real amount, Entity source) {
                 auto& s = *static_cast<Simulation*>(user);
                 s.module().environmentDamage(s, target, amount, source);
             };
-            hooks.waterDepth = [](void* user, Fixed x, Fixed z) {
+            hooks.waterDepth = [](void* user, Real x, Real z) {
                 auto& s = *static_cast<Simulation*>(user);
                 return s.module().environmentWaterDepth(s, x, z);
             };
             (void)advanceTornadoes(sim.world(), hooks);
         });
+    }
     // Optional published ECS force output; this does NOT integrate motion.
     if (options.enableForces)
-        simulation.addSystem("physis.forces", [](Simulation& sim) {
+        simulation.addSystem(SystemAccess::named("physis.forces")
+            .read<ForceReceiver, Atmosphere, WindZone, WindShelter, StormEvent, GravityField>()
+            .write<ForceOutput>()
+            .readResource<State, GravitySettings>(), [](Simulation& sim) {
             advanceForces(sim.world());
         });
     // The host creates NatureProbe + NatureContact on interested entities.
     // This runs only after the authoritative PHYSIS climate update and
     // deliberately does not integrate movement or modify water bodies.
     if (options.enableNatureContacts)
-        simulation.addSystem("physis.nature_contacts", [](Simulation& sim) {
+        simulation.addSystem(SystemAccess::named("physis.nature_contacts")
+            .read<NatureProbeComponent, Cell, Atmosphere, Surface, SurfaceMaterial, HazardCell, WindZone, WindShelter, StormEvent, GravityField>()
+            .write<NatureContactComponent>()
+            .readResource<State, GravitySettings>(), [](Simulation& sim) {
             advanceNatureContacts(sim.world(), sim.tick());
         });
     // Damage/fracture policy reads force + nature contact snapshots after
     // their barriers; host/Box3D/TerraWeave own the actual consequences.
     if (options.enableNatureStress)
-        simulation.addSystem("physis.nature_stress", [](Simulation& sim) {
+        simulation.addSystem(SystemAccess::named("physis.nature_stress")
+            .read<NatureStressReceiverComponent, ForceOutput, ForceReceiver, NatureContactComponent, NatureProbeComponent>()
+            .write<NatureStressOutputComponent>()
+            .readResource<State>(), [](Simulation& sim) {
             advanceNatureStress(sim.world());
         });
     // Persist pending fracture signals until the authoritative game/physics
     // host has durably staged its own reaction and explicitly acknowledges.
     if (options.enableFractureOutbox)
-        simulation.addSystem("physis.fracture_outbox", [](Simulation& sim) {
+        simulation.addSystem(SystemAccess::named("physis.fracture_outbox")
+            .read<NatureStressOutputComponent>()
+            .write<NatureFractureOutboxComponent>()
+            .readResource<State>(), [](Simulation& sim) {
             advanceNatureFractureOutbox(sim.world());
         });
 }

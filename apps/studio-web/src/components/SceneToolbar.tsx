@@ -1,3 +1,4 @@
+import { keyLabels } from '../keyboard';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Bookmark, Expand, Globe2, Hand, Magnet, Maximize, Mountain, Move3d, Rotate3d, Shapes, Layers, Box } from 'lucide-react';
 import { CAMERA_SLOTS, importBookmarks, readBookmarks, removeBookmark, saveBookmark, type CameraBookmark } from './sceneBookmarks';
@@ -204,6 +205,7 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
     });
     return off;
   }, [apply]);
+  const localAxes=state.local||state.tool==='scale';
   const set = (patch: Partial<SceneToolState>) => apply({ ...state, ...patch });
   return <div className="scene-toolbar" role="toolbar" aria-label="Scene tools">
     <div className="scene-toolbar__group" role="radiogroup" aria-label="Transform tool">
@@ -212,10 +214,10 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
         title={t.label + ' (' + t.key + ')'} aria-label={t.label} onClick={() => set({ tool: t.id })}>
         <Icon size={14}/><kbd>{t.key}</kbd></button>; })}
     </div>
-    <button type="button" className="scene-toolbar__toggle" disabled={!enabled} aria-pressed={state.local}
-      title={state.local ? 'Handles follow the object (Local)' : 'Handles follow the world axes (Global)'}
+    <button type="button" className={'scene-toolbar__toggle'+(localAxes?' is-on':'')} disabled={!enabled||state.tool==='scale'} aria-pressed={localAxes}
+      title={state.tool==='scale'?'Scale always follows the object axes':state.local ? 'Local · axes follow object rotation' : 'Global · fixed world axes'}
       onClick={() => set({ local: !state.local })}>
-      {state.local ? <Box size={13}/> : <Globe2 size={13}/>}{state.local ? 'Local' : 'Global'}</button>
+      {localAxes ? <Box size={13}/> : <Globe2 size={13}/>}{localAxes ? 'Local' : 'Global'}</button>
     <div className="scene-toolbar__group">
       <button type="button" className={'scene-toolbar__toggle' + (state.snap ? ' is-on' : '')} disabled={!enabled} aria-pressed={state.snap}
         title="Snap while dragging (hold Ctrl/⌘ to invert)" onClick={() => set({ snap: !state.snap })}><Magnet size={13}/>Snap</button>
@@ -283,17 +285,17 @@ export default function SceneToolbar({ enabled, projectPath = '', documentScope 
        </fieldset>}
       </DebugLayersMenu>}
     </div>
-    <button type="button" className="scene-toolbar__toggle" disabled={!enabled} title="Frame all objects (⇧F)"
+    <button type="button" className="scene-toolbar__toggle" disabled={!enabled} title={keyLabels('Frame all objects (⇧F)')}
       onClick={() => void invoke('studio.viewportInput', { kind: 'frameAll' }).catch(() => {})}><Maximize size={13}/></button>
     <div className="scene-toolbar__marks">
       <button type="button" className={'scene-toolbar__toggle' + (marksOpen ? ' is-on' : '')} disabled={!enabled} aria-expanded={marksOpen}
-        title="Camera bookmarks (⌥1…9 go, ⌥⇧1…9 store)" onClick={() => setMarksOpen(o => !o)}><Bookmark size={13}/>{marks.length || ''}</button>
+        title={keyLabels('Camera bookmarks (⌥1…9 go, ⌥⇧1…9 store)')} onClick={() => setMarksOpen(o => !o)}><Bookmark size={13}/>{marks.length || ''}</button>
       {marksOpen && <div className="scene-toolbar__marks-menu" role="menu" data-native-overlay>
         {bookmarkError&&<small role="alert">{bookmarkError}</small>}
         {CAMERA_SLOTS.map(slot => { const m = marks.find(x => x.slot === slot);
           return <div key={slot} className="scene-toolbar__mark" role="none">
             <button type="button" role="menuitem" disabled={!m} onClick={() => { if (m) { goSlot(m); setMarksOpen(false); } }}>
-              <kbd>⌥{slot}</kbd>{m ? <span>{m.name}<small className="scene-toolbar__target">{[m.x,m.y,m.z].map(value=>value.toFixed(1)).join(', ')}</small></span> : <i>empty</i>}</button>
+              <kbd>{keyLabels(`⌥${slot}`)}</kbd>{m ? <span>{m.name}<small className="scene-toolbar__target">{[m.x,m.y,m.z].map(value=>value.toFixed(1)).join(', ')}</small></span> : <i>empty</i>}</button>
             <button type="button" role="menuitem" title={'Store the current view in ' + slot} onClick={() => void storeSlot(slot)}>Store</button>
             {m && <button type="button" role="menuitem" title="Remove" onClick={() => {
               try { setMarks(removeBookmark(projectPath,slot));setBookmarkError(''); }

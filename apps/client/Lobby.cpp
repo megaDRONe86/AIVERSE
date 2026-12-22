@@ -16,6 +16,7 @@
 #include "engine/core/Hash.h"
 #include "engine/data/JsonCompose.h"
 #include "engine/game/Tiles.h"
+#include "engine/game/LiveRules.h"
 #include <RmlUi/Core/Input.h>
 
 namespace aiverse::client {
@@ -194,6 +195,12 @@ void GameClient::updateNet(double dt, bool& advanced) {
         case K::MatchPaused:
             if (netMatch_) netPauseChanged(e.value != 0, text);
             break;
+        case K::LivePatchApplied:   // another player's MARKUP edits ran here at the stop tick (Stage 50)
+            if (netMatch_ && sim_) {
+                game::copyRulesTuning(sim_->module().as<GameCore>().rules(), rules_);   // display copy follows
+                notice(text);
+            }
+            break;
         case K::PlayerStatus: case K::Reconnecting: case K::RatingChanged:
             if (netMatch_) notice(text);
             break;
@@ -204,8 +211,12 @@ void GameClient::updateNet(double dt, bool& advanced) {
         case K::ControlChanged:
             // slots of players who dropped may be handed to us: their bots run here now
             if (netMatch_ && sim_ && net_->session()) {
+                const auto& controlled = net_->session()->controlled();
+                for (const auto& bot : bots_)
+                    if (std::find(controlled.begin(), controlled.end(), bot.player()) == controlled.end())
+                        bot.release(*sim_);
                 bots_.clear();
-                for (uint8_t sl : net_->session()->controlled())
+                for (uint8_t sl : controlled)
                     if (sl != human_) bots_.emplace_back(sl, sim_->config().seed, AIConfig{});
             }
             break;
@@ -218,6 +229,7 @@ void GameClient::updateNet(double dt, bool& advanced) {
         startNetMatch();
     }
     if (!netMatch_ || !sim_ || !net_ || !net_->session()) return;
+    sim_->setLiveEditHold(netLiveEditHold());   // Stage 50: only the pausing client authors live edits
     if (!net_->session()->confirmedResult())
         for (auto& b : bots_) b.update(*sim_);
     net_->advance(dt);   // instead of sim_->advance(): predicted ticks, rollbacks, confirmed input
@@ -230,6 +242,20 @@ bool GameClient::markupNetMatch() const {
     return netMatch_ && net_ && net_->inMatch() && net_->session() && sim_ && !mapLoading_ && !city_ &&
         net_->match().localSlot && (screen_ == Screen::Playing || screen_ == Screen::Paused);
 }
+bool GameClient::netLiveEditHold() const {
+    return markupNetMatch() && net_->pausedByMe() && net_->pauseReached() && !playback_;
+}
+// Accepted edits at the stop tick are the live commands this sim recorded there; the ones not sent yet go to the
+// server, which relays them to the other players and keeps them as the first input of that tick.
+void GameClient::commitNetLivePatch() {
+    if (!netMatch_ || !net_ || !sim_ || !net_->pausedByMe() || !net_->matchPause()) return;
+    const auto cmds = sim_->boundaryLiveCommands();
+    const size_t sent = net_->livePatchTick() == sim_->tick() ? net_->livePatchCommands() : 0;
+    if (sim_->tick() != net_->matchPause()->tick || cmds.size() <= sent) return;
+    if (!net_->commitLivePatch(std::vector<Command>(cmds.begin() + std::ptrdiff_t(sent), cmds.end())))
+        notice(tr("net.markup.patch_unsent"));
+}
+
 bool GameClient::markupCanControl() const { return hostCanControl() || markupNetMatch(); }
 bool GameClient::markupPaused() const {
     if (!netMatch_) return hostPaused();
@@ -243,7 +269,7 @@ bool GameClient::setMarkupPaused(bool paused) {
     if (!markupNetMatch()) return false;
     markupWantsNetPause_ = paused;
     if (paused) net_->requestMarkupPause(true);          // or takes over an orphaned pause
-    else if (net_->pausedByMe()) net_->requestMarkupPause(false);
+    else if (net_->pausedByMe()) { commitNetLivePatch(); net_->requestMarkupPause(false); }   // edits first, then resume
     return true;
 }
 void GameClient::netPauseChanged(bool paused, const std::string& text) {
@@ -366,13 +392,15 @@ void GameClient::startNetMatch() {
     std::string rulesText, mapText;
     if (!platform::readContentFile(manifest_.getStr("rules", "rules.json"), rulesText) || !platform::readContentFile(m.map.file, mapText)) {
         netError_ = tr("lobby.map_missing", Args().str("map", m.map.file));
-        net_->leaveMatch();
+        if (netMatch_) leaveNetMatch();
+        else net_->leaveMatch();
         return;
     }
     Json map;
     try {
         selection_.clear();
         for (auto& g : groups_) g.clear();
+        if (viewScripts_.active()) viewScripts_.clear();
         city_.reset(); sim_.reset(); // MatchStart already dropped the previous session
         Json rules;
         std::string terr;
@@ -381,12 +409,19 @@ void GameClient::startNetMatch() {
         sim_ = std::make_unique<Simulation>(net_->simConfig(), std::make_unique<GameCore>());
         sim_->setup(rules, map);
         attachNoticeEvents(true);
+        // The match payload already identifies spectators (slot zero) before human_ is updated.
+        startMatchView(rules, map, m.localSlot);
         configurePrisma(map);
         natureStart(map);
     } catch (const std::exception& e) {
         netError_ = e.what();
-        city_.reset(); sim_.reset();
-        net_->leaveMatch();
+        if (netMatch_) leaveNetMatch();
+        else {
+            net_->leaveMatch();
+            clearMatchView();
+            noticeEvents_.reset();
+            city_.reset(); sim_.reset();
+        }
         return;
     }
     net_->attach(*sim_);
@@ -423,6 +458,7 @@ void GameClient::leaveNetMatch() {
     mapLoading_ = false; loadingTypes_.clear(); loadingSplash_.shutdown();
     if (net_) { net_->leaveMatch(); if (!battle_) net_->refreshRooms(); }   // detach before the simulation goes away
     if (battle_) { net_.reset(); battle_ = false; }   // a battle has no lobby to return to
+    clearMatchView();
     natureStop();
     fxStopMatch();
     noticeEvents_.reset();

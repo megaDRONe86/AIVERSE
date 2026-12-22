@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import ModelingWorkbench from './ModelingWorkbench';
+import ModelingPackExport from './ModelingPackExport';
 import { ChevronDown, ChevronRight, Play, RefreshCw, Search } from 'lucide-react';
 import { invoke } from '../bridge';
+import TerrainGroundCoverInspector from './TerrainGroundCoverInspector';
+import TerrainSeasonInspector, { type SeasonSettings } from './TerrainSeasonInspector';
 import TerrainClipmapInspector, { type TerrainClipmapState } from './TerrainClipmapInspector';
 import type { StudioSnapshot } from '../types';
 import { buildParams, fieldDraft, opLabel, resultLine, schemaFields, stateOps, type ToolField, type ToolOpInfo } from './toolSchema';
@@ -26,7 +30,7 @@ import StrataAnalysisPanel from '../graphs/StrataAnalysisPanel';
 
 /** Panels with a Scene brush and the brush tools each offers. */
 const BRUSHES: Partial<Record<ToolPanelId, BrushKind[]>> = {
-  terrain: ['terrain', 'sparse', 'paint', 'objects'], tiles: ['tiles', 'region'], fields: ['field'], roads: ['road'], water: ['river'],
+  terrain: ['terrain', 'sparse', 'paint', 'scatter', 'objects'], tiles: ['tiles', 'region'], fields: ['field'], roads: ['road'], water: ['river'],
 };
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -142,16 +146,19 @@ export default function ToolPanel({ panel, snapshot, commitSnapshot, openAttachm
   };
   if (!projectPath) return <div className="tool__empty">Open a project to use this panel.</div>;
   const q = filter.trim().toLowerCase();
-  const shown = ops.filter(o => !o.name.startsWith('terraweave_clipmap_') && o.name!=='physis_demo' && !o.name.startsWith('physis_zone') && !(panel==='project_import' && (o.name==='port_scan'||o.name==='port_import')) && !o.name.startsWith('material_techniques_') && !spec.state.includes(o.name) && (!q || opLabel(o.name, spec.prefix).toLowerCase().includes(q) || o.name.includes(q) || o.description.toLowerCase().includes(q)));
+  const season = state.terrain_season_get as SeasonSettings | undefined;
+  const groundCover = panel==='terrain' && ops.some(op => op.name==='terrain_ground_cover');
+  const showGroundCover = groundCover && (!q || 'terrain_ground_cover ground cover models moss grass подлесок покров трава мох'.includes(q));
+  const shown = ops.filter(o => o.name!=='terrain_ground_cover' && !o.name.startsWith('terrain_season_') && !o.name.startsWith('terraweave_clipmap_') && o.name!=='physis_demo' && !o.name.startsWith('physis_zone') && !(panel==='project_import' && (o.name==='port_scan'||o.name==='port_import')) && !o.name.startsWith('material_techniques_') && !spec.state.includes(o.name) && (!q || opLabel(o.name, spec.prefix).toLowerCase().includes(q) || o.name.includes(q) || o.description.toLowerCase().includes(q)));
   const operationCards=<>
-      {Object.entries(state).map(([name, value]) => <div key={name} className="tool__state">
+      {Object.entries(state).filter(([name]) => name !== 'terrain_season_get' || !season?.fields).map(([name, value]) => <div key={name} className="tool__state">
         <JsonTree value={value} name={opLabel(name, spec.prefix)} open={false}/>
       </div>)}
-      {q && !shown.length && <p role="status" className="tool__empty">No matching operations.</p>}
+      {q && !shown.length && !showGroundCover && <p role="status" className="tool__empty">No matching operations.</p>}
       {shown.map(op => <OpCard key={op.name + projectPath} op={op} prefix={spec.prefix} initiallyOpen={spec.open.includes(op.name)} onDone={done}/>)}
   </>;
   return <div className="tool">
-    {hasGraph&&<div className="au-row"><StudioButton size="sm" disabled={graphMode} onClick={()=>setGraphMode(true)}>Graph</StudioButton><StudioButton size="sm" disabled={!graphMode} onClick={()=>setGraphMode(false)}>Native operations</StudioButton></div>}
+    {hasGraph&&<div className="au-row"><StudioButton size="sm" variant={graphMode?'primary':'ghost'} aria-pressed={graphMode} onClick={()=>setGraphMode(true)}>Graph</StudioButton><StudioButton size="sm" variant={graphMode?'ghost':'primary'} aria-pressed={!graphMode} onClick={()=>setGraphMode(false)}>{modelGraph?'Workbench':'Native operations'}</StudioButton></div>}
     {graphDomain&&<div hidden={!graphMode} style={{flex:1,minHeight:0,overflow:"auto"}}><NativeGraphPanel key={snapshot?.graphDocument?.epoch} documentEpoch={snapshot?.graphDocument?.epoch} domain={graphDomain} projectPath={projectPath}/></div>}
     {modelGraph&&<div hidden={!graphMode} style={{flex:1,minHeight:0,overflow:"auto"}}><ModelGraphPanel route={animationRoute} openAttachments={openAttachments} key={snapshot?.graphDocument?.epoch} documentEpoch={snapshot?.graphDocument?.epoch} projectPath={projectPath}/></div>}
     <div hidden={hasGraph&&graphMode} style={{flex:1,minHeight:0,overflow:"auto"}}>
@@ -162,6 +169,8 @@ export default function ToolPanel({ panel, snapshot, commitSnapshot, openAttachm
     </div>
     {error && <div className="tool__error" role="alert">{error}</div>}
     <div className="tool__scroll">
+      {panel==='modeling'&&<ModelingWorkbench key={'workbench:'+projectPath} projectPath={projectPath} onChanged={()=>done(true)}/>}
+      {panel==='modeling'&&<ModelingPackExport key={'packs:'+projectPath} projectPath={projectPath}/>}
       {panel==='model_anim'&&<ImportedClipPreview key={projectPath} project={projectPath}/>}
       {panel==='models'&&<SourceModelPreview key={'source:'+projectPath} project={projectPath}/>}
       {panel==='models'&&<ImpostorPanel key={'impostor-'+projectPath} projectPath={projectPath}/>}
@@ -175,9 +184,14 @@ export default function ToolPanel({ panel, snapshot, commitSnapshot, openAttachm
           <PhysisDiagnosticsPanel route={natureRoute} epoch={snapshot?.graphDocument?.epoch??''} key={snapshot?.graphDocument?.epoch??projectPath} projectPath={projectPath}/>}</>}
       {panel==='raid' && snapshot?.graphDocument && <RaidPanel key={snapshot.graphDocument.epoch} scope={snapshot.graphDocument} info={state.raid_info as RaidInfo | undefined} onChanged={()=>done(true)}/>}
       {panel==='water' && snapshot?.graphDocument && <WaterShorePanel key={snapshot.graphDocument.epoch} scope={snapshot.graphDocument} onChanged={()=>done(true)}/>}
+      {panel==='terrain' && season?.fields && (!q || 'seasonal cover snow ice water physis'.includes(q)) &&
+        <TerrainSeasonInspector key={projectPath+JSON.stringify(season)} value={season} project={projectPath} onChanged={()=>done(true)}/>}
       {panel==='terrain' && typeof (state.terraweave_clipmap_get as TerrainClipmapState | undefined)?.map==='string' &&
         <TerrainClipmapInspector value={state.terraweave_clipmap_get as TerrainClipmapState} onChanged={()=>done(true)}/>}
       {BRUSHES[panel] && <SceneBrushBar project={projectPath} tileCatalog={state.tileset_list as Parameters<typeof SceneBrushBar>[0]['tileCatalog']} kinds={BRUSHES[panel]!} fields={(state.field_list as {fields?:BrushField[]} | undefined)?.fields}/>}
+      {groundCover && <div hidden={!showGroundCover}>
+        <TerrainGroundCoverInspector key={projectPath} project={projectPath} snapshot={snapshot} onChanged={()=>done(true)}/>
+      </div>}
       {(panel==='water'||panel==='generate'||panel==='physis'||panel==='raid'||panel==='terrain') ? <details className="water-shores__operations" open={q ? true : undefined}>
         <summary>{panel==='terrain'?'Terrain operations':panel==='raid'?'Advanced raid operations':panel==='water'?'Water operations':panel==='physis'?'Map configuration':'Map operations'}</summary>{operationCards}
       </details> : operationCards}

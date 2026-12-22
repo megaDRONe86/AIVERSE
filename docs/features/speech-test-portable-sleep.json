@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "id": "speech-test-portable-sleep",
+  "owner": "audio",
+  "changed_paths": [
+    "tests/speech/speech_neural_test.cpp",
+    "docs/agents/feature-policy.json"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": false,
+    "runtime": false
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "The asynchronous-path wait in tests/speech/speech_neural_test.cpp sleeps with std::this_thread::sleep_for(5 ms) instead of POSIX nanosleep, which MinGW does not declare.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Test-only change; no engine code.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "No API change.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md"
+      ]
+    },
+    "skill": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new skill surface.",
+      "evidence": []
+    },
+    "mcp": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new mcp surface.",
+      "evidence": []
+    },
+    "studio": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new studio surface.",
+      "evidence": []
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new inspector surface.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "not_applicable",
+      "note": "No on-disk contract changes.",
+      "evidence": []
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new graphs surface.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "not_applicable",
+      "note": "Same 5 ms poll interval.",
+      "evidence": []
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Windows MSVC and Linux x64 GCC at cce5bab9e3. Only the listed targets are claimed. Four other Windows tests failed. The original handoff covers the MinGW compile.",
+      "evidence": [
+        "docs/evidence/host-builds-619.json"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "No new dependency.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md"
+      ]
+    },
+    "headless": {
+      "status": "not_applicable",
+      "note": "No runtime change.",
+      "evidence": []
+    },
+    "examples": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new examples surface.",
+      "evidence": []
+    },
+    "tests": {
+      "status": "pass",
+      "note": "The speech_neural executable built and passed CTest on both hosts. The independent speech_mcp test failed on Windows.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md",
+        "docs/evidence/host-builds-619.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Source revision, changed paths, build evidence and verification limits are recorded.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "Recorded in the handoff.",
+      "evidence": [
+        "docs/agent-handoffs/speech-test-portable-sleep-initial.md"
+      ]
+    },
+    "publishing": {
+      "status": "not_applicable",
+      "note": "The correction fixes a test build without introducing a new publishing surface.",
+      "evidence": []
+    }
+  },
+  "integrations": {
+    "skills": [],
+    "mcp_tools": [],
+    "studio_panels": [],
+    "studio_methods": []
+  },
+  "test_reports": [
+    "docs/evidence/host-builds-619.json"
+  ]
+}

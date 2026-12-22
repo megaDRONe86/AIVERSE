@@ -57,7 +57,7 @@ static void windFracturesAProxyExactlyOnce() {
             "stress not sampled on authoritative climate tick");
     require(first.windLoadN > 100_fx &&
             first.bendingMomentNm > 100_fx &&
-            first.aerodynamicForceN.x > Fixed{},
+            first.aerodynamicForceN.x > Real{},
             "wind force or bending moment missing");
     require(first.fractured && first.newlyFractured &&
             first.accumulatedDamage == 1_fx,
@@ -122,7 +122,7 @@ static void fireExposureUsesNatureContactNotWater() {
                 "fire exposure could not read nature contact");
     }
     const auto exposed = world.get<pn::NatureStressOutputComponent>(shrub);
-    require(exposed.windLoadN == Fixed{} && exposed.fractured,
+    require(exposed.windLoadN == Real{} && exposed.fractured,
             "fire should cause persistent damage without wind");
     require(exposed.accumulatedDamage == 1_fx,
             "fire should reach bounded fatigue threshold");
@@ -130,11 +130,11 @@ static void fireExposureUsesNatureContactNotWater() {
 
 // One opt-in Simulation host proving v1 persistence, rollback and single
 // authoritative writer across both force and nature-contact systems.
-class StressHost final : public GameModule {
+class StressHost final {
 public:
     Entity object = kNullEntity;
-    std::string name() const override { return "physis-nature-stress"; }
-    void setup(Simulation& simulation, const Json&, const Json&) override {
+    std::string name() const { return "physis-nature-stress"; }
+    void setup(Simulation& simulation, const Json&, const Json&) {
         pn::InstallOptions settings;
         settings.climate.width = settings.climate.height = 1;
         settings.climate.seed = 17;
@@ -165,10 +165,10 @@ public:
         simulation.world().add<pn::NatureStressReceiverComponent>(object, strength);
         simulation.world().add<pn::NatureStressOutputComponent>(object, pn::NatureStressOutputComponent{});
     }
-    void applyCommand(Simulation&, const Command&) override {}
-    void hashState(Simulation&, Hasher&) override {}
-    int result(Simulation&) override { return 0; }
-    bool serializeState(Simulation&, Archive& a) override { return a.ok(); }
+    void applyCommand(Simulation&, const Command&) {}
+    void hashState(Simulation&, Hasher&) {}
+    int result(Simulation&) { return 0; }
+    bool serializeState(Simulation&, Archive& a) { return a.ok(); }
 };
 
 static std::unique_ptr<Simulation> make(bool cow = false) {

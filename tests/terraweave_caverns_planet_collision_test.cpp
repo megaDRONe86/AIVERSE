@@ -1,19 +1,93 @@
 // Real native scenes, no GPU required for the baseline lifecycle.
-#include "engine/world/TerraWeaveCavernsPlanetCollisionBinding.h"
-#include "engine/world/TerraWeaveCavernsPlanetRuntimeFrame.h"
-#include "engine/physics/TerraWeaveCavernsPlanetMotorBridge.h"
-#include "engine/world/TerraWeaveCavernsPlanetGiPublication.h"
-#include "engine/world/TerraWeaveCavernsPlanetNativeHost.h"
-#include "engine/physics/TerraWeaveCavernsNativeCheckpoint.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsPlanetCollisionBinding.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsPlanetRuntimeFrame.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsPlanetMotorBridge.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsPlanetGiPublication.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsPlanetNativeHost.h"
+#include "engine/view/game/caverns/TerraWeaveCavernsNativeCheckpoint.h"
+#include "engine/physis/PhysisIntegration.h"
+#include "engine/world/TerraWeaveCavernsGraphSolvers.h"
 #include <stdexcept>
 #include <iostream>
 using namespace aiverse;
 using namespace aiverse::terraweave::caverns;
 static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
+// The native position reader may depend on both a local component and a
+// World resource. Exercise an actual route so discovery observes both calls.
+static void checkNativePositionAccess(){
+    struct LocalPosition { Vec3 point; };
+    struct Origin { Vec3 offset; };
+    struct Host final {
+        std::string name()const {return "cave-position-access";}
+        void setup(Simulation& sim,const Json&,const Json&) {
+            auto surface=std::make_shared<game::Surface>();
+            game::BodyDef body;body.id="planet";body.radius=100_fx;body.faceSize=16;
+            surface->bodies.push_back(body);surface->build();
+            const CavePlanetAnchor anchor{"planet",0,8_fx,8_fx,800};
+            const auto frame=CavePlanetFrame::make(surface,anchor);
+            CaveVolumeSnapshot volume;volume.settings.tunnelChance=volume.settings.chamberChance=0;
+            volume.settings.minYcm=-750;volume.settings.maxYcm=0;
+            volume.stamps.push_back({1,{0,-350,0},300,CaveStampMode::Carve});
+            canonicalizeCaveSnapshot(volume);
+            auto doc=Json::object();doc.set("version",Json::number(int64_t(1)));
+            doc.set("anchor",cavePlanetAnchorToJson(anchor));doc.set("volume",caveSnapshotToJson(volume));
+            physis::InstallOptions options;
+            options.climate.width=options.climate.height=1;options.enableGravityFields=true;
+            physis::install(sim,options);
+            physis::GravitySettings gravity;gravity.baseline=frame.east()*(-10_fx);
+            sim.world().setResource<physis::GravitySettings>(gravity);
+            auto actor=sim.world().create();
+            sim.world().setResource<Origin>(Origin{frame.toSimulation({})});
+            const auto start=frame.toSimulation(CavePlanetFrame::metres({-250,-350,0}));
+            sim.world().add<LocalPosition>(actor,LocalPosition{start-frame.toSimulation({})});
+            auto router=std::make_shared<CavePathRouter>();
+            CaveGraphSolverSettings cfg;cfg.cellCm=10;cfg.regionMarginCells=2;
+            registerCaveSharedGraphSolvers(*router,cfg);
+            sim.addSystem(SystemAccess::named("fixture.motor"),[](Simulation&){});
+            const auto position=[](const World& world,Entity e)->std::optional<Vec3>{
+                const auto* local=world.tryGetConst<LocalPosition>(e);
+                const auto* origin=world.resourceConst<Origin>();
+                if(!local||!origin)return {};
+                return origin->offset+local->point;
+            };
+            check(bool(installPlanetCavesInNativeSimulation(sim,doc,surface,router,position,
+                "fixture.motor",1,{},{},SystemAccess{}.read<LocalPosition>().readResource<Origin>())),
+                "native position installer");
+            CaveAgentProfile agent;agent.radiusCm=10;agent.heightCm=100;
+            agent.sampleCm=25;agent.groundProbeCm=75;agent.maxStepCm=10;
+            check(assignCavePlanetMotorGoal(sim.world(),actor,surface,1,
+                frame.toSimulation(CavePlanetFrame::metres({-250,-275,0})),agent),"native position goal");
+        }
+        void applyCommand(Simulation&,const Command&) {}
+        void hashState(Simulation&,Hasher&) {}
+        int result(Simulation&) {return 0;}
+    };
+    Simulation sim({},std::make_unique<Host>());
+    sim.setup(Json::object(),Json::object());
+    sim.setAccessAudit(true);sim.setAccessDiscovery(true);
+    SimSnapshot snapshot;sim.saveState(snapshot);
+    sim.step();sim.loadState(snapshot);sim.step();
+    check(sim.accessViolations().empty(),"unexpected native access");
+    const auto position=accessId<LocalPosition>(),origin=accessId<Origin>();
+    size_t readers=0;
+    for(size_t i=0;i<sim.systemCount();++i){
+        const auto& name=sim.systemName(i);
+        const auto& decl=sim.systemAccess(i);
+        const auto& used=sim.discoveredAccess().at(name);
+        const bool reader=name=="caverns.navigation.repath"||name=="caverns.navigation.intent";
+        check(decl.mayRead(position)==reader&&!decl.mayWrite(position),"position declaration");
+        check(SystemAccess::contains(decl.resourceReads,origin)==reader&&!decl.mayWriteResource(origin),
+            "origin declaration");
+        check(SystemAccess::contains(used.reads,position)==reader&&
+              SystemAccess::contains(used.resourceReads,origin)==reader,"position discovery");
+        if(reader){check(used.declared&&used.runs==2,"position reader after restore");++readers;}
+    }
+    check(readers==2,"both native position readers");
+}
 static void checkBaselineTransfer(){
     physics::Scene box;world::SpatialWorld spatial;CaveColliderLeasePool pool(20000,100);
     CavePlanetBaselineCollision exterior(box,spatial,pool),interior(box,spatial,pool);
-    const auto p=[](int x,int z){return Vec3{Fixed::fromInt(x),10_fx,Fixed::fromInt(z)};};
+    const auto p=[](int x,int z){return Vec3{Real::fromInt(x),10_fx,Real::fromInt(z)};};
     CavePlanetSurfaceSlot slot{{2,0,0,1,0},{{p(0,0),p(0,2),p(2,0)}}};
     const auto exclusive=[](){return true;};
     check(exterior.prepare(0,7,std::span<const CavePlanetSurfaceSlot>(&slot,1),
@@ -171,15 +245,15 @@ static void checkNativeDispatchGuard(){
 }
 static void checkTravelModeSelection(){
     CavePlanetTraversalCapabilities caps;
-    auto choose=[&](CaveTraversal current,bool support,bool ground,bool swim,bool fly,bool wet,std::optional<Fixed> depth){
+    auto choose=[&](CaveTraversal current,bool support,bool ground,bool swim,bool fly,bool wet,std::optional<Real> depth){
         return selectCavePlanetTraversal(caps,current,support,ground,swim,fly,wet,depth,
-            Fixed::fromRatio(12,10),1_fx);
+            Real::fromRatio(12,10),1_fx);
     };
     check(choose(CaveTraversal::Ground,true,true,false,true,false,{})==CaveTraversal::Ground,"dry support selects ground");
     check(!choose(CaveTraversal::Ground,false,false,false,true,false,{}),"no granted flight");
     caps.swim=true;
     check(choose(CaveTraversal::Ground,true,true,true,false,true,2_fx)==CaveTraversal::Swimming,"deep water selects swim");
-    check(choose(CaveTraversal::Swimming,true,true,true,false,true,Fixed::fromRatio(11,10))==CaveTraversal::Swimming,"swim hysteresis");
+    check(choose(CaveTraversal::Swimming,true,true,true,false,true,Real::fromRatio(11,10))==CaveTraversal::Swimming,"swim hysteresis");
     caps.flight=true;
     check(choose(CaveTraversal::Ground,false,false,false,true,false,{})==CaveTraversal::Flying,"capable zero-G flight");
     check(!choose(CaveTraversal::Ground,false,false,false,true,true,{}),"underwater flight requires explicit capability");
@@ -213,17 +287,17 @@ static void checkTravelRim(){
     for(const Vec3 p:std::array<Vec3,4>{{{-1_fx,0_fx,-1_fx},{1_fx,0_fx,-1_fx},
                 {1_fx,0_fx,1_fx},{-1_fx,0_fx,1_fx}}})rim.ring.push_back(surfaceVertexKey(p));
     check(crossesCavePlanetRim(rim,mouth,{0_fx,1_fx,0_fx},{0_fx,-1_fx,0_fx},
-        Fixed::fromRatio(1,4),true),"entry crosses committed rim");
+        Real::fromRatio(1,4),true),"entry crosses committed rim");
     check(crossesCavePlanetRim(rim,mouth,{0_fx,-1_fx,0_fx},{0_fx,1_fx,0_fx},
-        Fixed::fromRatio(1,4),false),"exit crosses committed rim");
+        Real::fromRatio(1,4),false),"exit crosses committed rim");
     check(!crossesCavePlanetRim(rim,mouth,{0_fx,1_fx,0_fx},{0_fx,0_fx,0_fx},
-        Fixed::fromRatio(1,4),true),"cap endpoint does not double count");
+        Real::fromRatio(1,4),true),"cap endpoint does not double count");
     check(crossesCavePlanetRim(rim,mouth,{0_fx,0_fx,0_fx},{0_fx,-1_fx,0_fx},
-        Fixed::fromRatio(1,4),true),"cap endpoint continues inward");
+        Real::fromRatio(1,4),true),"cap endpoint continues inward");
     check(!crossesCavePlanetRim(rim,mouth,{1_fx,1_fx,0_fx},{1_fx,-1_fx,0_fx},
-        Fixed::fromRatio(1,4),true),"rim clearance refusal");
+        Real::fromRatio(1,4),true),"rim clearance refusal");
     check(!crossesCavePlanetRim(rim,mouth,{0_fx,-1_fx,0_fx},{0_fx,1_fx,0_fx},
-        Fixed::fromRatio(1,4),true),"wrong crossing direction");
+        Real::fromRatio(1,4),true),"wrong crossing direction");
 }
 static void checkVolumeSweep(){
     physics::Scene scene;
@@ -242,10 +316,10 @@ static void checkVolumeSweep(){
     check(state.position.y>.1f&&state.position.y<.8f&&!state.grounded,"ceiling blocks volume sweep");
     CavePlanetMotorIntent intent;intent.traversal=CaveTraversal::Flying;
     intent.speedCmPerTick=10;intent.simulationDestination={0_fx,1_fx,0_fx};
-    const auto v=cavePlanetVolumeVelocity(intent,{}, {0_fx,10_fx,0_fx},Fixed::fromRatio(1,10),10_fx);
-    check(v&&v->y<=1_fx&&v->y>Fixed::fromRatio(9,10),"volume route speed cap");
+    const auto v=cavePlanetVolumeVelocity(intent,{}, {0_fx,10_fx,0_fx},Real::fromRatio(1,10),10_fx);
+    check(v&&v->y<=1_fx&&v->y>Real::fromRatio(9,10),"volume route speed cap");
     intent.traversal=CaveTraversal::Ground;
-    check(!cavePlanetVolumeVelocity(intent,{}, {},Fixed::fromRatio(1,10),10_fx),"ground refuses volume adapter");
+    check(!cavePlanetVolumeVelocity(intent,{}, {},Real::fromRatio(1,10),10_fx),"ground refuses volume adapter");
 }
 static void checkDrive(){
     CavePlanetMotorIntent intent;
@@ -253,14 +327,14 @@ static void checkDrive(){
     intent.basis.groundedCompatible=true;
     intent.basis.right={0_fx,1_fx,0_fx};intent.basis.up={1_fx,0_fx,0_fx};
     intent.basis.back={0_fx,0_fx,-1_fx};
-    intent.simulationDirection=intent.basis.back*Fixed::fromInt(-1);
+    intent.simulationDirection=intent.basis.back*Real::fromInt(-1);
     intent.simulationDestination=intent.simulationDirection;
-    const auto drive=cavePlanetCharacterDrive(intent,{}, {},Fixed::fromRatio(1,10));
+    const auto drive=cavePlanetCharacterDrive(intent,{}, {},Real::fromRatio(1,10));
     check(drive&&std::abs(drive->input.moveZ-1)<.001f&&
         std::abs(drive->input.moveX)<.001f,"oriented route input");
     check(std::abs(drive->params.walkSpeed-1)<.001f,"route speed cap");
     intent.traversal=CaveTraversal::Flying;
-    check(!cavePlanetCharacterDrive(intent,{}, {},Fixed::fromRatio(1,10)),"flight has its own motor");
+    check(!cavePlanetCharacterDrive(intent,{}, {},Real::fromRatio(1,10)),"flight has its own motor");
 }
 // Real shared GI scene/BVH, recording target exercises publication refusal.
 // This is NOT GPU atlas acceptance; native GPU bridge is verified separately.
@@ -301,7 +375,7 @@ static void checkGiViewProjection(){
 static void checkGiPublication(){
     render::GiGeometryScene scene;
     GiFixtureTarget target;
-    const auto point=[](int x,int y,int z){return Vec3{Fixed::fromInt(x),Fixed::fromInt(y),Fixed::fromInt(z)};};
+    const auto point=[](int x,int y,int z){return Vec3{Real::fromInt(x),Real::fromInt(y),Real::fromInt(z)};};
     const auto project=[](const std::string&,Vec3 p){return render::float3{float(p.x.toDouble()),float(p.y.toDouble()),float(p.z.toDouble())};};
     const world::Triangle original{point(0,0,0),point(0,0,2),point(2,0,0)};
     const render::float3 originalColor{.2f,.3f,.4f};
@@ -361,6 +435,7 @@ static void checkGiPublication(){
     check(scene.current()->findChunk(99)->triangles[0].a.z==5&&target.snapshot==scene.currentShared(),"GI shared owner identity");
 }
 int main(){
+    checkNativePositionAccess();
     CavePlanetRestoreNotice notice;
     check(!notice.pending()&&!notice.consume(),"initial restore notice");
     notice.mark();notice.mark();
@@ -387,7 +462,7 @@ int main(){
     CaveColliderLeasePool pool(10000,100);
     CavePlanetBaselineCollision baseline(box,spatial,pool);
     using Phase=CavePlanetBaselineCollision::Phase;
-    const auto p=[](int x,int z){return Vec3{Fixed::fromInt(x),Fixed::fromInt(10),Fixed::fromInt(z)};};
+    const auto p=[](int x,int z){return Vec3{Real::fromInt(x),Real::fromInt(10),Real::fromInt(z)};};
     CavePlanetSurfaceSlot a{{2,0,0,1,0},{{p(0,0),p(0,2),p(2,0)}}};
     CavePlanetSurfaceSlot b{{2,1,0,1,0},{{p(2,0),p(2,2),p(4,0)}}};
     std::vector<CavePlanetSurfaceSlot> slots{a,b};
@@ -403,8 +478,8 @@ int main(){
     check(baseline.publish(exclusive)&&baseline.solidReady(),"publish baseline");
     check(box.bodyCount()==2&&spatial.colliders().size()==2,"baseline ownership count");
     const float x=float(game::Surface::kSphereOrigin)+.25f;
-    const Vec3 start{Fixed::fromRaw(int64_t(x*Fixed::kOne)),Fixed::fromInt(12),Fixed::fromRatio(1,4)};
-    const Vec3 down{{},Fixed::fromInt(-4),{}};
+    const Vec3 start{fromQ16(int64_t(x*kQ16One)),Real::fromInt(12),Real::fromRatio(1,4)};
+    const Vec3 down{{},Real::fromInt(-4),{}};
     check(spatial.cast(start,down).hit,"baseline spatial ray");
     check(box.raycast({x,12,.25f},{0,-4,0}).body!=physics::kNoBody,"baseline Box3D ray");
     check(baseline.retireForCut(exclusive)&&baseline.cutReady(),"retire originals");

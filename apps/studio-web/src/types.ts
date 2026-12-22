@@ -40,7 +40,7 @@ export interface StudioInspectorComponent { scope?: StudioGraphDocumentScope; id
 export interface StudioComponentCatalogItem { id: string; title: string; group: string; hint: string; action: 'native' | 'light' | 'water'; available: boolean; reason?: string }
 /** Unit types of rules.json: as written (`types`) and with "extends" applied (`resolved`). */
 export interface StudioRules { bodies?:Record<string,{radius:number;mass:number}>; acquireOrder: 'nearest' | 'rowMajor'; triggers?:unknown[]; armorTypes?:string[]; damageTable?:Record<string,Record<string,number>>; types: Record<string, unknown>; resolved: Record<string, unknown>; resources: string[]; summary: unknown[]; dirty: boolean }
-export interface StudioInspector { id: string; name: string; kind: string; nameEditable?: boolean; components: StudioInspectorComponent[] }
+export interface StudioInspector { id: string; name: string; kind: string; nameEditable?: boolean; enabled?: boolean; components: StudioInspectorComponent[] }
 export interface StudioEntity { preview?:{components:string[];health?:number}; id: string; name: string; kind: string; parentId?: string; visible?: boolean; locked?: boolean; owner?: number }
 export interface StudioLog { level: 'info' | 'warning' | 'error'; text: string; time: string; source?: string }
 export interface AnimationAuthoringRequest {project:string;name:string;tab:'clips'|'graph'}
@@ -131,11 +131,23 @@ export interface StudioMapProperties {
   entities:number; players:number; roadsOnly:boolean; victory:Record<string,unknown>|null;
   issues?:{error:boolean;text:string;entityId?:string}[];
 }
-export interface StudioMapChanges {extraBlock?:{key:string;index?:number} & ({text:string} | {remove:true});scenarioRecord?:{group:"waves"|"triggers";index:number} & ({value:Record<string,unknown>} | {remove:true});name?:string;size?:[number,number];roadsOnly?:boolean;victory?:Record<string,unknown>|null}
+export interface StudioMapChanges {
+  renameEntity?:{entityId:string;id:string};
+  removeRoad?:number;
+  appendScenario?:{group:'waves'|'triggers';value:Record<string,unknown>};
+  extraBlock?:{key:string;index?:number} & ({text:string} | {remove:true});scenarioRecord?:{group:"waves"|"triggers";index:number} & ({value:Record<string,unknown>} | {remove:true});name?:string;size?:[number,number];roadsOnly?:boolean;victory?:Record<string,unknown>|null}
+export interface ProjectMigrationScope { expectedProject: string; expectedLifetime: string }
+export interface ProjectMigrationReport {
+  fromFormat: number; toFormat: number; apiVersion: string;
+  dryRun: boolean; applied: boolean; ticket?: string;
+  changes: {file: string; step: string; what: string}[];
+  notices: string[]; errors: string[];
+}
+
 export interface StudioSnapshot {
   graphDocument?: StudioGraphDocumentScope;
-  project: { name: string; path: string; dirty: boolean; actorSession?:boolean; historyVersion?: string; assetHistoryVersion?: string };
-  scene: { name: string; mapProperties?:boolean; worldSpace?:boolean; mapRegions?:boolean; groupings?:string[]; entities: StudioEntity[] };
+  project: { name: string; path: string; dirty: boolean; actorSession?:boolean; migrationLifetime?:string; historyVersion?: string; assetHistoryVersion?: string };
+  scene: { name: string; mapProperties?:boolean; worldSpace?:boolean; mapRegions?:boolean; groupings?:string[]; owners?:string[]; hierarchyFlags?:(StudioHierarchyGroup & {hidden:boolean;locked:boolean})[]; entities: StudioEntity[] };
   selectedId: string | null;
   /** Whole selection, primary (selectedId) last. */
   selectedIds?: string[];
@@ -316,8 +328,8 @@ export interface StudioSceneCaptureDiagnostics {
 }
 export interface StudioPreviewInputSettings {bindings:{id:number;label:string;key:string}[];invalidProfile:boolean;devices?:StudioNavigationDevices;captureDiagnostics?:StudioSceneCaptureDiagnostics}
 // 2D panel InputFlow (studio.panelInput): normalised samples in, resolved Actions out.
-export type StudioPanelInputSample = {cancel:boolean;buttons?:number;x?:number;y?:number;wheel?:number;seconds?:number;keys?:string[]};
-export type StudioPanelInputEvent = {kind:'select'|'dragStart'|'drag'|'dragEnd'|'dragCancel'|'pan'|'zoom'|'hover'|'rotate'|'delete'|'cancel'|'undo'|'redo'|'voice';
+export type StudioPanelInputSample = {cancel:boolean;buttons?:number;x?:number;y?:number;wheel?:number;seconds?:number;keys?:string[];pressure?:number};
+export type StudioPanelInputEvent = {kind:'rename'|'focus'|'duplicate'|'select'|'dragStart'|'drag'|'dragEnd'|'dragCancel'|'pan'|'zoom'|'hover'|'rotate'|'delete'|'cancel'|'undo'|'redo'|'voice';
   x:number;y:number;dx?:number;dy?:number;amount?:number;shift?:true;name?:string;slots?:Record<string,string>};
 export type StudioPanelVoiceReply = {supported:boolean;phase:'idle'|'starting'|'listening'|'finishing'|'done'|'canceled';
   text?:string;error?:string;matched?:boolean;events:StudioPanelInputEvent[]};
@@ -336,6 +348,8 @@ export interface StudioCatalogPlugin {
   update: boolean; available: boolean; listed: boolean; restart: boolean; warning: string;
   /** Installed and not disabled in Plugin Manager. */
   enabled: boolean;
+  /** Installed from a folder on this computer in Dev mode (reload_local reinstalls it from there). */
+  local?: boolean;
   /** `trusted` runs inside Studio with full access; `sandboxed` runs isolated with the listed permissions. */
   trust: 'sandboxed' | 'trusted' | ''; permissions: string[];
   /** Built-in windows the running plugin extends (`modeling`, ...). */
@@ -366,15 +380,23 @@ export interface StudioPluginRuntimeInfo {
     trust: 'trusted' | 'sandboxed'; permissions: string[];
     /** JS operations the plugin declares (contributes.ops); MCP reaches them while the plugin runs. */
     ops?: string[];
+    /** The native loader admits only compatible minimum declarations. Omitted on older hosts. */
+    minApiVersion?: string; engineApiVersion?: string;
+    /** Digests and declared minimum API, including Dev mode edits with an unchanged package version. */
+    revision?: string;
     /** What activate(studio) did in the Studio page (reported by the page; agent link calls only). */
     page?: { state: string; error: string } }[];
 }
-export type StudioMethod = 'studio.sceneInput.get' | 'studio.panelInput' | 'studio.panelInput.voice' | 'studio.panelInput.get' | 'studio.panelInput.set' | 'studio.previewInput.get' | 'studio.previewInput.set' | 'studio.previewPackage.openInstalled' | 'studio.previewSession.pick' | 'studio.previewSession.open' | 'studio.previewSession.update' | 'studio.previewSession.input' | 'studio.previewSession.reload' | 'studio.previewSession.submit' | 'studio.previewSession.poll' | 'studio.previewSession.close' | 'studio.textureReadback' | 'studio.panelInventory' | 'studio.animationRuntime' | 'studio.animationEditorState' | 'studio.importedClipPreview' | 'studio.sourceModelPreview' | 'studio.projectDirectory' | 'studio.placementGhost' | 'studio.gpuEmitterPreview' | 'studio.effectFilePreview' | 'studio.lightBakeJob' | 'studio.lightBakeDisplay' | 'studio.lightBakeAtlas' | 'studio.lightingPreview' | 'studio.cavernsPreview' | 'studio.buildingRecipes' | 'studio.buildingReadRecipe' | 'studio.buildingRegenerate' | 'studio.buildingStaleMaterials' | 'studio.buildingSurfacePreview' | 'studio.buildingPublishMaterial' | 'studio.buildingCatalog' | 'studio.buildingPreview' | 'studio.bridgePreview' | 'studio.buildingPreviewView' | 'studio.buildingPreviewStop' | 'studio.buildingTextureProvenance' | 'studio.buildingGraphOverlay' | 'studio.buildingInspect' | 'studio.buildingGenerate' | 'studio.bridgeGenerate' | 'studio.cavernsGraphInspect' | 'studio.planetSceneBody' | 'studio.planetForestMove' | 'studio.planetForestArm' | 'studio.planetForestPlant' | 'studio.planetForest' | 'studio.planetForestSet' | 'studio.physisNature' | 'studio.physisRemoteFields' | 'studio.physisFieldEdit' | 'studio.physisLive' | 'studio.planetForestLive' | 'studio.worldProcessDiagnostics' | 'studio.evolveState' | 'studio.evolveLayer' | 'studio.worldProcessAreaPreview' | 'studio.worldProcessGroupPivot' | 'studio.worldProcessAreaBatchResize' | 'studio.renderLighting' | 'studio.renderLightingSet' | 'studio.nereidFlow' | 'studio.nereidFlowSet' | 'studio.gameEntities' | 'studio.gameSelectEntity' | 'studio.gameInspect' | 'studio.gameDevices' | 'studio.gameDevice' | 'studio.gameControl' | 'studio.gameMarkup' | 'studio.sceneMarkup' | 'studio.markupHistory' | 'studio.legacyCameraBookmarks' | 'studio.standalonePlay' | 'studio.networkPlay' | 'studio.gameStart' | 'studio.gameStop' | 'studio.scriptWatch' | 'studio.gameScriptLog' | 'studio.gameState' | 'studio.projectRule' | 'studio.project' | 'studio.newMap' | 'studio.openMap' | 'studio.saveAs' | 'studio.playerStartPick' | 'studio.areaPick' | 'studio.roadPick' | 'studio.mapRegions' | 'studio.selectedRoadSet' | 'studio.mapRegionName' | 'studio.mapArea' | 'studio.mapPlayer' | 'studio.mapProperties' | 'studio.mapPropertiesSet' | 'studio.hierarchyGroups' | 'studio.entityCatalog' | 'studio.entityCreate' | 'studio.entityDelete' | 'studio.entityDuplicate' | 'studio.snapshot' | 'studio.propertiesFor' | 'studio.inspect' | 'studio.componentCatalog' | 'studio.componentAdd' | 'studio.componentRemove' | 'studio.setProperties' | 'studio.entitiesDelete' | 'studio.entitiesDuplicate' | 'studio.entityFlags' | 'studio.assetPlace' | 'studio.rules' | 'studio.rulesSet' | 'studio.windowOpen' | 'studio.windowClose' | 'studio.windowBroadcast' | 'studio.windowTitle' | 'studio.buildFileTextureSize' | 'studio.buildFileExclusion' | 'studio.buildFileCompression' | 'studio.buildRemoveFileRule' | 'studio.buildSplitLimit' | 'studio.buildSplitMode' | 'studio.buildCompression' | 'studio.buildGameWindow' | 'studio.buildProtection' | 'studio.buildAtlasEnabled' | 'studio.buildAtlasFixSizes' | 'studio.buildAtlasPage' | 'studio.buildInfo' | 'studio.buildToolchain' | 'studio.openProjectStudio' | 'studio.buildNativeProject' | 'studio.installBuildTools' | 'studio.buildStart' | 'studio.buildLog' | 'studio.buildEstimate' | 'studio.buildCancel' | 'studio.buildReveal' | 'studio.entitiesAlign' | 'studio.history' | 'studio.historyJump' | 'studio.ops' | 'studio.op' | 'studio.agentInfo' | 'studio.sceneBrush' | 'studio.splineEdit' | 'studio.hub' | 'studio.hubTemplates' | 'studio.wizardDictation' | 'studio.wizardFetchArt' | 'studio.wizardArt' | 'studio.wizardCreate' | 'studio.wizardOptions' | 'studio.pluginManager' | 'studio.pluginProgress' | 'studio.pluginWindows' | 'studio.pluginWindow' | 'studio.pluginRuntime' | 'studio.pluginModule' | 'studio.pluginOpClaim' | 'studio.pluginOpReply' | 'studio.pluginRuntimeReport' | 'studio.wizardPlan' | 'studio.hubForget' | 'studio.projectPort' | 'studio.portFolder' | 'studio.openImported' | 'studio.hubOpen' | 'studio.hubCreate' | 'studio.stats' | 'studio.gpuStats' | 'studio.keepPlayChanges' | 'studio.contextMenu' | 'studio.contextAction' | 'studio.extensions' | 'studio.extensionAction' | 'studio.extensionCreate' | 'studio.lensPreview' | 'studio.attachmentsPreview' | 'studio.attachmentsGet' | 'studio.attachmentsSet' | 'studio.agentStart' | 'studio.agentStop' | 'studio.agentReset' | 'studio.inputConflicts' | 'studio.inputGet' | 'studio.inputSet' | 'studio.assetAudit' | 'studio.tileAtlas' | 'studio.assetThumbnail' | 'studio.assetUsage' | 'studio.entityMove' | 'studio.select' | 'studio.setProperty' | 'studio.save' | 'studio.undo' | 'studio.redo' | 'studio.viewportRect' | 'studio.viewportInput' | 'studio.openProject' | 'studio.assets' | 'studio.assetByGuid' | 'studio.assetReferences' | 'studio.assetMetaPatch' | 'studio.assetFolderCreate' | 'studio.assetMovePreview' | 'studio.assetImportPreview' | 'studio.assetTransferCommit' | 'studio.lighting' | 'studio.lightingSet' | 'studio.lightAdd' | 'studio.lightUpdate' | 'studio.lightDelete' | 'studio.materials' | 'studio.materialPatch' | 'studio.materialCreate' | 'studio.materialPreview' | 'studio.shaderGraphs' | 'studio.shaderGraphGet' | 'studio.shaderGraphValidate' | 'studio.shaderGraphSave' | 'studio.shaderGraphCatalog' | 'studio.facialRigList' | 'studio.facialRigGet' | 'studio.facialRigValidate' | 'studio.facialRigSave' | 'studio.facialPreviewBind' | 'studio.facialPreviewControls' | 'studio.facialPreviewInfo' | 'studio.humanAppearanceInfo' | 'studio.humanAppearanceApply' | 'studio.humanAppearanceSave' | 'studio.humanAppearanceLoad' | 'studio.humanAppearanceList' | 'studio.humanAppearanceFromAsset' | 'studio.humanWardrobeFromAsset' | 'studio.humanPreviewAnimation' | 'studio.humanStudioLighting' | 'studio.humanFaceFitScan' | 'studio.humanHeadBodyImport' | 'studio.humanWardrobeInfo' | 'studio.humanCharacterBuild' | 'studio.humanCharacterBuildStatus' | 'studio.wind' | 'studio.windSet' | 'studio.humanAppearanceThumbnails' | 'studio.humanLookCapture' | 'studio.humanCamera' | 'studio.humanCompare' | 'studio.humanRuler' | 'studio.humanClipList' | 'studio.humanClipAdd' | 'studio.humanClipRemove' | 'studio.humanMakeupAlign' | 'studio.humanTryOn' | 'studio.humanPlaceInGame' | 'studio.humanPackageList' | 'studio.humanPackageExport' | 'studio.humanPackageImport' | 'studio.humanFacePick' | 'studio.humanSculpt' | 'studio.humanSculptStroke' | 'studio.humanSculptUndo' | 'studio.humanCreatorInfo' | 'studio.humanCreatorSet' | 'studio.humanCreatorPreset' | 'studio.humanCreatorUndo' | 'studio.humanCreatorRedo' | 'studio.humanCreatorRoute' | 'studio.humanCreatorRig' | 'studio.humanCreatorSkin' | 'studio.humanCreatorNew' | 'studio.humanCreatorSave' | 'studio.humanCreatorLoad' | 'studio.humanCreatorList' | 'studio.humanCreatorPreview' | 'studio.humanMetaHuman' | 'studio.gameProfile' | 'studio.computeProfile' | 'studio.gameAiDataset' | 'studio.gameRegions' | 'studio.gameEdit' | 'studio.projectHistory' | 'studio.projectHistoryStep' | 'studio.assetHistory' | 'studio.assetHistoryStep' | 'studio.agentHistoryStep' | 'studio.agentUndoAll' | 'studio.agentBatchPreview' | 'studio.agentBatchApply' | 'studio.previewPlayChanges' | 'studio.assetDependencyPage' | 'studio.assetDelete' | 'studio.assetRecoveryQuota' | 'studio.assetTrashBatchReview' | 'studio.assetTrashBatchApply' | 'studio.assetHistoryResetReview' | 'studio.assetHistoryResetApply' | 'studio.assetTrashList' | 'studio.assetTrashReview' | 'studio.assetTrashApply' | 'studio.spectraPackageChoose' | 'studio.spectraAssetCheck' | 'studio.spectraPreview' | 'studio.rulesDocument' | 'studio.rulesDocumentSave' | 'studio.materialsToFiles' | 'studio.shaderGraphPreview' | 'studio.materialPublicationRollbackPreview' | 'studio.materialPublicationRollbackEmpty' | 'studio.materialPublicationQuarantine' | 'studio.materialPublicationRestore' | 'studio.materialPublicationRetry' | 'studio.materialPublicationFinalize' | 'studio.materialPublicationRepair';
-export interface StudioSceneBrush { armed: boolean; kind: 'terrain' | 'sparse' | 'paint' | 'region' | 'tiles' | 'field' | 'objects' | 'road' | 'river' | 'caverns';
+export type StudioHierarchyGroup = {owner?:number; type?:string};
+export type StudioHierarchyAssignment = {owner:number; type?:never} | {type:string; owner?:never};
+export type StudioMethod = 'studio.entitiesAssign' | 'studio.projectMigration' | 'studio.projectMigrationApply' | 'studio.sceneInput.get' | 'studio.panelInput' | 'studio.panelInput.voice' | 'studio.panelInput.get' | 'studio.panelInput.set' | 'studio.previewInput.get' | 'studio.previewInput.set' | 'studio.previewPackage.openInstalled' | 'studio.previewSession.pick' | 'studio.previewSession.open' | 'studio.previewSession.update' | 'studio.previewSession.input' | 'studio.previewSession.reload' | 'studio.previewSession.submit' | 'studio.previewSession.poll' | 'studio.previewSession.close' | 'studio.textureReadback' | 'studio.panelInventory' | 'studio.uiAutomation' | 'studio.animationRuntime' | 'studio.animationEditorState' | 'studio.importedClipPreview' | 'studio.sourceModelPreview' | 'studio.projectDirectory' | 'studio.placementGhost' | 'studio.gpuEmitterPreview' | 'studio.effectFilePreview' | 'studio.lightBakeJob' | 'studio.lightBakeDisplay' | 'studio.lightBakeAtlas' | 'studio.lightingPreview' | 'studio.cavernsPreview' | 'studio.buildingRecipes' | 'studio.buildingReadRecipe' | 'studio.buildingRegenerate' | 'studio.buildingStaleMaterials' | 'studio.buildingSurfacePreview' | 'studio.buildingPublishMaterial' | 'studio.buildingCatalog' | 'studio.buildingPreview' | 'studio.bridgePreview' | 'studio.buildingPreviewView' | 'studio.buildingPreviewStop' | 'studio.buildingTextureProvenance' | 'studio.buildingGraphOverlay' | 'studio.buildingInspect' | 'studio.buildingGenerate' | 'studio.bridgeGenerate' | 'studio.cavernsGraphInspect' | 'studio.planetSceneBody' | 'studio.planetForestMove' | 'studio.planetForestArm' | 'studio.planetForestPlant' | 'studio.planetForest' | 'studio.planetForestSet' | 'studio.physisNature' | 'studio.physisRemoteFields' | 'studio.physisFieldEdit' | 'studio.physisLive' | 'studio.planetForestLive' | 'studio.worldProcessDiagnostics' | 'studio.evolveState' | 'studio.evolveLayer' | 'studio.worldProcessAreaPreview' | 'studio.worldProcessGroupPivot' | 'studio.worldProcessAreaBatchResize' | 'studio.renderLighting' | 'studio.renderLightingSet' | 'studio.nereidFlow' | 'studio.nereidFlowSet' | 'studio.gameEntities' | 'studio.gameSelectEntity' | 'studio.gameInspect' | 'studio.gameDevices' | 'studio.gameDevice' | 'studio.gameControl' | 'studio.gameMarkup' | 'studio.sceneMarkup' | 'studio.markupHistory' | 'studio.legacyCameraBookmarks' | 'studio.standalonePlay' | 'studio.networkPlay' | 'studio.gameStart' | 'studio.gameStop' | 'studio.scriptWatch' | 'studio.gameScriptLog' | 'studio.gameState' | 'studio.projectRule' | 'studio.project' | 'studio.newMap' | 'studio.openMap' | 'studio.saveAs' | 'studio.playerStartPick' | 'studio.areaPick' | 'studio.roadPick' | 'studio.mapRegions' | 'studio.selectedRoadSet' | 'studio.mapRegionName' | 'studio.mapArea' | 'studio.mapPlayer' | 'studio.mapProperties' | 'studio.mapPropertiesSet' | 'studio.hierarchyGroups' | 'studio.entityCatalog' | 'studio.entityCreate' | 'studio.entityDelete' | 'studio.entityDuplicate' | 'studio.snapshot' | 'studio.propertiesFor' | 'studio.inspect' | 'studio.componentCatalog' | 'studio.componentAdd' | 'studio.componentRemove' | 'studio.setProperties' | 'studio.entitiesDelete' | 'studio.entitiesDuplicate' | 'studio.entityFlags' | 'studio.assetPlace' | 'studio.rules' | 'studio.rulesSet' | 'studio.windowOpen' | 'studio.windowClose' | 'studio.windowBroadcast' | 'studio.windowTitle' | 'studio.buildFileTextureSize' | 'studio.buildFileExclusion' | 'studio.buildFileCompression' | 'studio.buildRemoveFileRule' | 'studio.buildSplitLimit' | 'studio.buildSplitMode' | 'studio.buildCompression' | 'studio.buildGameWindow' | 'studio.buildProtection' | 'studio.buildSize' | 'studio.buildWebGraphics' | 'studio.buildMarkup' | 'studio.buildAtlasEnabled' | 'studio.buildAtlasFixSizes' | 'studio.buildAtlasPage' | 'studio.buildInfo' | 'studio.buildToolchain' | 'studio.openProjectStudio' | 'studio.buildNativeProject' | 'studio.installBuildTools' | 'studio.buildStart' | 'studio.buildLog' | 'studio.buildEstimate' | 'studio.buildCancel' | 'studio.buildReveal' | 'studio.entitiesAlign' | 'studio.history' | 'studio.historyJump' | 'studio.ops' | 'studio.op' | 'studio.agentInfo' | 'studio.sceneBrush' | 'studio.splineEdit' | 'studio.hub' | 'studio.hubTemplates' | 'studio.wizardDictation' | 'studio.wizardFetchArt' | 'studio.wizardArt' | 'studio.wizardCreate' | 'studio.wizardOptions' | 'studio.pluginManager' | 'studio.pluginProgress' | 'studio.pluginWindows' | 'studio.pluginWindow' | 'studio.pluginRuntime' | 'studio.pluginModule' | 'studio.pluginOpClaim' | 'studio.pluginOpReply' | 'studio.pluginRuntimeReport' | 'studio.wizardPlan' | 'studio.hubForget' | 'studio.projectPort' | 'studio.portFolder' | 'studio.openImported' | 'studio.hubOpen' | 'studio.hubCreate' | 'studio.stats' | 'studio.gpuStats' | 'studio.keepPlayChanges' | 'studio.contextMenu' | 'studio.contextAction' | 'studio.extensions' | 'studio.extensionAction' | 'studio.extensionCreate' | 'studio.lensPreview' | 'studio.attachmentsPreview' | 'studio.attachmentsGet' | 'studio.attachmentsSet' | 'studio.agentStart' | 'studio.agentStop' | 'studio.agentReset' | 'studio.inputConflicts' | 'studio.inputGet' | 'studio.inputSet' | 'studio.assetAudit' | 'studio.tileAtlas' | 'studio.assetThumbnail' | 'studio.assetUsage' | 'studio.entityMove' | 'studio.select' | 'studio.setProperty' | 'studio.save' | 'studio.undo' | 'studio.redo' | 'studio.viewportRect' | 'studio.viewportInput' | 'studio.openProject' | 'studio.assets' | 'studio.assetByGuid' | 'studio.assetReferences' | 'studio.assetMetaPatch' | 'studio.assetFolderCreate' | 'studio.assetMovePreview' | 'studio.assetImportPreview' | 'studio.assetTransferCommit' | 'studio.lighting' | 'studio.lightingSet' | 'studio.lightAdd' | 'studio.lightUpdate' | 'studio.lightDelete' | 'studio.materials' | 'studio.materialPatch' | 'studio.materialCreate' | 'studio.materialPreview' | 'studio.shaderGraphs' | 'studio.shaderGraphGet' | 'studio.shaderGraphValidate' | 'studio.shaderGraphSave' | 'studio.shaderGraphCatalog' | 'studio.facialRigList' | 'studio.facialRigGet' | 'studio.facialRigValidate' | 'studio.facialRigSave' | 'studio.facialPreviewBind' | 'studio.facialPreviewControls' | 'studio.facialPreviewInfo' | 'studio.humanAppearanceInfo' | 'studio.humanAppearanceApply' | 'studio.humanAppearanceSave' | 'studio.humanAppearanceLoad' | 'studio.humanAppearanceList' | 'studio.humanAppearanceFromAsset' | 'studio.humanWardrobeFromAsset' | 'studio.humanPreviewAnimation' | 'studio.humanStudioLighting' | 'studio.humanFaceFitScan' | 'studio.humanHeadBodyImport' | 'studio.humanWardrobeInfo' | 'studio.humanCharacterBuild' | 'studio.humanCharacterBuildStatus' | 'studio.wind' | 'studio.windSet' | 'studio.humanAppearanceThumbnails' | 'studio.humanLookCapture' | 'studio.humanCamera' | 'studio.humanCompare' | 'studio.humanRuler' | 'studio.humanClipList' | 'studio.humanClipAdd' | 'studio.humanClipRemove' | 'studio.humanMakeupAlign' | 'studio.humanTryOn' | 'studio.humanPlaceInGame' | 'studio.humanPackageList' | 'studio.humanPackageExport' | 'studio.humanPackageImport' | 'studio.humanFacePick' | 'studio.humanSculpt' | 'studio.humanSculptStroke' | 'studio.humanSculptUndo' | 'studio.humanCreatorInfo' | 'studio.humanCreatorSet' | 'studio.humanCreatorPreset' | 'studio.humanCreatorUndo' | 'studio.humanCreatorRedo' | 'studio.humanCreatorRoute' | 'studio.humanCreatorRig' | 'studio.humanCreatorSkin' | 'studio.humanCreatorNew' | 'studio.humanCreatorSave' | 'studio.humanCreatorLoad' | 'studio.humanCreatorList' | 'studio.humanCreatorPreview' | 'studio.humanMetaHuman' | 'studio.gameProfile' | 'studio.computeProfile' | 'studio.deviceTelemetry' | 'studio.gameAiDataset' | 'studio.gameRegions' | 'studio.gameEdit' | 'studio.projectHistory' | 'studio.projectHistoryStep' | 'studio.assetHistory' | 'studio.assetHistoryStep' | 'studio.agentHistoryStep' | 'studio.agentUndoAll' | 'studio.agentBatchPreview' | 'studio.agentBatchApply' | 'studio.previewPlayChanges' | 'studio.assetDependencyPage' | 'studio.assetDelete' | 'studio.assetRecoveryQuota' | 'studio.assetTrashBatchReview' | 'studio.assetTrashBatchApply' | 'studio.assetHistoryResetReview' | 'studio.assetHistoryResetApply' | 'studio.assetTrashList' | 'studio.assetTrashReview' | 'studio.assetTrashApply' | 'studio.spectraPackageChoose' | 'studio.spectraAssetCheck' | 'studio.spectraPreview' | 'studio.rulesDocument' | 'studio.rulesDocumentSave' | 'studio.materialsToFiles' | 'studio.shaderGraphPreview' | 'studio.materialPublicationRollbackPreview' | 'studio.materialPublicationRollbackEmpty' | 'studio.materialPublicationQuarantine' | 'studio.materialPublicationRestore' | 'studio.materialPublicationRetry' | 'studio.materialPublicationFinalize' | 'studio.materialPublicationRepair' | 'studio.collabStatus' | 'studio.collabHost' | 'studio.collabJoin' | 'studio.collabLeave' | 'studio.collabPresence' | 'studio.collabFollow' | 'studio.collabHistory' | 'studio.collabDiscardRecovery';
+export interface StudioSceneBrush { armed: boolean; kind: 'terrain' | 'sparse' | 'paint' | 'region' | 'tiles' | 'field' | 'objects' | 'scatter' | 'road' | 'river' | 'caverns';
   sparseMode:'create'|'raise'|'lower'; chunkMetres:number; sparseChunks:number; depthCm:number;
   planet:boolean; layerNames?:string[]; terrainGrid:'auto'|'base'|'detail'; detailScale:number; targetHeight:number; pickHeight:boolean;
   op: 'set' | 'raise' | 'lower' | 'smooth' | 'flatten' | 'noise' | 'erode' | 'stamp'; stamp:'crater'|'mesa'|'dunes'|'rocks'; angle:number; hardness:number; seed:number; radius: number; strength: number; layer: number; tile: string; fixedTile: number; regionLetter: string; regionBorders: boolean; field: string;
-  fieldPlayer: number; fieldMode: 'set' | 'add' | 'max' | 'erase'; value: number; type: string; owner: number; count: number; spread: number; roadType: string; width: number; caveMode?: 'carve'|'fill'|'shaft'; caveY?: number; caveDepth?:number; caveSurface?: boolean }
+  fieldPlayer: number; fieldMode: 'set' | 'add' | 'max' | 'erase'; value: number; type: string; owner: number; count: number; spread: number; roadType: string; width: number; caveMode?: 'carve'|'fill'|'shaft'; caveY?: number; caveDepth?:number; caveSurface?: boolean;
+  /** Vegetation & objects brush (terrain_scatter). */
+  scatterTypes?: string[]; density?: number; spacing?: number; maxSlope?: number; minHeight?: number; maxHeight?: number; scaleMin?: number; scaleMax?: number; randomYaw?: boolean; scatterErase?: boolean }
 export interface StudioStats { map: string; width: number; height: number; entities: number; players: number; roads: number; ruleTypes: number;
   undoSteps: number; dirty: boolean; sceneFrameMs: number; sceneFrames: number;
   types: Array<{ type: string; count: number }>; owners: Array<{ owner: number; name: string; count: number }> }
@@ -409,7 +431,8 @@ export interface PrismaViewReport {
 export interface StudioGpuStats { prisma?:Record<string,PrismaViewReport[]>; history: Array<[number, number, number?]>; frames: number; drawCalls?: number; error?: string; gpu?: { textures: StudioGpuTexture[]; totalBytes: number } }
 export interface LuaMenuEntry { id?: string; label?: string; scope?: string; element?: string; visible?: boolean; enabled?: boolean; checked?: boolean; shortcut?: string; children?: LuaMenuEntry[] }
 export interface StudioExtensionWidget { kind: string; id?: string; label?: string; value?: string | number | boolean; min?: number; max?: number; step?: number; children?: StudioExtensionWidget[]; map?:string; camera?:Partial<StudioPreviewCamera>; cameraRevision?:string|number }
-export interface StudioExtensions { path: string; exists: boolean; error?: string; widgets?: StudioExtensionWidget[]; gizmos?: unknown[] }
+export interface StudioLuaInspectorRequest { scope: StudioGraphDocumentScope; ids: string[]; all: boolean; op?: 'append' | 'remove' | 'save'; value?: unknown; source?: string; exists?: boolean; expected?: string }
+export interface StudioExtensions { source?: string; example?: string; controls?: unknown; values?: unknown; path: string; exists: boolean; error?: string; widgets?: StudioExtensionWidget[]; gizmos?: unknown[] }
 export interface StudioAttachmentItem { model: string; socket: string; enabled?: boolean; id?: string; animated?: boolean; animationGraph?: string; local?: number[]; childWorld?: number[] }
 export interface StudioAttachmentDoc { parent: string; attachments: StudioAttachmentItem[] }
 export interface StudioAttachmentsResult { path: string; exists: boolean; error?: string; document: StudioAttachmentDoc }
@@ -447,7 +470,9 @@ export type StudioGameProfile =
   {available:false;epoch:string;reason:string} |
   {available:true;epoch:string;active:boolean;paused:boolean;target:number;tick:number;tickRate:number;
     historyMs:number[];totalMs:number;systemsMs:number;systemCount:number;
-    rows:Array<{index:number;name:string;totalMs:number}>};
+    /** Systems with a SystemAccess declaration (ECS-only rule); the rest are counted as debt. */
+    declaredSystems?:number;
+    rows:Array<{index:number;name:string;totalMs:number;declared?:boolean;stage?:string;reads?:number;writes?:number;structural?:boolean}>};
 export type StudioComputePath='cpu'|'gpu';
 export type StudioComputeMode='auto'|'cpu'|'gpu';
 export interface StudioComputeStats {cpuCalls:number;gpuCalls:number;cpuMs:number;gpuHostMs:number;gpuMs:number;gpuTimed:number;uploadBytes:number;readbackBytes:number}
@@ -462,6 +487,31 @@ export type StudioComputeProfile = {epoch:string;controllable:boolean;twins:Stud
   {available:true;device:string|null;frames:number;load:{cpuFrameMs:number;gpuFrameMs:number};
     history:Array<[number,number,number,number]>;capture:{active:boolean;target:number;frames:number;droppedGpuScopes:number};
     switches:StudioComputeSwitch[]});
+/** Device Telemetry window (apps/studio-native/StudioTelemetry.h, tools/telemetry/telemetry_server.py). */
+export interface StudioTelemetryDevice {platform:string;model:string;gpu:string;os:string[];ramMiB:number;sessions:number;playedMin:number;frames:number;
+  p50Ms:number;p95Ms:number;slowShare:number;peakMiB:number;thermalKnown:boolean;hotShare:number|null;throttledShare:number;crashes:number}
+export interface StudioTelemetryCrashGroup {signature:string;type:string;name:string;message:string;count:number;sessions:number;devices:string[];
+  versions:string[];lastSeen:number;topFrame:string;frames:string[]}
+export interface StudioTelemetrySummary {schema:number;generated:number;
+  totals:{sessions:number;devices:number;intervals:number;crashes:number;crashFreeSessions:number|null;p50Ms:number;p95Ms:number;throttledSessions:number};
+  devices:StudioTelemetryDevice[];crashGroups:StudioTelemetryCrashGroup[];versions:Array<{version:string;sessions:number;crashes:number;p95Ms:number}>}
+export interface StudioTelemetryCrash {signature:string;type:string;name:string;message:string;count:number;sessions:number;frames:string[];
+  versions:string[];builds:string[];os:string[];devices:Array<{device:string;count:number}>;uptimeSec:number[];lastSeen:number}
+/** Collaborative session (docs/collab.md): MapCollabSession::status(). Peers are other participants. */
+export interface StudioCollabPeerState {selection?:string[];camera?:{pos:number[];target:number[];fov?:number};
+  cursor?:{x:number;y:number;z:number};lease?:string[];panel?:string;field?:string;status?:string;agent?:{name:string;status?:string}}
+export interface StudioCollabPeer {actor:number;name:string;color:string;kind:'human'|'agent'|string;online:boolean;state:StudioCollabPeerState}
+export interface StudioCollabChange {seq:number;actor:number;by?:string;label:string}
+export interface StudioCollabStatus {active:boolean;hosting?:boolean;invite?:string;address?:string;online?:number;
+  relay?:{url:string;registered:boolean;error?:string};
+  link?:'joined'|'connecting'|'offline';actor?:number;seq?:number;pending?:number;canUndo?:boolean;canRedo?:boolean;undoLabel?:string;
+  agentCanUndo?:boolean;agentCanRedo?:boolean;recent?:StudioCollabChange[];peers?:StudioCollabPeer[];error?:string;
+  files?:{shared:number;written:number;backedUp:number;backupFolder?:string;error?:string};
+  recovery?:{map?:string;changes?:number;startedMs?:number;lastMs?:number;error?:string}}
+export interface StudioCollabHistoryEntry {seq:number;time?:number;actor:number;name:string;by?:string;label:string}
+export interface StudioCollabIdentity {name?:string;color?:string;kind?:'human'|'agent'}
+export interface StudioDeviceTelemetry {configured:boolean;server:string;token:boolean;fetching:boolean;error:string;fetchedAt:number;
+  summary:StudioTelemetrySummary|null;crash:StudioTelemetryCrash|null;hint?:string}
 export type StudioSimulationLodDiagnostics =
   {available:false} | {available:true;tick:number;hot:number;warm:number;cold:number;executed:number;deferred:number};
 export type StudioLiveWorldRegions =
@@ -528,7 +578,7 @@ export interface StudioInputAsset {
   contexts: Array<{ name: string; priority?: number; active?: boolean;
     mappings: Array<{ id?: number; action: string; control: StudioInputControl; modifiers?: StudioInputModifier[]; triggers?: StudioInputTrigger[]; consume?: boolean }> }>;
 }
-export interface StudioInputInfo { presets?: { fps: StudioInputAsset; rts: StudioInputAsset }; asset: StudioInputAsset; exists: boolean; path: string; error?: string; keys: string[]; padButtons: string[]; padAxes: string[]; devices: string[] }
+export interface StudioInputInfo { presets?: { fps: StudioInputAsset; rts: StudioInputAsset; xr?: StudioInputAsset }; asset: StudioInputAsset; exists: boolean; path: string; error?: string; keys: string[]; padButtons: string[]; padAxes: string[]; xrButtons?: string[]; xrAxes?: string[]; devices: string[] }
 export type HumanCreatorFieldKind = 'number' | 'integer' | 'string' | 'color' | 'bone' | 'bones';
 export interface HumanCreatorField { key:string; label:string; kind:HumanCreatorFieldKind; min?:number; max?:number; step?:number }
 export interface HumanCreatorSection { id:string; title:string; hint:string; fields:HumanCreatorField[] }
@@ -713,7 +763,7 @@ export interface StudioSpectraPreviewState {
 }
 export interface StudioParams {
   'studio.sceneInput.get': Record<string,never>;
-  'studio.panelInput': {panel:string;viewport:string;samples:StudioPanelInputSample[]};
+  'studio.panelInput': {panel:string;viewport:string;widgetSelection?:boolean;samples:StudioPanelInputSample[]};
   'studio.panelInput.voice': {panel:string;viewport:string;action:'grammar'|'start'|'poll'|'stop'|'cancel';
     commands?:{id:number;name:string;patterns:string[]}[];language?:string};
   'studio.panelInput.get': Record<string,never>;
@@ -778,6 +828,14 @@ export interface StudioParams {
   'studio.worldProcessGroupPivot': Record<string,never>;
   'studio.worldProcessAreaBatchResize': {scope?:StudioGraphDocumentScope;entityIds:string[];axis:'x'|'z'|'both';pivot:'shared'|'individual'|'custom';scaleNumerator:number;scaleDenominator:number;scaleNumeratorZ?:number;scaleDenominatorZ?:number;pivotXcm?:number|null;pivotZcm?:number|null};
   'studio.wind':Record<string,never>;
+  'studio.collabStatus':Record<string,never>;
+  'studio.collabHost':StudioCollabIdentity&{address?:string;port?:number;loopbackOnly?:boolean;recover?:boolean;relay?:string};
+  'studio.collabJoin':StudioCollabIdentity&{invite:string;/** Browser participant only: replaces the invite's address (relay+wss:// on HTTPS pages). */address?:string};
+  'studio.collabLeave':Record<string,never>;
+  'studio.collabPresence':{state:Pick<StudioCollabPeerState,'panel'|'field'|'status'>};
+  'studio.collabFollow':{actor:number;mode:'once'|'follow'|'stop'};
+  'studio.collabHistory':{limit?:number};
+  'studio.collabDiscardRecovery':Record<string,never>;
   'studio.windSet':Partial<WindSettings>;
   'studio.nereidFlow':Record<string,never>;
   'studio.nereidFlowSet':NereidFlowInput;
@@ -822,6 +880,7 @@ export interface StudioParams {
   'studio.gameState': { scriptErrors?: boolean; geometryProject?: string; statisticsProject?: string; afterTick?: number; epoch?: string };
   'studio.gameProfile': {expectedProject:string;action:'status'|'start'|'stop';steps?:number};
   'studio.computeProfile': {expectedProject:string;action:'status'|'mode'|'capture'|'stop';twin?:string;mode?:StudioComputeMode;frames?:number};
+  'studio.deviceTelemetry': {expectedProject:string;action:'status'|'refresh'|'crash'|'connect';version?:string;platform?:string;days?:number;signature?:string;server?:string;token?:string};
   'studio.gameRegions': {expectedProject:string};
   'studio.gameAiDataset': {expectedProject:string;epoch:string;expectedTick:number};
   'studio.gameEntities': {offset:number;limit:number;query:string;expectedProject?:string;group?:number;path?:string[];collapsed?:string[]};
@@ -847,7 +906,7 @@ export interface StudioParams {
   'studio.mapArea': {scope:StudioGraphDocumentScope;action:'create'|'edit'|'remove';name:string;newName?:string;rect?:number[]};
   'studio.mapPlayer': {scope:StudioGraphDocumentScope;slot:number;action:'edit'|'add'|'remove';changes?:PlayerChanges};
   'studio.mapPropertiesSet': {scope:StudioGraphDocumentScope;changes:StudioMapChanges};
-  'studio.hierarchyGroups': {expectedProject:string;scope:StudioGraphDocumentScope;group?:number;refresh?:boolean};
+  'studio.hierarchyGroups': {expectedProject:string;scope:StudioGraphDocumentScope;group?:number;refresh?:boolean;showInScene?:boolean};
   'studio.entityCatalog': Record<string, never>;
   'studio.entityCreate': {type: string; x: number; z: number; owner: number};
   'studio.entityDelete': {entityId: string};
@@ -906,9 +965,10 @@ export interface StudioParams {
   'studio.componentAdd': { entityId: string; componentId: string };
   'studio.componentRemove': { entityId: string; componentId: string };
   'studio.setProperties': { scope?: StudioGraphDocumentScope; entityId?: string; entityIds?: string[]; componentId?: string; values: Record<string, string | number | boolean> };
-  'studio.entitiesDelete': { entityIds: string[] };
-  'studio.entitiesDuplicate': { entityIds: string[] };
-  'studio.entityFlags': { entityIds: string[]; hidden?: boolean; locked?: boolean };
+  'studio.entitiesDelete': { entityIds: string[]; scope?:StudioGraphDocumentScope };
+  'studio.entitiesDuplicate': { entityIds: string[]; scope?:StudioGraphDocumentScope };
+  'studio.entitiesAssign': {entityIds:string[]; scope:StudioGraphDocumentScope} & StudioHierarchyAssignment;
+  'studio.entityFlags': ({entityIds:string[];scope?:StudioGraphDocumentScope} | {group:StudioHierarchyGroup;scope:StudioGraphDocumentScope}) & {hidden?:boolean;locked?:boolean};
   'studio.assetPlace': { asset: string; x?: number; z?: number; center?: boolean };
   'studio.rulesDocument': {section:'global'|'document'|'actorSimulation'|'actorMovement'|'actorLoadout'};
   'studio.rulesDocumentSave': {section:'global'|'document'|'actorSimulation'|'actorMovement'|'actorLoadout';projectPath:string;original:string;value:unknown};
@@ -939,12 +999,17 @@ export interface StudioParams {
   'studio.buildCompression': {project: string; original: number; level: number};
   'studio.buildGameWindow': {project:string;scope:string;revision:string;changes?:Record<string,string|number|boolean>;reset?:boolean};
   'studio.buildProtection': {project:string;revision:string;changes:Partial<StudioProtection>};
+  'studio.buildSize': {project:string;revision:string;changes:Partial<{optimizeSize:boolean;autoModules:boolean;androidEmulatorAbi:boolean}>};
+  'studio.buildWebGraphics': {project:string;revision:string;mode:'auto'|'webgpu'|'webgl2'};
+  'studio.buildMarkup': {project:string;revision:string;release:boolean};
   'studio.buildAtlasEnabled': {project: string; original: boolean; enabled: boolean};
   'studio.buildAtlasFixSizes': {project: string; target: string; run: number; token: string};
   'studio.buildAtlasPage': { project: string; original: number | Record<string, number> | null; target: string; size: number | null };
   'studio.buildInfo': Record<string,never>;
   'studio.entitiesAlign': { entityIds: string[]; mode: StudioAlignMode };
   'studio.history': Record<string,never>;
+  'studio.projectMigration': ProjectMigrationScope;
+  'studio.projectMigrationApply': ProjectMigrationScope & { ticket: string; confirmed: true };
   'studio.projectHistory': Record<string,never>;
   'studio.projectHistoryStep': { direction: 'undo' | 'redo'; expectedVersion: string };
   'studio.assetHistory': Record<string,never>;
@@ -979,7 +1044,9 @@ export interface StudioParams {
   'studio.wizardArt': Record<string, never>;
   'studio.wizardCreate': WizardPlanInput;
   'studio.wizardOptions': Record<string, never>;
-  'studio.pluginManager': { action: 'status' | 'refresh' | 'install' | 'update' | 'remove' | 'enable' | 'disable'; id?: string };
+  /** Dev mode: `devmode_on`/`devmode_off`; `install_local` takes `path`, the plugin folder's full path; `reload_local` takes `id`. */
+  'studio.pluginManager': { action: 'status' | 'refresh' | 'install' | 'update' | 'remove' | 'enable' | 'disable'
+    | 'devmode_on' | 'devmode_off' | 'install_local' | 'reload_local'; id?: string; path?: string };
   'studio.pluginProgress': Record<string, never>;
   'studio.pluginWindows': Record<string, never>;
   'studio.pluginWindow': { plugin: string; window: string };
@@ -1001,9 +1068,9 @@ export interface StudioParams {
   'studio.gpuStats': { capture?: boolean; textures?: boolean; prisma?: boolean; project?: string };
   'studio.previewPlayChanges': {expectedProject:string;positions:boolean;amounts:boolean;removeDead:boolean;actorSpawn?:boolean};
   'studio.keepPlayChanges': {expectedProject:string;token:string};
-  'studio.extensions': Record<string,never>;
+  'studio.extensions': { inspector?: StudioLuaInspectorRequest };
   'studio.contextMenu': { window: string; element: string };
-  'studio.contextAction': { window: string; element: string; id: string };
+  'studio.contextAction': { window: string; element: string; id: string; inspector?: StudioLuaInspectorRequest };
   'studio.extensionAction': { id: string; value?: string | number | boolean };
   'studio.extensionCreate': Record<string,never>;
   'studio.lensPreview': {project:string;close?:boolean;copyScene?:boolean;useInScene?:boolean;capture?:boolean;document?:unknown;id?:number};
@@ -1019,7 +1086,7 @@ export interface StudioParams {
   'studio.openProjectStudio': { project: string };
   'studio.buildNativeProject': { project: string };
   'studio.installBuildTools': { project: string; target: string };
-  'studio.buildStart': { target: string; config: 'Release' | 'Debug'; audio?: string; installMissing?: boolean; estimate?: boolean };
+  'studio.buildStart': { target: string; config: 'Release' | 'Debug'; audio?: string; installMissing?: boolean; estimate?: boolean; markup?: boolean; install?: boolean };
   'studio.buildLog': { from: number; run?: number; project?: string };
   'studio.buildEstimate': { target: string };
   /** Stop the running build with its whole process tree; the log then ends with === CANCELLED ===. */
@@ -1028,6 +1095,7 @@ export interface StudioParams {
   'studio.buildReveal': { target?: string; log?: boolean; logFolder?:boolean };
   /** UI-only event (name starts with "ui.") delivered to every Studio window. */
   'studio.panelInventory': {windows:{id:string;title:string;group:string;open:boolean}[]};
+  'studio.uiAutomation': import('./uiAutomation').UiAutomationReport;
   'studio.windowBroadcast': { event: string; payload: unknown };
   'studio.save': Record<string, never>;
   'studio.undo': Record<string, never>;
@@ -1081,7 +1149,7 @@ export interface StudioParams {
   'studio.shaderGraphSave': { name: string; graph: StudioShaderGraphDocument['graph']; expected?: string | StudioShaderGraphDocument['graph']; expectedProject?: string; expectedDocumentEpoch?:string };
   'studio.placementGhost': {placeType:string;x?:number;z?:number;expectedDocumentEpoch:string;expectedDocumentRevision:string};
   'studio.gpuEmitterPreview': {project:string;source?:string;restart?:boolean;paused?:boolean;step?:boolean;orbitX?:number;orbitY?:number;zoom?:number;resetCamera?:boolean;close?:boolean};
-  'studio.effectFilePreview': {project:string;source?:string;speed?:number;loop?:boolean;moving?:boolean;quality?:number;orbitX?:number;orbitY?:number;zoom?:number;resetCamera?:boolean;close?:boolean};
+  'studio.effectFilePreview': {project:string;inputCode?:string;source?:string;speed?:number;loop?:boolean;moving?:boolean;quality?:number;orbitX?:number;orbitY?:number;zoom?:number;resetCamera?:boolean;close?:boolean};
   'studio.lightingPreview': {key:'weather';value:StudioPreviewWeather;expectedDocumentEpoch:string};
   'studio.renderLighting': Record<string, never>;
   'studio.renderLightingSet': { patch: RenderLightingPatch };
@@ -1096,11 +1164,11 @@ export interface StudioParams {
   'studio.select': { id?: string | null; ids?: string[]; mode?: 'replace' | 'add' | 'toggle' } | {previewRef:string;scope:StudioGraphDocumentScope;historyVersion:string};
   'studio.setProperty': { entityId: string; componentId?: string; key: string; value: string | number | boolean };
   'studio.viewportRect': { id: 'importedClip' | 'sourceModel' | 'scene' | 'game' | 'fx' | 'material' | 'shader' | 'facialRig' | 'character' | 'appearance' | 'animationGraph' | 'animationRig' | 'attachments' | 'lensCamera' | 'lighting' | 'effectFile' | 'gpuEmitter' | 'nature'; liveNature?:boolean; x: number; y: number; width: number; height: number; dpr: number; visible: boolean };
-  'studio.viewportInput': ({captureGeneration?:string;captureSequence?:string;captureRecover?:boolean;captureOverflow?:boolean} & ({kind:'sceneCaptureAcquire'} | {kind:'sceneCaptureHeartbeat'} | {kind:'sceneKey';key:string;down:boolean;repeat:boolean;buttons:number;shift:boolean;ctrl:boolean;alt:boolean;command:boolean} | {kind:'scenePointer';cancel:true} | {kind:'scenePointer';phase:'down'|'move'|'up';button:number;x:number;y:number;dx:number;dy:number;width:number;height:number;shift:boolean;ctrl:boolean;alt:boolean;command:boolean} | {kind:'cameraDevice';cancel:true} | {kind:'cameraDevice';device:'touch';touch:StudioPreviewTouch} | {kind:'cameraDevice';device:'pad';pad:StudioPreviewPad;seconds:number} | {kind:'cameraPhysical';cancel:true} | ({kind:'cameraPhysical';buttons:number;alt:boolean;command:boolean;ctrl:boolean;shift:boolean} & ({device:'pointer';dx:number;dy:number}|{device:'wheel';wheel:number}|{device:'keyboard';keys:string[];elapsedMs:number})) | {kind:'focusRoad'|'focusGroup';ids:string[];scope:StudioGraphDocumentScope} | ({kind:'erosionHighlight';index?:number} & StudioGraphDocumentScope) | {kind:'focusLight'; entityId:string; expectedDocumentEpoch:string} | {surface:'character'|'appearance';kind:'brushCursor';x:number;y:number;radius:number} | {surface:'character'|'appearance';kind:'reference';image?:string;opacity:number;scale:number;x:number;y:number;mirror:boolean;visible:boolean} | {surface:'character'|'appearance';kind:'pick';x:number;y:number} | {surface:'character'|'appearance';kind:'orbit';dx:number;dy:number} | {surface:'character'|'appearance';kind:'zoom';amount:number} | { kind: 'orbit' | 'pan' | 'look'; dx: number; dy: number } | { kind: 'move'; right: number; up: number; forward: number } | { kind: 'focus' | 'reset' | 'frameAll' } | { kind: 'camera'; set?: { x: number; y: number; z: number; distance: number; yaw: number; pitch: number; ortho?: boolean } } | { kind: 'zoom'; amount: number } | { kind: 'view'; yaw: number; pitch: number } | { kind: 'projection'; ortho: boolean } | { kind: 'hover'; id: string } | { kind: 'tool'; tool?: 'view' | 'move' | 'rotate' | 'scale'; local?: boolean; snap?: boolean; snapMove?: number; snapRotate?: number; snapScale?: number; gizmos?: boolean; natureRadius?:number; natureSpacing?:number; natureWind?:boolean; natureFire?:boolean; worldAxes?:boolean; objectBounds?:boolean; selectionBox?:boolean; surface?: boolean } | { kind:'areaGesture'; token:string; phase:'down'|'drag'|'up'; x:number; y:number; width:number; height:number } | { kind: 'handle'; phase: 'down' | 'drag' | 'up'; x: number; y: number; width: number; height: number; invertSnap?: boolean } | { kind: 'pick'; x: number; y: number; width: number; height: number; roadToken?:string;chain?:boolean }));
+  'studio.viewportInput': ({captureGeneration?:string;captureSequence?:string;captureRecover?:boolean;captureOverflow?:boolean} & ({kind:'placeAsset';projectPath:string;asset:string;x:number;y:number;width:number;height:number} | {kind:'sceneCaptureAcquire'} | {kind:'sceneCaptureHeartbeat'} | {kind:'sceneKey';key:string;down:boolean;repeat:boolean;buttons:number;shift:boolean;ctrl:boolean;alt:boolean;command:boolean} | {kind:'scenePointer';cancel:true} | {kind:'scenePointer';phase:'down'|'move'|'up';button:number;x:number;y:number;dx:number;dy:number;width:number;height:number;shift:boolean;ctrl:boolean;alt:boolean;command:boolean} | {kind:'cameraDevice';cancel:true} | {kind:'cameraDevice';device:'touch';touch:StudioPreviewTouch} | {kind:'cameraDevice';device:'pad';pad:StudioPreviewPad;seconds:number} | {kind:'cameraPhysical';cancel:true} | ({kind:'cameraPhysical';buttons:number;alt:boolean;command:boolean;ctrl:boolean;shift:boolean} & ({device:'pointer';dx:number;dy:number}|{device:'wheel';wheel:number}|{device:'keyboard';keys:string[];elapsedMs:number})) | {kind:'focusRecord';record:{kind:'player'|'road'|'wave'|'block'|'area';index?:number;key?:string};scope:StudioGraphDocumentScope} | {kind:'focusRoad'|'focusGroup';ids:string[];scope:StudioGraphDocumentScope} | ({kind:'erosionHighlight';index?:number} & StudioGraphDocumentScope) | {kind:'focusLight'; entityId:string; expectedDocumentEpoch:string} | {surface:'character'|'appearance';kind:'brushCursor';x:number;y:number;radius:number} | {surface:'character'|'appearance';kind:'reference';image?:string;opacity:number;scale:number;x:number;y:number;mirror:boolean;visible:boolean} | {surface:'character'|'appearance';kind:'pick';x:number;y:number} | {surface:'character'|'appearance';kind:'orbit';dx:number;dy:number} | {surface:'character'|'appearance';kind:'zoom';amount:number} | { kind: 'orbit' | 'pan' | 'look'; dx: number; dy: number } | { kind: 'move'; right: number; up: number; forward: number } | { kind: 'focus' | 'reset' | 'frameAll' } | { kind: 'camera'; set?: { x: number; y: number; z: number; distance: number; yaw: number; pitch: number; ortho?: boolean } } | { kind: 'zoom'; amount: number } | { kind: 'view'; yaw: number; pitch: number } | { kind: 'projection'; ortho: boolean } | { kind: 'hover'; id: string } | { kind: 'tool'; tool?: 'view' | 'move' | 'rotate' | 'scale'; local?: boolean; snap?: boolean; snapMove?: number; snapRotate?: number; snapScale?: number; gizmos?: boolean; natureRadius?:number; natureSpacing?:number; natureWind?:boolean; natureFire?:boolean; worldAxes?:boolean; objectBounds?:boolean; selectionBox?:boolean; surface?: boolean } | { kind:'areaGesture'; token:string; phase:'down'|'drag'|'up'; x:number; y:number; width:number; height:number } | { kind: 'handle'; phase: 'down' | 'drag' | 'up'; x: number; y: number; width: number; height: number; invertSnap?: boolean } | { kind: 'pick'; x: number; y: number; width: number; height: number; roadToken?:string;chain?:boolean }));
 }
 export interface StudioResult {
   'studio.sceneInput.get': StudioPreviewInputSettings;
-  'studio.panelInput': {events:StudioPanelInputEvent[];focused?:false};
+  'studio.panelInput': {events:StudioPanelInputEvent[];focused?:false;selection?:'replace'|'toggle'|'range'|'extend'};
   'studio.panelInput.voice': StudioPanelVoiceReply;
   'studio.panelInput.get': StudioPanelInputSettings;
   'studio.panelInput.set': StudioPanelInputSettings;
@@ -1138,6 +1206,14 @@ export interface StudioResult {
   'studio.worldProcessGroupPivot': {pivotXcm:number;pivotZcm:number;custom:boolean};
   'studio.worldProcessAreaBatchResize': number;
   'studio.wind':WindState;
+  'studio.collabStatus':StudioCollabStatus;
+  'studio.collabHost':StudioCollabStatus;
+  'studio.collabJoin':StudioCollabStatus;
+  'studio.collabLeave':StudioCollabStatus;
+  'studio.collabPresence':Record<string,never>;
+  'studio.collabFollow':{following:number};
+  'studio.collabHistory':{entries:StudioCollabHistoryEntry[]};
+  'studio.collabDiscardRecovery':StudioCollabStatus;
   'studio.windSet':WindState;
   'studio.nereidFlow':NereidFlowState;
   'studio.nereidFlowSet':NereidFlowState;
@@ -1151,6 +1227,7 @@ export interface StudioResult {
   'studio.gameState': StudioGameState;
   'studio.gameProfile': StudioGameProfile;
   'studio.computeProfile': StudioComputeProfile;
+  'studio.deviceTelemetry': StudioDeviceTelemetry;
   'studio.gameRegions': StudioLiveWorldRegions;
   'studio.gameAiDataset': StudioAiDataset;
   'studio.gameEntities': StudioRuntimePage;
@@ -1240,6 +1317,7 @@ export interface StudioResult {
   'studio.setProperties': StudioSnapshot;
   'studio.entitiesDelete': StudioSnapshot;
   'studio.entitiesDuplicate': StudioSnapshot;
+  'studio.entitiesAssign': StudioSnapshot;
   'studio.entityFlags': StudioSnapshot;
   'studio.assetPlace': StudioSnapshot;
   'studio.rulesDocument': {text:string};
@@ -1260,6 +1338,7 @@ export interface StudioResult {
   'studio.windowOpen': { opened: boolean };
   'studio.windowClose': { closed: boolean };
   'studio.panelInventory': {ok:boolean};
+  'studio.uiAutomation': {ok:boolean};
   'studio.windowBroadcast': { ok: boolean };
   'studio.windowTitle': { ok: boolean };
   'studio.buildFileTextureSize': StudioSnapshot;
@@ -1271,12 +1350,17 @@ export interface StudioResult {
   'studio.buildCompression': StudioSnapshot;
   'studio.buildGameWindow': StudioSnapshot;
   'studio.buildProtection': StudioSnapshot;
+  'studio.buildSize': StudioSnapshot;
+  'studio.buildWebGraphics': StudioSnapshot;
+  'studio.buildMarkup': StudioSnapshot;
   'studio.buildAtlasEnabled': StudioSnapshot;
   'studio.buildAtlasFixSizes': StudioSnapshot;
   'studio.buildAtlasPage': StudioSnapshot;
   'studio.buildInfo': StudioBuildInfo;
   'studio.entitiesAlign': StudioSnapshot;
   'studio.history': StudioHistory;
+  'studio.projectMigration': ProjectMigrationReport;
+  'studio.projectMigrationApply': { snapshot?: StudioSnapshot | null; cancelled?: boolean };
   'studio.projectHistory': StudioProjectHistory;
   'studio.projectHistoryStep': StudioProjectHistory & { snapshot: StudioSnapshot };
   'studio.assetHistory': StudioAssetHistory;
@@ -1310,6 +1394,8 @@ export interface StudioResult {
     target: string; source: string; warning: string;
     /** `signing`: this Studio lists author keys, so full-access plugins install only with their author's signature. */
     signing?: boolean;
+    /** Dev mode is on: plugins install from a folder on this computer, full-access ones included. */
+    devMode?: boolean;
     plugins: StudioCatalogPlugin[];
     windows: StudioPluginWindow[];
   };
@@ -1317,7 +1403,7 @@ export interface StudioResult {
   'studio.pluginWindows': StudioPluginWindow[];
   'studio.pluginWindow': { html: string; version: string };
   'studio.pluginRuntime': StudioPluginRuntimeInfo;
-  'studio.pluginModule': { version: string; script: string; style: string };
+  'studio.pluginModule': { version: string; revision?: string; script: string; style: string };
   'studio.pluginOpClaim': { granted: boolean };
   'studio.pluginOpReply': { ok: boolean };
   'studio.pluginRuntimeReport': { ok: boolean };
@@ -1335,7 +1421,7 @@ export interface StudioResult {
   'studio.gpuStats': StudioGpuStats;
   'studio.extensions': StudioExtensions;
   'studio.contextMenu': { items: LuaMenuEntry[] };
-  'studio.contextAction': { command: Record<string, unknown> | null };
+  'studio.contextAction': { changed?: boolean; command: Record<string, unknown> | null };
   'studio.extensionAction': { command: Record<string, unknown> | null };
   'studio.extensionCreate': StudioExtensions;
   'studio.lensPreview': {position?:number[];rotation?:number[];camera?:{projection:string;fov:number;near:number;far:number;orthographicHalfHeight:number}};
@@ -1440,11 +1526,15 @@ export interface StudioBuildTarget { rules?:StudioBuildFileRule[]; id: string; n
 /** game.json "protection" (docs/protected-build.md), edited by the Build panel's Protection card. */
 export type StudioProtection = {
   encryptAssets: boolean; stripSymbols: boolean; keySource: 'derived' | 'server';
-  keyServer: string; offlineAfterActivation: boolean; antiDebug: boolean;
+  keyServer: string; offlineAfterActivation: boolean; antiDebug: boolean; obfuscateCode: boolean;
 };
 export interface StudioBuildInfo {
   gameWindow?:Record<string,unknown>|null; windowRevision?:string;
   protection?:Partial<StudioProtection>|null; protectionRevision?:string;
+  /** Shipped build size card (docs/build-size.md). */
+  size?:{optimizeSize?:boolean;engineModules?:'all'|'auto'|'custom';androidAbis?:string[]|null}|null; sizeRevision?:string;
+  webGraphics?:{mode?:'auto'|'webgpu'|'webgl2';webgpu?:boolean;pack?:boolean;packPath?:string;packBytes?:number;summary?:string}|null; webGraphicsRevision?:string;
+  markup?:{release?:boolean}|null; markupRevision?:string;
   nativeModules?: { required: string[]; missing: string[]; built: boolean; ready: boolean; why?: string; launch: string };
   rules?:StudioBuildFileRule[];
   project?: string; baseSize?: string|number|null; chunkSize?: string|number|null; splitDefault?: boolean; compression?: number; atlasEnabled?: boolean; atlasPages?: number | Record<string, number> | null;
@@ -1488,4 +1578,98 @@ export interface StudioTimeSeries {
     unit: string;
     readings: Array<{ raw: string; recorded: boolean } | null>;
   }>;
+}
+
+// Read-only PULSE reports returned by the existing studio.op Workspace bridge.
+export type PulseOp = 'pulse_summary' | 'pulse_frame' | 'pulse_compare';
+export interface PulseMetrics {
+  frames: number; overBudget: number; lostMs: number; worstFrame: number;
+  p50Ms: number; p95Ms: number; p99Ms: number; peakMs: number;
+  gpuSamples: number; gpuP95Ms: number | null;
+}
+export interface PulseProjectMap {
+  status:'ready'; epoch:string; revision:string; captureSha256:string;
+  mapIdentity:string; projectIdentity:string; mapRegion:string;
+  width:number; height:number; stride:number; terrain:number[];
+  objects:[number,number][]; roads:[number,number][]; partial:boolean;
+}
+export interface PulseLocation extends PulseMetrics {
+  worstEye?:[number,number,number]|null;
+  region: string | null; cell: [number, number, number] | null; yawDeg: number | null;
+}
+export interface PulseSituation extends PulseMetrics { events: string[]; match: 'exact' | 'contains' }
+export interface PulseInterval {
+  firstFrame:number; lastFrame:number; frames:number; worstFrame:number; ms:number; overBudget:number;
+  gpuMs:number|null; gpuSamples:number; memorySamples:number; memoryBytes:number|null; memoryMetric:string|null;
+}
+export interface PulseMemory {
+  samples:number; firstBytes:number; lastBytes:number; peakBytes:number; peakFrame:number; deltaBytes:number|null;
+}
+export interface PulseResource {
+  kind:string; id:string; frames:number; overBudget:number; lostMs:number; peakMs:number|null;
+  msSamples:number; worstFrame:number; confidence:'association';
+}
+export interface PulseFrame {
+  f: number; ms: number; body?: number; outsideBodyMs?: number | null; trigger?: string;
+  ctx: { region?: string; events?: string[]; eye?: [number, number, number]; yaw?: number; tick?: number;
+    pacing?: {endFrameMs:number; nextFrameMs:number};
+    streaming?: Record<string,number>; memory?: Record<string,number>;
+    resources?: {kind:string; id:string; count?:number; ms?:number}[];
+  };
+  s: Record<string, number>; scopeCount: number; diagnostics?:Record<string,number>;
+  gpu: {ms: number; p: Record<string, number>; passCount: number} | null;
+}
+export interface PulseContrast {
+  inBudgetPeers: number;
+  outsideBody?: {ms: number; referenceP50Ms: number; samples: number; deltaMs: number} | null;
+  increases: {domain: 'host' | 'gpu'; label: string; referenceP50Ms: number; samples: number; deltaMs: number}[];
+}
+interface PulseReport {
+  schema: 1; snapshotOnly: true; captureSha256: string; budgetMs: number; cellSize: number; summary: PulseMetrics;
+  coverage: { positionedFrames: number; eventContextFrames: number; triggerFrames: number[] };
+}
+export interface PulseSummary extends PulseReport {
+  mapIdentity?:string|null; projectIdentity?:string|null; mapRegion?:string|null;
+  projectMap?:PulseProjectMap|{status:'unverified'|'mismatch'|'dirty'|'unsupported'};
+  view: 'summary'; hotspots: PulseLocation[]; situations: PulseSituation[];
+  coverage: PulseReport['coverage'] & { locationGroups: number; situationGroups: number; resourceGroups?:number };
+  worst: PulseFrame; contrast: PulseContrast;
+  timeline?:PulseInterval[]; memory?:Record<string,PulseMemory>; resources?:PulseResource[];
+  streaming?: {samples:number; peaks:Record<string,number|null>; stallSamples:number; stallDelta:number|null}|null;
+  endurance?: {elapsedSeconds:number|null; earlyP95Ms:number|null; lateP95Ms:number|null; deltaP95Ms:number|null;
+    windowFrames:number; sameObservedMix:boolean|null}|null;
+  memoryHistory?: (PulseMemory & {metric:string; firstTime:number; lastTime:number; firstFrame:number; lastFrame:number})|null;
+  frameHistory?: {frames:number; windowFrames:number; firstP95Ms:number; lastP95Ms:number; deltaP95Ms:number;
+    firstTime:number; lastTime:number; firstFrame:number; lastFrame:number}|null;
+}
+export interface PulseDetail extends PulseReport { view: 'frame'; frame: PulseFrame; contrast: PulseContrast }
+export interface PulseComparison extends PulseReport {
+  view: 'compare'; baselineSha256: string;
+  compare: {baseline: PulseMetrics; deltaP95Ms: number; deltaPeakMs: number; deltaGpuP95Ms: number | null;
+    sameObservedMix: boolean; sameObservedRoute?: boolean | null};
+}
+export type PulseSnapshotOp = 'pulse_survey_report' | 'pulse_experiment_report' | 'pulse_reproduction_report';
+interface PulseSnapshot {
+  schema:1; snapshotOnly:true; reportSha256:string;
+}
+export interface PulseSurvey extends PulseSnapshot {
+  view:'survey'; summary:{rows:number; frames:number; overBudget:number; fps:number};
+  lanes:{row:number; startX:number; endX:number; z:number; frames:number; p95Ms:number; peakMs:number;
+    worstFrame:number; overBudget:number; lostMs:number; captureSha256:string}[];
+}
+export interface PulseExperiment extends PulseSnapshot {
+  view:'experiment';
+  summary:{order:'ABBA'; visual?:{pairRatios:number[];controlRatios:number[]}; setting:string; a:string; b:string; confidence:'descriptive'; sameObservedRoute:true;
+    pairs:{baseline:number; candidate:number; deltaP95Ms:number; deltaGpuP95Ms:number|null}[];
+    control:{aDeltaP95Ms:number; bDeltaP95Ms:number}};
+  runs:{variant:'A'|'B'; summary:Pick<PulseMetrics,'frames'|'p95Ms'|'gpuSamples'|'gpuP95Ms'>}[];
+}
+
+export interface PulseReproduction extends PulseSnapshot {
+  view:'reproduction'; clientSha256:string; candidateSha256:string; captureSha256:string; replaySha256:string|null;
+  summary:{row:number; frame:number; tick:number; ms:number; frames:number; budgetMs:number; sameBuild:boolean;
+    sameObservedRoute:true; mode:'matchAndCamera'|'camera'; confidence:'descriptive'; maxControlDeltaMs:number;
+    status:'withinBudget'|'notReproduced'|'unstable'|'reproduced'|'improved'|'regressed'|'unchanged'};
+  runs:{variant:'A'|'B'; frame:number; captureSha256:string; ms:number; p95Ms:number; peakMs:number}[];
+  pairs:{baseline:number; candidate:number; deltaMs:number; deltaP95Ms:number}[];
 }

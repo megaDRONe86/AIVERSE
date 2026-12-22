@@ -3,6 +3,8 @@
 
 Usage: python3 tools/mcp/audit_registry.py /path/to/aiversemcp [--engine /path/to/AIVERSE]
 This checks registration and the mcp_registry tool; it is not a GPU/runtime parity test.
+Manifests declaring scoped Agent Bridge operations also require its pinned SDK in
+this Python environment. The audit uses temporary sessions, never a project token.
 """
 import argparse
 import json
@@ -12,18 +14,31 @@ from pathlib import Path
 
 # Stable, already-implemented families; expand this as new universal authoring areas land.
 REQUIRED = {
+    "ui_sprites": ("ui_sprites_preview", "ui_sprites_create"),
     "macro": ("macro_material_templates", "macro_surface_validate", "macro_surface_save", "texture_graph_get", "texture_graph_bake_set", "texture_graph_material_variant", "material_apply"),
     "core": ("open_game", "map_validate"),
     "actor_map": ("actor_get", "actor_set"),
     "scene": ("scene_entity_list", "scene_component_set"),
     "camera": ("lens_scene_get", "lens_camera_set"),
     "animation": ("animation_graph_list", "animation_graph_set"),
-    "terrain": ("terrain_sculpt", "terrain_material", "terraweave_meadow_get", "terraweave_meadow_set"),
+    # Motion Director (4.1.0, CMake AIVERSE_MOTION_DIRECTOR, default ON); an OFF build fails this family by design.
+    "motion_director": ("motion_list", "motion_create", "motion_get", "motion_set", "motion_validate", "motion_providers",
+                        "motion_sample", "motion_generate", "motion_retarget"),
+    "terrain": ("terrain_season_get", "terrain_season_set", "terrain_sculpt", "terrain_material", "terraweave_meadow_get", "terraweave_meadow_set"),
     "planet_forest": ("planet_forest_get", "planet_forest_set", "planet_forest_plant", "planet_forest_move", "planet_forest_remove"),
     "lighting": ("light_list", "scene_light_create", "lightbake_get", "lightbake_set", "lightbake_bake", "lightbake_status"),
     "physis": ("physis_get", "physis_set"),
     "haptics": ("haptics_get", "haptics_validate", "haptics_set", "haptics_preview"),
+    "neural": ("neural_model_list", "neural_model_info", "neural_run", "neural_benchmark", "neural_dataset_info"),
+    "xr": ("xr_bindings", "xr_ar_recording_info", "xr_ar_recording_hit"),
     "lockstep": ("lockstep_project_get", "lockstep_project_set", "lockstep_replay_verify", "lockstep_desync_report", "lockstep_desync_diff"),
+    "online": ("online_project_get", "online_project_set", "online_server_config_set", "online_server_config_get"),
+    "mods": ("mods_policy_get", "mods_policy_set", "mods_resolve", "mods_preview_file", "mods_new", "mods_manifest_update"),
+    "difficulty": ("balance_curve_catalog", "balance_curve_evaluate", "balance_curve_trial", "balance_curve_get", "balance_curve_preview", "balance_curve_set", "balance_curve_study", "balance_curve_experiment"),
+    "playtest": ("playtest_run", "playtest_report_get"),
+    "timetravel": ("timetravel_open", "timetravel_status", "timetravel_seek", "timetravel_state", "timetravel_commands", "timetravel_find_divergence",
+                   "timetravel_trace_write", "timetravel_trace_compare", "timetravel_restore_check", "timetravel_close"),
+    "liqua": ("liqua_presets", "liqua_list", "liqua_get", "liqua_set", "liqua_delete", "liqua_preview"),
     "spectrafx": ("fx_graph_list", "fx_graph_set"),
     "postfx": ("postfx_get",),
     "geometry": ("modeling_inspector_preview", "geometry_catalog", "strata_capabilities"),
@@ -32,9 +47,15 @@ REQUIRED = {
     "strategic_diplomacy": ("strategic_diplomacy", "strategic_load", "strategic_state", "strategic_order", "strategic_bots", "strategic_campaign_state", "strategic_campaign_apply"),
     "ai_graphs": ("ai_graph_list", "ai_graph_get", "ai_graph_validate", "ai_graph_catalog", "ai_graph_set", "ai_graph_history_status", "ai_graph_history_step", "ai_policy_train", "studio_runtime_ai_dataset", "ai_model_list", "ai_model_get", "ai_model_validate", "ai_model_set"),
     "graphs": ("graph_catalog", "graph_list", "graph_get", "graph_node_catalog", "graph_validate", "graph_edit", "graph_save", "graph_diagnostics", "graph_dependencies", "graph_property_schema", "graph_asset_dependencies", "graph_runtime_capabilities", "graph_runtime_probe", "graph_live_snapshot", "graph_live_watch", "graph_live_profile", "graph_gpu_profile", "graph_debug_session", "texture_graph_catalog", "texture_graph_list", "texture_graph_get", "texture_graph_validate", "texture_graph_set", "texture_graph_preview", "texture_graph_bake", "texture_graph_templates", "texture_graph_bake_set", "texture_graph_cache", "texture_graph_publications_get", "texture_graph_publication_finalize", "texture_graph_publication_quarantine", "texture_graph_quarantine_get", "texture_graph_quarantine_restore", "texture_graph_publication_resume", "texture_graph_material_variant", "texture_graph_gpu_preview"),
+    "pulse": ("pulse_summary", "pulse_hotspots", "pulse_situations", "pulse_frame", "pulse_compare", "pulse_experiment_report", "pulse_survey_report", "pulse_reproduction_report"),
     "mcp": ("mcp_registry", "feature_readiness_get", "feature_readiness_query", "feature_readiness_status_get", "feature_readiness_refresh"),
     "simulation": ("simulation_budget_plan", "time_series_preview", "scenario_timeline_preview"),
     "studio_preview": ("studio_preview_session",),
+    # Tools the removed ImGui editor served; the linked HTML5 Studio hosts them (refused standalone).
+    "studio_editor_ports": ("play_units", "play_command", "region_ownership_diagnostics", "device_set",
+                            "animation_assets_open", "fx_preview", "material_preview", "shader_graph_preview",
+                            "shader_graph_preview_status", "view_lighting"),
+    "devices": ("device_list",),
     "studio_planet_view": ("studio_planet_forest_live", "studio_planet_scene_get", "studio_planet_scene_body_set", "studio_planet_scene_camera_set"),
     "studio_assets": ("studio_asset_history", "studio_asset_catalog", "studio_asset_meta_patch",
                       "studio_asset_folder_create", "studio_asset_dependencies",
@@ -48,6 +69,37 @@ REQUIRED = {
                       "studio_owner_history", "studio_owner_history_step",
                       "studio_save_documents", "studio_asset_history_reset_review"),
 }
+
+# Exact server ownership, independent of both manifests and observed results.
+# New names default to Workspace. An identically named tool on the wrong
+# server must never satisfy a registration check.
+BRIDGE_TOOLS = frozenset({
+    "bridge_session", "bridge_create_pairing",
+    "markup_list_feedback", "markup_wait_feedback", "markup_get_feedback",
+    "markup_get_screenshot", "markup_history",
+    "livepatch_propose", "livepatch_upload_module", "livepatch_list_results",
+    "livepatch_record_project_patch", "livepatch_mark_project_patch",
+    "livepatch_patch_state", "livepatch_get_relaunch", "livepatch_mark_relaunch",
+    "livepatch_get_project_patch", "device_submit_feedback", "device_get_patch",
+    "device_report_patch",
+})
+
+
+def bridge_registry():
+    # The helper starts the actual SDK server with synthetic credentials and
+    # verifies roles and session isolation before returning its tools/list.
+    audit = Path(__file__).resolve().parents[1] / "agent_bridge" / "audit_markup.py"
+    done = subprocess.run([sys.executable, "-B", str(audit), "--registry-json"],
+                          capture_output=True, text=True, timeout=120, check=False)
+    if done.returncode:
+        raise ValueError("Bridge audit failed")
+    names = json.loads(done.stdout)
+    if (not isinstance(names, list) or not names or
+            not all(isinstance(name, str) and name in BRIDGE_TOOLS for name in names) or
+            len(names) != len(set(names))):
+        raise ValueError("Bad Bridge registry")
+    return set(names)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -93,7 +145,8 @@ def main():
         {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}},
         {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mcp_registry","arguments":{}}},
         *[{"jsonrpc":"2.0","id":100+i,"method":"tools/call","params":{"name":name,"arguments":{}}}
-          for i,name in enumerate(REQUIRED["studio_assets"] + REQUIRED["studio_planet_view"] + REQUIRED["studio_preview"])],
+          for i,name in enumerate(REQUIRED["studio_assets"] + REQUIRED["studio_planet_view"] + REQUIRED["studio_preview"] + REQUIRED["studio_editor_ports"])],
+        {"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"device_list","arguments":{"filter":"iphone"}}},
     ]
     try:
         done = subprocess.run(cmd, input="\n".join(map(json.dumps, requests))+"\n",
@@ -175,7 +228,7 @@ def main():
     if any(not isinstance(t.get("guiOnly"), bool) for t in registry.values()):
         print("ERROR: missing guiOnly metadata", file=sys.stderr)
         return 2
-    for i,name in enumerate(REQUIRED["studio_assets"] + REQUIRED["studio_planet_view"] + REQUIRED["studio_preview"]):
+    for i,name in enumerate(REQUIRED["studio_assets"] + REQUIRED["studio_planet_view"] + REQUIRED["studio_preview"] + REQUIRED["studio_editor_ports"]):
         if not registry.get(name, {}).get("studioLinkOnly"):
             print("ERROR: missing Studio link restriction:", name, file=sys.stderr)
             return 2
@@ -184,9 +237,36 @@ def main():
             print("ERROR: standalone Studio operation did not refuse:", name, file=sys.stderr)
             return 2
     print("PASS Studio linked-only metadata and standalone refusal")
+    # device_list needs no editor host: the shared presets answer headless.
+    devices = responses.get(99, {}).get("result", {})
+    text = next((item.get("text", "") for item in devices.get("content", []) if item.get("type") == "text"), "")
+    try:
+        listed_devices = json.loads(text).get("devices", []) if text else []
+    except ValueError:
+        listed_devices = []
+    if devices.get("isError") or registry.get("device_list", {}).get("studioLinkOnly") or not listed_devices or \
+            any("iphone" not in (d.get("id", "") + d.get("name", "") + d.get("group", "")).lower() for d in listed_devices):
+        print("ERROR: device_list did not answer headless with filtered presets", file=sys.stderr)
+        return 2
+    print(f"PASS device_list headless ({len(listed_devices)} iPhone presets)")
     print("PASS tools/list == mcp_registry (count, names, guiOnly metadata)")
+    bridge = set()
+    if any(names & BRIDGE_TOOLS for _, names in features.values()):
+        if listed & BRIDGE_TOOLS:
+            print("ERROR: Agent Bridge operation exposed by Workspace", file=sys.stderr)
+            return 2
+        try:
+            bridge = bridge_registry()
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            # Avoid disclosing any private paths, protocol bodies or tokens.
+            print("ERROR: Agent Bridge registry failed; check the pinned SDK and run "
+                  "tools/agent_bridge/audit_markup.py", file=sys.stderr)
+            return 2
+        print(f"PASS Agent Bridge scoped registry ({len(bridge)} tools)")
     for ident, (status, names) in sorted(features.items()):
-        absent = sorted(names - listed)
+        scoped = names & BRIDGE_TOOLS
+        workspace = names - scoped
+        absent = sorted((workspace - listed) | (scoped - bridge))
         if absent:
             missing["feature:" + ident] = absent
         registration = ("missing" if absent else "registered") if names else (
@@ -194,6 +274,7 @@ def main():
         print("FEATURE", json.dumps({"id": ident, "declared_status": status,
                                      "registration": registration,
                                      "tools": sorted(names), "missing": absent,
+                                     "workspace": sorted(workspace), "agent_bridge": sorted(scoped),
                                      "runtime_verification": "not_run"}, sort_keys=True))
     if missing:
         print("MISSING:", json.dumps(missing, sort_keys=True))

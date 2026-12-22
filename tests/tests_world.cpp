@@ -1,3 +1,4 @@
+#include "tests/NumericCheck.h"
 // aiverse_tests part 4: planets, fidelity mechanics, HPA*, flow fields, crowds, mech / SC2 / field
 // operations, post-processing data, toolchains, Lua scripting, terrain detail, UI Lua and the UI
 // meta layer (registered after part 3, see tests/UnitTests.h).
@@ -41,13 +42,13 @@ TEST(planet_surface_offsets_and_hash_buckets) {
         for (int dx = -2; dx <= 2; ++dx) {
             const int o = s.offset(id, dx, 0);
             if (o < 0) continue;
-            const Fixed arc = spatial::sphereArcTurns(s.cellCenterDir(id), s.cellCenterDir(o));
-            if ((dx != 0 && o == id) || arc > Fixed::fromRatio(3 * (dx < 0 ? -dx : dx) + 1, 4 * 12 * 2)) ++bad;
+            const Real arc = spatial::sphereArcTurns(s.cellCenterDir(id), s.cellCenterDir(o));
+            if ((dx != 0 && o == id) || arc > Real::fromRatio(3 * (dx < 0 ? -dx : dx) + 1, 4 * 12 * 2)) ++bad;
         }
     }
     CHECK(bad == 0);
     Surface S;
-    BodyDef b; b.id = "p"; b.radius = Fixed::fromInt(20); b.faceSize = 12;
+    BodyDef b; b.id = "p"; b.radius = Real::fromInt(20); b.faceSize = 12;
     S.bodies = {b};
     S.build();
     CHECK(S.W == 12 && S.H == 72 && S.bucketCount() == 6 * 3 * 3);
@@ -55,16 +56,16 @@ TEST(planet_surface_offsets_and_hash_buckets) {
     int bad2 = 0;
     for (int c = 0; c < S.W * S.H; ++c) {
         const Vec3 p = S.cellCenter(c);
-        if (S.cellAt(p) != c || S.bodyAt(p) != 0 || fxAbs(S.altitude(p)) > Fixed::fromRatio(1, 100)) ++bad2;
+        if (S.cellAt(p) != c || S.bodyAt(p) != 0 || fxAbs(S.altitude(p)) > Real::fromRatio(1, 100)) ++bad2;
         std::vector<int32_t> near;
-        S.bucketsAround(p, Fixed::fromInt(3), near);
+        S.bucketsAround(p, Real::fromInt(3), near);
         if (std::find(near.begin(), near.end(), S.bucketOf(p)) == near.end()) ++bad2;
     }
     CHECK(bad2 == 0);
     // ground distance is the chord, symmetric
     const Vec3 a = S.cellCenter(S.gridCell(0, 4, 6, 6)), c = S.cellCenter(S.gridCell(0, 5, 6, 6));
-    CHECK(S.groundDist(a, c) == S.groundDist(c, a) && S.groundDist(a, c) > Fixed::fromInt(39));
-    CHECK(!Surface::onSphere(Vec3{Fixed::fromInt(2048), Fixed{}, Fixed::fromInt(2048)}) && Surface::onSphere(a));
+    CHECK(S.groundDist(a, c) == S.groundDist(c, a) && S.groundDist(a, c) > Real::fromInt(39));
+    CHECK(!Surface::onSphere(Vec3{Real::fromInt(2048), Real{}, Real::fromInt(2048)}) && Surface::onSphere(a));
 }
 
 TEST(spatium_gamecore_ordered_bucket_adapters) {
@@ -73,8 +74,8 @@ TEST(spatium_gamecore_ordered_bucket_adapters) {
     hash.reset(128,96,4);
     std::vector<std::vector<Entity>> expected(size_t(hash.w*hash.h));
     for(uint32_t i=0;i<257;++i){
-        Vec3 p{Fixed::fromRatio(int64_t(i%43)*7-50,3),Fixed{},
-               Fixed::fromRatio(int64_t(i%31)*13-55,2)};
+        Vec3 p{Real::fromRatio(int64_t(i%43)*7-50,3),Real{},
+               Real::fromRatio(int64_t(i%31)*13-55,2)};
         Entity e{i%19,1+i/19};
         hash.insert(e,p);
         const int x=std::clamp(int(p.x.floorInt())/hash.cell,0,hash.w-1);
@@ -83,10 +84,10 @@ TEST(spatium_gamecore_ordered_bucket_adapters) {
     }
     CHECK(hash.buckets==expected);
     for(int q=-20;q<150;++q){
-        const Vec3 p{Fixed::fromRatio(q*3-1,3),Fixed{},Fixed::fromRatio(q-20,2)};
+        const Vec3 p{Real::fromRatio(q*3-1,3),Real{},Real::fromRatio(q-20,2)};
         for(int radius:{0,1,7,150}){
-            const auto r=Fixed::fromInt(radius);
-            const int rr=int((r.raw>>Fixed::kFracBits)/hash.cell)+1;
+            const auto r=Real::fromInt(radius);
+            const int rr=int((q16(r)>>kQ16FracBits)/hash.cell)+1;
             const int cx=int(p.x.floorInt())/hash.cell,cy=int(p.z.floorInt())/hash.cell;
             std::vector<Entity> old,actual;
             for(int y=std::max(0,cy-rr);y<=std::min(hash.h-1,cy+rr);++y)
@@ -97,7 +98,7 @@ TEST(spatium_gamecore_ordered_bucket_adapters) {
         }
     }
     auto surface=std::make_shared<Surface>();
-    BodyDef b;b.id="p";b.radius=Fixed::fromInt(20);b.faceSize=12;
+    BodyDef b;b.id="p";b.radius=Real::fromInt(20);b.faceSize=12;
     surface->bodies={b};surface->build();
     hash.surf=surface;
     hash.reset(128,96,4);
@@ -112,7 +113,7 @@ TEST(spatium_gamecore_ordered_bucket_adapters) {
     for(int i=0;i<surface->W*surface->H;++i){
         const Vec3 p=surface->cellCenter(i);
         for(int radius:{0,3,40}){
-            const auto r=Fixed::fromInt(radius);
+            const auto r=Real::fromInt(radius);
             std::vector<int32_t> near;
             surface->bucketsAround(p,r,near);
             std::vector<Entity> old,actual;
@@ -152,7 +153,7 @@ TEST(planet_world_loads_and_paths_cross_seams) {
     for (auto& p : path) {
         for (int k = 1; k <= 16; ++k) {
             int b, f, x, y;
-            S->cellFace(S->cellAt(prev + (p - prev) * Fixed::fromRatio(k, 16)), b, f, x, y);
+            S->cellFace(S->cellAt(prev + (p - prev) * Real::fromRatio(k, 16)), b, f, x, y);
             if (std::find(faces.begin(), faces.end(), f) == faces.end()) faces.push_back(f);
         }
         prev = p;
@@ -161,15 +162,15 @@ TEST(planet_world_loads_and_paths_cross_seams) {
     // a move order gets the commander around the planet
     Command mv; mv.player = 1; mv.type = game::kCmdMove; mv.units = {c1}; mv.point = S->cellCenter(S->gridCell(1, 0, 12, 12));
     sim->submit(mv);
-    const Fixed before = S->groundDist(sim->world().get<Transform>(c1).pos, mv.point);
+    const Real before = S->groundDist(sim->world().get<Transform>(c1).pos, mv.point);
     for (int i = 0; i < 20 * 15; ++i) sim->step();
     const Vec3 now = sim->world().get<Transform>(c1).pos;
-    CHECK(S->groundDist(now, mv.point) < before - Fixed::fromInt(10));
-    CHECK(fxAbs(S->altitude(now) - S->heightAt(now)) < Fixed::fromRatio(1, 20));   // stays on the surface
+    CHECK(S->groundDist(now, mv.point) < before - Real::fromInt(10));
+    CHECK(fxAbs(S->altitude(now) - S->heightAt(now)) < Real::fromRatio(1, 20));   // stays on the surface
     // body orbits: terra moves around the sun, luna around terra, positions are Fixed and periodic
     const Vec3 t0 = m.bodyWorldPosition(*sim, 1, 0), t1 = m.bodyWorldPosition(*sim, 1, 20 * 1200);
-    CHECK(fxAbs((t0 - t1).length()) < Fixed::fromRatio(1, 2));
-    CHECK(fxAbs((m.bodyWorldPosition(*sim, 2, 777) - m.bodyWorldPosition(*sim, 1, 777)).length() - Fixed::fromInt(60)) < Fixed::fromRatio(1, 4));
+    CHECK(fxAbs((t0 - t1).length()) < Real::fromRatio(1, 2));
+    CHECK(fxAbs((m.bodyWorldPosition(*sim, 2, 777) - m.bodyWorldPosition(*sim, 1, 777)).length() - Real::fromInt(60)) < Real::fromRatio(1, 4));
     // vision: own commander's cell is visible, the enemy pole is not
     int b, f, x, y;
     S->cellFace(S->cellAt(now), b, f, x, y);
@@ -189,7 +190,7 @@ TEST(planet_orbit_units_and_transit) {
     const Vec3 home = sim->world().get<Transform>(c1).pos;
     Entity g1 = m.spawn(*sim, uint16_t(gun), 1, home);
     const Vec3 gp = sim->world().get<Transform>(g1).pos;
-    CHECK(fxAbs((gp - game::Surface::anchor(1)).length() - S->bodies[1].shellRadius()) < Fixed::fromRatio(1, 50));   // on the shell
+    CHECK(fxAbs((gp - game::Surface::anchor(1)).length() - S->bodies[1].shellRadius()) < Real::fromRatio(1, 50));   // on the shell
     // can't transit to its own body or a star; can to luna
     CHECK(!m.canTransit(*sim, g1, 1) && !m.canTransit(*sim, g1, 0) && m.canTransit(*sim, g1, 2));
     Command t; t.player = 1; t.type = game::kCmdTransit; t.units = {g1}; t.param = 2;
@@ -200,12 +201,12 @@ TEST(planet_orbit_units_and_transit) {
     CHECK(tx.arrive > tx.depart && (sim->world().get<game::Unit>(g1).flags & game::kUnitInTransit));
     // halfway: the world position lies between the two shell points
     const Vec3 mid = m.worldPosition(*sim, g1, (tx.depart + tx.arrive) / 2);
-    CHECK(fxAbs((mid - (tx.fromWorld + tx.toWorld) * Fixed::fromRatio(1, 2)).length()) < Fixed::fromInt(3));   // within a tick of travel
+    CHECK(fxAbs((mid - (tx.fromWorld + tx.toWorld) * Real::fromRatio(1, 2)).length()) < Real::fromInt(3));   // within a tick of travel
     while (sim->tick() <= tx.arrive) sim->step();
     CHECK(!sim->world().has<game::Transit>(g1));
     const Vec3 arr = sim->world().get<Transform>(g1).pos;
     CHECK(m.bodyOf(*sim, arr) == 2);
-    CHECK(fxAbs((arr - game::Surface::anchor(2)).length() - S->bodies[2].shellRadius()) < Fixed::fromRatio(1, 50));
+    CHECK(fxAbs((arr - game::Surface::anchor(2)).length() - S->bodies[2].shellRadius()) < Real::fromRatio(1, 50));
     // an orbit unit sees the surface below it
     int b, f, x, y;
     S->cellFace(S->cellAt(arr), b, f, x, y);
@@ -282,14 +283,14 @@ TEST(orig_crush_infantry_and_spice_bloom) {
     Entity foe = spawnAt(*sim, "soldier", 2, 10, 8);
     Entity friendly = spawnAt(*sim, "soldier", 1, 14, 8.6);
     spawnAt(*sim, "bloom", 0, 20, 8);
-    Command c; c.player = 1; c.type = game::kCmdMove; c.units = {tank}; c.point = {Fixed::fromInt(26), Fixed{}, Fixed::fromInt(8)};
+    Command c; c.player = 1; c.type = game::kCmdMove; c.units = {tank}; c.point = {Real::fromInt(26), Real{}, Real::fromInt(8)};
     sim->submit(c);
     run(*sim, 8);
     CHECK(!sim->world().alive(foe));                       // run over
     CHECK(sim->world().alive(friendly));                   // own infantry is safe
     CHECK(countType(*sim, "bloom", 0) == 0);               // the bloom burst...
-    CHECK(gs.grid.fieldAmt[size_t(gs.grid.index(20, 8))] > Fixed::fromInt(50));   // ...into a spice field
-    Fixed before = gs.grid.fieldAmt[size_t(gs.grid.index(21, 8))];
+    CHECK(gs.grid.fieldAmt[size_t(gs.grid.index(20, 8))] > Real::fromInt(50));   // ...into a spice field
+    Real before = gs.grid.fieldAmt[size_t(gs.grid.index(21, 8))];
     run(*sim, 5);
     CHECK(gs.grid.fieldAmt[size_t(gs.grid.index(21, 8))] == before);                // no regrowth
 }
@@ -304,14 +305,13 @@ TEST(orig_sandworm_eats_submerges_and_resurfaces) {
         "quad": {"move": {"speed": 0.5, "radius": 0.4}, "health": {"max": 130}}
       }})";
     auto sim = makeSimJson(rules, flatMap(32, 16, R"(,"entities":[{"type":"hq","owner":1,"pos":[2,2]},{"type":"hq","owner":2,"pos":[29,13]},{"type":"worm","owner":-1,"pos":[16,8]}])"));
-    auto& gs = mod(*sim).state(*sim);
     spawnAt(*sim, "quad", 1, 18, 8);
     spawnAt(*sim, "quad", 2, 14, 8);
     spawnAt(*sim, "quad", 1, 16, 10);
     run(*sim, 6);
     CHECK(countType(*sim, "quad", 1) + countType(*sim, "quad", 2) == 1);   // two eaten
     CHECK(countType(*sim, "worm", game::kHostileNeutral) == 0);            // full: dived
-    CHECK(gs.resurface.size() == 1);
+    CHECK(game::resurfaceQueue(std::as_const(sim->world())).resurface.size() == 1);
     run(*sim, 6);
     CHECK(countType(*sim, "worm", game::kHostileNeutral) == 1);            // back somewhere on the sand
 }
@@ -326,20 +326,20 @@ TEST(orig_armor_models_bonus_and_shields) {
     auto sim = makeSimJson(rules, flatMap(16, 16, ""));
     auto& m = mod(*sim);
     Entity d = spawnAt(*sim, "dummy", 2, 4, 4);
-    m.dealDamage(*sim, d, Fixed::fromInt(100), 0, kNullEntity, 1);
-    Fixed hp = sim->world().get<game::Unit>(d).hp;
-    CHECK(hp > Fixed::fromInt(922) && hp < Fixed::fromInt(925));            // 100 * (1 - 0.3 / 1.3) = 76.9 taken
+    m.dealDamage(*sim, d, Real::fromInt(100), 0, kNullEntity, 1);
+    Real hp = sim->world().get<game::Unit>(d).hp;
+    CHECK(hp > Real::fromInt(922) && hp < Real::fromInt(925));            // 100 * (1 - 0.3 / 1.3) = 76.9 taken
     const game::WeaponDef& wd = m.rules().types[size_t(m.rules().findType("spear"))].weapons[0];
-    m.dealDamage(*sim, d, Fixed::fromInt(10), 0, kNullEntity, 1, &wd);       // +15 vs cavalry
-    Fixed hp2 = sim->world().get<game::Unit>(d).hp;
-    CHECK(hp - hp2 > Fixed::fromInt(19) && hp - hp2 < Fixed::fromInt(20));   // 25 * 0.769
+    m.dealDamage(*sim, d, Real::fromInt(10), 0, kNullEntity, 1, &wd);       // +15 vs cavalry
+    Real hp2 = sim->world().get<game::Unit>(d).hp;
+    CHECK(hp - hp2 > Real::fromInt(19) && hp - hp2 < Real::fromInt(20));   // 25 * 0.769
     Entity s = spawnAt(*sim, "shielded", 2, 8, 8);
-    m.dealDamage(*sim, s, Fixed::fromInt(30), 0, kNullEntity, 1);
-    CHECK(sim->world().get<game::Unit>(s).hp == Fixed::fromInt(100));        // soaked by the shield
-    m.dealDamage(*sim, s, Fixed::fromInt(30), 0, kNullEntity, 1);
-    CHECK(sim->world().get<game::Unit>(s).hp < Fixed::fromInt(100));
+    m.dealDamage(*sim, s, Real::fromInt(30), 0, kNullEntity, 1);
+    CHECK(sim->world().get<game::Unit>(s).hp == Real::fromInt(100));        // soaked by the shield
+    m.dealDamage(*sim, s, Real::fromInt(30), 0, kNullEntity, 1);
+    CHECK(sim->world().get<game::Unit>(s).hp < Real::fromInt(100));
     run(*sim, 3);
-    CHECK(sim->world().get<game::Shield>(s).value == Fixed::fromInt(50));    // regenerated after the pause
+    CHECK(sim->world().get<game::Shield>(s).value == Real::fromInt(50));    // regenerated after the pause
 }
 
 TEST(orig_hero_skills_limit_free_first_and_revive) {
@@ -358,13 +358,13 @@ TEST(orig_hero_skills_limit_free_first_and_revive) {
       }})";
     auto sim = makeSimJson(rules, flatMap(16, 16, R"(,"entities":[{"type":"hall","owner":1,"pos":[3,3]},{"type":"altar","owner":1,"pos":[8,3]},{"type":"hall","owner":2,"pos":[13,13]}])"));
     auto& m = mod(*sim);
-    auto& eco = m.state(*sim).players[1];
+    auto& eco = sideEconomy(sim->world(), 1);
     Entity altar = findType(*sim, "altar", 1);
     Command t; t.player = 1; t.type = game::kCmdTrain; t.units = {altar}; t.param = m.rules().findType("bm");
     sim->submit(t);
     run(*sim, 2);
     Entity bm = findType(*sim, "bm", 1);
-    CHECK(bm.valid() && stockOf(*sim, 1, "gold") == Fixed::fromInt(2000));   // the first hero is free
+    CHECK(bm.valid() && stockOf(*sim, 1, "gold") == Real::fromInt(2000));   // the first hero is free
     CHECK(sim->world().get<game::Hero>(bm).points == 1);
     CHECK(!m.canCast(*sim, bm, 0));                                          // not learned yet
     CHECK(!m.canTrain(*sim, 1, uint16_t(m.rules().findType("fs"))));         // second hero needs the keep
@@ -375,18 +375,18 @@ TEST(orig_hero_skills_limit_free_first_and_revive) {
     l.param = 0; sim->submit(l);
     run(*sim, 0.2);
     CHECK(sim->world().get<game::Hero>(bm).skill[0] == 1 && m.canCast(*sim, bm, 0));
-    m.addHeroXp(*sim, bm, Fixed::fromInt(25), 1);                            // level 3: two more points
+    m.addHeroXp(*sim, bm, Real::fromInt(25), 1);                            // level 3: two more points
     CHECK(sim->world().get<game::Hero>(bm).points == 2);
-    sim->world().get<game::Unit>(bm).hp = Fixed{};
+    sim->world().get<game::Unit>(bm).hp = Real{};
     run(*sim, 0.2);
     CHECK(eco.deadHeroes.size() == 1 && eco.deadHeroes[0].level == 3);
     auto cost = m.trainCost(*sim, 1, uint16_t(m.rules().findType("bm")));
-    CHECK(cost.size() == 1 && cost[0].value > Fixed::fromInt(279) && cost[0].value < Fixed::fromInt(281));   // 400 * (0.5 + 0.1 * 2)
+    CHECK(cost.size() == 1 && cost[0].value > Real::fromInt(279) && cost[0].value < Real::fromInt(281));   // 400 * (0.5 + 0.1 * 2)
     sim->submit(t);
     run(*sim, 2);
     bm = findType(*sim, "bm", 1);
     CHECK(bm.valid() && sim->world().get<game::Hero>(bm).level == 3 && sim->world().get<game::Hero>(bm).skill[0] == 1);
-    CHECK(stockOf(*sim, 1, "gold") > Fixed::fromInt(1719) && stockOf(*sim, 1, "gold") < Fixed::fromInt(1721));
+    CHECK(stockOf(*sim, 1, "gold") > Real::fromInt(1719) && stockOf(*sim, 1, "gold") < Real::fromInt(1721));
 }
 
 TEST(orig_gatherer_limit_and_upkeep_per_resource) {
@@ -407,8 +407,8 @@ TEST(orig_gatherer_limit_and_upkeep_per_resource) {
     int maxAt = 0;
     for (int i = 0; i < 20 * 20; ++i) { sim->step(); maxAt = std::max(maxAt, m.gatherersAt(*sim, mine)); }
     CHECK(maxAt == 1);
-    CHECK(m.gatherMultFor(*sim, 1, m.rules().findResource("gold")) == Fixed::fromRatio(1, 2));   // 2 supply used
-    CHECK(m.gatherMultFor(*sim, 1, m.rules().findResource("wood")) == Fixed::fromInt(1));
+    CHECK(m.gatherMultFor(*sim, 1, m.rules().findResource("gold")) == Real::fromRatio(1, 2));   // 2 supply used
+    CHECK(m.gatherMultFor(*sim, 1, m.rules().findResource("wood")) == Real::fromInt(1));
 }
 
 TEST(orig_power_field_placement_and_switch_off) {
@@ -421,12 +421,12 @@ TEST(orig_power_field_placement_and_switch_off) {
     auto sim = makeSimJson(rules, flatMap(32, 16, R"(,"entities":[{"type":"pylon","owner":1,"pos":[5,8]},{"type":"gate","owner":1,"pos":[9,8]},{"type":"pylon","owner":2,"pos":[28,8]}])"));
     auto& m = mod(*sim);
     uint16_t gt = uint16_t(m.rules().findType("gate"));
-    CHECK(m.canPlace(*sim, 1, gt, {Fixed::fromInt(7), Fixed{}, Fixed::fromInt(12)}));
-    CHECK(!m.canPlace(*sim, 1, gt, {Fixed::fromInt(20), Fixed{}, Fixed::fromInt(8)}));
+    CHECK(m.canPlace(*sim, 1, gt, {Real::fromInt(7), Real{}, Real::fromInt(12)}));
+    CHECK(!m.canPlace(*sim, 1, gt, {Real::fromInt(20), Real{}, Real::fromInt(8)}));
     run(*sim, 0.2);
     Entity gate = findType(*sim, "gate", 1);
     CHECK(!(sim->world().get<game::Unit>(gate).flags & game::kUnitDisabled));
-    sim->world().get<game::Unit>(findType(*sim, "pylon", 1)).hp = Fixed{};
+    sim->world().get<game::Unit>(findType(*sim, "pylon", 1)).hp = Real{};
     run(*sim, 0.2);
     CHECK(sim->world().get<game::Unit>(gate).flags & game::kUnitDisabled);
 }
@@ -445,7 +445,7 @@ TEST(orig_crews_snipers_and_empty_vehicles) {
     Entity sniper = spawnAt(*sim, "sniper", 1, 6, 8);
     run(*sim, 1.5);
     CHECK(sim->world().get<Owner>(jeep).player == 0);                     // driver shot, vehicle empty
-    sim->world().get<game::Unit>(sniper).hp = Fixed{};
+    sim->world().get<game::Unit>(sniper).hp = Real{};
     Entity robot = spawnAt(*sim, "robot", 1, 9, 8);
     Command c; c.player = 1; c.type = game::kCmdSmart; c.units = {robot}; c.target = jeep;
     sim->submit(c);
@@ -469,7 +469,7 @@ TEST(orig_infection_and_death_payload) {
     CHECK(countType(*sim, "colonist", 1) == 0 && countType(*sim, "walker", 2) == 2);   // the victim rose
     Entity bomb = spawnAt(*sim, "bomb", 1, 20, 4);
     Entity near = spawnAt(*sim, "colonist", 1, 21, 4);
-    sim->world().get<game::Unit>(bomb).hp = Fixed{};
+    sim->world().get<game::Unit>(bomb).hp = Real{};
     run(*sim, 0.2);
     CHECK(!sim->world().alive(near));
 }
@@ -908,12 +908,12 @@ uint64_t flowGroupMatch(bool fields, int* arrived, uint64_t* hash2 = nullptr) {
     auto& m = mod(*sim);
     const int ft = m.rules().findType("footman");
     Command c; c.player = 1; c.type = game::kCmdMove;
-    for (int i = 0; i < 60; ++i) c.units.push_back(m.spawn(*sim, uint16_t(ft), 1, {Fixed::fromInt(6 + i % 8), Fixed{}, Fixed::fromInt(6 + i / 8)}));
-    c.point = {Fixed::fromInt(52), Fixed{}, Fixed::fromInt(40)};
+    for (int i = 0; i < 60; ++i) c.units.push_back(m.spawn(*sim, uint16_t(ft), 1, {Real::fromInt(6 + i % 8), Real{}, Real::fromInt(6 + i / 8)}));
+    c.point = {Real::fromInt(52), Real{}, Real::fromInt(40)};
     sim->submit(c);
     for (int t = 0; t < 20 * 60; ++t) sim->step();
     int n = 0;
-    for (Entity e : c.units) if (sim->world().alive(e) && (sim->world().get<Transform>(e).pos - c.point).xz().length() < Fixed::fromInt(7)) ++n;
+    for (Entity e : c.units) if (sim->world().alive(e) && (sim->world().get<Transform>(e).pos - c.point).xz().length() < Real::fromInt(7)) ++n;
     *arrived = n;
     if (hash2) *hash2 = sim->checksum();
     return sim->checksum();
@@ -998,17 +998,17 @@ CrowdRun crowdRun(int units, uint64_t seed, const std::vector<Command>* replay =
     for (int i = 0; c.units.size() < size_t(units) && i < 24 * 24 * 4; ++i) {
         const int x = 2 + (i % 40) / 2, y = 2 + i / 40;
         if (!g.passable(x, y, game::kLayerGround)) continue;
-        c.units.push_back(m.spawn(*sim, uint16_t(ft), 1, {Fixed::fromInt(x) + Fixed::fromRatio((i & 1) ? 3 : 1, 4), Fixed{}, Fixed::fromInt(y) + Fixed::fromRatio(1, 2)}));
+        c.units.push_back(m.spawn(*sim, uint16_t(ft), 1, {Real::fromInt(x) + Real::fromRatio((i & 1) ? 3 : 1, 4), Real{}, Real::fromInt(y) + Real::fromRatio(1, 2)}));
     }
-    c.point = {Fixed::fromInt(84), Fixed{}, Fixed::fromInt(84)};
+    c.point = {Real::fromInt(84), Real{}, Real::fromInt(84)};
     if (replay) for (const Command& rc : *replay) sim->submit(rc); else sim->submit(c);
     // window from distance and speed: the mean straight distance at walking speed, x1.6, + 20 s to settle
-    Fixed mean{};
+    Real mean{};
     for (Entity e : c.units) mean += (sim->world().get<Transform>(e).pos - c.point).xz().length();
     mean = mean / int64_t(c.units.size());
-    const Fixed speed = m.rules().types[size_t(ft)].speed;
-    const int window = int((mean / speed * Fixed::fromRatio(16, 10)).toInt()) + 20;
-    const Fixed arriveR = Fixed::fromRatio(int64_t(std::sqrt(double(units)) * 60) + 600, 100);
+    const Real speed = m.rules().types[size_t(ft)].speed;
+    const int window = int((mean / speed * Real::fromRatio(16, 10)).toInt()) + 20;
+    const Real arriveR = Real::fromRatio(int64_t(std::sqrt(double(units)) * 60) + 600, 100);
     CrowdRun r;
     for (int t = 0; t < window * 20; ++t) {
         sim->step();
@@ -1057,7 +1057,7 @@ TEST(crowd_blocked_goal_nearest) {
     g.init(80, 80);
     g.block(60, 60, 4, 4, +1);
     std::vector<Vec3> p1, p2;
-    const Vec3 from{Fixed::fromInt(5), Fixed{}, Fixed::fromInt(5)}, to{Fixed::fromInt(62), Fixed{}, Fixed::fromInt(62)};
+    const Vec3 from{Real::fromInt(5), Real{}, Real::fromInt(5)}, to{Real::fromInt(62), Real{}, Real::fromInt(62)};
     g.findPath(from, to, game::kLayerGround, p1);
     g.blockedGoalNearest = true;
     CHECK(!g.findPath(from, to, game::kLayerGround, p2));    // the goal itself stays unreachable
@@ -1337,7 +1337,7 @@ TEST(gen_planet_world_players) {
         Json m;
         CHECK(make(np, 5, "shared", m));
         worldGold = worldGold * 31 + gen::mapHash(m);
-        if (np == 4) { std::printf("  planet world gold %016llx\n", (unsigned long long)worldGold); CHECK(worldGold == NAV_PATH_GOLD_PLANET_GEN); }
+        if (np == 4) { std::printf("  planet world gold %016llx\n", (unsigned long long)worldGold); CHECK(aiverse::test::goldenEq(worldGold, NAV_PATH_GOLD_PLANET_GEN)); }
         const Json& g = m["generated"];
         CHECK(g.getBool("connected"));
         CHECK(int(m["players"].size()) == np);
@@ -1365,7 +1365,7 @@ TEST(gen_planet_world_players) {
         CHECK(run() == run());
         if (np == 2) {
             std::printf("  planet world 2p %016llx\n", (unsigned long long)gen::mapHash(m));
-            CHECK(gen::mapHash(m) == GEN_GOLD_PLANET_WORLD);
+            CHECK(aiverse::test::goldenEq(gen::mapHash(m), GEN_GOLD_PLANET_WORLD));
         }
     }
     Json a, b;
@@ -1380,7 +1380,7 @@ TEST(gen_planet_world_players) {
         SimConfig cfg; cfg.seed = seed;
         Simulation sim(cfg, std::make_unique<game::GameCore>());
         sim.setup(rj, mm);
-        auto* mod = dynamic_cast<game::GameCore*>(&sim.module());
+        auto* mod = sim.module().getIf<game::GameCore>();
         CHECK(mod->surface(sim) != nullptr && mod->generatedMap() != nullptr);
         for (int i = 0; i < 40; ++i) sim.step();
         return sim.checksum();
@@ -1409,7 +1409,7 @@ TEST(match_chat_replays_player_text_to_simulation_script) {
         for (const auto& command : commands) sim->submit(command);
         for (int tick = 0; tick < 5; ++tick) sim->step();
         CHECK(mod(*sim).scripts()->errorCount() == 0);
-        CHECK(mod(*sim).state(*sim).trig.vars["sender_total"] == Fixed::fromInt(3));
+        CHECK(game::triggerState(sim->world()).vars["sender_total"] == Real::fromInt(3));
         return sim->checksum();
     };
     Replay live;
@@ -1464,10 +1464,10 @@ TEST(script_api_basics) {
         every(1, function(tick) state.ticks = (state.ticks or 0) + 1 end)
         on("spawned", function(e) state.last_spawn = e.unit_type end)
     )"}});
-    const Fixed g0 = gold(*sim, 1);
+    const Real g0 = gold(*sim, 1);
     for (int i = 0; i < 45; ++i) sim->step();
-    CHECK(gold(*sim, 1) >= g0 + Fixed::fromInt(100) - Fixed::fromInt(1000));   // started (bots absent: no spending)
-    CHECK(gold(*sim, 1) == g0 + Fixed::fromInt(100));
+    CHECK(gold(*sim, 1) >= g0 + Real::fromInt(100) - Real::fromInt(1000));   // started (bots absent: no spending)
+    CHECK(gold(*sim, 1) == g0 + Real::fromInt(100));
     CHECK(sim->world().count<game::Unit>() > 0);
     CHECK(findType(*sim, "footman", 1).valid());
     CHECK(mod(*sim).scripts()->errorCount() == 0);
@@ -1491,9 +1491,9 @@ TEST(script_sandbox) {
         on("tick", function(tick) if tick == 9 then for k in pairs({[{}] = 1}) do end end end)
     )"}});
     for (int i = 0; i < 12; ++i) sim->step();
-    auto& vars = mod(*sim).state(*sim).trig.vars;
-    CHECK(vars["os_absent"] == Fixed::fromInt(1));
-    CHECK(vars["alive"] == Fixed::fromInt(1));                     // the game and other handlers go on
+    auto& vars = game::triggerState(sim->world()).vars;
+    CHECK(vars["os_absent"] == Real::fromInt(1));
+    CHECK(vars["alive"] == Real::fromInt(1));                     // the game and other handlers go on
     CHECK(scriptLogHas(*sim, "float arithmetic is not allowed"));
     CHECK(scriptLogHas(*sim, "instruction budget exceeded"));
     CHECK(scriptLogHas(*sim, "is a float: use fx("));
@@ -1520,15 +1520,15 @@ TEST(script_state_hashed_and_rollback) {
     )";
     auto a = scriptSim({{"scripts/a.lua", src}});
     auto b = scriptSim({{"scripts/a.lua", src}});
-    mod(*a).state(*a).trig.vars["step"] = Fixed::fromInt(1);
-    mod(*b).state(*b).trig.vars["step"] = Fixed::fromInt(1);
+    game::triggerState(a->world()).vars["step"] = Real::fromInt(1);
+    game::triggerState(b->world()).vars["step"] = Real::fromInt(1);
     for (int i = 0; i < 10; ++i) { a->step(); b->step(); }
     CHECK(a->checksum() == b->checksum());
     // a script-only difference changes the hash
     auto* sb = b->world().resource<game::ScriptStore>();
     const std::string before = sb->state;
-    mod(*b).state(*b).trig.vars["step"] = Fixed::fromInt(2);
-    mod(*a).state(*a).trig.vars["step"] = Fixed::fromInt(2);
+    game::triggerState(b->world()).vars["step"] = Real::fromInt(2);
+    game::triggerState(a->world()).vars["step"] = Real::fromInt(2);
     a->step(); b->step();
     b->checksum();                  // state reaches the world lazily (when observed)
     CHECK(sb->state != before);
@@ -1560,12 +1560,12 @@ TEST(script_data_hooks) {
     SimConfig cfg;
     sim = std::make_unique<Simulation>(cfg, std::make_unique<game::GameCore>());
     sim->setup(rules, Json::parseFile(kSkirmish + "/maps/valley.json"));
-    const Fixed g0 = gold(*sim, 1);
+    const Real g0 = gold(*sim, 1);
     for (int i = 0; i < 25; ++i) sim->step();
     CHECK(gold(*sim, 1) == g0);                                       // condition false
-    mod(*sim).state(*sim).trig.vars["go"] = Fixed::fromInt(1);
+    game::triggerState(sim->world()).vars["go"] = Real::fromInt(1);
     for (int i = 0; i < 20; ++i) sim->step();
-    CHECK(gold(*sim, 1) == g0 + Fixed::fromInt(7));
+    CHECK(gold(*sim, 1) == g0 + Real::fromInt(7));
     CHECK(mod(*sim).scripts()->errorCount() == 0);
     // unknown function reported at load
     rules.set("triggers", Json::parse(R"([{"id": "u", "event": "start", "actions": [{"type": "script", "fn": "nope"}]}])"));
@@ -1632,7 +1632,7 @@ TEST(local_order_feedback_is_delivered_once_without_a_tick) {
     scripts.attach(sim);
     const auto before = sim.checksum();
     std::vector<SimEvent> events{{game::kViewEventOrder, 1, kNullEntity, kNullEntity,
-        game::kCmdAttack, {Fixed{}, Fixed::fromInt(2), Fixed{}}, kCmdQueue}};
+        game::kCmdAttack, {Real{}, Real::fromInt(2), Real{}}, kCmdQueue}};
     scripts.queueLocalOrder(events.front());
     scripts.update(sim, .016f);
     const auto requests = scripts.takeRequests();
@@ -1666,7 +1666,7 @@ TEST(structure_upgrade_appearance_projects_only_active_production) {
     source.structure = true;
     game::Production production;
     production.queue.push_back({1, {}, {}, false});
-    production.queue.push_back({2, Fixed::fromRatio(1, 4), {}, true});
+    production.queue.push_back({2, Real::fromRatio(1, 4), {}, true});
     auto project = [&] {
         game::SceneObject object;
         game::projectProductionAppearance(object, rules, production);
@@ -1678,7 +1678,7 @@ TEST(structure_upgrade_appearance_projects_only_active_production) {
     source.queueSlots = 2;
     auto preview = project();
     CHECK(preview.type == 0 && preview.modelType() == 2 && preview.build == .25f);
-    production.queue.back().progress = Fixed{};
+    production.queue.back().progress = Real{};
     CHECK(project().modelType() == 2 && project().build == 0);
     production.queue.pop_back();
     CHECK(project().modelType() == 0 && project().build == 1);
@@ -1703,7 +1703,7 @@ TEST(script_view_scripts) {
     ref.setup(rules, map);
     CHECK(before == ref.checksum());
     int t = mod(sim).rules().findType("footman");
-    mod(sim).spawn(sim, uint16_t(t), 1, {Fixed::fromInt(10), Fixed{}, Fixed::fromInt(10)});
+    mod(sim).spawn(sim, uint16_t(t), 1, {Real::fromInt(10), Real{}, Real::fromInt(10)});
     sim.step(); ref.step();
     vs.update(sim, 0.016f);
     auto req = vs.takeRequests();
@@ -1720,14 +1720,14 @@ TEST(script_std_sell_refund) {   // lua/commands.lua: same formula as the former
     auto& u = sim->world().get<game::Unit>(hall);
     u.hp = u.hp / 3;
     const game::UnitType& t = m.rules().types[u.type];
-    const Fixed frac = m.rules().sellRefund * (u.hp / fxMax(t.maxHp, Fixed::fromInt(1)));
-    const Fixed g0 = gold(*sim, 1);
-    Fixed expect = g0;
+    const Real frac = m.rules().sellRefund * (u.hp / fxMax(t.maxHp, Real::fromInt(1)));
+    const Real g0 = gold(*sim, 1);
+    Real expect = g0;
     for (auto& c : t.cost) if (m.rules().resources[c.res].id == "gold") expect += c.value * frac;
     Command c; c.player = 1; c.type = game::kCmdSell; c.units = {hall};
     m.applyCommand(*sim, c);
     CHECK(gold(*sim, 1) == expect && expect > g0);
-    CHECK(sim->world().get<game::Unit>(hall).hp.raw == 0);
+    CHECK(sim->world().get<game::Unit>(hall).hp == Real{});
     CHECK(m.scripts()->errorCount() == 0);
 }
 
@@ -1818,7 +1818,7 @@ TEST(lua_lab_prototypes) {
     auto countType = [](Simulation& sim, const char* id) {
         const int t = mod(sim).rules().findType(id);
         int n = 0;
-        sim.world().each<game::Unit>([&](Entity, game::Unit& u) { if (u.type == t && u.hp.raw > 0) ++n; });
+        sim.world().each<game::Unit>([&](Entity, game::Unit& u) { if (u.type == t && u.hp > Real{}) ++n; });
         return n;
     };
     auto sim = luaLabGame(3);
@@ -1829,19 +1829,19 @@ TEST(lua_lab_prototypes) {
     Entity p = findType(*sim, "peasant", 1);
     CHECK(p.valid());
     const Vec3 at = sim->world().get<Transform>(p).pos;
-    Command mv; mv.player = 1; mv.type = game::kCmdMove; mv.units = {p}; mv.point = at + Vec3{Fixed::fromInt(6), Fixed{}, Fixed{}};
+    Command mv; mv.player = 1; mv.type = game::kCmdMove; mv.units = {p}; mv.point = at + Vec3{Real::fromInt(6), Real{}, Real{}};
     m.applyCommand(*sim, mv);
     for (int i = 0; i < 20 * 5; ++i) sim->step();
-    CHECK(dist2DTest(sim->world().get<Transform>(p).pos, at) > Fixed::fromInt(3));
+    CHECK(dist2DTest(sim->world().get<Transform>(p).pos, at) > Real::fromInt(3));
     Command rw; rw.player = 1; rw.type = game::kCmdPlayerAbility; rw.param = m.rules().findPlayerAbility("rewind");
     m.applyCommand(*sim, rw);
     for (int i = 0; i < 20 * 2; ++i) sim->step();
-    CHECK(dist2DTest(sim->world().get<Transform>(p).pos, at) < Fixed::fromInt(2));
+    CHECK(dist2DTest(sim->world().get<Transform>(p).pos, at) < Real::fromInt(2));
     const int trees0 = countType(*sim, "tree");
     // ignite a forest corner (player ability with a script effect = a custom command from the UI)
     Command c; c.player = 1; c.type = game::kCmdPlayerAbility; c.param = m.rules().findPlayerAbility("ignite");
-    c.point = {Fixed::fromRatio(5, 2), Fixed{}, Fixed::fromRatio(3, 2)};
-    m.addResource(*sim, 1, uint16_t(m.rules().findResource("gold")), Fixed::fromInt(1000));
+    c.point = {Real::fromRatio(5, 2), Real{}, Real::fromRatio(3, 2)};
+    m.addResource(*sim, 1, uint16_t(m.rules().findResource("gold")), Real::fromInt(1000));
     m.applyCommand(*sim, c);
     for (int i = 0; i < 20 * 20; ++i) sim->step();
     CHECK(countType(*sim, "fire") > 0 || countType(*sim, "tree") < trees0);
@@ -1922,19 +1922,25 @@ TEST(script_g3_entity_data) {
     Entity some;
     a->world().each<game::ScriptData>([&](Entity e, game::ScriptData&) { if (!some.valid()) some = e; });
     CHECK(some.valid());
-    a->world().get<game::Unit>(some).hp = Fixed{};
+    a->world().get<game::Unit>(some).hp = Real{};
     for (int i = 0; i < 3; ++i) a->step();
     CHECK(!a->world().alive(some));
     CHECK(mod(*a).scripts()->errorCount() == 0 && mod(*c).scripts()->errorCount() == 0);
 }
 
-TEST(script_g3_state_lazy_flush) {   // state is written into the world only when observed, still exact
+TEST(script_g3_state_flushed_every_tick) {   // ECS-only E4.3: system "scripts.flush" writes state each tick
     auto a = scriptSim({{"scripts/d.lua", kDataScript}});
     for (int i = 0; i < 50; ++i) a->step();
     auto* st = a->world().resource<game::ScriptStore>();
-    const std::string before = st->state;          // last flush: setup
-    a->checksum();                                 // flushes
-    CHECK(st->state != before);
+    const std::string after50 = st->state;         // written by the tick itself, not by an observer
+    CHECK(game::script::blobHasKey(after50, "ticks"));
+    a->checksum();                                 // nothing left to flush
+    CHECK(st->state == after50);
+    std::vector<std::string> blobs;
+    a->world().each<game::ScriptData>([&](Entity, game::ScriptData& d) { blobs.push_back(d.blob); });
+    CHECK(!blobs.empty());
+    a->step();                                     // the next tick lands without an observer
+    CHECK(st->state != after50);
     // a value that can't be stored is left out, logged, and the game goes on
     auto b = scriptSim({{"scripts/e.lua", "on('tick', function(t) state.f = function() end; state.n = t end)"}});
     for (int i = 0; i < 5; ++i) b->step();
@@ -2200,7 +2206,7 @@ TEST(region_swipe_commands_and_cancellation) {
     std::vector<Command> cmds;
     swipe.begin({1,0,1});swipe.move({3,0,1});CHECK(swipe.sources.size()==2);
     swipe.move({5,0,1});CHECK(swipe.valid());swipe.release(1,[&](Command c){cmds.push_back(c);});
-    CHECK(cmds.size()==2);CHECK(cmds[0].type==game::kCmdAbility);CHECK(cmds[0].point.x==Fixed::fromInt(5));
+    CHECK(cmds.size()==2);CHECK(cmds[0].type==game::kCmdAbility);CHECK(cmds[0].point.x==Real::fromInt(5));
     CHECK(sim.checksum()==checksum);CHECK(swipe.arrows.size()==2);
     swipe.begin({1,0,1});swipe.release(2,[&](Command c){cmds.push_back(c);});CHECK(cmds.size()==2);
     swipe.begin({1,0,1});swipe.cursor={-1,0,-1};CHECK(!swipe.valid());swipe.release(2,[&](Command c){cmds.push_back(c);});CHECK(cmds.size()==2);
@@ -2215,7 +2221,7 @@ TEST(region_dispatch_preview_nearest_percentage) {
     for(int c=0;c<24;++c)grid.territory[size_t(c)]=c%6<3?1:2;
     game::RegionSwipe swipe;swipe.configure(Json::parse(R"({"controls":{"mode":"regionSwipe","anchorTag":"zone","unitTag":"soldier","dispatchAbilities":["send","send","send"]}})"));
     swipe.refresh(*sim,mod(*sim),1);auto hash=sim->checksum();swipe.begin({1,0,2});swipe.move({4,0,2});
-    CHECK(swipe.preview().size()==1);CHECK(swipe.preview()[0].x==Fixed::fromRatio(5,2));
+    CHECK(swipe.preview().size()==1);CHECK(swipe.preview()[0].x==Real::fromRatio(5,2));
     swipe.ratio=100;CHECK(swipe.preview().size()==2);CHECK(swipe.count()==2);CHECK(sim->checksum()==hash);
     swipe.cancel();CHECK(swipe.preview().empty());
 }
@@ -2227,13 +2233,13 @@ TEST(region_dispatch_preview_excludes_accepted) {
     for(int c=0;c<24;++c)grid.territory[size_t(c)]=c%6<3?1:2;
     game::RegionSwipe swipe;swipe.configure(Json::parse(R"({"controls":{"mode":"regionSwipe","anchorTag":"zone","unitTag":"soldier","orderTargetCellVariablePrefix":"dispatch_","dispatchAbilities":["send","send","send"]}})"));
     swipe.refresh(*sim,mod(*sim),1);auto hash=sim->checksum();swipe.begin({1,0,2});swipe.move({4,0,2});
-    CHECK(swipe.preview().size()==1);CHECK(swipe.preview()[0].x==Fixed::fromRatio(5,2));
+    CHECK(swipe.preview().size()==1);CHECK(swipe.preview()[0].x==Real::fromRatio(5,2));
     CHECK(sim->checksum()==hash);
     const auto sent=swipe.preview()[0].entity;
-    mod(*sim).state(*sim).trig.vars["dispatch_"+std::to_string(sent.index)]=Fixed::fromInt(17);
+    game::triggerState(sim->world()).vars["dispatch_"+std::to_string(sent.index)]=Real::fromInt(17);
     sim->step();swipe.refresh(*sim,mod(*sim),1);
     CHECK(swipe.accepted().size()==1);CHECK(swipe.accepted()[0].entity==sent);
-    CHECK(swipe.preview().size()==1);CHECK(swipe.preview()[0].x==Fixed::fromRatio(3,2));
+    CHECK(swipe.preview().size()==1);CHECK(swipe.preview()[0].x==Real::fromRatio(3,2));
     CHECK(swipe.preview()[0].entity!=sent);CHECK(swipe.count()==1);
     swipe.cancel();CHECK(swipe.accepted().empty());CHECK(swipe.preview().empty());
 }
@@ -2265,13 +2271,13 @@ TEST(script_hud_player_binding_and_invalid_option) {
         "scriptHud":[{"title":"title","visibleVar":"open_{player}","items":[
         {"optionVar":"choice_{player}","options":"cards","ability":"choose","enabledVar":"ready_{player}","args":{"gold":"gold_{player}"}}]}]})");
     i18n::Localization loc;loc.addTable("en",Json::parse(R"({"title":"Draft","card":"Buy {gold}","tip":"A card"})"));loc.setLanguage("en");
-    auto& gs=mod(*sim).state(*sim);gs.trig.vars["open_1"]=1_fx;gs.trig.vars["choice_1"]=1_fx;gs.trig.vars["gold_1"]=110_fx;
+    game::triggerState(sim->world()).vars["open_1"]=1_fx;game::triggerState(sim->world()).vars["choice_1"]=1_fx;game::triggerState(sim->world()).vars["gold_1"]=110_fx;
     const auto hash=sim->checksum();
-    auto panels=game::scriptHud(manifest,gs,mod(*sim).rules(),1,loc);
+    auto panels=game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),1,loc);
     CHECK(panels.size()==1);CHECK(panels[0].items.size()==1);
     CHECK(panels[0].items[0].label=="Buy 110");CHECK(!panels[0].items[0].enabled);CHECK(panels[0].items[0].ability==0);
-    CHECK(game::scriptHud(manifest,gs,mod(*sim).rules(),2,loc).empty());CHECK(sim->checksum()==hash);
-    gs.trig.vars["choice_1"]=99_fx;CHECK(game::scriptHud(manifest,gs,mod(*sim).rules(),1,loc).empty());
+    CHECK(game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),2,loc).empty());CHECK(sim->checksum()==hash);
+    game::triggerState(sim->world()).vars["choice_1"]=99_fx;CHECK(game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),1,loc).empty());
     CHECK(game::scriptHudAbility(manifest,"choose"));CHECK(!game::scriptHudAbility(manifest,"other"));
 }
 
@@ -2281,7 +2287,7 @@ TEST(script_hud_targeted_action_binding) {
     const auto manifest=Json::parse(R"({"scriptHud":[{"title":"Support","items":[{"label":"Strike","ability":"strike"},{"label":"Status"}]}]})");
     i18n::Localization loc;
     const auto hash=sim->checksum();
-    const auto panels=game::scriptHud(manifest,mod(*sim).state(*sim),mod(*sim).rules(),1,loc);
+    const auto panels=game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),1,loc);
     CHECK(panels.size()==1);CHECK(panels[0].items[0].pointTarget);CHECK(panels[0].items[0].ability==0);
     CHECK(!panels[0].items[1].pointTarget);CHECK(panels[0].items[1].ability==-1);CHECK(sim->checksum()==hash);
 }
@@ -2289,13 +2295,13 @@ TEST(script_hud_targeted_action_binding) {
 TEST(script_hud_card_layout_and_cooldown) {
     auto sim=makeSimJson(R"({"types":{"unit":{"hp":10}}})",R"({"size":[4,4],"players":[{},{}]})",3);
     const auto manifest=Json::parse(R"({"scriptHud":[{"layout":"cards","items":[{"label":"Choice","image":"ui/card.png"}]},{"layout":"support","items":[{"label":"Support","cooldownVar":"left_{player}","durationVar":"total_{player}"}]}]})");
-    auto& gs=mod(*sim).state(*sim);gs.trig.vars["left_1"]=15_fx;gs.trig.vars["total_1"]=30_fx;
+    game::triggerState(sim->world()).vars["left_1"]=15_fx;game::triggerState(sim->world()).vars["total_1"]=30_fx;
     i18n::Localization loc;loc.addTable("en",Json::parse(R"({"hud.ready":"Ready","hud.cooldown_seconds":"{seconds}s"})"));loc.setLanguage("en");
-    const auto hash=sim->checksum();auto panels=game::scriptHud(manifest,gs,mod(*sim).rules(),1,loc);
+    const auto hash=sim->checksum();auto panels=game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),1,loc);
     CHECK(panels[0].layout=="support");CHECK(panels[0].items[0].progress==.5f);CHECK(panels[0].items[0].status=="15s");
     CHECK(panels[1].items[0].image=="ui/card.png");CHECK(sim->checksum()==hash);
-    gs.trig.vars["left_1"]=0_fx;gs.trig.vars["total_1"]=0_fx;
-    panels=game::scriptHud(manifest,gs,mod(*sim).rules(),1,loc);
+    game::triggerState(sim->world()).vars["left_1"]=0_fx;game::triggerState(sim->world()).vars["total_1"]=0_fx;
+    panels=game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),1,loc);
     CHECK(panels[0].items[0].progress==1.f);CHECK(panels[0].items[0].status=="Ready");
 }
 
@@ -2363,7 +2369,7 @@ end)
 )LUA"));rules.set("$scriptSources",sources);
     Json map=Json::parseFile(kSkirmish+"/maps/valley.json");
     Simulation sim(SimConfig{},std::make_unique<game::GameCore>());sim.setup(rules,map);
-    auto& vars=mod(sim).state(sim).trig.vars;
+    auto& vars=game::triggerState(sim.world()).vars;
     vars["rail_revision"]=1_fx;vars["rail_count"]=1_fx;vars["rail_a_1"]=970_fx;vars["rail_b_1"]=971_fx;
     game::ViewScripts view;CHECK(view.load(sim,rules,map,1));view.update(sim,.016f);
     for(auto& e:view.log())if(e.error)std::printf("route view error: %s\n",e.text.c_str());
@@ -2456,7 +2462,7 @@ TEST(script_initial_vars_setup_validation_and_hash) {
     auto run = [&](const Json& m) {
         auto sim = std::make_unique<Simulation>(SimConfig{}, std::make_unique<game::GameCore>());
         sim->setup(rules, m);
-        CHECK(mod(*sim).state(*sim).trig.vars.at("loadout.support") == Fixed::fromInt(3));
+        CHECK(game::triggerState(sim->world()).vars.at("loadout.support") == Real::fromInt(3));
         for (int i = 0; i < 20; ++i) sim->step();
         return sim->checksum();
     };
@@ -2481,16 +2487,16 @@ TEST(region_swipe_single_unit_command) {
     swipe.ratio=35;CHECK(swipe.count()==1);swipe.ratio=100;CHECK(swipe.count()==1);
     std::vector<Command> cmds;swipe.release(1,[&](Command c){cmds.push_back(c);});
     CHECK(cmds.size()==1);CHECK(cmds[0].units.size()==1);CHECK(cmds[0].units[0]==caster);CHECK(cmds[0].param==0);
-    CHECK(cmds[0].point.x==Fixed::fromInt(5));CHECK(swipe.arrows[0].from.z==1);CHECK(sim->checksum()==hash);
+    CHECK(cmds[0].point.x==Real::fromInt(5));CHECK(swipe.arrows[0].from.z==1);CHECK(sim->checksum()==hash);
     // A same-tick refresh must invalidate both preview selection and accepted orders.
-    mod(*sim).state(*sim).trig.vars["dispatch_"+std::to_string(caster.index)]=Fixed::fromInt(18);
+    game::triggerState(sim->world()).vars["dispatch_"+std::to_string(caster.index)]=Real::fromInt(18);
     swipe.refresh(*sim,mod(*sim),1);swipe.begin({1,0,1});swipe.move({5,0,2});
     CHECK(!swipe.valid());CHECK(swipe.preview().empty());CHECK(swipe.accepted().size()==1);
     swipe.release(2,[&](Command c){cmds.push_back(c);});CHECK(cmds.size()==1);
     swipe.begin({5,0,1});CHECK(!swipe.dragging);
     swipe.begin({1,0,1});swipe.move({-1,0,-1});swipe.release(2,[&](Command c){cmds.push_back(c);});CHECK(cmds.size()==1);
     // Death during the gesture cancels instead of silently dispatching the region.
-    swipe.begin({1,0,1});sim->world().get<game::Unit>(caster).hp=Fixed{};swipe.refresh(*sim,mod(*sim),1);
+    swipe.begin({1,0,1});sim->world().get<game::Unit>(caster).hp=Real{};swipe.refresh(*sim,mod(*sim),1);
     CHECK(!swipe.dragging);swipe.move({5,0,2});swipe.release(2,[&](Command c){cmds.push_back(c);});CHECK(cmds.size()==1);
     // Away from the unit, ordinary multi-source region dispatch still applies.
     swipe.begin({1,0,3});swipe.move({3,0,3});swipe.move({5,0,3});
@@ -2507,7 +2513,7 @@ TEST(region_swipe_connected_ownership_domains) {
     swipe.refresh(*sim,mod(*sim),1);
     CHECK(swipe.region(.5f,.5f)==swipe.region(2.5f,.5f));CHECK(swipe.region(4.5f,.5f)==swipe.region(6.5f,.5f));
     swipe.begin({.5f,0,.5f});swipe.move({2.5f,0,.5f});swipe.move({6.5f,0,.5f});CHECK(swipe.sources.size()==1);CHECK(swipe.valid());
-    CHECK(swipe.count()==1);CHECK(swipe.preview()[0].x==Fixed::fromRatio(7,2));
+    CHECK(swipe.count()==1);CHECK(swipe.preview()[0].x==Real::fromRatio(7,2));
     int commands=0;swipe.release(0,[&](Command){++commands;});CHECK(commands==1);CHECK(grid.region==original);CHECK(sim->checksum()==hash);
     // A lost bridge splits command domains even when original region IDs do not change.
     for(int z=0;z<4;++z)grid.territory[size_t(z*8+2)]=2;
@@ -2530,12 +2536,12 @@ TEST(region_swipe_air_island_order) {
     swipe.begin({1,0,3});swipe.move({5,0,2});CHECK(!swipe.valid());CHECK(swipe.preview().empty());
     swipe.begin({1,0,1});swipe.move({3,0,2});CHECK(!swipe.valid());CHECK(sim->checksum()==hash);
     // A flyer can be selected and redirected while over water.
-    sim->world().get<Transform>(flyer).pos.x=Fixed::fromInt(3);
+    sim->world().get<Transform>(flyer).pos.x=Real::fromInt(3);
     swipe.refresh(*sim,mod(*sim),1);swipe.begin({3,0,1});swipe.move({1,0,2});CHECK(swipe.valid());
     swipe.release(0,[&](Command c){++sent;CHECK(c.units[0]==flyer);});CHECK(sent==2);
     // Existing games retain their ground-connectivity restriction by default.
     auto controls=config["controls"];controls.set("singleUnitAirRoutes",Json::fromBool(false));config.set("controls",controls);swipe.configure(config);
-    sim->world().get<Transform>(flyer).pos.x=Fixed::fromInt(1);
+    sim->world().get<Transform>(flyer).pos.x=Real::fromInt(1);
     swipe.refresh(*sim,mod(*sim),1);swipe.begin({1,0,1});swipe.move({5,0,2});CHECK(!swipe.valid());
 }
 
@@ -2570,7 +2576,7 @@ TEST(region_swipe_arrows_start_at_gesture) {
     std::vector<Command> cmds;
     swipe.begin({0.5f,0,2.5f});swipe.move({2.5f,0,3.5f});CHECK(swipe.sources.size()==2);
     swipe.move({5,0,1});CHECK(swipe.valid());swipe.release(1,[&](Command c){cmds.push_back(c);});
-    CHECK(cmds.size()==2);CHECK(cmds[0].type==game::kCmdAbility);CHECK(cmds[0].point.x==Fixed::fromInt(5));
+    CHECK(cmds.size()==2);CHECK(cmds[0].type==game::kCmdAbility);CHECK(cmds[0].point.x==Real::fromInt(5));
     CHECK(sim.checksum()==checksum);CHECK(swipe.arrows.size()==2);
     CHECK(swipe.arrows[0].from.x==0.5f);CHECK(swipe.arrows[0].from.z==2.5f);
     CHECK(swipe.arrows[1].from.x==2.5f);CHECK(swipe.arrows[1].from.z==3.5f);
@@ -2905,15 +2911,15 @@ TEST(entity_action_controls_preserve_source_and_cancel_invalid_drags) {
     CHECK(controls.press(camera,640,480,boxes[0].x+10,boxes[0].y+10));CHECK(!controls.active());
     CHECK(!controls.press(camera,640,480,-10,-10));
     CHECK(!controls.begin(a,"launch"));
-    auto& vars=mod(*sim).state(*sim).trig.vars;
-    for(auto e:{a,b}) {vars["ready_"+std::to_string(e.packed())]=Fixed::fromInt(1);vars["total_"+std::to_string(e.packed())]=Fixed::fromInt(20);}
-    vars["cost_"+std::to_string(b.packed())]=Fixed::fromInt(300);
-    vars["left_"+std::to_string(b.packed())]=Fixed::fromInt(5);
+    auto& vars=game::triggerState(sim->world()).vars;
+    for(auto e:{a,b}) {vars["ready_"+std::to_string(e.packed())]=Real::fromInt(1);vars["total_"+std::to_string(e.packed())]=Real::fromInt(20);}
+    vars["cost_"+std::to_string(b.packed())]=Real::fromInt(300);
+    vars["left_"+std::to_string(b.packed())]=Real::fromInt(5);
     controls.refresh(*sim,mod(*sim),1,defs);const auto hash=sim->checksum();
     CHECK(controls.items()[0].cost==0);CHECK(controls.items()[1].cost==300);CHECK(controls.items()[1].progress()==.75f);
     CHECK(controls.begin(b,"launch"));controls.refresh(*sim,mod(*sim),1,defs);
     auto cmd=controls.release({7,0,2},true,true);CHECK(cmd.has_value());
-    CHECK(cmd->type==game::kCmdAbility);CHECK(cmd->units.size()==1 && cmd->units[0]==b);CHECK(cmd->param==0);CHECK(cmd->point.x==Fixed::fromInt(7));
+    CHECK(cmd->type==game::kCmdAbility);CHECK(cmd->units.size()==1 && cmd->units[0]==b);CHECK(cmd->param==0);CHECK(cmd->point.x==Real::fromInt(7));
     CHECK(!controls.active());CHECK(sim->checksum()==hash);
     for(int reason=0;reason<4;++reason){
         CHECK(controls.begin(a,"launch"));
@@ -2921,12 +2927,12 @@ TEST(entity_action_controls_preserve_source_and_cancel_invalid_drags) {
         CHECK(!invalid);CHECK(!controls.active());
     }
     CHECK(controls.begin(a,"launch"));controls.cancel();CHECK(!controls.release({2,0,2},true,true));
-    CHECK(controls.begin(a,"launch"));vars["ready_"+std::to_string(a.packed())]=Fixed{};
+    CHECK(controls.begin(a,"launch"));vars["ready_"+std::to_string(a.packed())]=Real{};
     controls.refresh(*sim,mod(*sim),1,defs);CHECK(!controls.active());CHECK(!controls.release({2,0,2},true,true));
     CHECK(controls.begin(b,"launch"));sim->world().get<Owner>(b).player=2;
     controls.refresh(*sim,mod(*sim),1,defs);CHECK(!controls.active());CHECK(controls.items().size()==1);
-    vars["ready_"+std::to_string(a.packed())]=Fixed::fromInt(1);controls.refresh(*sim,mod(*sim),1,defs);
-    CHECK(controls.begin(a,"launch"));sim->world().get<game::Unit>(a).hp=Fixed{};
+    vars["ready_"+std::to_string(a.packed())]=Real::fromInt(1);controls.refresh(*sim,mod(*sim),1,defs);
+    CHECK(controls.begin(a,"launch"));sim->world().get<game::Unit>(a).hp=Real{};
     controls.refresh(*sim,mod(*sim),1,defs);CHECK(!controls.active());CHECK(controls.items().empty());
     controls.refresh(*sim,mod(*sim),0,defs);CHECK(controls.items().empty());
 }
@@ -2996,28 +3002,28 @@ TEST(entity_action_fractional_progress_binding) {
     game::EntityActionControls controls;controls.refresh(*sim,mod(*sim),1,defs);
     CHECK(controls.items().size()==1);
     const auto suffix=std::to_string(controls.items()[0].entity.packed());
-    auto& vars=mod(*sim).state(*sim).trig.vars;
-    vars["left_"+suffix]=Fixed::fromInt(5);vars["total_"+suffix]=Fixed::fromInt(20);
+    auto& vars=game::triggerState(sim->world()).vars;
+    vars["left_"+suffix]=Real::fromInt(5);vars["total_"+suffix]=Real::fromInt(20);
     controls.refresh(*sim,mod(*sim),1,defs);CHECK(controls.items()[0].progress()==.75f);
-    vars["charge_"+suffix]=Fixed::fromRatio(151,200);
+    vars["charge_"+suffix]=Real::fromRatio(151,200);
     const auto hash=sim->checksum();controls.refresh(*sim,mod(*sim),1,defs);
     CHECK(std::abs(controls.items()[0].progress()-.755f)<.00002f);CHECK(sim->checksum()==hash);
-    vars["charge_"+suffix]=Fixed::fromInt(3);controls.refresh(*sim,mod(*sim),1,defs);CHECK(controls.items()[0].progress()==1.f);
-    vars["charge_"+suffix]=Fixed::fromInt(-2);controls.refresh(*sim,mod(*sim),1,defs);CHECK(controls.items()[0].progress()==0.f);
+    vars["charge_"+suffix]=Real::fromInt(3);controls.refresh(*sim,mod(*sim),1,defs);CHECK(controls.items()[0].progress()==1.f);
+    vars["charge_"+suffix]=Real::fromInt(-2);controls.refresh(*sim,mod(*sim),1,defs);CHECK(controls.items()[0].progress()==0.f);
 }
 
 #include "engine/view/game/WorldCounters.h"
 TEST(world_counter_script_bindings) {
-    std::map<std::string,Fixed> vars{{"on",Fixed::fromInt(1)},{"count_7",Fixed::fromInt(12)},
-        {"x_7",Fixed::fromRatio(3,2)},{"z_7",Fixed::fromInt(4)},{"visible_7",Fixed::fromInt(1)},
-        {"count_8",Fixed::fromInt(99)},{"x_8",Fixed::fromInt(9)},{"z_8",Fixed::fromInt(9)}};
+    std::map<std::string,Real> vars{{"on",Real::fromInt(1)},{"count_7",Real::fromInt(12)},
+        {"x_7",Real::fromRatio(3,2)},{"z_7",Real::fromInt(4)},{"visible_7",Real::fromInt(1)},
+        {"count_8",Real::fromInt(99)},{"x_8",Real::fromInt(9)},{"z_8",Real::fromInt(9)}};
     auto defs=Json::parse(R"([{"enabledVar":"on","valuePrefix":"count_","xPrefix":"x_","zPrefix":"z_","visiblePrefix":"visible_","height":0.2}])");
     const auto original=vars;auto labels=game::worldCounters(vars,defs);
     CHECK(labels.size()==1);CHECK(labels[0].value==12);CHECK(labels[0].position.x==1.5f);CHECK(labels[0].position.z==4.f);CHECK(vars==original);
-    vars["count_7"]=Fixed{};labels=game::worldCounters(vars,defs);CHECK(labels.size()==1&&labels[0].value==0);
-    vars["visible_7"]=Fixed{};CHECK(game::worldCounters(vars,defs).empty());
-    vars["visible_7"]=Fixed::fromInt(1);vars.erase("x_7");CHECK(game::worldCounters(vars,defs).empty());
-    vars=original;vars["on"]=Fixed{};CHECK(game::worldCounters(vars,defs).empty());
+    vars["count_7"]=Real{};labels=game::worldCounters(vars,defs);CHECK(labels.size()==1&&labels[0].value==0);
+    vars["visible_7"]=Real{};CHECK(game::worldCounters(vars,defs).empty());
+    vars["visible_7"]=Real::fromInt(1);vars.erase("x_7");CHECK(game::worldCounters(vars,defs).empty());
+    vars=original;vars["on"]=Real{};CHECK(game::worldCounters(vars,defs).empty());
     CHECK(game::worldCounters(original,Json{}).empty());
     CHECK(game::worldCounters(original,Json::parse(R"([{"valuePrefix":"count_"}])")).empty());
 }
@@ -3030,16 +3036,16 @@ TEST(region_swipe_scripted_groups_and_source_anchor) {
     const auto original=gs.grid.region;
     game::RegionSwipe swipe;swipe.configure(Json::parse(R"({"controls":{"mode":"regionSwipe","mergeConnectedTerritory":true,"anchorTag":"zone","dispatchAbilities":["send","send","send"],"regionGroups":{"enabledVar":"groups_on","groupPrefix":"group_"}}})"));
     swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(.5f,.5f)==swipe.region(4.5f,.5f));
-    gs.trig.vars["groups_on"]=Fixed::fromInt(1);gs.trig.vars["group_0"]=Fixed::fromInt(1);gs.trig.vars["group_2"]=Fixed::fromInt(1);
+    game::triggerState(sim->world()).vars["groups_on"]=Real::fromInt(1);game::triggerState(sim->world()).vars["group_0"]=Real::fromInt(1);game::triggerState(sim->world()).vars["group_2"]=Real::fromInt(1);
     const auto checksum=sim->checksum();swipe.refresh(*sim,mod(*sim),1);
     CHECK(swipe.region(.5f,.5f)==swipe.region(2.5f,.5f));CHECK(swipe.region(.5f,.5f)!=swipe.region(4.5f,.5f));
     swipe.begin({2.5f,0,.5f});swipe.move({.5f,0,.5f});CHECK(swipe.sources.size()==1);
     swipe.move({6.5f,0,.5f});CHECK(swipe.valid());int commands=0;
-    swipe.release(0,[&](Command command){++commands;const auto& t=sim->world().get<Transform>(command.units[0]);CHECK(t.pos.x==Fixed::fromRatio(5,2));});
+    swipe.release(0,[&](Command command){++commands;const auto& t=sim->world().get<Transform>(command.units[0]);CHECK(t.pos.x==Real::fromRatio(5,2));});
     CHECK(commands==1);CHECK(gs.grid.region==original);CHECK(sim->checksum()==checksum);
-    gs.trig.vars["group_2"]=Fixed::fromInt(9999);swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(.5f,.5f)!=swipe.region(2.5f,.5f));
-    gs.trig.vars["group_2"]=Fixed::fromInt(7);swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(2.5f,.5f)!=swipe.region(6.5f,.5f));
-    gs.trig.vars["groups_on"]=Fixed{};swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(.5f,.5f)==swipe.region(4.5f,.5f));
+    game::triggerState(sim->world()).vars["group_2"]=Real::fromInt(9999);swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(.5f,.5f)!=swipe.region(2.5f,.5f));
+    game::triggerState(sim->world()).vars["group_2"]=Real::fromInt(7);swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(2.5f,.5f)!=swipe.region(6.5f,.5f));
+    game::triggerState(sim->world()).vars["groups_on"]=Real{};swipe.refresh(*sim,mod(*sim),1);CHECK(swipe.region(.5f,.5f)==swipe.region(4.5f,.5f));
 }
 
 TEST(region_preview_virtual_reserve_and_physical_ranking) {
@@ -3047,19 +3053,19 @@ TEST(region_preview_virtual_reserve_and_physical_ranking) {
         R"({"size":[8,4],"regions":{"rows":["AABBCCDD","AABBCCDD","AABBCCDD","AABBCCDD"]},"players":[{},{}],"entities":[{"type":"base","owner":1,"pos":[0.5,0.5]},{"type":"base","owner":1,"pos":[2.5,0.5]},{"type":"base","owner":1,"pos":[4.5,0.5]},{"type":"base","owner":2,"pos":[6.5,0.5]},{"type":"soldier","owner":1,"pos":[3.5,0.5]},{"type":"soldier","owner":1,"pos":[3.5,1.5]},{"type":"soldier","owner":1,"pos":[3.5,2.5]},{"type":"soldier","owner":1,"pos":[3.5,3.5]},{"type":"elite","owner":1,"pos":[3.5,0.5]}]})",3);
     auto& gs=mod(*sim).state(*sim);gs.grid.territory.resize(32);
     for(int c=0;c<32;++c)gs.grid.territory[size_t(c)]=c%8<6?1:2;
-    gs.trig.vars["on"]=Fixed::fromInt(1);gs.trig.vars["group_0"]=Fixed::fromInt(1);gs.trig.vars["group_2"]=Fixed::fromInt(1);
-    gs.trig.vars["reserve_0"]=Fixed::fromInt(8);gs.trig.vars["origin_0_6"]=Fixed::fromInt(1);
+    game::triggerState(sim->world()).vars["on"]=Real::fromInt(1);game::triggerState(sim->world()).vars["group_0"]=Real::fromInt(1);game::triggerState(sim->world()).vars["group_2"]=Real::fromInt(1);
+    game::triggerState(sim->world()).vars["reserve_0"]=Real::fromInt(8);game::triggerState(sim->world()).vars["origin_0_6"]=Real::fromInt(1);
     game::RegionSwipe swipe;swipe.configure(Json::parse(R"({"controls":{"mode":"regionSwipe","anchorTag":"zone","unitTag":"soldier","orderTargetCellVariablePrefix":"order_","dispatchAbilities":["send","send","send"],"regionGroups":{"enabledVar":"on","groupPrefix":"group_","reservePrefix":"reserve_","originPrefix":"origin_","unitTag":"pool"}}})"));
     swipe.refresh(*sim,mod(*sim),1);const auto hash=sim->checksum();swipe.begin({.5f,0,.5f});swipe.move({6.5f,0,.5f});
     CHECK(swipe.valid());CHECK(swipe.count()==6);CHECK(swipe.preview().size()==4);CHECK(sim->checksum()==hash);
-    const auto first=swipe.preview();for(const auto& u:first)gs.trig.vars["order_"+std::to_string(u.entity.index)]=Fixed::fromInt(7);
-    gs.trig.vars["reserve_0"]=Fixed::fromInt(6);swipe.refresh(*sim,mod(*sim),1);
+    const auto first=swipe.preview();for(const auto& u:first)game::triggerState(sim->world()).vars["order_"+std::to_string(u.entity.index)]=Real::fromInt(7);
+    game::triggerState(sim->world()).vars["reserve_0"]=Real::fromInt(6);swipe.refresh(*sim,mod(*sim),1);
     CHECK(swipe.count()==3);CHECK(swipe.preview().empty());CHECK(swipe.accepted().size()==4);
     swipe.ratio=100;CHECK(swipe.count()==5);CHECK(swipe.preview().empty());
     // Selecting the elite's own authored zone includes it; a different pool member does not.
-    gs.trig.vars["reserve_0"]=Fixed{};swipe.refresh(*sim,mod(*sim),1);swipe.begin({2.5f,0,.5f});swipe.move({6.5f,0,.5f});
+    game::triggerState(sim->world()).vars["reserve_0"]=Real{};swipe.refresh(*sim,mod(*sim),1);swipe.begin({2.5f,0,.5f});swipe.move({6.5f,0,.5f});
     CHECK(swipe.count()==1);CHECK(swipe.preview().size()==1);
-    gs.trig.vars["reserve_0"]=Fixed::fromInt(8);gs.trig.vars["origin_0_6"]=Fixed::fromInt(9999);swipe.refresh(*sim,mod(*sim),1);
+    game::triggerState(sim->world()).vars["reserve_0"]=Real::fromInt(8);game::triggerState(sim->world()).vars["origin_0_6"]=Real::fromInt(9999);swipe.refresh(*sim,mod(*sim),1);
     CHECK(swipe.count()==0); // An unreachable pooled source cannot issue a physical-only substitute order.
 }
 
@@ -3124,13 +3130,13 @@ TEST(ai_map_player_presets) {   // map players[i].ai: per-slot preset + knobs (s
         std::vector<game::ComputerPlayer> ai;
         for (auto& p : sim->players()) ai.emplace_back(p.slot, 3);
         for (uint32_t i = 0; i < ticks; ++i) { for (auto& b : ai) b.update(*sim); sim->step(); }
-        if (save) { *save = sim->serialize(); for (auto& b : ai) bots->push_back(b.saveState()); }
+        if (save) { *save = sim->serialize(); for (auto& b : ai) bots->push_back(b.saveState(*sim)); }
         return std::make_pair(std::move(sim), std::move(ai));
     };
     auto [base, baseAi] = play(map, 2400);
     auto [rush, rushAi] = play(rushMap, 2400);
     auto [rush2, rush2Ai] = play(rushMap, 2400);
-    CHECK(mod(*rush).aiPlayer(1) && mod(*rush).aiPlayer(1)->preset == "rush" && !mod(*base).aiPlayer(1)->set);
+    CHECK(game::aiPlayerRules(*rush, 1) && game::aiPlayerRules(*rush, 1)->preset == "rush" && !game::aiPlayerRules(*base, 1)->set);
     CHECK(rush->checksum() == rush2->checksum());
     CHECK(rush->checksum() != base->checksum());
     std::string bytes; std::vector<std::string> botStates;
@@ -3141,7 +3147,7 @@ TEST(ai_map_player_presets) {   // map players[i].ai: per-slot preset + knobs (s
     std::string err;
     CHECK(loaded.deserialize(bytes, &err));
     std::vector<game::ComputerPlayer> loadedAi;
-    for (size_t i = 0; i < contAi.size(); ++i) { loadedAi.emplace_back(contAi[i].player(), 3); CHECK(loadedAi.back().loadState(botStates[i])); }
+    for (size_t i = 0; i < contAi.size(); ++i) { loadedAi.emplace_back(contAi[i].player(), 3); CHECK(loadedAi.back().loadState(loaded,botStates[i])); }
     for (int i = 0; i < 1200; ++i) {
         for (auto& b : contAi) b.update(*cont); cont->step();
         for (auto& b : loadedAi) b.update(loaded); loaded.step();
@@ -3160,10 +3166,10 @@ TEST(resource_hud_labels_from_rules) {
     })"));
     CHECK(rules.resources.size() == 2);
     game::PlayerEconomy eco;
-    eco.stock.assign(2, Fixed::fromInt(42));
-    eco.cap.assign(2, Fixed::fromInt(100));
-    eco.capUsed.assign(2, Fixed::fromInt(3));
-    eco.capProvided.assign(2, Fixed::fromInt(8));
+    eco.stock.assign(2, Real::fromInt(42));
+    eco.cap.assign(2, Real::fromInt(100));
+    eco.capUsed.assign(2, Real::fromInt(3));
+    eco.capProvided.assign(2, Real::fromInt(8));
     for (size_t slot = 0; slot < rules.resources.size(); ++slot) {
         auto resource = rules.resources[slot];
         const bool gold = resource.id == "gold";
@@ -3176,16 +3182,16 @@ TEST(resource_hud_labels_from_rules) {
 TEST(script_hud_resource_progress) {
     auto sim=makeSimJson(R"({"types":{"unit":{"hp":10}}})",R"({"size":[4,4],"players":[{},{}]})",3);
     const auto manifest=Json::parse(R"({"scriptHud":[{"items":[{"progressVar":"gold_{player}","progressMaxVar":"price_{player}"},{"progressVar":"fraction_{player}"}]}]})");
-    auto& gs=mod(*sim).state(*sim);i18n::Localization loc;
-    auto progress=[&](size_t i){return game::scriptHud(manifest,gs,mod(*sim).rules(),1,loc)[0].items[i].progress;};
-    gs.trig.vars["gold_1"]=Fixed::fromRatio(101,2);gs.trig.vars["price_1"]=100_fx;
-    gs.trig.vars["fraction_1"]=Fixed::fromRatio(1,4);
+    i18n::Localization loc;
+    auto progress=[&](size_t i){return game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),1,loc)[0].items[i].progress;};
+    game::triggerState(sim->world()).vars["gold_1"]=Real::fromRatio(101,2);game::triggerState(sim->world()).vars["price_1"]=100_fx;
+    game::triggerState(sim->world()).vars["fraction_1"]=Real::fromRatio(1,4);
     const auto hash=sim->checksum();CHECK(std::abs(progress(0)-.505f)<.00001f);CHECK(progress(1)==.25f);CHECK(sim->checksum()==hash);
-    gs.trig.vars["gold_1"]=200_fx;CHECK(progress(0)==1.f);
-    gs.trig.vars["gold_1"]=-1_fx;CHECK(progress(0)==0.f);
-    gs.trig.vars["price_1"]=0_fx;CHECK(progress(0)==0.f);
-    gs.trig.vars["price_1"]=-5_fx;CHECK(progress(0)==0.f);
-    CHECK(game::scriptHud(manifest,gs,mod(*sim).rules(),2,loc)[0].items[0].progress==0.f);
+    game::triggerState(sim->world()).vars["gold_1"]=200_fx;CHECK(progress(0)==1.f);
+    game::triggerState(sim->world()).vars["gold_1"]=-1_fx;CHECK(progress(0)==0.f);
+    game::triggerState(sim->world()).vars["price_1"]=0_fx;CHECK(progress(0)==0.f);
+    game::triggerState(sim->world()).vars["price_1"]=-5_fx;CHECK(progress(0)==0.f);
+    CHECK(game::scriptHud(manifest,game::triggerState(std::as_const(sim->world())),mod(*sim).rules(),2,loc)[0].items[0].progress==0.f);
 }
 TEST(script_g4_unit_control) {   // direct control, state queries, all commands, killer, radius grid
     const char* src = R"(
@@ -3253,13 +3259,13 @@ TEST(script_g4_unit_control) {   // direct control, state queries, all commands,
     auto b = scriptSim({{"scripts/c.lua", src}});
     for (int i = 0; i < 60; ++i) { a->step(); b->step(); }
     CHECK(a->checksum() == b->checksum());
-    auto& vars = mod(*a).state(*a).trig.vars;
+    auto& vars = game::triggerState(a->world()).vars;
     for (const char* k : {"setpos", "setpos_at", "structure_stays", "facing", "hp", "stat_base", "stat_restored", "transform", "idle",
                           "order", "impulse", "knockback", "grid", "near_first", "owner", "killer"}) {
-        if (vars[k] != Fixed::fromInt(1)) std::printf("  g4: %s failed\n", k);
-        CHECK(vars[k] == Fixed::fromInt(1));
+        if (vars[k] != Real::fromInt(1)) std::printf("  g4: %s failed\n", k);
+        CHECK(vars[k] == Real::fromInt(1));
     }
-    CHECK(vars["captured"] == Fixed::fromInt(2));
+    CHECK(vars["captured"] == Real::fromInt(2));
     for (auto& e : mod(*a).scripts()->log()) if (e.error) std::printf("  log: %s\n", e.text.c_str());
     CHECK(mod(*a).scripts()->errorCount() == 0);
     // ScriptStats is saved / restored
@@ -3276,21 +3282,21 @@ namespace {
 struct PathHash {
     uint64_t h = 1469598103934665603ull;
     void add(int64_t v) { for (int i = 0; i < 8; ++i) { h ^= uint64_t(v >> (8 * i)) & 0xff; h *= 1099511628211ull; } }
-    void add(Vec3 p) { add(p.x.raw); add(p.y.raw); add(p.z.raw); }
+    void add(Vec3 p) { add(q16(p.x)); add(q16(p.y)); add(q16(p.z)); }
 };
 // Pre-migration RoadGraph::path, verbatim (selection Dijkstra).
 std::vector<uint16_t> legacyRoadPath(const game::RoadGraph& g, World& w, int from, int to) {
     std::vector<uint16_t> out;
     const size_t n = g.nodes.size();
     if (from < 0 || to < 0 || size_t(from) >= n || size_t(to) >= n) return out;
-    std::vector<Fixed> dist(n, Fixed::fromInt(int64_t(1) << 30));
+    std::vector<Real> dist(n, Real::fromInt(int64_t(1) << 30));
     std::vector<int> prev(n, -1);
     std::vector<char> done(n, 0);
-    dist[size_t(from)] = Fixed{};
+    dist[size_t(from)] = Real{};
     for (size_t it = 0; it < n; ++it) {
         int u = -1;
         for (size_t k = 0; k < n; ++k) if (!done[k] && (u < 0 || dist[k] < dist[size_t(u)])) u = int(k);
-        if (u < 0 || dist[size_t(u)].raw >= (int64_t(1) << 46)) break;
+        if (u < 0 || q16(dist[size_t(u)]) >= (int64_t(1) << 46)) break;
         done[size_t(u)] = 1;
         if (u == to) break;
         auto* tu = w.tryGet<Transform>(g.nodes[size_t(u)]);
@@ -3298,7 +3304,7 @@ std::vector<uint16_t> legacyRoadPath(const game::RoadGraph& g, World& w, int fro
         for (uint16_t v : g.adj[size_t(u)]) {
             auto* tv = w.tryGet<Transform>(g.nodes[v]);
             if (!tv) continue;
-            Fixed d = dist[size_t(u)] + (tv->pos - tu->pos).length();
+            Real d = dist[size_t(u)] + (tv->pos - tu->pos).length();
             if (d < dist[v]) { dist[v] = d; prev[v] = u; }
         }
     }
@@ -3403,7 +3409,7 @@ TEST(nav_path_search_migration_golden) {
         Random rng(17, 1);
         for (int i = 0; i < 120; ++i) {
             const Entity e = w.create();
-            if (i % 29 != 7) w.add<Transform>(e).pos = Vec3{Fixed::fromInt(int64_t(rng.below(200))), Fixed{}, Fixed::fromInt(int64_t(rng.below(200)))};
+            if (i % 29 != 7) w.add<Transform>(e).pos = Vec3{Real::fromInt(int64_t(rng.below(200))), Real{}, Real::fromInt(int64_t(rng.below(200)))};
             rg.nodes.push_back(e);
         }
         rg.adj.resize(rg.nodes.size());
@@ -3417,10 +3423,10 @@ TEST(nav_path_search_migration_golden) {
     std::printf("  path golden: grid %016llx nav %016llx hybrid %016llx sphere %016llx roads %d mismatches\n",
                 (unsigned long long)flat[0], (unsigned long long)flat[1], (unsigned long long)flat[2], (unsigned long long)sp.h, roadMismatch);
     CHECK(roadMismatch == 0);
-    CHECK(flat[0] == NAV_PATH_GOLD_GRID);
-    CHECK(flat[1] == NAV_PATH_GOLD_NAV);
-    CHECK(flat[2] == NAV_PATH_GOLD_HYBRID);
-    CHECK(sp.h == NAV_PATH_GOLD_SPHERE);
+    CHECK(aiverse::test::goldenEq(flat[0], NAV_PATH_GOLD_GRID));
+    CHECK(aiverse::test::goldenEq(flat[1], NAV_PATH_GOLD_NAV));
+    CHECK(aiverse::test::goldenEq(flat[2], NAV_PATH_GOLD_HYBRID));
+    CHECK(aiverse::test::goldenEq(sp.h, NAV_PATH_GOLD_SPHERE));
 }
 
 // ---------------- Asynchronous unit paths (rules movement.pathRequests "async": NAV path request scheduler) ----------------
@@ -3442,12 +3448,12 @@ AsyncPathRun asyncPathRun(bool async, int budget, bool saveLoad = false) {
     for (int i = 0; units.size() < 30 && i < 24 * 24; ++i) {
         const int x = 2 + (i % 20), y = 2 + i / 20;
         if (!g.passable(x, y, game::kLayerGround)) continue;
-        units.push_back(m.spawn(*sim, uint16_t(ft), 1, {Fixed::fromInt(x) + Fixed::fromRatio(1, 2), Fixed{}, Fixed::fromInt(y) + Fixed::fromRatio(1, 2)}));
+        units.push_back(m.spawn(*sim, uint16_t(ft), 1, {Real::fromInt(x) + Real::fromRatio(1, 2), Real{}, Real::fromInt(y) + Real::fromRatio(1, 2)}));
     }
     // one order per unit (no flow-field group): every unit asks for its own A* path on the same tick
     for (size_t i = 0; i < units.size(); ++i) {
         Command c; c.player = 1; c.type = game::kCmdMove; c.units = {units[i]};
-        c.point = {Fixed::fromInt(78 + int(i % 6) * 2), Fixed{}, Fixed::fromInt(78 + int(i / 6) * 2)};
+        c.point = {Real::fromInt(78 + int(i % 6) * 2), Real{}, Real::fromInt(78 + int(i / 6) * 2)};
         sim->submit(c);
     }
     AsyncPathRun r;
@@ -3473,7 +3479,7 @@ AsyncPathRun asyncPathRun(bool async, int budget, bool saveLoad = false) {
         }
         prev = now;
     }
-    for (Entity e : units) if ((sim->world().get<Transform>(e).pos - Vec3{Fixed::fromInt(83), Fixed{}, Fixed::fromInt(82)}).xz().length() < Fixed::fromInt(12)) ++r.arrived;
+    for (Entity e : units) if ((sim->world().get<Transform>(e).pos - Vec3{Real::fromInt(83), Real{}, Real::fromInt(82)}).xz().length() < Real::fromInt(12)) ++r.arrived;
     r.sum = sim->checksum();
     std::printf("  async paths %d (budget %d): wait ticks %d, max served per tick %d, arrived %d\n", int(async), budget, r.waitTicks, r.maxServed, r.arrived);
     return r;

@@ -8,7 +8,7 @@
 namespace aiverse::terraweave::caverns {
 struct CavePlanetEnvironmentEpoch {
     uint64_t revision=0,fingerprint=0,policyRevision=0;
-    Fixed sphereSeconds{};
+    Real sphereSeconds{};
 };
 inline void io(Archive& a,CavePlanetEnvironmentEpoch& e){
     a(e.revision,e.fingerprint,e.policyRevision,e.sphereSeconds);
@@ -34,7 +34,7 @@ inline void archivedComponents(const World& world,Hasher& h){
 // Fingerprint exactly the sampled gravity/traction inputs and water
 // passability owners. No PHYSIS clocks or unrelated actor/contact state.
 // Some water component edits conservatively trigger extra replans.
-inline uint64_t cavePlanetEnvironmentFingerprint(const World& world,uint64_t policyRevision,Fixed seconds){
+inline uint64_t cavePlanetEnvironmentFingerprint(const World& world,uint64_t policyRevision,Real seconds){
     using namespace cave_environment_detail;
     using namespace lib::nereid;
     Hasher h;h.u64(policyRevision);h.fx(seconds);
@@ -78,12 +78,12 @@ inline uint64_t cavePlanetEnvironmentFingerprint(const World& world,uint64_t pol
     }
     return h.value();
 }
-inline CavePlanetEnvironmentEpoch advanceCavePlanetEnvironment(World& world,uint64_t policyRevision,Fixed seconds){
-    if(!policyRevision||seconds<Fixed{})throw std::invalid_argument("Caverns environment epoch policy");
+inline CavePlanetEnvironmentEpoch advanceCavePlanetEnvironment(World& world,uint64_t policyRevision,Real seconds){
+    if(!policyRevision||seconds<Real{})throw std::invalid_argument("Caverns environment epoch policy");
     bool waves=false;
     world.eachExistingConst<lib::nereid::WaterSphereWavesComponent>([&](Entity e,const auto& w){
         const auto* body=world.tryGetConst<lib::nereid::WaterSphereComponent>(e);
-        waves|=body&&lib::nereid::validWaterSphere(*body)&&w.amplitude>Fixed{}&&
+        waves|=body&&lib::nereid::validWaterSphere(*body)&&w.amplitude>Real{}&&
             lib::nereid::validWaterSphereWaves(w);
     });
     if(!waves)seconds={};
@@ -168,7 +168,7 @@ inline std::shared_ptr<CavePlanetCanonicalNavigationSources> installCanonicalCav
         std::shared_ptr<const CavePathRouter> router,CaveSimulationPosition position,
         const std::string& motorSystem,uint64_t policyRevision,
         CavePlanetDemandConfig lattice={},CaveEnvironmentCostSettings settings={},
-        uint32_t maxRepairs=8,uint32_t maxSteered=65536){
+        uint32_t maxRepairs=8,uint32_t maxSteered=65536, SystemAccess positionAccess={}){
     if(!surface||!router||!position||!policyRevision||
        !maxRepairs||maxRepairs>65536||!maxSteered||maxSteered>65536||
        sim.world().resourceConst<CavePlanetEnvironmentEpoch>())
@@ -188,18 +188,25 @@ inline std::shared_ptr<CavePlanetCanonicalNavigationSources> installCanonicalCav
     const auto inputs=canonicalCavePlanetNavigationInputs(surface,policyRevision,settings);
     auto sources=std::make_shared<CavePlanetCanonicalNavigationSources>();
     sim.registerPersistentResource<CavePlanetEnvironmentEpoch>("caverns.navigation.environment",1);
-    (void)advanceCavePlanetEnvironment(sim.world(),policyRevision,sim.dt()*Fixed::fromInt(sim.tick()));
+    (void)advanceCavePlanetEnvironment(sim.world(),policyRevision,sim.dt()*Real::fromInt(sim.tick()));
     nav::CaveSimulationNavigationHooks hooks;
     hooks.scopedSource=[sources](const World& world,Entity e){return sources->get(world,nav::caveRouteScope(world,e));};
     hooks.scopedSearch=cavePlanetRouteSearch(std::move(router));
     hooks.invalidateDerived=[sources]{sources->clear();};
     hooks.maxRepairsPerTick=maxRepairs;
+    hooks.providerAccess.readResource<CavePlanetAuthoritySet, CavePlanetEnvironmentEpoch>()
+        .include(positionAccess);
     nav::installCaveMotorNavigationBefore(sim,std::move(hooks),
         cavePlanetChartPosition(surface,std::move(position)),motorSystem,maxSteered);
-    sim.insertSystem(*index,"caverns.navigation.capture",
+    sim.insertSystem(*index, SystemAccess::named("caverns.navigation.capture")
+        .read<physis::GravityField, physis::Cell, physis::Atmosphere, physis::Surface, physis::SurfaceMaterial>()
+        .include(lib::nereid::waterQueryAccess())
+        .read<lib::nereid::WaterSphereComponent, lib::nereid::WaterSphereWavesComponent>()
+        .readResource<physis::GravitySettings, physis::State, CavePlanetAuthoritySet>()
+        .writeResource<CavePlanetEnvironmentEpoch>().hasOrderedEffects(),
         [sources,surface,inputs,lattice,policyRevision](Simulation& state){
             try{
-                (void)advanceCavePlanetEnvironment(state.world(),policyRevision,state.dt()*Fixed::fromInt(state.tick()));
+                (void)advanceCavePlanetEnvironment(state.world(),policyRevision,state.dt()*Real::fromInt(state.tick()));
                 sources->capture(state.world(),surface,inputs,lattice);
             }catch(const std::exception&){sources->clear();throw;}
         });

@@ -1,9 +1,8 @@
 #include "StudioPlugin.h"
+#include "engine/core/ApiVersion.h"
 #include "Workspace.h"
 #include "PackageTool.h"
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
+#include "engine/platform/EngineDir.h"
 #include "engine/pack/Sha256.h"
 #include <cstdlib>
 #include <filesystem>
@@ -110,6 +109,26 @@ struct Package {
     std::string script,style;
     std::set<std::string> extends;
 };
+// This is the host API, independent of the package version and its dependencies.
+void checkPluginApi(const Json& info) {
+    if (!info.has("minApiVersion")) return; // legacy Studio contract
+    const auto text=info.getStr("minApiVersion");
+    const auto dot=text.find('.');
+    const auto parse=[](std::string_view value) {
+        if (value.empty() || value.size()>9 || value.front()<'0' || value.front()>'9' ||
+            (value.size()>1 && value.front()=='0')) return -1;
+        int n=0;
+        const auto end=value.data()+value.size();
+        const auto [next,ec]=std::from_chars(value.data(),end,n);
+        return ec==std::errc{} && next==end ? n : -1;
+    };
+    const int major=dot==std::string::npos ? -1 : parse(std::string_view(text).substr(0,dot));
+    const int minor=dot==std::string::npos ? -1 : parse(std::string_view(text).substr(dot+1));
+    if (major<0 || minor<0) throw std::runtime_error("Invalid minApiVersion: expected major.minor");
+    if (!apiCompatible(major,minor))
+        throw std::runtime_error("Requires Studio API "+text+" (same major). Host API: "+kApiVersionString);
+}
+
 std::array<unsigned,3> semver(std::string_view v) {
     std::array<unsigned,3> parts{};
     for (int i=0;i<3;++i) {
@@ -276,6 +295,7 @@ const std::vector<Package>& packages() {
                 p.abi=info.getStr("abi");p.version=info.getStr("version");
                 if (!info.getStr("title").empty()) p.title=info.getStr("title");
                 semver(p.version);
+                checkPluginApi(info);
                 const bool known=p.abi==kPluginAbi || std::any_of(legacyAbis().begin(),legacyAbis().end(),
                     [&](const LegacyAbi& a){return p.abi==a.abi;});
                 if (info.getStr("id")!=id || !known) throw std::runtime_error("Incompatible package");
@@ -419,12 +439,15 @@ std::vector<UiPlugin> uiPlugins() {
             if (u.native && u.trust!="trusted") u.reason="A native module needs trust: trusted";
             if (disabled.count(id)) continue;  // a disabled plugin is not listed at all
             if (safeMode()) u.reason="Safe mode: plugins are off for this session.";
+            if (u.reason.empty()) checkPluginApi(u.info);
             if (u.reason.empty()) u.ops=uiOperations(id,u.info);
             for (const auto& [req,range]:requirements(u.info)) {
                 if (!u.reason.empty()) break;
                 if (!fs::is_directory(root/req)) u.reason="Install "+req+" first.";
                 else if (disabled.count(req)) u.reason="Enable "+req+" first.";
-                else if (!range.empty() && !inRange(versionOf(root/req),range))
+                else if (fs::is_regular_file(root/req/"plugin.json"))
+                    checkPluginApi(Json::parse(read(root/req/"plugin.json",64<<10)));
+                if (u.reason.empty() && !range.empty() && !inRange(versionOf(root/req),range))
                     u.reason="Needs "+titleOf(root/req)+" "+range+"; installed "+versionOf(root/req)+".";
             }
             if (u.reason.empty()) {  // damaged files show up in the list, not only when the module is requested
@@ -657,25 +680,26 @@ Json manageStudioPlugins(const std::string& engineDir, const std::string& action
         } catch (const std::exception&) {}  // between writes or after the install: no progress to show
         return out;
     }
-    static const std::set<std::string> actions{"status","refresh","install","update","remove","enable","disable"};
+    static const std::set<std::string> actions{"status","refresh","install","update","remove","enable","disable",
+                                               "devmode_on","devmode_off","install_local","reload_local"};
     if (!actions.count(action)) throw std::runtime_error("Unknown plugin action");
-    const bool targeted=action!="status"&&action!="refresh";
+    // install_local (Dev mode) passes the plugin folder, an absolute path on this computer, in place of an id.
+    const bool local=action=="install_local";
+    const bool targeted=!local&&action!="status"&&action!="refresh"&&action!="devmode_on"&&action!="devmode_off";
     if (targeted && !pluginId(id)) throw std::runtime_error("Invalid plugin id");
+    if (local && (id.empty() || id.size()>4096 || id.find_first_of("\r\n")!=std::string::npos || !fs::path(id).is_absolute()))
+        throw std::runtime_error("Choose the plugin folder by its full path");
     const std::string tool="tools/studio-plugins/manager.py";
-    fs::path root(engineDir), bundled;
+    fs::path root(engineDir);
+    // Standalone Studio and its MCP have tools next to the executable, or in the app resources on macOS.
+    auto bundled=platform::hostExecutablePath(nullptr).parent_path();
 #ifdef __APPLE__
-    char path[4096];
-    uint32_t size=sizeof(path);
-    if (_NSGetExecutablePath(path,&size)==0)
-        bundled=fs::canonical(path).parent_path().parent_path()/"Resources";
-#elif defined(_WIN32)
-    wchar_t path[32768];
-    if (GetModuleFileNameW(nullptr,path,32768)) bundled=fs::path(path).parent_path();
+    bundled=bundled.parent_path()/"Resources";
 #endif
     if (bundled.is_absolute() && fs::is_regular_file(bundled/tool)) root=bundled;
     if (!root.is_absolute()) throw std::runtime_error("Missing Studio installation directory");
     std::vector<std::string> args{action};
-    if (targeted) args.push_back(id);
+    if (targeted || local) args.push_back(id);
     auto result=runPythonJsonTool(root.string(),tool,args);
     // Running versions: native packages stay loaded until restart; HTML panels reload on open.
     auto plugins=Json::array();
@@ -724,6 +748,13 @@ void setStudioPluginPageStates(const Json& plugins) {
     pageStates=std::move(next);
 }
 
+static std::string uiRevision(const UiPlugin& plugin) {
+    const auto& info=plugin.info;
+    const auto& entry=info["entry"];
+    return info["files"].getStr(entry.getStr("ui"))+":"+info["files"].getStr(entry.getStr("style"))+
+           ":"+info.getStr("minApiVersion");
+}
+
 Json studioPluginRuntime() {
     std::map<std::string,PageState> page;
     { std::lock_guard<std::mutex> lock(pageStatesMutex); page=pageStates; }
@@ -734,6 +765,10 @@ Json studioPluginRuntime() {
         auto item=Json::object();
         item.set("id",Json::string(u.id));
         item.set("version",Json::string(u.version));
+        // A Dev mode reload may change the API contract without changing the script or package version.
+        item.set("revision",Json::string(uiRevision(u)));
+        item.set("engineApiVersion",Json::string(kApiVersionString));
+        if (u.info.has("minApiVersion")) item.set("minApiVersion",Json::string(u.info.getStr("minApiVersion")));
         item.set("title",Json::string(u.title));
         item.set("ready",Json::fromBool(u.reason.empty()));
         item.set("reason",Json::string(u.reason));
@@ -766,6 +801,7 @@ Json studioPluginModule(const std::string& id) {
         const auto dir=pluginRoot()/id;
         auto out=Json::object();
         out.set("version",Json::string(u.version));
+        out.set("revision",Json::string(uiRevision(u)));
         out.set("script",Json::string(verifiedFile(dir,u.info,u.info["entry"].getStr("ui"),4<<20)));
         const auto style=u.info["entry"].getStr("style");
         out.set("style",Json::string(style.empty() ? std::string() : verifiedFile(dir,u.info,style,1<<20)));

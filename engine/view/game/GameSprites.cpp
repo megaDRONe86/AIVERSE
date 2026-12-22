@@ -550,7 +550,7 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     if (!hasSprite(o.modelType())) return;
     const SpriteLook& L = looks_[o.modelType()];
     const float3 ground{o.pos.x, groundY, o.pos.z};
-    if (o.entity.valid()) seen_[o.entity.packed()] = {o.modelType(), o.colorOwner(), ground, o.facing, o.visible, frame_};
+    if (o.entity.valid()) seen_.put(o.entity.packed(), {o.modelType(), o.colorOwner(), ground, o.facing, o.visible, frame_});
     if (!o.visible) return;
     float4 tc = GameView::playerColor(o.colorOwner());
     uint32_t team = L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0;
@@ -596,7 +596,7 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
 // ------------------------------------------------------------------ shots
 void Rts2DView::onShot(uint64_t entity) {
     if (shots_.size() > 4096) shots_.clear();
-    auto [it, first] = shots_.try_emplace(entity, Shot{time_, 0});
+    auto [it, first] = shots_.emplace(entity, Shot{time_, 0});
     if (first) return;
     Shot& s = it->second;
     const float gap = float(time_ - s.time);
@@ -628,14 +628,14 @@ float3 Rts2DView::framePoint(const SpriteLook& L, float3 ground, float2 at) cons
 }
 
 bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing) const {
-    const auto it = seen_.find(entity);
-    if (it == seen_.end() || !it->second.visible || !hasSprite(it->second.type)) return false;
-    const SpriteLook& L = looks_[it->second.type];
+    const SpriteHistory::Sample* s = seen_.find(entity);
+    if (!s || !s->visible || !hasSprite(s->type)) return false;
+    const SpriteLook& L = looks_[s->type];
     if (!L.hasMuzzle) return false;
-    facing = it->second.facing;
+    facing = s->facing;
     const float a = std::atan2(dot(facing, groundFront_), dot(facing, groundRight_));   // on screen: 0 = right, then down
     const int side = ((int(std::lround(a / (kPi * 0.5f))) % 4) + 4) % 4;
-    pos = framePoint(L, it->second.pos, L.muzzle[side]);
+    pos = framePoint(L, s->pos, L.muzzle[side]);
     return true;
 }
 
@@ -654,8 +654,8 @@ bool Rts2DView::bodyPointAt(uint16_t type, float3 ground, uint64_t attacker, flo
 }
 
 bool Rts2DView::bodyPoint(uint64_t entity, uint64_t attacker, float3& pos) const {
-    if (const auto it = seen_.find(entity); it != seen_.end())
-        return it->second.visible && bodyPointAt(it->second.type, it->second.pos, attacker, pos);
+    if (const SpriteHistory::Sample* s = seen_.find(entity))
+        return s->visible && bodyPointAt(s->type, s->pos, attacker, pos);
     if (const auto it = gone_.find(entity); it != gone_.end()) return bodyPointAt(it->second.type, it->second.pos, attacker, pos);
     return false;
 }
@@ -664,14 +664,11 @@ void Rts2DView::endFrame(const MapGrid&) {
     for (auto it = gone_.begin(); it != gone_.end();) {
         if (time_ - it->second.time > 1.0 || time_ < it->second.time) it = gone_.erase(it); else ++it;
     }
-    for (auto it = seen_.begin(); it != seen_.end();) {
-        if (it->second.frame == frame_) { ++it; continue; }
-        const Seen& s = it->second;
-        if (s.visible && gone_.size() < 1024) gone_[it->first] = {s.type, s.pos, time_};
-        shots_.erase(it->first);
+    seen_.expire(frame_, [&](uint64_t key, const SpriteHistory::Sample& s) {
+        if (s.visible && gone_.size() < 1024) gone_[key] = {s.type, s.pos, time_};
+        if (const auto it = shots_.find(key); it != shots_.end()) shots_.erase(it);
         if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_});
-        it = seen_.erase(it);
-    }
+    });
     for (auto it = corpses_.begin(); it != corpses_.end();) {
         const SpriteLook& L = looks_[it->type];
         const auto& an = L.anims[kActDie];

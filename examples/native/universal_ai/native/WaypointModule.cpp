@@ -1,3 +1,4 @@
+#include "engine/game/NativeSystem.h"
 #include "WaypointModule.h"
 #include "CollectiveRoute.h"
 #include "RouteAnalysis.h"
@@ -27,9 +28,9 @@ bool eligible(g::GameCore& game,Simulation& sim,const Binding& b) {
     return aiGameOrderActor(game,sim,b.actor,b.owner);
 }
 
-class Waypoints final:public g::NativeModule {
-public:
-    void setup(g::GameCore& game,Simulation& sim,g::NativeState&,const Json& config) const override {
+struct Waypoints {
+    static void setup(Simulation& sim, const Json& config) {
+        auto& game = sim.module().as<g::GameCore>();
         using namespace ai_data;
         keys(config,"waypoints",{"planning","actors","authorizeCapture","learnedModel","livingWorld","onlineLearning","decisionAnalysis"});
         if (game.systems() || !game.rules().scriptedAI)
@@ -84,8 +85,8 @@ public:
             const bool learned=row.getBool("learned");
             if(learned&&(!hasLearned||row.has("definition")))fail(p,"learned actor requires pinned model and no planner definition");
             const auto index=field(row,p,"placedIndex",0,65535);
-            if (index>=game.mapPlaced().size()) fail(p,"missing placed entity");
-            Binding b{game.mapPlaced()[index],static_cast<std::uint8_t>(field(row,p,"owner",1,255)),learned?0u:field(row,p,"definition"),{},learned};
+            if (index>=g::mapPlaced(sim.world()).size()) fail(p,"missing placed entity");
+            Binding b{g::mapPlaced(sim.world())[index],static_cast<std::uint8_t>(field(row,p,"owner",1,255)),learned?0u:field(row,p,"definition"),{},learned};
             if (!eligible(game,sim,b) || !seen.insert(b.actor.packed()).second ||
                 (!learned&&std::none_of(authored.definitions.begin(),authored.definitions.end(),[&](const auto& d){return d.id==b.definition;})))
                 fail(p,"ineligible actor or unknown definition");
@@ -127,9 +128,9 @@ public:
             const auto& authoredWorld=config["livingWorld"];
             keys(authoredWorld,"waypoints.livingWorld",{"observerPlacedIndex","lod"});
             const auto observerIndex=field(authoredWorld,"waypoints.livingWorld","observerPlacedIndex",0,65535);
-            if(observerIndex>=game.mapPlaced().size()||seen.contains(game.mapPlaced()[observerIndex].packed()))
+            if(observerIndex>=g::mapPlaced(sim.world()).size()||seen.contains(g::mapPlaced(sim.world())[observerIndex].packed()))
                 fail("waypoints.livingWorld","observer must be a separate placed entity");
-            collective.observer=game.mapPlaced()[observerIndex];
+            collective.observer=g::mapPlaced(sim.world())[observerIndex];
             if(!static_cast<const World&>(sim.world()).tryGetConst<Transform>(collective.observer))
                 fail("waypoints.livingWorld","observer must have a live transform");
             collective.lod=world::readSimulationLod(authoredWorld["lod"]);
@@ -190,7 +191,7 @@ public:
                     (void)sampleAiDecisionLod(current,b.actor,collective.lod,
                         observerDistance(read,b.actor,collective.observer),b.actor.packed()+1,!idle);
                 const bool arrived=lane&&p.visited<2 &&
-                    (tr->pos-lane->points[p.visited]).xz().length()<=Fixed::fromRatio(3,4);
+                    (tr->pos-lane->points[p.visited]).xz().length()<=Real::fromRatio(3,4);
                 if(analysis)ai_waypoint_demo::observeRouteReflection(game,current,b,lane,idle);
                 // Reward the prior accepted movement only when its actual
                 // outcome is observable at the existing route owner barrier.
@@ -208,7 +209,7 @@ public:
                                     if(actor!=b.actor||tick<=pending.acceptedTick||!route||!position||
                                         !aiGameOrderActor(game,current,actor,b.owner)||!aiGameOrderIdle(snapshot,actor)||
                                         route->progress.visited>=2||pending.action!=ai_waypoint_demo::desiredAction(route->progress))return false;
-                                    const bool reached=(position->pos-b.points[route->progress.visited]).xz().length()<=Fixed::fromRatio(3,4);
+                                    const bool reached=(position->pos-b.points[route->progress.visited]).xz().length()<=Real::fromRatio(3,4);
                                     return value==(reached?1000:-500);
                                 });
                         }
@@ -244,7 +245,18 @@ public:
                 participant->revision=p.revision;participant->sampleTick=current.tick();
             }
         });
-        installAiAuthoredRuntime(sim,std::move(authored),capture,
+        SystemAccess observation;
+        if(collective.group!=kNullEntity||analysis){
+            observation.read<AiBudgetParticipant,AiPersonalityComponent,RouteProgress,Transform,Owner,
+                             g::Unit,g::Mobile,g::Needs,g::Orders>()
+                .read<PlayerInfo>().readResource<PlayerRoster>().writeResource<AiSharedBudget>();
+        }
+        if(collective.group!=kNullEntity)
+            observation.read<AiBlackboardComponent,AiBlackboardRefComponent,AiMemoryComponent,AiDispatchComponent>()
+                .write<AiGroupPlanComponent,AiPlanningInputComponent>().readResource<g::GameState>();
+        if(analysis)
+            observation.write<AiCounterfactualComponent,AiPredictionComponent>().readResource<g::GameState>();
+        installAiAuthoredRuntime(sim,std::move(authored),capture,std::move(observation),
             [collective,bindings,analysis,&game](Simulation& current){
                 prepareCollective(game,current,collective);
                 if(analysis)ai_waypoint_demo::prepareRouteAnalysis(game,current,collective,bindings);
@@ -375,5 +387,5 @@ public:
 };
 }
 std::unique_ptr<aiverse::game::NativeModule> createAiWaypoints() {
-    return std::make_unique<Waypoints>();
+    return g::NativeSystem::installer<Waypoints>();
 }

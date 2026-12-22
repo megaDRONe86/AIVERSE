@@ -57,14 +57,13 @@ struct Run {
 // Value a check looks at; throws on a malformed check.
 double measure(Run& r, const Json& c, std::string& what) {
     World& w = r.sim->world();
-    GameState& gs = r.mod->state(*r.sim);
     const Rules& R = r.mod->rules();
     if (c.has("alive") || c.has("dead")) {
         const Json& ref = c.has("alive") ? c["alive"] : c["dead"];
         std::vector<Entity> v;
         r.refs->resolve(ref, v);
         int64_t n = 0;
-        for (Entity e : v) if (w.alive(e) && w.has<Unit>(e) && w.get<Unit>(e).hp.raw > 0) ++n;
+        for (Entity e : v) if (w.alive(e) && w.has<Unit>(e) && w.get<Unit>(e).hp > Real{}) ++n;
         what = (c.has("alive") ? "alive " : "dead ") + ref.dump(-1);
         return double(n);
     }
@@ -79,9 +78,9 @@ double measure(Run& r, const Json& c, std::string& what) {
         for (size_t i = 0; i < R.resources.size(); ++i) if (R.resources[i].id == c.getStr("resource")) res = int(i);
         if (res < 0) throw std::runtime_error("check: unknown resource '" + c.getStr("resource") + "'");
         size_t pl = size_t(c["player"].integer(1));
-        if (pl >= gs.players.size()) throw std::runtime_error("check: no player " + std::to_string(pl));
+        if (pl >= sideEconomySlots(w)) throw std::runtime_error("check: no player " + std::to_string(pl));
         what = "resource " + c.getStr("resource") + " of player " + std::to_string(pl);
-        return gs.players[pl].stock[size_t(res)].toDouble();
+        return sideEconomy(w, pl).stock[size_t(res)].toDouble();
     }
     if (c.has("event")) {
         if (simEventByName(c.getStr("event")) < 0) throw std::runtime_error("check: unknown event '" + c.getStr("event") + "' (" + simEventNames() + ")");
@@ -90,16 +89,16 @@ double measure(Run& r, const Json& c, std::string& what) {
     }
     if (c.has("trigger")) { what = "trigger " + c.getStr("trigger") + " fired"; return double(r.triggerCounts[c.getStr("trigger")]); }
     if (c.has("variable")) {
-        auto it = gs.trig.vars.find(c.getStr("variable"));
+        auto it = game::triggerState(r.sim->world()).vars.find(c.getStr("variable"));
         what = "variable " + c.getStr("variable");
-        return it == gs.trig.vars.end() ? 0.0 : it->second.toDouble();
+        return it == game::triggerState(r.sim->world()).vars.end() ? 0.0 : it->second.toDouble();
     }
     if (c.has("distance")) {   // {"distance": "t1", "to": [x, z] | ref}
         Entity e = r.refs->one(c["distance"]);
         what = "distance " + c["distance"].dump(-1);
         if (!w.alive(e)) return 1e9;
         Vec3 p = w.get<Transform>(e).pos, q{};
-        if (c["to"].isArray() && c["to"].size() == 2 && c["to"][0].isNumber()) q = {toFixed(c["to"][0].toDouble()), Fixed{}, toFixed(c["to"][1].toDouble())};
+        if (c["to"].isArray() && c["to"].size() == 2 && c["to"][0].isNumber()) q = {toFixed(c["to"][0].toDouble()), Real{}, toFixed(c["to"][1].toDouble())};
         else { Entity t = r.refs->one(c["to"]); if (!w.alive(t)) return 1e9; q = w.get<Transform>(t).pos; }
         double dx = p.x.toDouble() - q.x.toDouble(), dz = p.z.toDouble() - q.z.toDouble();
         return std::sqrt(dx * dx + dz * dz);
@@ -141,8 +140,7 @@ Json evalCheck(Run& r, const Json& c) {
 }
 
 void collectEvents(Run& r, const std::vector<int>& logTypes, bool logAll, int64_t maxLog) {
-    GameState& gs = r.mod->state(*r.sim);
-    const TriggerSet& ts = r.mod->triggers();
+    const TriggerSet& ts = game::triggerSet(r.sim->world());
     for (auto& ev : r.sim->events()) {
         const char* name = simEventName(ev.type);
         r.eventCounts[name]++;
@@ -157,9 +155,9 @@ void collectEvents(Run& r, const std::vector<int>& logTypes, bool logAll, int64_
                 r.triggerLog.push(t);
             }
         }
-        if (ev.type == kEvMessage && ev.value >= 0 && size_t(ev.value) < gs.trig.messages.size() && r.messages.size() < 200) {
+        if (ev.type == kEvMessage && ev.value >= 0 && size_t(ev.value) < game::triggerState(r.sim->world()).messages.size() && r.messages.size() < 200) {
             Json m = Json::object();
-            m.set("t", num(r.seconds())); m.set("player", Json::number(int64_t(ev.player))); m.set("text", str(gs.trig.messages[size_t(ev.value)]));
+            m.set("t", num(r.seconds())); m.set("player", Json::number(int64_t(ev.player))); m.set("text", str(game::triggerState(r.sim->world()).messages[size_t(ev.value)]));
             r.messages.push(m);
         }
         const bool want = logAll || std::find(logTypes.begin(), logTypes.end(), int(ev.type)) != logTypes.end();
@@ -219,7 +217,7 @@ Json scenarioRun(Workspace& ws, const Json& p) {
     cfg.seed = uint64_t(std::max<int64_t>(0, p["seed"].integer(1)));
     r.sim = std::make_unique<Simulation>(cfg, std::make_unique<GameCore>());
     r.sim->setup(ws.project.rulesJson, map);
-    r.mod = dynamic_cast<GameCore*>(&r.sim->module());
+    r.mod = r.sim->module().getIf<GameCore>();
     r.refs = std::make_unique<SimRefs>(SimRefs{*r.sim, *r.mod, mapEntityIds(*r.sim, *r.mod, map)});
     std::map<std::string, std::vector<Entity>> groups;   // "squad" -> squad#1..N
     for (auto& [name, idx] : spawnNames) {
@@ -387,7 +385,7 @@ Json eventJson(const SimRefs& refs, const SimEvent& ev) {
     if ((ev.type == kEvDied || ev.type == kEvTrainDone || ev.type == kEvBuildDone || ev.type == kEvTrainStarted || ev.type == kEvBuildPlaced) &&
         ev.value >= 0 && size_t(ev.value) < refs.mod.rules().types.size())
         j.set("unitType", str(refs.mod.rules().types[size_t(ev.value)].id));
-    if (ev.pos.x.raw || ev.pos.z.raw) { j.set("x", num(ev.pos.x.toDouble())); j.set("z", num(ev.pos.z.toDouble())); }
+    if (q16(ev.pos.x) || q16(ev.pos.z)) { j.set("x", num(ev.pos.x.toDouble())); j.set("z", num(ev.pos.z.toDouble())); }
     return j;
 }
 

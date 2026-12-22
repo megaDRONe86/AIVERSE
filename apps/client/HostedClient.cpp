@@ -100,7 +100,7 @@ void HostedClient::start(gfx::Device& dev, const std::string& projectDir, const 
 }
 
 void HostedClient::setStartCamera(float x, float z, float distance, float pitchDeg, float yawDeg) {
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return;
 #endif
     if (client_ && currentEpochValid()) client_->setStartCamera(x, z, distance, pitchDeg, yawDeg);
@@ -221,7 +221,7 @@ float HostedClient::progress() const {
 void HostedClient::frame(double dt, gfx::TextureHandle color, gfx::TextureHandle depth, int w, int h, float pointsW, float pointsH,
                        bool touch, const platform::Insets& safe) {
     if (!client_ || !currentEpochValid() || w <= 0 || h <= 0 || pointsW <= 0 || pointsH <= 0) return;
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return;
 #endif
     const bool resized = view_.fbWidth != w || view_.fbHeight != h || view_.width != pointsW || view_.height != pointsH ||
@@ -251,7 +251,7 @@ void HostedClient::place(float x,float y,float k,bool focused) {
     const bool previous=focused_;
     focused_=focused;
     if(previous==focused_ || !client_ || !currentEpochValid() || step_<kSteps) return;
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return;
 #endif
     // Moving from Game to Inspector is not an OS focus event: release hosted input.
@@ -266,7 +266,7 @@ void HostedClient::suspendInput() {
     const bool held=focused_||captured_;
     focused_=captured_=finger_=false;
     if(!held || !client_ || !currentEpochValid() || step_<kSteps)return;
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return;
 #endif
     Event e;e.type=EventType::FocusLost;
@@ -275,7 +275,7 @@ void HostedClient::suspendInput() {
 }
 
 void HostedClient::event(const Event& in) {
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return;
 #endif
     if (!client_ || !currentEpochValid() || step_ < kSteps) return;
@@ -329,7 +329,10 @@ bool HostedClient::loading() const { return client_ && (step_ < kSteps || client
 std::string HostedClient::errorText() const { return client_ ? client_->errorText() : std::string(); }
 bool HostedClient::canControl() const { return client_ && currentEpochValid() && step_ >= kSteps && client_->hostCanControl(); }
 bool HostedClient::canDebug() const { return canControl() && client_->hostCanDebug(); }
-#if !defined(NDEBUG)
+bool HostedClient::uiReadsScreen() const {
+    return client_ && currentEpochValid() && step_ >= kSteps && client_->ui_.linearBlending();
+}
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
 bool HostedClient::studioObjectPatchLocked() const noexcept {
     return client_&&client_->studioObjectAuthority_.locked();
 }
@@ -407,7 +410,7 @@ bool HostedClient::stepOnce() {
     Scope scope(*this);return client_->requestHostStep();
 }
 bool HostedClient::updateCavernsVisual(const Json& authored) {
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return false;
 #endif
     if(!client_||step_<kSteps||!client_->inMatch())return false;
@@ -440,7 +443,7 @@ Json HostedClient::staticGeometryReport() const {
 }
 
 void HostedClient::setPostQuality(render::PrismaQuality quality) {
-#if !defined(NDEBUG)
+#if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     if(studioObjectPatchLocked())return;
 #endif
     if (client_ && currentEpochValid()) client_->setHostPostQuality(quality);
@@ -453,6 +456,19 @@ Json HostedClient::prismaFrameReports() const {
     return render::prismaViewReports(pipeline);
 }
 bool HostedClient::inMatch() const { return client_ && step_ >= kSteps && client_->inMatch(); }
+uint8_t HostedClient::humanSlot() const { return inMatch() ? client_->hostHumanSlot() : uint8_t(0); }
+bool HostedClient::submitCommand(const Command& command) {
+    if (!canControl()) return false;
+    client_->sim_->submit(command);
+    return true;
+}
+Json HostedClient::animationGraphSnapshot(uint64_t entityKey,uint64_t epoch,graph_telemetry::History* history) const {
+    return client_ ? client_->hostAnimationGraphSnapshot(entityKey,epoch,history) : Json::object();
+}
+Json HostedClient::animationGraphProfile(uint64_t entityKey,uint64_t epoch,const std::string& action) {
+    return client_ ? client_->hostAnimationGraphProfile(entityKey,epoch,action) : Json::object();
+}
+Json HostedClient::particleStats() const { return client_ && inMatch() ? client_->hostParticleStats() : Json::object(); }
 std::optional<size_t> HostedClient::currentMapIndex() const {
     return inMatch()?std::optional<size_t>(client_->hostMapIndex()):std::nullopt;
 }
