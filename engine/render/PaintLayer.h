@@ -2,6 +2,7 @@
 #include "RenderTexture.h"
 #include <map>
 #include <memory>
+#include <string>
 namespace aiverse::render {
 // CPU command description; scripts own this, the renderer owns all GPU objects.
 struct PaintLayer {
@@ -11,6 +12,14 @@ struct PaintLayer {
     int territoryOwner=0; // optional unit source adapter; zero means manual brush canvas
     bool landOnly=true,clear=true,surface=true;
     int textureId=0,copyFrom=0;
+    // Manual layers, optional (view.paint_layer{image=..., edgeNoise=...}): `image` is a game file tiled over the
+    // world every `imageScale` units, its rgb times `color` fills the mask instead of the flat colour; `edgeNoise`
+    // (0..0.5, mask-value units) shifts the mask before its 1/2 threshold by world-anchored value noise of feature
+    // size `edgeScale`, so merged brush discs get ragged, organic outlines; the rim (`border` wide) is mixed toward
+    // `rimColor` by its alpha (default white at .55, the original look).
+    std::string image;
+    float imageScale=4,edgeNoise=0,edgeScale=2;
+    std::array<float,4> rimColor{1,1,1,0.55f};
     std::vector<RenderTexture::Stroke> strokes;
     // Categorical cell raster (view.paint_layer{cells=...}): one id byte per cell (row-major, z rows), drawn as
     // smooth categorical regions with borders between different ids (a 5x5 smoothstep coverage filter; 2x2 on low

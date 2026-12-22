@@ -709,6 +709,9 @@ public:
     // view.draw_ground triangles of the view scripts (GameGroundCanvas.h): call between draw() and Renderer3D::render
     // Also draws the types' "groundShadow" images collected by the last draw() (layer -1).
     void drawGround(render::Renderer3D& r, const std::vector<ViewGroundBatch>& batches);
+    // view.draw_ground batches with layer < 0: the next draw() puts them on the ground under the sprites (stains, marks
+    // under soldiers); kept until replaced.
+    void setGroundUnder(std::vector<ViewGroundBatch> batches) { groundUnder_ = std::move(batches); }
     const std::vector<ViewGroundBatch>& groundShadows() const { return shadowDraws_; }
     // Building placement preview: the type's model, green when `ok`, red otherwise.
     void drawGhost(render::Renderer3D& r, uint16_t type, render::float3 pos, bool ok, const MapGrid& grid, double time);
@@ -727,6 +730,9 @@ public:
     // Where a drawn unit's shots leave its model: the look's "muzzle" (node + offset) in world space and the unit's
     // facing; false when the unit is not drawn yet or its model has no muzzle (effects then use the simulation point).
     bool muzzleOf(Entity e, render::float3& pos, render::float3& dir) const;
+    // Sprites with a "body" point: where the hits of `attacker` land on the object as drawn last (also the blow that
+    // killed it).
+    bool bodyOf(Entity e, Entity attacker, render::float3& pos) const;
     // Current fitted projectile point in particle space, sampled after the view draw.
     bool projectileDrawPoint(Entity projectile, render::float3& point) const;
     bool projectileImpactPathPoint(Entity projectile, render::float3& point) const;
@@ -823,6 +829,8 @@ public:
     // The map's "tiles" block (null = none); takes effect at the next buildTerrain().
     void setTiles(const Json& tiles);
     bool hasTiles() const;
+    // The host starts another match on this view: sprites of the last one leave no bodies in it.
+    void forgetSprites();
     // Screen-space hit test for sprite objects (they are drawn above their ground point).
     // drawn as a 2D sprite (grounded by Rts2DView's own projected blobs / sun-shadow casters)
     bool isSprite(uint16_t type) const;
@@ -1072,6 +1080,9 @@ private:
         float lodAccum = 0;                       // animation LOD: time not yet applied to the pose
         bool poseValid = false;
         ::aiverse::view::ProjectilePresentation projectilePresentation;
+        // a shot of a sprite: muzzle point, simulated start, last ground point and body point of the target
+        bool spriteFlight = false, flightAimed = false;
+        render::float3 flightFrom{}, flightStart{}, flightAim{}, flightTo{};
         bool launched = false;
         bool straightImpact = false; // projectile last.pos is its rendered point, last.target the endpoint
         double lastSeenTime = -1;                 // previews keep their own clock
@@ -1287,7 +1298,8 @@ private:
     uint32_t staticAnimateFastHits_ = 0;
     Indirect<GameLights> lights_;
     Indirect<GamePaintLayers> paintLayers_;
-    Indirect<GameGroundCanvas> groundCanvas_;
+    Indirect<GameGroundCanvas> groundCanvas_, groundUnderCanvas_;
+    std::vector<ViewGroundBatch> groundUnder_;
     std::vector<ViewGroundBatch> shadowDraws_, groundMerged_;   // "groundShadow" quads of this frame (one batch per image)
     void addGroundShadow(const TypeLook& L, const EntityAnim& st, render::float3 pos, float ground, const EntityFxValues* fx = nullptr);
     std::function<void(Entity,render::AnimationEnvironment&)> animationEnvironmentQuery_;

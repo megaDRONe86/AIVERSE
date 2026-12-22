@@ -714,7 +714,8 @@ map: each vertex is `x, y, z, rgba` (with `image`: `x, y, z, u, v, rgba`) in wor
 put it a few hundredths above the ground). The triangles are drawn inside the 3D scene after the opaque and
 translucent meshes, depth tested without depth writes and with a small bias towards the camera, so units and buildings
 standing on a mark hide it (the screen canvas above draws over them). Batches are sorted by `layer`, then call order;
-same image and layer merge; one frame only; the texture alpha below .02 is cut (vertex alpha is free). Same limits and
+same image and layer merge; a batch with `layer < 0` is drawn right after the ground's own layers, under the sprites
+(stains, marks under soldiers); one frame only; the texture alpha below .02 is cut (vertex alpha is free). Same limits and
 errors as `view.draw` (1048576 vertices a frame). Client only; presentation only (`modules/rts/view/GameGroundCanvas.*`).
 OpenWar draws its ground ability areas, railways and nuclear target rings with it, as Unity's ground canvases under
 the units. Test: `view_draw_ground_world_triangles`.
@@ -764,7 +765,8 @@ a bad field raises an error and changes nothing. The values follow the entity's 
 attachments, effect anchors, selection outline (faded with it) and, when it dies, its corpse (death clip / fall / fade)
 for up to 10 s after it left the simulation; then they are dropped. They apply on every backend (GL / GLSL and Metal
 share the model shaders: `ModelDraw::tint.w`, `teamGlow` = instance `draw.w`), on planets, and to 2D sprites (`scale`
-x = width, y = height, `opacity`). Scripts that run per frame can also set values every frame from their own clock
+x = width, y = height, `opacity`, and since 2026-12-21 `tint`, which multiplies the sprite's vertex colour with each
+channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened). Scripts that run per frame can also set values every frame from their own clock
 (OpenWar computes Unity's per-tick curves from the match time it publishes in `state`). Presentation only: the
 simulation and its checksum never see them; the headless server has no view scripts. Store: `engine/view/game/EntityFx.h`
 (`ViewScripts::entityFx()` -> `GameScene::entityFx`, client and editor play-test). Tests: `view_entity_fx_script_api`,

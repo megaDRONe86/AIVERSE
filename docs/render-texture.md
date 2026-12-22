@@ -39,6 +39,15 @@ brushes on the destination; later brushes are drawn over the copy. Destroying it
 chains are rejected. Canvas dimensions are 32..2048 each. A surface's implicit canvas preserves
 approximately equal world texel density along x/z.
 
+Textured surfaces (2026-12-21, Astra Craft's creep): `image="textures/x.png"` (a content path, at most 256
+characters, no `..`, not absolute) fills the mask with a repeating picture sampled at world x/z times `1/imageScale`
+world units per repeat (`imageScale` 0.1..1000, default 4) and multiplied by `color`; `edgeNoise` (0..0.5, default 0)
+moves the 0.5 threshold by a world-anchored value noise of `edgeScale` world units (0.1..1000, default 2), so a round
+brush gets a living, lobed edge instead of a drawn circle; `rimColor={r,g,b[,a]}` colours the inner outline that `border`
+draws (default white at 0.55). The image is decoded from the content folder once per layer (`atlas::ImageSource` and
+`render::decodeImage`, so it also works from packed content), uploaded with mipmaps and a linear repeat sampler, and
+released with the layer. Categorical layers (`cells`) take none of these options.
+
 Brushes accumulate a white alpha mask with alpha-over blending; tint is supplied by each surface.
 The surface shader thresholds alpha at 0.5 with derivative antialiasing and optional inner outline.
 `softness` is the brush's feather width, in the same units as `radius`. This first API is for masks:

@@ -233,7 +233,7 @@ void Rts2DView::shutdown(gfx::Device& dev) {
     secondaryGeometryValid_ = false;
     emittingBatch_ = nullptr;
     textures_.shutdown();
-    looks_.clear(); loadedTypes_.clear(); seen_.clear(); corpses_.clear();
+    looks_.clear(); loadedTypes_.clear(); seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear();
     shadowTex_={}; rules_=nullptr;
     resourceDevice_=nullptr;
     ready_ = false;
@@ -282,11 +282,28 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
         const Json& j = acts[kActionNames[a]];
         SpriteLook::Anim& an = L.anims[a];
         if (j.isArray()) { an.start = int(j[0].integer()); an.count = int(j[1].integer(1)); an.fps = f(j[2], 8); an.defined = true; }
-        else if (j.isObject()) { an.start = int(j.getInt("start")); an.count = int(j.getInt("count", 1)); an.fps = f(j["fps"], 8); an.loop = j.getBool("loop", a != kActDie); an.defined = true; }
+        else if (j.isObject()) {
+            an.start = int(j.getInt("start")); an.count = int(j.getInt("count", 1)); an.fps = f(j["fps"], 8); an.loop = j.getBool("loop", a != kActDie); an.defined = true;
+            an.shot = a == kActAttack && j.getStr("sync") == "shot" && an.fps > 0;
+            an.hit = int(j.getInt("hit")); an.moving = j.getBool("moving", false);
+        }
         if (a == kActDie) an.loop = false;
         an.count = std::max(1, an.count);
+        an.hit = std::clamp(an.hit, 0, an.count - 1);
     }
     if (!L.anims[kActIdle].defined) L.anims[kActIdle] = {0, 1, 0, true, true};
+    if (!t.weapons.empty()) L.cooldown = std::max(0.05f, float(t.weapons[0].cooldown.toDouble()));
+    auto place = [](const Json& j, float2& at) {
+        if (!j.isArray() || j.size() != 2 || !j[0].isNumber() || !j[1].isNumber()) return false;
+        at = {f(j[0], 0.5f), f(j[1], 0.5f)};
+        return true;
+    };
+    const Json& mz = s["muzzle"];
+    if (place(mz, L.muzzle[0])) { L.hasMuzzle = true; for (int i = 1; i < 4; ++i) L.muzzle[i] = L.muzzle[0]; }
+    else if (mz.isArray() && mz.size() == 4) { L.hasMuzzle = true; for (int i = 0; i < 4; ++i) L.hasMuzzle = place(mz[size_t(i)], L.muzzle[i]) && L.hasMuzzle; }
+    L.hasBody = place(s["body"], L.body);
+    L.bodySpread = f(s["bodySpread"], 0);
+    L.shotArc = f(s["shotArc"], 0);
     L.valid = true;
 }
 
@@ -544,11 +561,25 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
         if (!L.anims[kActBuild].defined) tint = rgba(200, 200, 200, uint8_t(120 + 135 * std::clamp(o.build, 0.0f, 1.0f)));
     }
     if (!L.anims[act].defined) act = act == kActWork && L.anims[kActAttack].defined ? kActAttack : kActIdle;
-    double t0 = act == kActBuild && L.anims[kActBuild].defined && !L.anims[kActBuild].loop
+    // a shot-synced attack clip follows the shots, not the "attack" state: idle between them, and a walking or idle
+    // object still finishes the clip of its last shot (walking: only a clip made for it)
+    int shotFrameNow = -1;
+    if (L.anims[kActAttack].shot && act != kActBuild && act != kActWork) {
+        if (act != kActMove || L.anims[kActAttack].moving) shotFrameNow = shotFrame(L, o.entity.packed());
+        if (shotFrameNow >= 0) act = kActAttack;
+        else if (act == kActAttack) act = kActIdle;
+    }
+    double t0 = shotFrameNow >= 0 ? time_ - (double(shotFrameNow) + 0.5) / L.anims[kActAttack].fps
+              : act == kActBuild && L.anims[kActBuild].defined && !L.anims[kActBuild].loop
                     ? time_ - double(std::clamp(o.build, 0.0f, 1.0f)) * L.anims[kActBuild].count / std::max(0.01f, L.anims[kActBuild].fps)
                     : -double(o.entity.index % 97) * 0.37;   // desynchronise identical units
-    if (fx) {   // view.entity_fx: width (x) / height (y) scale, opacity
+    if (fx) {   // view.entity_fx: width (x) / height (y) scale, opacity, tint (multiplies; a sprite cannot get brighter)
         const float a = std::clamp(fx->opacity(), 0.0f, 1.0f) * std::clamp(o.fade, 0.0f, 1.0f);
+        const float* tv = &fx->v[EntityFxValues::kTint];
+        if (tv[0] != 1 || tv[1] != 1 || tv[2] != 1) {
+            auto ch = [&](int shift, float k) { return uint32_t(std::lround(float((tint >> shift) & 0xffu) * std::clamp(k, 0.0f, 1.0f))) << shift; };
+            tint = (tint & 0xff000000u) | ch(0, tv[0]) | ch(8, tv[1]) | ch(16, tv[2]);
+        }
         if (a <= 0 || fx->scale(0) <= 0 || fx->scale(1) <= 0) return;
         if (fx->scale(0) != 1 || fx->scale(1) != 1) {
             SpriteLook S = L;
@@ -562,10 +593,82 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     emit(L, ground, o.facing, act, t0, team, tint, false, std::clamp(o.fade, 0.0f, 1.0f), &L);   // route end fade
 }
 
+// ------------------------------------------------------------------ shots
+void Rts2DView::onShot(uint64_t entity) {
+    if (shots_.size() > 4096) shots_.clear();
+    auto [it, first] = shots_.try_emplace(entity, Shot{time_, 0});
+    if (first) return;
+    Shot& s = it->second;
+    const float gap = float(time_ - s.time);
+    if (gap <= 1e-3f) return;                       // two weapons in one tick
+    s.period = gap < 6.0f ? gap : 0;                // a pause is no rhythm: back to the weapon's own
+    s.time = time_;
+}
+
+int Rts2DView::shotFrame(const SpriteLook& L, uint64_t entity) const {
+    const auto it = shots_.find(entity);
+    if (it == shots_.end()) return -1;
+    const SpriteLook::Anim& an = L.anims[kActAttack];
+    const float period = it->second.period > 0 ? it->second.period : L.cooldown;
+    const float fps = std::max(an.fps, float(an.count) / std::max(0.05f, period * 0.9f));   // fits between two shots
+    const float age = float(time_ - it->second.time);
+    if (age < 0) return -1;
+    const int after = an.hit + int(age * fps);
+    if (after < an.count) return after;
+    const float left = (period - age) * fps;        // frames until the next shot is due
+    if (left <= 0) return age < period + 0.25f && an.hit > 0 ? an.hit - 1 : -1;   // a late shot: hold the wind-up a moment
+    return left < float(an.hit) ? an.hit - 1 - int(left) : -1;
+}
+
+float3 Rts2DView::framePoint(const SpriteLook& L, float3 ground, float2 at) const {
+    float3 c[4];
+    float key;
+    corners(L, ground, c, key);
+    return c[0] + (c[1] - c[0]) * at.x + (c[3] - c[0]) * at.y - camFwd_ * 0.3f;
+}
+
+bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing) const {
+    const auto it = seen_.find(entity);
+    if (it == seen_.end() || !it->second.visible || !hasSprite(it->second.type)) return false;
+    const SpriteLook& L = looks_[it->second.type];
+    if (!L.hasMuzzle) return false;
+    facing = it->second.facing;
+    const float a = std::atan2(dot(facing, groundFront_), dot(facing, groundRight_));   // on screen: 0 = right, then down
+    const int side = ((int(std::lround(a / (kPi * 0.5f))) % 4) + 4) % 4;
+    pos = framePoint(L, it->second.pos, L.muzzle[side]);
+    return true;
+}
+
+bool Rts2DView::bodyPointAt(uint16_t type, float3 ground, uint64_t attacker, float3& pos) const {
+    if (!hasSprite(type) || !looks_[type].hasBody) return false;
+    const SpriteLook& L = looks_[type];
+    float2 at = L.body;
+    if (L.bodySpread > 0 && attacker) {
+        uint64_t h = attacker * 0x9e3779b97f4a7c15ull;
+        h ^= h >> 29;
+        at.x += (float(h & 0xffff) / 32767.5f - 1.0f) * L.bodySpread;
+        at.y += (float((h >> 16) & 0xffff) / 32767.5f - 1.0f) * L.bodySpread * 0.7f;
+    }
+    pos = framePoint(L, ground, at);
+    return true;
+}
+
+bool Rts2DView::bodyPoint(uint64_t entity, uint64_t attacker, float3& pos) const {
+    if (const auto it = seen_.find(entity); it != seen_.end())
+        return it->second.visible && bodyPointAt(it->second.type, it->second.pos, attacker, pos);
+    if (const auto it = gone_.find(entity); it != gone_.end()) return bodyPointAt(it->second.type, it->second.pos, attacker, pos);
+    return false;
+}
+
 void Rts2DView::endFrame(const MapGrid&) {
+    for (auto it = gone_.begin(); it != gone_.end();) {
+        if (time_ - it->second.time > 1.0 || time_ < it->second.time) it = gone_.erase(it); else ++it;
+    }
     for (auto it = seen_.begin(); it != seen_.end();) {
         if (it->second.frame == frame_) { ++it; continue; }
         const Seen& s = it->second;
+        if (s.visible && gone_.size() < 1024) gone_[it->first] = {s.type, s.pos, time_};
+        shots_.erase(it->first);
         if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_});
         it = seen_.erase(it);
     }

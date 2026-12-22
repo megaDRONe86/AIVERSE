@@ -7,11 +7,18 @@
 // south-east, south, ...), one column per animation frame; actions name column ranges.
 // "mirror": true stores only the rows from north clockwise to south (facings/2 + 1 rows) and
 // draws the west side flipped.
+//
+// Shots: "actions": { "attack": { "start", "count", "fps", "sync": "shot", "hit": 2, "moving": true } } plays the clip in
+// time with the unit's shots instead of looping it. "muzzle": [x, y] or four of them (east, south, west, north) and
+// "body": [x, y] name places of the frame (0..1 from its top left): attack effects and projectile trails start at the
+// muzzle, projectiles end and hits play at the body of the target. "bodySpread": 0.2 scatters the hits of different
+// shooters over the picture (buildings), "shotArc": 0.2 bends the path of its projectiles (docs/game-format.md).
 #pragma once
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "../../render/Renderer3D.h"
 #include "../../render/SpriteBatch.h"
@@ -30,7 +37,12 @@ enum SpriteAction : uint8_t { kActIdle, kActMove, kActAttack, kActWork, kActBuil
 
 struct SpriteLook {
     enum Mode : uint8_t { Billboard, Upright, Ground };
-    struct Anim { int start = 0, count = 1; float fps = 8; bool loop = true; bool defined = false; };
+    struct Anim {
+        int start = 0, count = 1; float fps = 8; bool loop = true; bool defined = false;
+        // attack with "sync": "shot": frame `hit` is on screen at the moment of a shot, the frames before it lead up to
+        // the next one, those after it follow; `moving`: shown while the object walks too
+        bool shot = false; int hit = 0; bool moving = false;
+    };
     bool valid = false;
     std::string sheet;
     render::TextureRef tex;
@@ -44,6 +56,13 @@ struct SpriteLook {
     float depthBias = 0;                    // pull towards the camera so terrain does not cut the sprite
     float lift = 0;                         // air units: drawn above the ground, shadow stays
     float corpseTime = 4;                   // seconds the last die frame stays (then fades)
+    float cooldown = 1;                     // seconds between shots (first weapon), until two shots have been seen
+    // places in the frame, 0..1 from the top left (may lie outside): where shots leave it, per screen direction
+    // (east, south, west, north), and where hits land
+    bool hasMuzzle = false, hasBody = false;
+    render::float2 muzzle[4], body;
+    float bodySpread = 0;                   // hits of different shooters land up to this far apart (part of the frame)
+    float shotArc = 0;                      // height of its projectiles' path, as a part of the path's length
     bool structure = false;
     SpriteShadowSpec shadow;                // blob / cast shadow, lit (GameSpriteShadow.h)
     Anim anims[kActCount];
@@ -81,6 +100,9 @@ public:
     // fx: view.entity_fx (sprite width / height scale, opacity); null = none
     void addObject(const SceneObject& o, float groundY, const EntityFxValues* fx = nullptr);
     void endFrame(const MapGrid& grid);          // death animations of objects that disappeared
+    // A new match on this view: the objects of the last one are gone, but they did not die. Without this their bodies lay
+    // in the first seconds of the new match, and an entity number given out again went on with the old one's shots.
+    void forgetObjects() { seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); }
     // queues tiles + sprites into the renderer's main pass (`grid` must outlive the frame)
     void submit(render::Renderer3D& r, const MapGrid& grid, float levelHeight);
     // Secondary camera: resubmit the already evaluated sprite queue and
@@ -90,6 +112,15 @@ public:
 
     // world point at the top centre of the drawn sprite (health bars)
     render::float3 barPoint(const SceneObject& o, float groundY) const;
+    // ---- shots ("sync": "shot" attack clips, "muzzle" / "body" points)
+    void onShot(uint64_t entity);                // the simulation reported an attack of this object
+    // World point of an authored place of the object as drawn last, a little in front of the sprite; the body point is
+    // also answered for a second after the object is gone (the blow that killed it). false: none authored / not drawn.
+    bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing) const;
+    // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
+    bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
+    bool bodyPointAt(uint16_t type, render::float3 ground, uint64_t attacker, render::float3& pos) const;
+    render::float3 screenUp() const { return camUp_; }
     // screen-space hit test against the drawn sprite quad
     bool hit(const render::Camera& cam, const SceneObject& o, float groundY, float sx, float sy, float w, float h) const;
 
@@ -134,10 +165,15 @@ private:
     };
     struct Corpse { uint16_t type; uint8_t owner; render::float3 pos, facing; double start; };
     struct Seen { uint16_t type; uint8_t owner; render::float3 pos, facing; bool visible; uint32_t frame; };
+    struct Shot { double time; float period; };          // last shot and the measured time between shots
+    struct Gone { uint16_t type; render::float3 pos; double time; };
     void loadLook(SpriteLook& L, const UnitType& t, const Json& s);
     void emit(const SpriteLook& L, render::float3 ground, render::float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool loopHold, float fade, const SpriteLook* sourceLook);
     void corners(const SpriteLook& L, render::float3 ground, render::float3 (&c)[4], float& sortKey) const;
     int facingIndex(const SpriteLook& L, render::float3 facing, bool& flip) const;
+    // Frame of a shot-synced attack clip now; -1: between two shots (rest)
+    int shotFrame(const SpriteLook& L, uint64_t entity) const;
+    render::float3 framePoint(const SpriteLook& L, render::float3 ground, render::float2 at) const;
     float groundAt(float x, float z) const;   // the ground decals are cut from (surface_)
     // projected decal: the rect origin + [0,lenU] * aU + [0,lenV] * aV (XZ) cut from the ground
     void decal(const render::TextureRef& tex, render::float4 uv, render::float3 origin, render::float3 aU, float lenU, render::float3 aV, float lenV,
@@ -180,6 +216,8 @@ private:
     std::vector<render::float3> surfTris_;
     double cpuMs_ = 0;                      // AIVERSE_SPRITE_STATS
     std::map<uint64_t, Seen> seen_;
+    std::unordered_map<uint64_t, Shot> shots_;
+    std::unordered_map<uint64_t, Gone> gone_;
     std::vector<Corpse> corpses_;
 
     // tiles

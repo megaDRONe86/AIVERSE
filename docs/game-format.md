@@ -2107,7 +2107,9 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu.
 - **Progress bar**: real loading progress — the client's startup steps (rules, renderer, models
   and textures of every type, effects, audio, UI), and with `waitForContent` (split builds) the
-  download of every pack chunk (`platform::contentProgress`).
+  download of every pack chunk (`platform::contentProgress`). Under the bar the client writes the
+  step or resource it is loading and the percent; `"statusText": false` hides that text (a release
+  build that shows only its own art), for the start and for map loads (`mapLoading` decides for those).
 - **In-engine splash**: drawn through the RHI from the first frame (`engine/splash`, one textured
   quad pipeline, GLSL + MSL; images decoded one per frame and capped at 2048 px), so it runs on
   any GPU. `AIVERSE_SPLASH=off` loads the old way; with `--map` the splash only covers loading
@@ -2553,6 +2555,10 @@ The editor uses the projection and angle for its Scene and Game views.
 | `rotate` | ground mode with one facing: the quad turns with the object, the top of the image is its front (cars seen from above) |
 | `size` / `pixelsPerCell` / `scale` | world size: `[w, h]` cells, or frame pixels / `pixelsPerCell`; default width = footprint width (structures) or 1 |
 | `anchor` | pivot in the frame, 0..1 from the top-left (default `[0.5, 1]`, ground mode `[0.5, 0.5]`) |
+| `actions.attack` `sync` | `"sync": "shot"`: the clip is played once per shot, `hit` (a column of the clip, default 0) falls on the moment of the shot (weapons with `windup` reach it when the wind-up ends) and the pose returns to `idle` / `move` between shots; `"moving": true` also plays it for a unit that shoots on the move. Without `sync` the clip loops while the unit fires, as before |
+| `muzzle` | where shots leave the picture, `[x, y]` in the frame like `anchor` (values outside 0..1 are allowed), or four pairs for a unit facing east, south, west and north: muzzle effects, projectiles and tracers start there |
+| `body`, `bodySpread` | the point of the picture that shots hit (default: the middle of a unit's frame above its anchor) and how far, in frame heights, the hits of different shooters scatter round it: projectiles end there, and effects bound to `hit` without a `node` play there. Effect bindings may name `"node": "muzzle"` or `"node": "body"` |
+| `shotArc` | the shots of this unit fly in an arc this high, as a share of the way (0 = straight) |
 | `offset` | `[right, front]` cells from the object centre; default for standing structures: the front edge of the footprint, so a 3/4-view drawing stands on its footprint |
 | `team` | `"magenta"` (default): pixels in shades of magenta (r = b, g = 0) become the player's colour times their brightness; `"none"` |
 | `shadow` | `"cast"` (real sun shadow, see below), `"blob"` (soft ellipse under the sprite), `"none"`; `true` = blob, `false` = none; the object form `{"mode", "size": [w, h], "alpha"}` is a blob unless `mode` says otherwise (`size`/`alpha` also shape the blob that replaces a cast shadow on low tiers). Default: the game's `sprites.shadow`; with the default `"blob"` only units get one (as before), ground sprites never cast |
@@ -2724,7 +2730,9 @@ Visual keys of rules.json `"fogOfWar"` (game.json `"fogOfWar"` overrides key by 
 }
 ```
 
-Weak GPUs (shadow quality off/low) draw `smooth` as `cells` without noise. Heightfield maps draw
+Weak GPUs (shadow quality off/low, also after the adaptive quality ladder stepped the shadows down) draw `smooth`
+without noise and with one bilinear tap of the field instead of the cubic B-spline (until 2026-12-21 they drew it as
+`cells`, which read as a grid of squares). Heightfield maps draw
 the fog in the terrain shader (colour, transparency, cells, grid; `pattern` and `noise` are
 sheet-only).
 

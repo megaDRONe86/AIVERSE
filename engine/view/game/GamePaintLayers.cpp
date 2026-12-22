@@ -1,39 +1,58 @@
 #include "engine/gfx/MetalShaderSource.h"
 #include "GamePaintLayers.h"
 #include "GameView.h"
+#include "../../platform/Platform.h"
+#include "../../render/TextureCache.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
 namespace aiverse::game {
 namespace {
+// Manual mask surface. U0: vp; bounds (x, z, w, h); color; style (opacity, border); image (x textured, y repeats per
+// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (alpha), tex1: the
+// layer's tiled image (repeat + mipmaps; the mask again when the layer has none). The edge noise is two octaves of
+// world-anchored value noise added to the mask before its 1/2 threshold (render::PaintLayer::edgeNoise).
 const char* vs=R"(
 layout(location=0) in vec3 pos;
-layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; };
-out vec2 uv;
-void main(){uv=(pos.xz-bounds.xy)/bounds.zw;gl_Position=vp*vec4(pos,1);}
+layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; vec4 image; vec4 rim; };
+out vec2 uv;out vec2 world;
+void main(){uv=(pos.xz-bounds.xy)/bounds.zw;world=pos.xz;gl_Position=vp*vec4(pos,1);}
 )";
 const char* fs=R"(
-layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; };
-uniform sampler2D tex0;in vec2 uv;out vec4 outColor;
+layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; vec4 image; vec4 rim; };
+uniform sampler2D tex0;uniform sampler2D tex1;in vec2 uv;in vec2 world;out vec4 outColor;
+float paintHash(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float paintNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+ return mix(mix(paintHash(i),paintHash(i+vec2(1,0)),f.x),mix(paintHash(i+vec2(0,1)),paintHash(i+vec2(1,1)),f.x),f.y);}
 void main(){
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))discard;
- float v=texture(tex0,uv).a;float aa=max(fwidth(v),0.015);
+ float v=texture(tex0,uv).a;
+ if(image.z>0.0){vec2 q=world*image.w;v+=(paintNoise(q)*0.65+paintNoise(q*2.31+vec2(17.0,5.0))*0.35-0.5)*2.0*image.z;}
+ float aa=max(fwidth(v),0.015);
  float fill=smoothstep(0.5-aa,0.5+aa,v);
  float edge=1.0-smoothstep(style.y,style.y+aa,abs(v-0.5));
- outColor=rtsDisplay(vec4(mix(color.rgb,vec3(1),edge*0.55),fill*style.x));
+ vec3 base=image.x>0.5?texture(tex1,world*image.y).rgb*color.rgb:color.rgb;
+ outColor=rtsDisplay(vec4(mix(base,rim.rgb,edge*rim.a),fill*style.x));
 }
 )";
 const char* msl=AIVERSE_MSL_SOURCE(R"(
 #include <metal_stdlib>
 using namespace metal;
-struct U {float4x4 vp;float4 bounds,color,style;};struct In {float3 pos [[attribute(0)]];};struct Out {float4 pos [[position]];float2 uv;};
-vertex Out vs_main(In i [[stage_in]],constant U& u [[buffer(1)]]){Out o;o.uv=(i.pos.xz-u.bounds.xy)/u.bounds.zw;o.pos=u.vp*float4(i.pos,1);return o;}
-fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d<float> tex0 [[texture(0)]],sampler s [[sampler(0)]]){
+struct U {float4x4 vp;float4 bounds,color,style,image,rim;};struct In {float3 pos [[attribute(0)]];};struct Out {float4 pos [[position]];float2 uv;float2 world;};
+static float paintHash(float2 p){float3 q=fract(float3(p.xyx)*0.1031f);q+=dot(q,q.yzx+33.33f);return fract((q.x+q.y)*q.z);}
+static float paintNoise(float2 p){float2 i=floor(p),f=fract(p);f=f*f*(3.0f-2.0f*f);
+ return mix(mix(paintHash(i),paintHash(i+float2(1,0)),f.x),mix(paintHash(i+float2(0,1)),paintHash(i+float2(1,1)),f.x),f.y);}
+vertex Out vs_main(In i [[stage_in]],constant U& u [[buffer(1)]]){Out o;o.uv=(i.pos.xz-u.bounds.xy)/u.bounds.zw;o.world=i.pos.xz;o.pos=u.vp*float4(i.pos,1);return o;}
+fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d<float> tex0 [[texture(0)]],sampler s [[sampler(0)]],
+                        texture2d<float> tex1 [[texture(1)]],sampler s1 [[sampler(1)]]){
  if(any(i.uv<float2(0))||any(i.uv>float2(1)))discard_fragment();
- float v=tex0.sample(s,i.uv).a;float aa=max(fwidth(v),0.015f);
+ float v=tex0.sample(s,i.uv).a;
+ if(u.image.z>0){float2 q=i.world*u.image.w;v+=(paintNoise(q)*0.65f+paintNoise(q*2.31f+float2(17,5))*0.35f-0.5f)*2*u.image.z;}
+ float aa=max(fwidth(v),0.015f);
  float fill=smoothstep(0.5f-aa,0.5f+aa,v);float edge=1-smoothstep(u.style.y,u.style.y+aa,abs(v-0.5f));
- return rtsDisplay(float4(mix(u.color.rgb,float3(1),edge*0.55f),fill*u.style.x));
+ float3 base=u.image.x>0.5f?tex1.sample(s1,i.world*u.image.y).rgb*u.color.rgb:u.color.rgb;
+ return rtsDisplay(float4(mix(base,u.rim.rgb,edge*u.rim.a),fill*u.style.x));
 }
 )");
 // Categorical cell raster: port of the ownership look of OpenWar's ArmyMapWorld.shader (desktop 5x5 smoothstep
@@ -360,6 +379,7 @@ void GamePaintLayers::resetLayers(){
    (void)id;
    l.canvas.shutdown(); // borrowed shared GPU completion owner
    retirement_->retire(l.coast);
+   retirement_->retire(l.image);
    retirement_->retire(l.mesh.vb);
    retirement_->retire(l.mesh.ib);
   }
@@ -381,7 +401,7 @@ void GamePaintLayers::shutdown(){
  dev_=nullptr;
 }
 void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::shared_ptr<render::PaintLayers>& source,
- const MapGrid& g,const GameView& view,const std::vector<uint8_t>* vision,double time,uint8_t viewer){
+ const MapGrid& g,const GameView& view,const std::vector<uint8_t>* vision,double time,uint8_t viewer,const std::string& contentBase){
  if(!source)return; // The editor may also draw its edit scene using this view in the same frame.
  if(dev_ && dev_!=&dev)
   throw std::logic_error("GamePaintLayers: device changed without shutdown");
@@ -397,7 +417,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
  }
  if(!pipe_.valid()){
   if(shader_.valid()){retirement_->retire(shader_);shader_={};}
-  gfx::ShaderDesc sd;sd.glslVertex=vs;sd.glslFragment=fs;sd.msl=msl;sd.textureSlots=1;sd.label="paint surface";shader_=dev.createShader(sd);
+  gfx::ShaderDesc sd;sd.glslVertex=vs;sd.glslFragment=fs;sd.msl=msl;sd.textureSlots=2;sd.label="paint surface";shader_=dev.createShader(sd);
   gfx::PipelineDesc pd;pd.shader=shader_;pd.attrs[0]={0,gfx::VertexFormat::Float3,0};pd.attrCount=1;pd.stride=sizeof(render::MeshVertex);
   pd.indexType=gfx::IndexType::UInt32;pd.depthWrite=false;pd.cull=gfx::CullMode::None;pd.blend=gfx::BlendMode::Alpha;
   if(shader_.valid())pipe_=dev.createPipeline(pd);
@@ -413,6 +433,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
  for(auto it=layers_.begin();it!=layers_.end();)if(!source->layers.count(it->first)){
   it->second.canvas.shutdown();
   retirement_->retire(it->second.coast);
+  retirement_->retire(it->second.image);
   retirement_->retire(it->second.mesh.vb);
   retirement_->retire(it->second.mesh.ib);
   it=layers_.erase(it);
@@ -496,10 +517,28 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
   }
   }
   if(!l.mesh.vb.valid()||!l.mesh.ib.valid()||!l.mesh.indexCount)continue;
-  struct U{render::mat4 vp;render::float4 bounds,color,style;};
-  U u{r.viewProj(),{p.x,p.z,p.w,p.h},{p.color[0],p.color[1],p.color[2],p.color[3]},{p.opacity,p.border,0,0}};
-  auto mesh=l.mesh;auto texture=sample;auto pipe=pipe_;
-  r.queueSunVsmGameplayOverlay([u,mesh,texture,pipe](gfx::Device& d){d.setPipeline(pipe);d.setUniforms(0,&u,sizeof(u));d.setTexture(0,texture);d.setVertexBuffer(mesh.vb);d.setIndexBuffer(mesh.ib);d.drawIndexed(mesh.indexCount);});
+  if(p.image!=l.imagePath){   // the layer's tiled image: read once per path, a failure is reported once
+   retirement_->retire(l.image);l.image={};l.imagePath=p.image;
+   if(!p.image.empty()){
+    // by logical content path: a build may have packed the image into an atlas page
+    atlas::ImageSource source([&contentBase](const std::string& f,std::string& o){return platform::readContentFile(contentBase+f,o);},
+                              [](const std::string& b,atlas::Image& img){return render::decodeImage(b,img.width,img.height,img.rgba);});
+    atlas::Image img;
+    if(!source.loadImage(p.image,img)||img.width<1||img.height<1)
+     std::fprintf(stderr,"[paint] image not loaded: %s\n",p.image.c_str());
+    else{
+     gfx::TextureDesc td;td.width=img.width;td.height=img.height;td.filter=gfx::Filter::Linear;td.repeat=true;td.mipmaps=true;
+     td.data=img.rgba.data();td.label="paint image";l.image=dev.createTexture(td);
+     if(!l.image.valid())std::fprintf(stderr,"[paint] image texture: %s\n",dev.lastError().c_str());
+    }
+   }
+  }
+  const bool textured=l.image.valid();
+  struct U{render::mat4 vp;render::float4 bounds,color,style,image,rim;};
+  U u{r.viewProj(),{p.x,p.z,p.w,p.h},{p.color[0],p.color[1],p.color[2],p.color[3]},{p.opacity,p.border,0,0},
+      {textured?1.f:0.f,1.f/p.imageScale,p.edgeNoise,1.f/p.edgeScale},{p.rimColor[0],p.rimColor[1],p.rimColor[2],p.rimColor[3]}};
+  auto mesh=l.mesh;auto texture=sample;auto pipe=pipe_;auto imageTex=textured?l.image:sample;
+  r.queueSunVsmGameplayOverlay([u,mesh,texture,imageTex,pipe](gfx::Device& d){d.setPipeline(pipe);d.setUniforms(0,&u,sizeof(u));d.setTexture(0,texture);d.setTexture(1,imageTex);d.setVertexBuffer(mesh.vb);d.setIndexBuffer(mesh.ib);d.drawIndexed(mesh.indexCount);});
  }
 }
 }

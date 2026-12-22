@@ -216,6 +216,7 @@ void ClientFx::startMatch(Simulation& sim, uint8_t viewer, const game::GameView&
     bridge_.setPlayerColorFn([](int p) { return game::GameView::playerColor(p); });
     bridge_.setProjectilePointFn([&view](Entity e, fx::float3& point) { return view.projectileDrawPoint(e, point); });
     bridge_.setAttackOriginFn([&view](Entity e, fx::float3& pos, fx::float3& dir) { return view.muzzleOf(e, pos, dir); });   // shots leave the model's muzzle
+    bridge_.setBodyPointFn([&view](Entity e, Entity shooter, fx::float3& pos) { return view.bodyOf(e, shooter, pos); });   // sprites: hits land on the body
     bridge_.setNodeFn([&view](Entity e,const std::string& node,render::mat4& frame){return view.effectNodeOf(e,node,frame);});
     bridge_.attach(sim, viewer);
     matchView_ = &view;

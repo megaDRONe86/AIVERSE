@@ -217,6 +217,7 @@ Spec parseSpec(const Json& j, std::vector<std::string>* warnings) {
     s.loop = j.getBool("loop", false);
     s.skippable = j.getBool("skippable", true);
     s.waitForContent = j.getBool("waitForContent", false);
+    s.statusText = j.getBool("statusText", true);
     s.fadeOut = std::max(0.0f, num(j["fadeOut"], 0.4f));
     const Json& p = j["progress"];
     if (p.type() == Json::Type::Bool) s.progress.show = p.boolean(true);

@@ -192,6 +192,7 @@ void GameClient::beginMapLoading() {
     try { choice = splash::resolveMapBlock(manifest_["splash"]); }
     catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); choice.block = splash::defaultBlock(); }
     mapSplashOff_ = choice.off;
+    mapStatusText_ = !choice.block.isObject() || choice.block.getBool("statusText", true);
     if (!mapSplashOff_) loadingSplash_.init(*dev_, choice.block, [](const std::string& path, std::string& out) { return platform::readContentFile(path, out); });
     std::printf("[loading] map=%s types=%zu/%zu\n", maps_[mapIndex_].file.c_str(), loadingTypes_.size(), rules_.types.size());
 }
@@ -290,7 +291,7 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
     } else loadingSplash_.draw(dev, 1, true, platform::dpiScale());
     const auto label = loadingCursor_ < loadingTypes_.size()
         ? tr("loading.resource", i18n::Args().str("name", (view_->preparingResource().empty() ? view_->typeResource(loadingTypes_[loadingCursor_]) : view_->preparingResource()))) : tr(shadersReady ? "loading.ready" : "loading.shaders");
-    if (!mapSplashOff_) drawLoadingStatus(dev, dt, loadingSplash_.shownProgress(), label);
+    if (!mapSplashOff_ && mapStatusText_) drawLoadingStatus(dev, dt, loadingSplash_.shownProgress(), label);
     if (shadersReady && loadingCursor_ == loadingTypes_.size() && (mapSplashOff_ || (loadingSplash_.imagesLoaded() && loadingSplash_.shownProgress() >= 0.98f))) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - loadingStarted_).count();
         std::printf("[loading] map assets ready in %.1f ms (%zu types)\n", ms, loadingTypes_.size());

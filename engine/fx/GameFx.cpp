@@ -417,7 +417,12 @@ void GameFx::handle(Simulation& sim, const SimEvent& ev) {
             if (last != lastWeapon_.end() && last->second < types_[size_t(src)].weapons.size() && types_[size_t(src)].weapons[last->second].hit.set) b = &types_[size_t(src)].weapons[last->second].hit;
             else for (auto& wf : types_[size_t(src)].weapons) if (wf.hit.set) { b = &wf.hit; break; }
         }
-        playAt(b ? *b : lookup(src, FxCue::Hit), ev.pos, typeOf(ev.a), toward(ev.a, ev.b), ev.player, ev.a);
+        const Binding& hit = b ? *b : lookup(src, FxCue::Hit);
+        float3 body;
+        if (hit.valid() && hit.node.empty() && !place_ && bodyPoint_ && bodyPoint_(ev.a, ev.b, body)) {   // on the drawn body, not at the feet
+            const float4 tint = hit.teamColor && ev.player > 0 && playerColor_ ? playerColor_(ev.player) : float4{1, 1, 1, 1};
+            if (ps_->play(hit.effect, body, hit.upright ? up : toward(ev.a, ev.b), hit.scale, tint).valid()) ++played_;
+        } else playAt(hit, ev.pos, typeOf(ev.a), toward(ev.a, ev.b), ev.player, ev.a);
         break;
     }
     case kEvMiss: playAt(lookup(typeOf(ev.a), FxCue::Miss), ev.pos, -1, up, ev.player); break;
@@ -486,9 +491,11 @@ void GameFx::update(Simulation& sim, const std::vector<SceneObject>* scene, floa
         }
         const uint64_t key = o.entity.packed();
         if (o.isProjectile) {   // trail follows the interpolated projectile
-            float3 point;
-            const bool fitted = projectilePoint_ && projectilePoint_(o.entity, point);
+            float3 point, facing;
+            bool fitted = projectilePoint_ && projectilePoint_(o.entity, point);
             auto it = trails_.find(key);
+            if (!fitted && it == trails_.end() && !place_ && bodyPoint_ && attackOrigin_ && o.source.valid() &&
+                attackOrigin_(o.source, point, facing)) fitted = render::length(point - o.pos) <= 8;   // not drawn yet: at the muzzle
             if (it == trails_.end()) {
                 auto* pr = w.alive(o.entity) ? w.tryGet<Projectile>(o.entity) : nullptr;
                 auto* su = pr && w.alive(pr->source) ? w.tryGet<Unit>(pr->source) : nullptr;

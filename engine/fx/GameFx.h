@@ -70,6 +70,9 @@ public:
     void setNodeFn(NodeFn fn) { node_=std::move(fn); }
     void setProjectilePointFn(std::function<bool(Entity,fx::float3&)> fn) { projectilePoint_=std::move(fn); }
     void setAttackOriginFn(std::function<bool(Entity,fx::float3&,fx::float3&)> fn) { attackOrigin_=std::move(fn); }
+    // Sprites (GameView::bodyOf): where a hit lands on its target; a hit binding without a node plays there.
+    using BodyPointFn = std::function<bool(Entity target,Entity attacker,fx::float3& out)>;
+    void setBodyPointFn(BodyPointFn fn) { bodyPoint_=std::move(fn); }
     void setPlayerColorFn(std::function<fx::float4(int player)> fn) { playerColor_ = std::move(fn); }
     // Curved worlds (planets), optional; unset = flat behaviour. place(simPos, lift, out, up): where an effect
     // `lift` above the ground under a simulation position plays (particle space) and the local up there;
@@ -136,6 +139,7 @@ private:
     std::function<float(float, float)> height_;
     std::function<bool(Entity,fx::float3&)> projectilePoint_;
     std::function<bool(Entity,fx::float3&,fx::float3&)> attackOrigin_;
+    BodyPointFn bodyPoint_;
     std::function<fx::float4(int)> playerColor_;
     PlaceFn place_;
     NodeFn node_;

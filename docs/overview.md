@@ -844,7 +844,8 @@ the `index.json` format, and with a path to aiversemcp — packaging a Linux pac
 and MCP calls from there without `--engine` (`tools/list`, `create_project`, `map_generate`, `map_validate`, `map_ascii`).
 
 Screenshot mode (`AIVERSE_SCREENSHOT`, `AIVERSE_EXIT_AFTER_FRAMES`) steps exactly 1/60 s per frame, so frame N is the
-same on any machine.
+same on any machine. `AIVERSE_SCREENSHOT_EVERY=K` (Linux) also saves every K-th frame before the last as
+`<name>_<frame>.ppm`: a strip of an animation or effect in one run.
 
 ## Next
 

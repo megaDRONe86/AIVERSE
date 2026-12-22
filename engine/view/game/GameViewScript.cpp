@@ -192,6 +192,21 @@ int vPaintLayer(lua_State* L,Vm& vm) {
     p.opacity=std::clamp(p.opacity,0.f,1.f);p.border=std::clamp(p.border,0.f,0.4f);p.lift=std::clamp(p.lift,0.f,2.f);
     lua_getfield(L,1,"color");if(lua_istable(L,-1))for(int i=0;i<3;++i){lua_rawgeti(L,-1,i+1);float v=float(toDouble(L,-1));lua_pop(L,1);if(!std::isfinite(v)){lua_pop(L,1);return fail(vm,"invalid paint color");}p.color[i]=std::clamp(v,0.f,1.f);}lua_pop(L,1);
     lua_getfield(L,1,"landOnly");if(!lua_isnil(L,-1))p.landOnly=lua_toboolean(L,-1);lua_pop(L,1);
+    // image = "<game file>", imageScale, edgeNoise, edgeScale, rimColor = {r, g, b [, a]} (render::PaintLayer)
+    lua_getfield(L,1,"image");
+    if(!lua_isnil(L,-1)){
+        if(lua_type(L,-1)!=LUA_TSTRING){lua_pop(L,1);return fail(vm,"paint image must be a file path");}
+        p.image=lua_tostring(L,-1);
+        if(p.image.empty()||p.image.size()>256||p.image.find("..")!=std::string::npos||p.image[0]=='/'){lua_pop(L,1);return fail(vm,"invalid paint image path");}
+    }
+    lua_pop(L,1);
+    p.imageScale=numberField(L,1,"imageScale",4);p.edgeNoise=numberField(L,1,"edgeNoise",0);p.edgeScale=numberField(L,1,"edgeScale",2);
+    if(!std::isfinite(p.imageScale)||p.imageScale<0.1f||p.imageScale>1000||!std::isfinite(p.edgeNoise)||!std::isfinite(p.edgeScale)||p.edgeScale<0.1f||p.edgeScale>1000)
+        return fail(vm,"paint imageScale / edgeScale must be 0.1..1000");
+    p.edgeNoise=std::clamp(p.edgeNoise,0.f,0.5f);
+    lua_getfield(L,1,"rimColor");
+    if(lua_istable(L,-1))for(int i=0;i<4;++i){lua_rawgeti(L,-1,i+1);float v=lua_isnil(L,-1)?p.rimColor[size_t(i)]:float(toDouble(L,-1));lua_pop(L,1);if(!std::isfinite(v)){lua_pop(L,1);return fail(vm,"invalid paint rim colour");}p.rimColor[size_t(i)]=std::clamp(v,0.f,1.f);}
+    lua_pop(L,1);
     lua_getfield(L,1,"source");const std::string source=lua_isstring(L,-1)?lua_tostring(L,-1):"";lua_pop(L,1);
     if(!source.empty()&&source!="territory")return fail(vm,"unknown paint source");
     if(source=="territory") {float owner=numberField(L,1,"owner",0);if(!std::isfinite(owner)||owner<1||owner>255)return fail(vm,"territory layer needs owner 1..255");p.territoryOwner=int(owner);}
@@ -260,6 +275,7 @@ int vPaintLayer(lua_State* L,Vm& vm) {
         if(store.layers.at(p.textureId).textureId){lua_pop(L,1);return fail(vm,"cannot chain paint texture references");}
     }lua_pop(L,1);
     if(p.categorical&&p.textureId)return fail(vm,"a categorical layer has its own cells (no texture)");
+    if(p.categorical&&(!p.image.empty()||p.edgeNoise>0))return fail(vm,"a categorical layer takes no image or edgeNoise");
     size_t pixels=p.textureId?0:size_t(p.width)*p.height;
     for(auto& [id,l]:store.layers)if(!l.textureId)pixels+=size_t(l.width)*l.height;
     if(pixels>8*1024*1024)return fail(vm,"paint layers exceed 8 million pixels");

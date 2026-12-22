@@ -58,6 +58,7 @@ CaptureRequest captureRequestFromEnv() {
 #else
     if (const char* p = std::getenv("AIVERSE_SCREENSHOT")) c.path = p;
     if (const char* n = std::getenv("AIVERSE_EXIT_AFTER_FRAMES")) c.frames = std::atol(n);
+    if (const char* e = std::getenv("AIVERSE_SCREENSHOT_EVERY")) c.every = std::atol(e);
 #endif
     return c;
 }

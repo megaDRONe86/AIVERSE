@@ -4,6 +4,7 @@
 // entity. Presentation only; reads the scene, never the simulation.
 #include "GameView.h"
 #include "engine/render/AnimationLod.h"
+#include "Game2DView.h"
 #include "engine/view/View.h"
 #include "engine/view/AppearanceAuthoringService.h"
 #include "../../game/GameCore.h"
@@ -78,6 +79,7 @@ void GameView::handleEvents(const GameScene& s) {
             case kEvAttackWindup:
             case kEvAttack: {
                 const bool windup = ev.type == kEvAttackWindup;
+                if (!windup && twoD_) twoD_->onShot(key);
                 const uint8_t bit = ev.value >= 0 && ev.value < 4 ? uint8_t(1u << ev.value) : 0;
                 const bool hadWindup = it != anims_.end() && (it->second.pendingAttackWindups & bit);
                 if (!windup && it != anims_.end()) it->second.pendingAttackWindups &= uint8_t(~bit);

@@ -67,6 +67,7 @@ size_t GameView::terrainTopologyPreparationBytes() const noexcept { return terra
 void GameView::drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox, float oy, void* drawList) { overlays_->drawCanvas(batches, ox, oy, drawList); }
 void GameView::setTiles(const Json& tiles) { if (twoD_) twoD_->setTiles(tiles); }
 bool GameView::hasTiles() const { return twoD_ && twoD_->hasTiles(); }
+void GameView::forgetSprites() { if (twoD_) twoD_->forgetObjects(); }
 bool GameView::isSprite(uint16_t type) const { return twoD_ && twoD_->hasSprite(type); }
 const FogLook& GameView::fogLook() const { return fog_->look(); }
 bool GameView::planetMode() const { return planets_->active(); }
@@ -352,6 +353,7 @@ render::GpuOwnedMemoryStats GameView::ownedPresentationGpuMemoryStats(
         merge(fieldView_->ownedGpuMemoryStats());
         merge(overlays_->ownedGpuMemoryStats());
         merge(groundCanvas_->ownedGpuMemoryStats());
+        merge(groundUnderCanvas_->ownedGpuMemoryStats());
         merge(paintLayers_->ownedGpuMemoryStats());
         if (twoD_) merge(twoD_->ownedGpuMemoryStats(device));
         if (roads_) merge(roads_->ownedGpuMemoryStats());
@@ -799,6 +801,7 @@ void GameView::shutdown(gfx::Device& dev) {
     shores_->shutdown(dev);
     paintLayers_->shutdown();
     groundCanvas_->shutdown();
+    groundUnderCanvas_->shutdown();
     planetGroundFx_->shutdown(dev);
     planetFlora_->shutdown(dev);
     planets_->shutdown(dev);
@@ -1784,7 +1787,8 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     });
     surfaceProviders.collect(layers,{time,0.f,frame_});
     layers.append("surface paint",LayerPhase::Effects,[&] {
-        paintLayers_->draw(r,*dev_,s.paintLayers,grid,*this,vision,time,s.viewer);
+        paintLayers_->draw(r,*dev_,s.paintLayers,grid,*this,vision,time,s.viewer,contentBase_);
+        if(!groundUnder_.empty())groundUnderCanvas_->draw(r,*dev_,groundUnder_,contentBase_);
     });
     layers.append("surface links",LayerPhase::Overlay,[&] {
         if(tiles || !groundFx_->drawsLinks())

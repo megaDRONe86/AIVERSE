@@ -402,6 +402,7 @@ private:
     std::chrono::steady_clock::time_point startupStarted_ = std::chrono::steady_clock::now();
     splash::SplashScreen loadingSplash_;
     bool mapSplashOff_ = false;   // game.json "splash" / "splash.mapLoading": none for map loads
+    bool mapStatusText_ = true;   // ... and "statusText": false hides the resource names and percent under the bar
     std::vector<uint16_t> loadingTypes_, warmingTypes_;
     // Web without KHR_parallel_shader_compile (sliced loading): build option packaging.targets.web.shaderWarmup
     // (AIVERSE_WEB_SHADER_WARMUP; URL env.AIVERSE_SHADER_WARMUP overrides) decides which model types link before the
@@ -431,6 +432,7 @@ private:
     static Vec3 simPoint(float3 g);   // planets: picked sim-space point -> command point (1/256 units)
     GameCore& mod() { return *static_cast<GameCore*>(&sim_->module()); }
     bool groundAt(float sx, float sy, float3& out) const;
+    bool panPointAt(float sx, float sy, float3& out) const;   // camera drag anchor: plane at the camera target height
     Entity pick(float sx, float sy) const;
     void selectBox(float x0, float y0, float x1, float y1, bool add);
     void selectSameType(Entity e);

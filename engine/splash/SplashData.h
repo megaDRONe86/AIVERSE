@@ -91,6 +91,7 @@ struct Spec {
     bool loop = false;                  // repeat the logo sequence while loading takes longer
     bool skippable = true;              // a tap / click / key ends the minimum time
     bool waitForContent = false;        // split builds: download every pack chunk before leaving
+    bool statusText = true;             // the client's loading label and percent under the bar ("statusText": false hides them)
     float fadeOut = 0.4f;               // crossfade to the menu, seconds
     ProgressStyle progress;
 

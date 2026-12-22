@@ -941,6 +941,10 @@ void GameClient::runViewScripts(float dt) {
     }
     canvas_ = viewScripts_.takeDraws();   // view.draw: drawn after the overlays, under the UI
     groundCanvas_ = viewScripts_.takeGroundDraws();   // view.draw_ground: in the 3D scene
+    std::vector<game::ViewGroundBatch> under;          // layer < 0: under the sprites
+    for (auto& b : groundCanvas_) if (b.layer < 0) under.push_back(std::move(b));
+    std::erase_if(groundCanvas_, [](const game::ViewGroundBatch& b) { return b.layer < 0; });
+    view_->setGroundUnder(std::move(under));
     if (game::ViewCameraRequest cr; viewScripts_.takeCameraRequest(cr)) {   // view.set_camera: presentation only
         if (std::isfinite(cr.x)) cam_.target.x = cr.x;
         if (std::isfinite(cr.z)) cam_.target.z = cr.z;

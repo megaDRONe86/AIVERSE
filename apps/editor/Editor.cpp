@@ -2435,6 +2435,7 @@ void Editor::startPlay(int humanSlot) {
     gameFxBridge_.setPlayerColorFn([](int p) { return game::GameView::playerColor(p); });
     gameFxBridge_.setProjectilePointFn([this](Entity e, fx::float3& point) { return view_.projectileDrawPoint(e, point); });
     gameFxBridge_.setAttackOriginFn([this](Entity e, fx::float3& pos, fx::float3& dir) { return view_.muzzleOf(e, pos, dir); });   // shots leave the model's muzzle
+    gameFxBridge_.setBodyPointFn([this](Entity e, Entity shooter, fx::float3& pos) { return view_.bodyOf(e, shooter, pos); });   // sprites: hits land on the body
     gameFxBridge_.setNodeFn([this](Entity e,const std::string& node,render::mat4& frame){return view_.effectNodeOf(e,node,frame);});
     gameFxBridge_.attach(*sim_, uint8_t(human_));
     fxTime_ = -1;

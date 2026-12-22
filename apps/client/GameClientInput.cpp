@@ -96,6 +96,15 @@ bool GameClient::groundAt(float sx, float sy, float3& out) const {
     return true;
 }
 
+
+// Camera drags anchor on the plane at the height of the camera target, not on the drawn ground: a drag over a cliff
+// or a ramp would otherwise move the target up and down with the relief, and the view bobs as the player scrolls
+// (Astra Craft, 2026-12-16). Planets keep surface picking.
+bool GameClient::panPointAt(float sx, float sy, float3& out) const {
+    if (planet()) return groundAt(sx, sy, out);
+    return cam_.screenToGround(sx, sy, float(platform::windowWidth()), float(platform::windowHeight()), out, cam_.target.y);
+}
+
 #if !defined(NDEBUG)   // declared only in Debug builds (GameClient.h), like the other MARKUP hooks
 bool GameClient::markupCameraAvailable() const {
     return !planet() && !directControlActive() && !campaignCamera_;
@@ -116,7 +125,7 @@ bool GameClient::markupCameraNavigate(float panX,float panY,float zoom,float foc
     // Same ground-anchored drag and distance zoom as ordinary camera input.
     if (panX != 0 || panY != 0) {
         float3 a, b;
-        if (groundAt(focusX - panX, focusY - panY, a) && groundAt(focusX, focusY, b)) { cam_.target += a - b; clampCameraToBounds(); }
+        if (panPointAt(focusX - panX, focusY - panY, a) && panPointAt(focusX, focusY, b)) { cam_.target += a - b; clampCameraToBounds(); }
     }
     if (zoom != 1.0f) cam_.distance = std::clamp(cam_.distance / zoom, cam_.minDistance, cam_.maxDistance);
     return true;
@@ -456,7 +465,7 @@ void GameClient::event(const Event& incoming) {
         }
         if (panning_) {
             float3 a, b;
-            if (groundAt(downX_, downY_, a) && groundAt(e.x, e.y, b)) { cam_.target += a - b; clampCameraToBounds(); }
+            if (panPointAt(downX_, downY_, a) && panPointAt(e.x, e.y, b)) { cam_.target += a - b; clampCameraToBounds(); }
             downX_ = e.x; downY_ = e.y;
         }
         if (sendDrag_) {
@@ -541,7 +550,7 @@ void GameClient::event(const Event& incoming) {
                 // for projects that define their own complete input asset.
                 const float dx=drag?drag->value.x:e.x-downX_;
                 const float dy=drag?drag->value.y:e.y-downY_;
-                if(groundAt(e.x-dx,e.y-dy,a)&&groundAt(e.x,e.y,b))
+                if(panPointAt(e.x-dx,e.y-dy,a)&&panPointAt(e.x,e.y,b))
                     cam_.target+=a-b;
                 downX_=e.x;downY_=e.y;
             }
@@ -562,7 +571,7 @@ void GameClient::event(const Event& incoming) {
             const float px=pan?pan->value.x:cx-downX_;
             const float py=pan?pan->value.y:cy-downY_;
             float3 p0,p1;
-            if(groundAt(cx-px,cy-py,p0)&&groundAt(cx,cy,p1))
+            if(panPointAt(cx-px,cy-py,p0)&&panPointAt(cx,cy,p1))
                 cam_.target+=p0-p1;
             downX_=cx;downY_=cy;
             touchMoved_=true;

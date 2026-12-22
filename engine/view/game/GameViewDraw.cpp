@@ -2,6 +2,7 @@
 // baked or posed skinning, dissolve, selection outline, attachments on sockets, effect anchors;
 // projectiles leaving muzzles; building ghosts and previews for portraits / editor.
 #include "GameViewParts.h"
+#include "Game2DView.h"
 #include "engine/render/CameraModelSnapshot.h"
 #include "GamePreviewRenderProvider.h"
 #include "GamePreviewResourceProvider.h"
@@ -58,8 +59,19 @@ bool GameView::muzzleWorld(Entity entity, float3 offset, float3& position) const
     return true;
 }
 
+bool GameView::bodyOf(Entity e, Entity attacker, float3& pos) const {
+    return e.valid() && twoD_ && twoD_->bodyPoint(e.packed(), attacker.valid() ? attacker.packed() : 0, pos);
+}
+
 bool GameView::effectNodeOf(Entity e, const std::string& node, mat4& frame) const {
     if (!e.valid()) return false;
+    if (twoD_ && (node == "body" || node == "muzzle")) {   // sprites: the authored places of the frame
+        float3 at, facing;
+        if (node == "body" ? twoD_->bodyPoint(e.packed(), 0, at) : twoD_->muzzlePoint(e.packed(), at, facing)) {
+            frame = mat4::translate(at);
+            return true;
+        }
+    }
     const auto it=anims_.find(e.packed());
     if(it==anims_.end())return false;
     const auto& st=it->second;
@@ -90,6 +102,11 @@ bool GameView::effectNodeOf(Entity e, const std::string& node, mat4& frame) cons
 
 bool GameView::muzzleOf(Entity e, float3& pos, float3& dir) const {
     if (!e.valid()) return false;
+    if (twoD_ && twoD_->muzzlePoint(e.packed(), pos, dir)) {   // a sprite's "muzzle"
+        const float l = std::sqrt(dir.x * dir.x + dir.z * dir.z);
+        dir = l > 1e-4f ? float3{dir.x / l, 0, dir.z / l} : float3{0, 0, 1};
+        return true;
+    }
     auto it = anims_.find(e.packed());
     if (it == anims_.end() || !it->second.initialized || it->second.dead || it->second.type >= looks_.size()) return false;
     const EntityAnim& s = it->second;
@@ -546,6 +563,11 @@ void GameView::drawProjectile(Renderer3D& r, uint64_t key, const SceneObject& o,
             events_.push_back({"launch", o.source, s.type, s.last.owner, launch});
         }
         ps.projectilePresentation.begin({key, o.projectileOrigin, o.pos}, launch);
+        float3 facing;
+        ps.spriteFlight = useMuzzle && grid && twoD_ && o.source.valid() && twoD_->muzzlePoint(o.source.packed(), ps.flightFrom, facing);
+        ps.flightStart = o.pos;
+        ps.flightTo = ps.flightFrom;
+        ps.flightAimed = false;
     }
     if (grid && o.shotTargetType < looks_.size()) {
         const auto& target = looks_[o.shotTargetType];
@@ -562,8 +584,22 @@ void GameView::drawProjectile(Renderer3D& r, uint64_t key, const SceneObject& o,
     else
         ps.projectilePresentation.evaluate(o.pos, o.facing, ps.phase);
     const auto& sample = ps.projectilePresentation.sample();
-    const float3 point = sample.position;
+    float3 point = sample.position;
     const float3 direction = sample.direction;
+    if (ps.spriteFlight) {   // sprites: from the shooter's muzzle to the body of the target, in step with the simulated flight
+        if (o.shotTargetType < looks_.size()) {
+            ps.flightAim = o.target;
+            const float g = heightAt(*grid, o.target.x, o.target.z);
+            ps.flightAimed = twoD_->bodyPointAt(o.shotTargetType, {o.target.x, g, o.target.z}, o.source.packed(), ps.flightTo) || ps.flightAimed;
+        }
+        if (ps.flightAimed) {
+            const auto flat = [](float3 a, float3 b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); };
+            const float done = flat(ps.flightStart, o.pos), left = flat(o.pos, ps.flightAim);
+            const float k = done + left > 1e-3f ? std::clamp(done / (done + left), 0.0f, 1.0f) : 1.0f;
+            const float arc = twoD_->look(o.firerType < looks_.size() ? o.firerType : o.shotTargetType).shotArc;
+            point = lerp(ps.flightFrom, ps.flightTo, k) + twoD_->screenUp() * (arc * length(ps.flightTo - ps.flightFrom) * 4.0f * k * (1.0f - k));
+        }
+    }
     float size = 1;
     const TypeLook::ProjectileLook* appearance=nullptr;
     if (o.firerType < looks_.size()) {

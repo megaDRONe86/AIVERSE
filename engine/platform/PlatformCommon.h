@@ -96,10 +96,21 @@ private:
 };
 
 // AIVERSE_SCREENSHOT=out.ppm AIVERSE_EXIT_AFTER_FRAMES=N: render N frames, save the last one, quit.
+// AIVERSE_SCREENSHOT_EVERY=K: also save every K-th frame before it as out_<frame>.ppm (a strip of an animation in one
+// run; the Linux backend).
 struct CaptureRequest {
     std::string path;
     long frames = 0;
+    long every = 0;
     bool active() const { return frames > 0; }
+    // the file of an intermediate frame (1-based), empty when it is not one of the strip
+    std::string stripPath(long frame) const {
+        if (every <= 0 || path.empty() || frame >= frames || frame % every != 0) return {};
+        const size_t dot = path.rfind('.');
+        const std::string stem = dot == std::string::npos ? path : path.substr(0, dot);
+        const std::string ext = dot == std::string::npos ? std::string() : path.substr(dot);
+        return stem + "_" + std::to_string(frame) + ext;
+    }
 };
 CaptureRequest captureRequestFromEnv();
 // rgba: bottom-up rows (as glReadPixels returns them); written as a top-down binary PPM.

@@ -115,6 +115,26 @@ uniform sampler2D tex12;
 uniform sampler2D tex13;
 uniform sampler2D tex14;
 uniform mediump sampler2D tex15;
+// the vision field (one texel a cell) as a cubic B-spline from four bilinear taps: one bilinear look-up shows the
+// cells as squares in a soft fog edge
+highp vec4 terrainVisionW(highp float f) {
+    highp vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - f;
+    highp vec4 c = n * n * n;
+    highp float x = c.x, y = c.y - 4.0 * c.x, z = c.z - 4.0 * c.y + 6.0 * c.x;
+    return vec4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
+}
+highp float terrainVision(highp vec2 uv, highp vec2 size) {
+    highp vec2 t = uv * size - 0.5;
+    highp vec2 f = fract(t);
+    t -= f;
+    highp vec4 wx = terrainVisionW(f.x), wy = terrainVisionW(f.y);
+    highp vec4 c = t.xxyy + vec4(-0.5, 1.5, -0.5, 1.5);
+    highp vec4 sw = vec4(wx.xz + wx.yw, wy.xz + wy.yw);
+    highp vec4 o = (c + vec4(wx.yw, wy.yw) / sw) / size.xxyy;
+    highp float s0 = texture(tex15, o.xz).r, s1 = texture(tex15, o.yz).r, s2 = texture(tex15, o.xw).r, s3 = texture(tex15, o.yw).r;
+    highp float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
+    return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
+}
 #ifndef TERRAIN_GL_NORMAL_ATLAS
 #define TERRAIN_GL_NORMAL_ATLAS 0
 #endif
@@ -247,7 +267,7 @@ vec4 terrainSplatNormal(sampler2D t,int layer,vec2 uv,vec2 dx,vec2 dy) {
 }
 #endif
 
-void main() {
+)" R"(void main() {
     vec3 n = normalize(v_nrm);
     vec3 albedoS = v_col;
     vec3 geoN = n;
@@ -421,8 +441,9 @@ void main() {
     if (t_mode.w > 0.5) { // fog of war of heightfield maps (the flat fog sheet would cut the relief)
         vec2 uv = v_wpos.xz / t_lod.zw;
         if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) {
-            if (t_fogColor.w > 0.5) uv = (floor(v_wpos.xz) + 0.5) / t_lod.zw;   // hard cells (GameFog style)
-            float v = texture(tex15, uv).r;  // 0 unexplored, 0.5 explored, 1 visible (faded + blurred by GameFog)
+            float v;  // 0 unexplored, 0.5 explored, 1 visible (faded + blurred by GameFog)
+            if (t_fogColor.w > 0.5) v = texture(tex15, (floor(v_wpos.xz) + 0.5) / t_lod.zw).r;   // hard cells (GameFog style)
+            else v = terrainVision(uv, t_lod.zw);
             float a = v < 0.5 ? mix(t_fog.y, t_fog.x, v * 2.0) : mix(t_fog.x, 0.0, (v - 0.5) * 2.0);
             vec3 fc = t_fogColor.rgb;
             if (t_fogGrid.a > 0.0 && (t_fog.z > 0.5 || a > 0.01)) {
@@ -555,6 +576,24 @@ static float4 terrainSplatNormal(texture2d<float> t,sampler s,int layer,float ma
     return float4(unpackN(r),r.a);
 }
 #endif
+static float4 terrainVisionW(float f) {
+    float4 n = float4(1.0, 2.0, 3.0, 4.0) - f;
+    float4 c = n * n * n;
+    float x = c.x, y = c.y - 4.0 * c.x, z = c.z - 4.0 * c.y + 6.0 * c.x;
+    return float4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
+}
+static float terrainVision(texture2d<float> t15, sampler s15, float2 uv, float2 size) {
+    float2 t = uv * size - 0.5;
+    float2 f = fract(t);
+    t -= f;
+    float4 wx = terrainVisionW(f.x), wy = terrainVisionW(f.y);
+    float4 c = t.xxyy + float4(-0.5, 1.5, -0.5, 1.5);
+    float4 sw = float4(wx.xz + wx.yw, wy.xz + wy.yw);
+    float4 o = (c + float4(wx.yw, wy.yw) / sw) / size.xxyy;
+    float a0 = t15.sample(s15, o.xz).r, a1 = t15.sample(s15, o.yz).r, a2 = t15.sample(s15, o.xw).r, a3 = t15.sample(s15, o.yw).r;
+    float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
+    return mix(mix(a3, a2, sx), mix(a1, a0, sx), sy);
+}
 fragment float4 fs_main(VOut in [[stage_in]], constant TU0& u [[buffer(1)]], constant U1& f [[buffer(2)]],
                         depth2d<float> tex0 [[texture(0)]], sampler s0 [[sampler(0)]],
                         constant LightU& l [[buffer(3)]], texture2d<float> tex1 [[texture(1)]], sampler s1 [[sampler(1)]],
@@ -745,8 +784,9 @@ fragment float4 fs_main(VOut in [[stage_in]], constant TU0& u [[buffer(1)]], con
     if (u.mode.w > 0.5) {
         float2 uv = in.wpos.xz / u.lod.zw;
         if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0) {
-            if (u.fogColor.w > 0.5) uv = (floor(in.wpos.xz) + 0.5) / u.lod.zw;
-            float v = tex15.sample(s15, uv).r;
+            float v;
+            if (u.fogColor.w > 0.5) v = tex15.sample(s15, (floor(in.wpos.xz) + 0.5) / u.lod.zw).r;
+            else v = terrainVision(tex15, s15, uv, u.lod.zw);
             float a = v < 0.5 ? mix(u.fog.y, u.fog.x, v * 2.0) : mix(u.fog.x, 0.0, (v - 0.5) * 2.0);
             float3 fc = u.fogColor.rgb;
             if (u.fogGrid.a > 0.0 && (u.fog.z > 0.5 || a > 0.01)) {

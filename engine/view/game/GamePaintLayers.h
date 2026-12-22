@@ -2,6 +2,7 @@
 #include "../../render/PaintLayer.h"
 #include "../../render/Renderer3D.h"
 #include <memory>
+#include <string>
 #include <stdexcept>
 #include <utility>
 namespace aiverse::game {
@@ -38,8 +39,10 @@ public:
         }
         return total;
     }
+    // contentBase: prefix of the game's files for layer images (as GameView's other content readers)
     void draw(render::Renderer3D&,gfx::Device&,const std::shared_ptr<render::PaintLayers>&,
-              const MapGrid&,const GameView&,const std::vector<uint8_t>* vision,double time,uint8_t viewer);
+              const MapGrid&,const GameView&,const std::vector<uint8_t>* vision,double time,uint8_t viewer,
+              const std::string& contentBase="");
     void shutdown();
     render::GpuOwnedMemoryStats ownedGpuMemoryStats() const {
         if (!dev_) return {};
@@ -48,6 +51,7 @@ public:
             (void)id;
             c.texture(layer.canvas.handle());
             c.texture(layer.coast);
+            c.texture(layer.image);
             c.buffer(layer.mesh.vb);c.buffer(layer.mesh.ib);
         }
         return c.stats();
@@ -64,6 +68,8 @@ private:
         std::vector<uint8_t> bytes;
         gfx::TextureHandle coast;   // categorical ground: signed shoreline distance (R = .5 + texels / 64)
         uint64_t seaKey=0;
+        gfx::TextureHandle image;   // manual layers: PaintLayer::image, repeat + mipmaps (loaded once per path)
+        std::string imagePath;      // the path `image` was loaded from (or failed to load: no retry every frame)
     };
     gfx::Device* dev_=nullptr;
     render::RenderDeviceLifetime::Lease gpuDeviceLease_;

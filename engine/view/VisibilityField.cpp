@@ -33,13 +33,33 @@ float vnoise(highp vec2 p) {
     vec2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+// cubic B-spline of the cell field from four bilinear taps: a plain bilinear look-up of one texel a cell shows the
+// cells as squares in a wide soft edge
+vec4 bsplineW(float f) {
+    vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - f;
+    vec4 c = n * n * n;
+    float x = c.x, y = c.y - 4.0 * c.x, z = c.z - 4.0 * c.y + 6.0 * c.x;
+    return vec4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
+}
+float smoothField(highp vec2 uv, vec2 size) {
+    highp vec2 t = uv * size - 0.5;
+    highp vec2 f = fract(t);
+    t -= f;
+    vec4 wx = bsplineW(f.x), wy = bsplineW(f.y);
+    highp vec4 c = t.xxyy + vec4(-0.5, 1.5, -0.5, 1.5);
+    vec4 sw = vec4(wx.xz + wx.yw, wy.xz + wy.yw);
+    highp vec4 o = (c + vec4(wx.yw, wy.yw) / sw) / size.xxyy;
+    float s0 = texture(tex0, o.xz).r, s1 = texture(tex0, o.yz).r, s2 = texture(tex0, o.xw).r, s3 = texture(tex0, o.yw).r;
+    float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
+    return mix(mix(s3, s2, sx), mix(s1, s0, sx), sy);
+}
 void main() {
     vec2 size = u_p0.yz;
     vec2 uv = v_wpos.xz / size;
     int style = int(u_p0.w + 0.5);
     if (style == 1 || style == 2) uv = (floor(v_wpos.xz) + 0.5) / size;     // hard cells
-    float v = texture(tex0, uv).r;
-    if (style == 0) v = smoothstep(0.0, 1.0, v);                             // softer ramp between the cells
+    float v = (style == 0 || style == 3) ? smoothField(uv, size) : texture(tex0, uv).r;
+    if (style == 0 || style == 4) v = smoothstep(0.0, 1.0, v);               // softer ramp (4: low tier, one bilinear tap)
     if (u_p1.x > 0.0 && v > 0.01 && v < 0.99) {                              // cloudy edges
         float n = vnoise(v_wpos.xz * 0.7 + vec2(u_p1.y * 0.05, u_p1.y * 0.03)) + 0.5 * vnoise(v_wpos.xz * 1.9 - u_p1.y * 0.04);
         v = clamp(v + (n / 1.5 - 0.5) * u_p1.x * 0.6, 0.0, 1.0);
@@ -78,13 +98,31 @@ static float vnoise(float2 p) {
     float2 u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash2(i), hash2(i + float2(1.0, 0.0)), u.x), mix(hash2(i + float2(0.0, 1.0)), hash2(i + float2(1.0, 1.0)), u.x), u.y);
 }
+static float4 bsplineW(float f) {
+    float4 n = float4(1.0, 2.0, 3.0, 4.0) - f;
+    float4 c = n * n * n;
+    float x = c.x, y = c.y - 4.0 * c.x, z = c.z - 4.0 * c.y + 6.0 * c.x;
+    return float4(x, y, z, 6.0 - x - y - z) * (1.0 / 6.0);
+}
+static float smoothField(texture2d<float> tex0, sampler s0, float2 uv, float2 size) {
+    float2 t = uv * size - 0.5;
+    float2 f = fract(t);
+    t -= f;
+    float4 wx = bsplineW(f.x), wy = bsplineW(f.y);
+    float4 c = t.xxyy + float4(-0.5, 1.5, -0.5, 1.5);
+    float4 sw = float4(wx.xz + wx.yw, wy.xz + wy.yw);
+    float4 o = (c + float4(wx.yw, wy.yw) / sw) / size.xxyy;
+    float s_0 = tex0.sample(s0, o.xz).r, s_1 = tex0.sample(s0, o.yz).r, s_2 = tex0.sample(s0, o.xw).r, s_3 = tex0.sample(s0, o.yw).r;
+    float sx = sw.x / (sw.x + sw.y), sy = sw.z / (sw.z + sw.w);
+    return mix(mix(s_3, s_2, sx), mix(s_1, s_0, sx), sy);
+}
 fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]], texture2d<float> tex0 [[texture(0)]], sampler s0 [[sampler(0)]]) {
     float2 size = u.p0.yz;
     float2 uv = in.wpos.xz / size;
     int style = int(u.p0.w + 0.5);
     if (style == 1 || style == 2) uv = (floor(in.wpos.xz) + 0.5) / size;
-    float v = tex0.sample(s0, uv).r;
-    if (style == 0) v = smoothstep(0.0, 1.0, v);
+    float v = (style == 0 || style == 3) ? smoothField(tex0, s0, uv, size) : tex0.sample(s0, uv).r;
+    if (style == 0 || style == 4) v = smoothstep(0.0, 1.0, v);
     if (u.p1.x > 0.0 && v > 0.01 && v < 0.99) {
         float n = vnoise(in.wpos.xz * 0.7 + float2(u.p1.y * 0.05, u.p1.y * 0.03)) + 0.5 * vnoise(in.wpos.xz * 1.9 - u.p1.y * 0.04);
         v = clamp(v + (n / 1.5 - 0.5) * u.p1.x * 0.6, 0.0, 1.0);
@@ -640,7 +678,10 @@ void VisibilityField::draw(Renderer3D& r, double time, bool lowTier) {
     Uniforms u{};
     std::memcpy(u.viewProj, r.viewProj().m, sizeof u.viewProj);
     u.color[0] = look_.color[0]; u.color[1] = look_.color[1]; u.color[2] = look_.color[2]; u.color[3] = look_.unexplored;
-    const int style = lowTier && look_.style == VisibilityLook::Smooth ? VisibilityLook::Cells : look_.style;
+    // low tier: the smooth style takes one bilinear tap of the field instead of the four of the B-spline (style 4 of the
+    // shader); it used to fall back to hard cells, which read as a grid of squares on weak devices whose adaptive
+    // quality had stepped the shadows down (2026-12-21, Astra Craft's deck build in a slow browser)
+    const int style = lowTier && look_.style == VisibilityLook::Smooth ? 4 : look_.style;
     u.p0[0] = look_.explored; u.p0[1] = float(w_); u.p0[2] = float(h_); u.p0[3] = float(style);
     u.grid[0] = look_.gridColor[0]; u.grid[1] = look_.gridColor[1]; u.grid[2] = look_.gridColor[2]; u.grid[3] = look_.gridAlpha;
     u.p1[0] = lowTier ? 0.0f : look_.noise; u.p1[1] = float(std::fmod(time, 10000.0)); u.p1[2] = look_.gridEverywhere ? 1.0f : 0.0f;

@@ -1,6 +1,7 @@
 // Linux: X11 window + EGL + OpenGL ES 3, or Vulkan on request (GraphicsSettings.h). Used for development and CI
 // (works under Xvfb with Mesa: llvmpipe for GL, lavapipe for Vulkan).
-// Debug hooks (env):  AIVERSE_SCREENSHOT=out.ppm  AIVERSE_EXIT_AFTER_FRAMES=N  -> capture frame N and exit.
+// Debug hooks (env):  AIVERSE_SCREENSHOT=out.ppm  AIVERSE_EXIT_AFTER_FRAMES=N  -> capture frame N and exit
+//                     (AIVERSE_SCREENSHOT_EVERY=K: every K-th frame before it too, as out_<frame>.ppm).
 #include "LinuxKey.h"
 #include "../PlatformCommon.h"
 #include "../GraphicsSettings.h"
@@ -288,8 +289,9 @@ int run(const AppConfig& cfgIn, AppCallbacks cb) {
         }
         double dt = clock.tick(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
 
-        if (vulkan && capture.active() && frameNo + 1 >= capture.frames && !capture.path.empty()) {
-            const std::string path = capture.path;   // Vulkan: read back inside endFrame (top-down rows)
+        const std::string strip = capture.stripPath(frameNo + 1);
+        if (vulkan && capture.active() && !capture.path.empty() && (frameNo + 1 >= capture.frames || !strip.empty())) {
+            const std::string path = strip.empty() ? capture.path : strip;   // Vulkan: read back inside endFrame (top-down rows)
             device->captureNextFrame([path](int w, int h, std::vector<uint8_t> px) {
                 const size_t row = size_t(w) * 4;
                 std::vector<uint8_t> up(px.size());
@@ -302,6 +304,7 @@ int run(const AppConfig& cfgIn, AppCallbacks cb) {
         device->endFrame();
         if (S.cb.afterFrame) S.cb.afterFrame(*device);
         ++frameNo;
+        if (!strip.empty() && !vulkan) saveScreenshot(strip, S.fbW, S.fbH);
         if (capture.active() && frameNo >= capture.frames) {
             if (!capture.path.empty() && !vulkan) saveScreenshot(capture.path, S.fbW, S.fbH);
             S.quit = true;
