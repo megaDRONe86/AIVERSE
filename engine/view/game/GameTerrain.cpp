@@ -56,6 +56,7 @@ void GameView::setTerrainDetail(const Json& map) {
     setMapSurfaceEnabled(map.getStr("terrainPresentation","legacy")!="entities");
     discardPendingSurfaceLease();
     ++terrainGeneration_; // includes surface policy/texture changes before rebuilding geometry
+    terrain_->setMapLook(map["terrainLook"]);
     setRoadMap(map);
     terrain_->setMapWater(map);
     // LIQUA camera zones: only maps whose liqua section has one keep a copy (built in draw, GameView.cpp)

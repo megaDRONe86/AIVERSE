@@ -2250,6 +2250,12 @@ colours per cell kind, plateaus with sharp cliff walls, ramps, soft colour trans
 **Map key `terrainMaterial`** (optional, visual): rows of `0`..`3` (layer index) per cell, other characters = by cell
 kind. Painted with the editor's **Рельеф** window or `terrain_material`.
 
+**Map key `terrainLook`** (optional, visual): the ground of this map only. The same keys as the visual `terrain` block
+(`layers`, `cells`, `cliff`, `splatStrength`, `detailLook`, `style`, `water` ...), laid over the game's: a key that is left out keeps
+the game's value, `layers` replaces the whole list (name the ids `cells` refers to). The textures of the previous map's
+ground are released when a map with another look starts. A map without the key looks as before. A layer whose `scale` is the
+size of the map draws one painted picture of the whole ground.
+
 **Quality tiers** (pause menu *Ground textures*, `Renderer3D::materialQuality()`, capped by the device default;
 `AIVERSE_TERRAIN=low|medium|high` overrides for testing): Low = vertex colours (weak Mali / Adreno / PowerVR, also every
 game without `layers`), Medium = splat textures + cliff texture, High = + normal maps and triplanar cliffs. Shaders:

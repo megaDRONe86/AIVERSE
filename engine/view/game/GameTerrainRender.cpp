@@ -126,12 +126,38 @@ void TerrainRenderer::init(gfx::Device& dev, const Rules& rules, const FileReade
     read_.swap(nextReader);
     using std::swap;
     swap(look_,parsed.look_);
+    gameLook_=look_;
+    mapLookKey_.clear();
     textures_.init(dev);
     white_=nextWhite;
     flatN_=nextFlatNormal;
     gray_=nextGray;
     texturesLoaded_=false;
     built_=false;
+    ++publicationRevision_;
+}
+
+void TerrainRenderer::setMapLook(const Json& look) {
+    const std::string key=look.isObject()?look.dump():std::string{};
+    if(key==mapLookKey_)return;
+    TerrainLook next=gameLook_;
+    applyTerrainLook(next,look);
+    // Materials of another map: the whole kit is replaced, so a tour through many maps keeps one kit in memory.
+    // A frame in flight may still sample the old one, hence the idle barrier; without it nothing changes.
+    if(dev_ && texturesLoaded_) {
+        if(!dev_->waitForResourceIdle())
+            throw std::runtime_error("TerrainRenderer: map look GPU idle barrier failed");
+        textures_.shutdown();
+        textures_.init(*dev_);
+        if(layerNormalAtlas_.valid())dev_->destroyTexture(layerNormalAtlas_);
+        layerNormalAtlas_={};
+        layerNormalAtlasSize_=0;
+    }
+    look_=std::move(next);
+    mapLookKey_=key;
+    texturesLoaded_=false;
+    built_=false;          // the mesh follows detailLook, the splat weights follow cells
+    globalHash_=0;
     ++publicationRevision_;
 }
 

@@ -139,6 +139,9 @@ public:
     size_t pendingMeshGpuRetirements() const noexcept {
         return retiredMeshes_.pending();
     }
+    // The look of one map (map key "terrainLook"): the keys of the game's visual "terrain" block, laid over it.
+    // Null (or no key) = the game's own look. Takes effect at the next build(); the textures of the old look go.
+    void setMapLook(const Json& look);
     // Optional per-cell material layer painted on the map (0..3, 255 = by cell kind). Next build().
     void setMaterialLayer(std::vector<uint8_t> layer) {
         if (materialLayer_ != layer) {
@@ -432,6 +435,8 @@ private:
     // GL33: four repeatable layer normals packed into one atlas sampler.
     gfx::TextureHandle layerNormalAtlas_;
     int layerNormalAtlasSize_ = 0;
+    TerrainLook gameLook_;            // rules / game.json only; look_ = this + the map's own (setMapLook)
+    std::string mapLookKey_;          // the map's own block as text: the same again changes nothing
     bool texturesLoaded_ = false;
 
     // Only the arrays required by terrain::heightAt are copied (no

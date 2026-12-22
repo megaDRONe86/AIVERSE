@@ -1087,6 +1087,39 @@ TEST(rts_view_commits_visual_epoch_only_after_primary_and_invalidates_on_map_edi
     CHECK(!view.publishedVisualFrame().ready());
 }
 
+TEST(map_terrain_look_covers_the_games_and_goes_with_its_map) {
+    fogfaulttest::Device dev;
+    render::Renderer3D renderer;
+    CHECK(renderer.init(dev));
+    game::GameView view;
+    game::Rules rules=skirmishRules();
+    const render::FileReader files=[](const std::string& path,std::string& out){
+        if(path!="rules.json")return false;
+        out=R"({"terrain":{"splatStrength":0.5,"layers":[{"id":"grass","scale":9},{"id":"rock","scale":8}],"cells":{"grass":"grass","blocked":"rock"}}})";
+        return true;
+    };
+    CHECK(view.init(dev,rules,files));
+    game::MapGrid grid;
+    grid.init(4,4);
+    for(auto& flags:grid.flags)flags=game::kCellGround;
+    const auto look=[&]()->const game::TerrainLook&{return view.terrainRenderer().look();};
+    view.setTerrainDetail(Json::parse("{}"));
+    view.buildTerrain(dev,grid);
+    CHECK(look().layers.size()==2 && look().layers[0].id=="grass");
+    // the map's keys lie over the game's; what it leaves out stays
+    view.setTerrainDetail(Json::parse(R"({"terrainLook":{"layers":[{"id":"far","scale":66},{"id":"near","scale":66},{"id":"wall"}],"cells":{"blocked":"wall"}}})"));
+    view.buildTerrain(dev,grid);
+    CHECK(look().layers.size()==3 && look().layers[1].id=="near" && look().layers[1].scale==66.0f);
+    CHECK(look().cellLayer[game::kKindBlocked]==2 && look().splatStrength==0.5f);
+    CHECK(view.terrainRenderer().mapMatches(4,4));
+    // the next map has none: the game's own look is back
+    view.setTerrainDetail(Json::parse("{}"));
+    view.buildTerrain(dev,grid);
+    CHECK(look().layers.size()==2 && look().layers[1].id=="rock" && look().cellLayer[game::kKindBlocked]==1);
+    view.shutdown(dev);
+    renderer.shutdown();
+}
+
 TEST(lens_late_overlay_failure_rolls_back_animation_frame_and_clears_packets) {
     struct Device final : fogfaulttest::Device {
         bool failOverlays=false;
