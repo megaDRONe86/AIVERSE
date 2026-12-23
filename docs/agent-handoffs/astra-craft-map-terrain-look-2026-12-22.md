@@ -26,3 +26,11 @@ GPU-TWIN: not applicable: a choice of textures, no computation.
 The changed files compile (gcc, Linux). The unit test `map_terrain_look_covers_the_games_and_goes_with_its_map`
 (`tests/tests_script_commands.cpp`), the client, `./run-tests.sh` and the Mac quick gate had not been run when this was written;
 what was run later stands in a commit of its own on this branch.
+
+### Run later (2026-12-23, Linux, build of a2d87750f)
+
+- The native client draws Astra Craft maps with and without `terrainLook`, each captured from its own launch: every map shows its own
+  ground. Going from one map to another inside one running client was not checked by itself.
+- `view.paint_layer{landSmooth = true}`: a layer that grows up to painted rock ends in a smooth line there.
+- The game's own gate (headless bot matches, client captures, clicks) is green on this build.
+- Not run: the unit test above, `./run-tests.sh`, the Mac quick gate, the web build of this commit by this branch.
