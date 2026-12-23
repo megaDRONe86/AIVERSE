@@ -112,7 +112,7 @@ struct SoundGroupDef {
 
 struct SoundDef {
     std::string name;
-    std::vector<std::shared_ptr<const Clip>> clips;  // variations, one picked per play
+    std::vector<std::shared_ptr<const Clip>> clips;  // variations, one picked per play; null = not decoded yet (decodeInBackground)
     float volume = 1.0f;
     float pitchMin = 1.0f, pitchMax = 1.0f;
     Bus bus = Bus::Sfx;
@@ -175,6 +175,8 @@ struct AudioConfig {
     int periodMs = 0;        // 0 = backend default (~10 ms; web: 60 ms -> 4096 frames, see AudioEngine::init)
     bool reverb = true;      // distance reverb (switch off on the weakest devices)
     bool nullBackend = false; // real audio thread without hardware (CI): miniaudio's null device
+    bool decodeInBackground = false; // loadBank returns before the sound files are decoded: a sound is silent until its clip
+                              // is there (update() adds them). Ignored where there are no threads (web).
     std::string capturePath;  // debug: record everything the device plays into this WAV on shutdown
 };
 
@@ -204,6 +206,7 @@ public:
     SoundId find(std::string_view name) const;
     const SoundDef* sound(SoundId id) const;
     size_t soundCount() const;
+    size_t soundsDecoding() const;   // files still to come (AudioConfig::decodeInBackground)
     int findGroup(std::string_view name) const;   // -1 if unknown
     const SoundGroupDef* group(int index) const;
     size_t groupCount() const;

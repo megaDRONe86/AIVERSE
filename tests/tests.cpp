@@ -1265,6 +1265,36 @@ TEST(audio_bank_decodes_files_in_parallel) {
     CHECK(a->warnings().size() == 2 && a->sound(a->find("m2"))->clips.empty() && a->sound(a->find("b"))->clips.empty());
 }
 
+// AudioConfig::decodeInBackground: the bank is there at once, a sound is silent until update() has brought its clip
+TEST(audio_bank_decodes_in_background) {
+    audio::AudioEngine a;
+    audio::AudioConfig cfg;
+    cfg.openDevice = false;
+    cfg.decodeInBackground = true;
+    a.init(cfg);
+    auto read = [](const std::string& path, std::string& out) {
+        if (path == "none.wav") return false;
+        out = path == "bad.wav" ? "noise" : makeWav(22050, 1, 0.5f, 440);
+        return true;
+    };
+    std::string sounds, err;
+    for (int i = 0; i < 60; ++i) sounds += "\"s" + std::to_string(i) + "\":{\"files\":[\"" + std::to_string(i) + ".wav\",\"shared.wav\"]},";
+    const Json bank = Json::parse("{\"sounds\":{" + sounds + R"("none":{"file":"none.wav"},"bad":{"file":"bad.wav"}}})");
+    CHECK(a.loadBank(bank, read, &err) && a.warnings().size() == 1);   // the missing file is known at once
+    const bool threads = a.soundsDecoding() > 0;                        // one core: decoded while loading
+    if (threads) CHECK(a.sound(a.find("s0"))->clips.size() == 2 && a.play("s0") == audio::kNoVoice);
+    for (int i = 0; i < 2000 && a.soundsDecoding() > 0; ++i) { a.update(0.01); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    CHECK(a.soundsDecoding() == 0 && a.warnings().size() == 2);
+    bool all = true;
+    for (int i = 0; i < 60; ++i)
+        for (const auto& c : a.sound(a.find("s" + std::to_string(i)))->clips) all = all && c && c->frames() == 11025 && c->rms > 0;
+    CHECK(all && a.play("s0") != audio::kNoVoice && a.play("bad") == audio::kNoVoice && a.play("none") == audio::kNoVoice);
+    CHECK(a.sound(a.find("s0"))->clips[1] == a.sound(a.find("s59"))->clips[1]);   // a shared file is one clip
+    // a new bank, and the end of the engine, while files are still being decoded
+    CHECK(a.loadBank(bank, read, &err) && a.loadBank(bank, read, &err));
+    a.update(0.01);
+}
+
 TEST(audio_voice_limits_and_cooldown) {
     auto a = offlineAudio(4);
     CHECK(loadBank(*a, R"({"sounds":{

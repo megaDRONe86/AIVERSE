@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <optional>
 #include "ClientFx.h"
 #include <cstdio>
@@ -10,6 +11,31 @@
 #include "engine/game/GameCore.h"
 
 namespace aiverse::client {
+
+namespace {
+void collectStrings(const Json& j, const char* key, std::vector<std::string>& out) {   // key: only its values; null: every string
+    if (j.isObject()) {
+        for (auto& [k, v] : j.members())
+            if (key && v.isString()) { if (k == key) out.push_back(v.str()); }
+            else collectStrings(v, key, out);
+    } else if (j.isArray()) for (auto& v : j.items()) collectStrings(v, key, out);
+    else if (!key && j.isString()) out.push_back(j.str());
+}
+// Pictures of the effects the bank names. A picture this misses (an effect inside an effect) loads with its effect.
+std::vector<std::string> bankTextures(const Json& bank) {
+    std::vector<std::string> names, textures;
+    collectStrings(bank, nullptr, names);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    std::string text;
+    for (const auto& name : names) {
+        if (!platform::readContentFile("fx/" + name + ".json", text)) continue;
+        try { collectStrings(Json::parse(text), "texture", textures); } catch (const std::exception&) {}   // reported by its own load
+    }
+    std::erase_if(textures, [](const std::string& t) { return t.empty() || t.starts_with("builtin:"); });
+    return textures;
+}
+} // namespace
 
 void ClientFx::init(gfx::Device& dev, const game::Rules& rules) {
     dev_ = &dev;
@@ -35,7 +61,9 @@ void ClientFx::init(gfx::Device& dev, const game::Rules& rules) {
         catch (const std::exception& e) { std::fprintf(stderr, "fx/fx.json: %s\n", e.what()); }
     }
     std::string err;
+    textures_.prefetch(bankTextures(bank), false);
     if (!bridge_.init(ps_, rules, bank, &err)) std::fprintf(stderr, "%s\n", err.c_str());
+    textures_.dropPrefetched();
     for (auto& w : bridge_.warnings()) std::fprintf(stderr, "fx: %s\n", w.c_str());
     // Optional project asset. Without routes.json all existing CPU RTS FX
     // keep their original behavior; there is no implicit GPU migration.

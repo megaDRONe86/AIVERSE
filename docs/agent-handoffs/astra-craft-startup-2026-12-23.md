@@ -13,6 +13,11 @@ sound, 60 MB decoded), and they were decoded one after another on the main threa
 - `engine/audio/AudioEngine.cpp`: the files of a bank are decoded by a `WorkerPool` (up to 7 threads and the caller) before the sounds are
   read. The reader is still called on the caller's thread only, in batches of 16 files a thread, so the compressed bank is never in memory as a
   whole. One decode a file, one warning a bad file, as before. Without threads (WebAssembly) the pool runs on the caller.
+- Second commit: `AudioConfig::decodeInBackground` (the game client sets it): `loadBank` reads the files and returns, half the cores (4 at most)
+  decode them, `update()` puts the clips into the sounds on the main thread. A sound without a clip yet does not play; of several variations one
+  that is there is taken. `soundsDecoding()` counts the rest. A new bank and `shutdown` stop the threads. Ignored without threads (web).
+- `TextureCache::prefetch` / `dropPrefetched`: a known list of images is decoded on several cores and kept until `resolve` asks. `ClientFx`
+  hands it the pictures of all effects of `fx/fx.json`.
 - `apps/client/ClientSplash.cpp`: every step of the start prints its time (`[loading] step audio in 283 ms`).
 - `apps/client/ClientReadout.h` (new), game.json `"readout": true`: frame rate and slowest frame of the last second, size of the picture, time
   from the start of the process to the menu with its long steps, time of the last map, shader builds, memory, heat. Over every screen, no
@@ -26,8 +31,10 @@ No simulation change. GPU-TWIN: exempt: file decoding at load time and a text ov
 Linux x86_64, gcc 13, Release, 4 cores, software rasteriser, the content of the game's store build.
 
 - Step "audio": 810 to 1040 ms before, 283 to 291 ms after. First menu frame 2400 to 1926 ms, of which 1.6 s is the shortest splash the game asks for.
-- `aiverse_tests`: 280,979 checks, 0 failed. New: `audio_bank_decodes_files_in_parallel` (300 sounds with a file of their own and one shared
-  file: order, one read a file, on the caller's thread, one warning a bad file). `aiverse_device_telemetry_test`: OK.
+- With the second commit: step "audio" 54 to 140 ms, step "effects" 57 to 112 ms (120 to 125 before).
+- Android emulator without hardware support, first commit: of 245 s of steps "audio" took 151, "effects" 67, "interface" 22.
+- `aiverse_tests`, second commit: 280,985 checks, 0 failed. New: `audio_bank_decodes_files_in_parallel` (300 sounds with a file of their own and one shared
+  file: order, one read a file, on the caller's thread, one warning a bad file), `audio_bank_decodes_in_background`. `aiverse_device_telemetry_test`: OK.
 - Android arm64 Release build made. Not run: `./run-tests.sh`, the Mac gate, Metal, the web build, a real phone.
 
 ## Next step

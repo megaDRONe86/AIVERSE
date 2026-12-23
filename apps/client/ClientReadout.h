@@ -25,7 +25,7 @@ public:
     void step(const char* name, double ms) {
         if (ms < kShownStepMs) return;
         char text[48];
-        std::snprintf(text, sizeof text, " %s %.1f", name, ms / 1000);
+        std::snprintf(text, sizeof text, "%s%s %.1f", shown_++ % 2 ? "  " : "\n  ", name, ms / 1000);   // two to a line: phones are narrow
         steps_ += text;
     }
     // The first frame the player can use; `ms` is the client's own time, used where the process start is unknown.
@@ -50,8 +50,12 @@ public:
         }
         ImDrawList* list = ImGui::GetForegroundDrawList();
         const ImVec2 at{6, ImGui::GetIO().DisplaySize.y * kTop};
-        const float size = ImGui::GetFontSize() * kTextScale;
-        const ImVec2 box = ImGui::GetFont()->CalcTextSizeA(size, 1e9f, 0, text_.c_str());
+        float size = ImGui::GetFontSize() * kTextScale;
+        ImVec2 box = ImGui::GetFont()->CalcTextSizeA(size, 1e9f, 0, text_.c_str());
+        if (const float widest = ImGui::GetIO().DisplaySize.x * kMaxWidth; box.x > widest) {
+            size *= widest / box.x;
+            box = ImGui::GetFont()->CalcTextSizeA(size, 1e9f, 0, text_.c_str());
+        }
         list->AddRectFilled({at.x - 4, at.y - 3}, {at.x + box.x + 4, at.y + box.y + 3}, IM_COL32(0, 0, 0, 150), 4);
         list->AddText(ImGui::GetFont(), size, at, IM_COL32(255, 255, 255, 255), text_.c_str());
     }
@@ -60,6 +64,7 @@ private:
     static constexpr double kShownStepMs = 50;   // shorter steps only make the line long
     static constexpr float kTop = 0.13f;         // under a phone's camera hole and a game's top panel
     static constexpr float kTextScale = 0.8f;
+    static constexpr float kMaxWidth = 0.6f;     // of the screen
 
     static double seconds(Clock::duration d) { return std::chrono::duration<double>(d).count(); }
 
@@ -72,11 +77,11 @@ private:
         std::snprintf(line, sizeof line, "%.0f FPS  low %.0f  %dx%d\n", span > 0 ? frames_ / span : 0, worst_ > 0 ? 1 / worst_ : 0,
                       platform::framebufferWidth(), platform::framebufferHeight());
         text_ += line;
-        std::snprintf(line, sizeof line, "start %.1f s:", startMs_ / 1000);
+        std::snprintf(line, sizeof line, "start %.1f s", startMs_ / 1000);
         text_ += line + steps_ + "\n";
         std::snprintf(line, sizeof line, "map %.1f s  shaders %llu: %.1f s\n", mapMs_ / 1000, static_cast<unsigned long long>(builds.shaders), builds.shaderMs / 1000);
         text_ += line;
-        std::snprintf(line, sizeof line, "memory %.0f MB, free %.0f  heat %s", memory.rssMiB, memory.availMiB,
+        std::snprintf(line, sizeof line, "memory %.0f MB, free %.0f\nheat %s", memory.rssMiB, memory.availMiB,
                       kHeat[size_t(platform::thermalState())]);
         text_ += line;
     }
@@ -84,7 +89,7 @@ private:
     bool on_ = false;
     std::string steps_, text_;
     double startMs_ = 0, mapMs_ = 0, worst_ = 0;
-    int frames_ = 0;
+    int frames_ = 0, shown_ = 0;
     Clock::time_point last_{}, from_{};
 };
 

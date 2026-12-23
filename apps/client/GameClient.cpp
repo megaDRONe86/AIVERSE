@@ -355,6 +355,7 @@ void GameClient::initAudio() {
         ac.nullBackend = std::string(mode) == "null";
     }
     if (const char* wav = std::getenv("AIVERSE_AUDIO_CAPTURE")) ac.capturePath = wav;
+    ac.decodeInBackground = true;   // the menu does not wait for hundreds of voices
     audio_.init(ac);
     std::ifstream settings(platform::userDataDir() + "/audio.cfg");
     if (settings) audio_.loadSettings(std::string(std::istreambuf_iterator<char>(settings), {}));
