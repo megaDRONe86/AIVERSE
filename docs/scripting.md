@@ -826,7 +826,7 @@ on the local machine only:
 | field | meaning (default) |
 |---|---|
 | `scale` | number or `{x, y, z}`: multiplies the model in its own axes about its ground point (1) |
-| `lift` | world units the model is raised along its up (negative: lowered); the ground shadow stays (0) |
+| `lift` | world units the model is raised along its up (negative: lowered); the ground shadow stays (0). A 2D sprite goes up its own picture and keeps its place among the others: a soldier that jumps is still drawn over the one behind him (`offset` moves the place too) |
 | `offset` | `{x, z}` cells: everything that is drawn of the entity (model or sprite, shadow, muzzle and body points, bars, picking) stands that far from its place in the simulation (0, 0). A recoil, a hover, a step aside; keep it small, distances and hits do not follow |
 | `pitch`, `roll` | degrees the model tilts on top of its facing, about its origin (lift included): `pitch` > 0 lowers the nose, `roll` > 0 raises the right side; applied roll first, then pitch, then the facing (Unity's `Euler(pitch, yaw, roll)`), so a flyer can dive and bank while `game.set_facing` / its movement turn it; the sun shadow follows, the `groundShadow` image does not; 3D models only (0, 0) |
 | `corpse_age` | seconds since the death on the script's own clock: the corpse (death clip, fall, sink, `corpseFade`) shows that moment and stays while it is below the type's `corpse` (a paused match holds a dying model like Unity's frozen `Elapsed`); an entity removed without a death event (`game.kill(h, true)`, or a death in a frame that ran several ticks) becomes a corpse when its values carry `corpse_age`; `false`: the view's frame clock again (unset) |
@@ -836,6 +836,7 @@ on the local machine only:
 | `team_glow` | emission of the team colour on team-coloured surfaces: `team * team_glow` in display space (0) |
 | `shadow` | 0..1: the type's `groundShadow` image (and the air blob) fades by `opacity * shadow` (1) |
 | `shadow_scale` | number or `{x, y, z}`: size of the `groundShadow` image; by default it follows `scale`; `false` makes it follow again |
+| `action` | the clip a 2D sprite shows, whatever its entity does and however it shoots: `"idle"`, `"move"`, `"attack"`, `"work"`, `"build"`, `"die"` of its `sprite.actions` (a clip the sprite does not have falls back as usual); `false`: what the entity does again. Changes at once, `time` does not apply. A unit that never works can keep a clip of the view's own under `"work"`: soldiers that cheer when the match is over (unset) |
 | `time`, `ease` | seconds to ease from the values drawn now to the new ones (frame time, also while paused; default 0 = at once) and `"linear"` / `"smooth"` (smoothstep) |
 
 Fields left out keep their current target. `view.entity_fx(h)` returns the values drawn now (`scale`, `tint`,

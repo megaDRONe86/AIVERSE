@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "../../render/Renderer3D.h"
 #include "../../render/SpriteBatch.h"
@@ -43,6 +44,7 @@ struct SpriteLook {
         // attack with "sync": "shot": frame `hit` is on screen at the moment of a shot, the frames before it lead up to
         // the next one, those after it follow; `moving`: shown while the object walks too
         bool shot = false; int hit = 0; bool moving = false;
+        bool oneSide = false;               // "facings": 1: the same picture from every side, its frames go down the rows, then on to the next column
     };
     bool valid = false;
     std::string sheet;
@@ -73,6 +75,12 @@ struct SpriteLook {
     bool structure = false;
     SpriteShadowSpec shadow;                // blob / cast shadow, lit (GameSpriteShadow.h)
     Anim anims[kActCount];
+    // column and row in the sheet of the frame `k` of a clip, `row` being the side it is seen from
+    std::pair<int, int> cell(int act, int k, int row) const {
+        if (!anims[act].oneSide) return {anims[act].start + k, row};
+        const int rows = mirror ? facings / 2 + 1 : std::max(1, facings);
+        return {anims[act].start + k / rows, k % rows};
+    }
 };
 
 // Two generations can appear together while a sprite disappears. Expire
@@ -145,8 +153,10 @@ public:
     // ---- per frame (GameView::draw)
     // `grid`: ground for projected decals (blob shadows, ground-mode sprites); `r`: sun + shadow tier
     void beginFrame(const render::Camera& cam, double time, const render::Renderer3D& r, const MapGrid* grid, float levelHeight);
-    // fx: view.entity_fx (sprite width / height scale, opacity); null = none
+    // fx: view.entity_fx (sprite width / height scale, lift, opacity, tint, action); null = none
     void addObject(const SceneObject& o, float groundY, const EntityFxValues* fx = nullptr);
+    // the clip `o` shows, a SpriteAction its look defines: what it does, or what view.entity_fx{action} tells it to (shots come on top)
+    static int shownAction(const SpriteLook& L, const SceneObject& o, const EntityFxValues* fx);
     // view.draw_ground{at =}: pictures of a script that stand on the map, each drawn after the sprites farther up the screen than
     // its point and before those nearer (after the objects of the frame: at the very point of one, over it)
     void addStanding(const std::vector<ViewGroundBatch>& batches);
@@ -210,15 +220,15 @@ private:
         // Borrowed from the fixed-size looks_ table, never from a local scaled copy.
         // Valid until the next shutdown/init; captures are consumed in this frame.
         const SpriteLook* look = nullptr;
-        float width = 1, height = 1;
+        float width = 1, height = 1, lift = 0;
         render::float3 ground, facing;
         int action = 0;
         double startTime = 0;
         uint32_t team = 0, tint = 0;
         bool corpse = false;
         float fade = 1;
-        const SpriteLook* body = nullptr;       // a "head": the look it stands on, as wide and high as drawn
-        float bodyWidth = 1, bodyHeight = 1;
+        const SpriteLook* body = nullptr;       // a "head": the look it stands on, as wide, high and far up as drawn
+        float bodyWidth = 1, bodyHeight = 1, bodyLift = 0;
     };
     struct Corpse { uint16_t type; uint8_t owner; render::float3 pos, facing; double start; };
     struct Shot { double time; float period; uint32_t count; uint64_t target; };   // last shot, the measured time between shots, shots so far, who was shot at

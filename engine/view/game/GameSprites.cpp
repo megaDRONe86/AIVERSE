@@ -16,7 +16,7 @@ using namespace render;
 
 namespace {
 constexpr float kPi = 3.14159265358979f;
-const char* kActionNames[kActCount] = {"idle", "move", "attack", "work", "build", "die"};
+static_assert(std::size(kEntityFxActions) == size_t(kActCount));   // named in this order in rules.json and by view.entity_fx{action}
 float f(const Json& j, float def) { return j.isNumber() ? float(j.fx().toDouble()) : def; }
 
 struct Basis { float3 right, up, fwd, gRight, gFront; };
@@ -279,13 +279,14 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
     L.shadow = parseSpriteShadow(s, defaults_, t.structure, flat, L.width, L.height, t.footprintW, t.footprintH);
     const Json& acts = s["actions"];
     for (int a = 0; a < kActCount; ++a) {
-        const Json& j = acts[kActionNames[a]];
+        const Json& j = acts[kEntityFxActions[a]];
         SpriteLook::Anim& an = L.anims[a];
         if (j.isArray()) { an.start = int(j[0].integer()); an.count = int(j[1].integer(1)); an.fps = f(j[2], 8); an.defined = true; }
         else if (j.isObject()) {
             an.start = int(j.getInt("start")); an.count = int(j.getInt("count", 1)); an.fps = f(j["fps"], 8); an.loop = j.getBool("loop", a != kActDie); an.defined = true;
             an.shot = a == kActAttack && j.getStr("sync") == "shot" && an.fps > 0;
             an.hit = int(j.getInt("hit")); an.moving = j.getBool("moving", false);
+            an.oneSide = j.getInt("facings") == 1;
         }
         if (a == kActDie) an.loop = false;
         an.count = std::max(1, an.count);
@@ -486,15 +487,16 @@ void Rts2DView::decalShape(const TextureRef& tex, float4 uv, float3 o, float3 aU
 void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool corpse, float fade, const SpriteLook* sourceLook,
                      const SpriteLook* body, const SpriteLook* sourceBody) {
     if (!replayingPrepared_)
-        preparedSprites_.push_back({sourceLook, L.width, L.height, ground, facing, act, t0, team, tint, corpse, fade,
-                                    sourceBody, body ? body->width : 1, body ? body->height : 1});
+        preparedSprites_.push_back({sourceLook, L.width, L.height, L.lift, ground, facing, act, t0, team, tint, corpse, fade,
+                                    sourceBody, body ? body->width : 1, body ? body->height : 1, body ? body->lift : 0});
     const SpriteLook::Anim& an = L.anims[act];
     int k = an.fps > 0 ? int(std::floor((time_ - t0) * an.fps)) : 0;
     k = an.loop ? ((k % an.count) + an.count) % an.count : std::clamp(k, 0, an.count - 1);
     bool flip;
-    int row = facingIndex(L, facing, flip);
+    const auto [column, row] = L.cell(act, k, facingIndex(L, facing, flip));
+    flip = flip && !an.oneSide;
     const float fw = float(L.frameW) / float(L.tex.width), fh = float(L.frameH) / float(L.tex.height);
-    float u0 = float(an.start + k) * fw, v0 = float(row) * fh;
+    float u0 = float(column) * fw, v0 = float(row) * fh;
     float4 uv{u0, v0, u0 + fw, v0 + fh};
     if (flip) std::swap(uv.x, uv.z);
     float3 c[4];
@@ -505,7 +507,8 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
         corners(L, framePoint(*body, ground, body->headAt), c, ownKey);
     } else corners(L, ground, c, key);
     if (fade < 1) tint = (tint & 0x00ffffffu) | (uint32_t(float(tint >> 24) * std::max(0.0f, fade)) << 24);
-    int layer = corpse ? 1 : L.mode == SpriteLook::Ground ? 1 : (body ? body->lift : L.lift) > 0 ? 3 : 2;
+    // who flies by its own look: a soldier that view.entity_fx{lift} raises stays among those on the ground
+    int layer = corpse ? 1 : L.mode == SpriteLook::Ground ? 1 : (body ? sourceBody : sourceLook)->lift > 0 ? 3 : 2;
     const uint32_t litFlag = L.shadow.lit ? uint32_t(kSpriteLit) : 0u;
     const ShadowDraw sd = shadowDrawFor(L.shadow.mode, quality_, L.structure);
     if (L.mode == SpriteLook::Ground && L.rotate && L.facings <= 1 && (facing.x != 0 || facing.z != 0)) {
@@ -574,6 +577,14 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
     }
 }
 
+int Rts2DView::shownAction(const SpriteLook& L, const SceneObject& o, const EntityFxValues* fx) {
+    int act = o.action < kActCount ? int(o.action) : int(kActIdle);
+    if (o.build < 1.0f) act = kActBuild;
+    if (fx && fx->action() >= 0) act = std::min(fx->action(), int(kActCount) - 1);
+    if (!L.anims[act].defined) act = act == kActWork && L.anims[kActAttack].defined ? kActAttack : kActIdle;
+    return act;
+}
+
 void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxValues* fx) {
     struct Acc {   // AIVERSE_SPRITE_STATS
         double& ms; std::chrono::steady_clock::time_point t;
@@ -592,16 +603,13 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     float4 tc = GameView::playerColor(o.colorOwner());
     uint32_t team = L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0;
     uint32_t tint = rgba(255, 255, 255);
-    int act = o.action < kActCount ? int(o.action) : int(kActIdle);
-    if (o.build < 1.0f) {
-        act = kActBuild;
-        if (!L.anims[kActBuild].defined) tint = rgba(200, 200, 200, uint8_t(120 + 135 * std::clamp(o.build, 0.0f, 1.0f)));
-    }
-    if (!L.anims[act].defined) act = act == kActWork && L.anims[kActAttack].defined ? kActAttack : kActIdle;
+    if (o.build < 1.0f && !L.anims[kActBuild].defined) tint = rgba(200, 200, 200, uint8_t(120 + 135 * std::clamp(o.build, 0.0f, 1.0f)));
+    int act = shownAction(L, o, fx);
+    const bool told = fx && fx->action() >= 0;   // view.entity_fx{action}: no shot changes what a script has it show
     // a shot-synced attack clip follows the shots, not the "attack" state: idle between them, and a walking or idle
     // object still finishes the clip of its last shot (walking: only a clip made for it)
     int shotFrameNow = -1;
-    if (L.anims[kActAttack].shot && act != kActBuild && act != kActWork) {
+    if (L.anims[kActAttack].shot && act != kActBuild && act != kActWork && !told) {
         if (act != kActMove || L.anims[kActAttack].moving) shotFrameNow = shotFrame(L, o.entity.packed());
         if (shotFrameNow >= 0) act = kActAttack;
         else if (act == kActAttack) act = kActIdle;
@@ -610,7 +618,7 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
               : act == kActBuild && L.anims[kActBuild].defined && !L.anims[kActBuild].loop
                     ? time_ - double(std::clamp(o.build, 0.0f, 1.0f)) * L.anims[kActBuild].count / std::max(0.01f, L.anims[kActBuild].fps)
                     : -double(o.entity.index % 97) * 0.37;   // desynchronise identical units
-    if (fx) {   // view.entity_fx: width (x) / height (y) scale, opacity, tint (multiplies; a sprite cannot get brighter)
+    if (fx) {   // view.entity_fx: width (x) / height (y) scale, lift up the picture, opacity, tint (multiplies; a sprite cannot get brighter)
         const float a = std::clamp(fx->opacity(), 0.0f, 1.0f) * std::clamp(o.fade, 0.0f, 1.0f);
         const float* tv = &fx->v[EntityFxValues::kTint];
         if (tv[0] != 1 || tv[1] != 1 || tv[2] != 1) {
@@ -618,9 +626,9 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
             tint = (tint & 0xff000000u) | ch(0, tv[0]) | ch(8, tv[1]) | ch(16, tv[2]);
         }
         if (a <= 0 || fx->scale(0) <= 0 || fx->scale(1) <= 0) return;
-        if (fx->scale(0) != 1 || fx->scale(1) != 1) {
+        if (const float lift = fx->v[EntityFxValues::kLift]; fx->scale(0) != 1 || fx->scale(1) != 1 || lift != 0) {
             SpriteLook S = L;
-            S.width *= fx->scale(0); S.height *= fx->scale(1);
+            S.width *= fx->scale(0); S.height *= fx->scale(1); S.lift += lift;
             emit(S, ground, facing, act, t0, team, tint, false, a, &L);
             if (L.head && o.build >= 1.0f) emitHead(L, S, o.entity.packed(), ground, facing, team, tint, a);
             return;
@@ -932,19 +940,20 @@ void Rts2DView::submitPrepared(Renderer3D& r) {
             if(!packet.look)continue;
             if(packet.body) {   // a head follows its body, both as large as they were drawn
                 SpriteLook head=*packet.look, body=*packet.body;
-                head.width=packet.width; head.height=packet.height;
-                body.width=packet.bodyWidth; body.height=packet.bodyHeight;
+                head.width=packet.width; head.height=packet.height; head.lift=packet.lift;
+                body.width=packet.bodyWidth; body.height=packet.bodyHeight; body.lift=packet.bodyLift;
                 emit(head,packet.ground,packet.facing,packet.action,packet.startTime,packet.team,packet.tint,
                      packet.corpse,packet.fade,packet.look,&body,packet.body);
-            } else if(packet.width==packet.look->width && packet.height==packet.look->height) {
+            } else if(packet.width==packet.look->width && packet.height==packet.look->height && packet.lift==packet.look->lift) {
                 emit(*packet.look,packet.ground,packet.facing,packet.action,
                      packet.startTime,packet.team,packet.tint,packet.corpse,packet.fade,packet.look);
             } else {
-                // Scale is the only per-entity override to the canonical look.
+                // Scale and lift are the only per-entity overrides to the canonical look.
                 // Construct this inexpensive temporary only when necessary.
                 SpriteLook scaled=*packet.look;
                 scaled.width=packet.width;
                 scaled.height=packet.height;
+                scaled.lift=packet.lift;
                 emit(scaled,packet.ground,packet.facing,packet.action,
                      packet.startTime,packet.team,packet.tint,packet.corpse,packet.fade,packet.look);
             }

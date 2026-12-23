@@ -1121,6 +1121,9 @@ assert(view.entity_fx(b).corpse_age == nil); view.entity_fx(b, {corpse_age = .5}
 view.entity_fx(b, {corpse_age = false}); assert(view.entity_fx(b).corpse_age == nil)
 view.entity_fx(b, {offset = {.5, -2}}); assert(view.entity_fx(b).offset[1] == .5 and view.entity_fx(b).offset[2] == -2)
 assert(not pcall(view.entity_fx, b, {offset = 1}) and not pcall(view.entity_fx, b, {offset = {1}}))
+view.entity_fx(b, {action = 'work', time = 1}); assert(view.entity_fx(b).action == 'work')          -- a clip is not eased
+view.entity_fx(b, {action = false}); assert(view.entity_fx(b).action == nil)
+assert(not pcall(view.entity_fx, b, {action = 'dance'}) and not pcall(view.entity_fx, b, {action = true}) and not pcall(view.entity_fx, b, {action = 3}))
 assert(not pcall(view.entity_fx, b, {opacity = 0 / 0}))
 assert(not pcall(view.entity_fx, b, {scale = {1, 2}}))
 assert(not pcall(view.entity_fx, b, {ease = 'bounce'}))
@@ -1257,6 +1260,23 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
     CHECK(seen(soldier, .6f, 1.2f) && seen(soldier, .8f, 1, game::Rts2DView::kNextBarrel));
     soldier.facing = {0, 0, -1}; frame(.3);
     CHECK(seen(soldier, 0, 1.8f));
+    {   // view.entity_fx{action}: the clip a script tells it to show, whatever it does
+        game::SpriteLook L; L.anims[game::kActIdle].defined = L.anims[game::kActMove].defined = L.anims[game::kActAttack].defined = true;
+        game::SceneObject o = soldier; o.action = game::kActMove;
+        game::EntityFxValues fx;
+        const auto shown = [&](int told) { fx.v[game::EntityFxValues::kAction] = float(told); return game::Rts2DView::shownAction(L, o, &fx); };
+        CHECK(game::Rts2DView::shownAction(L, o, nullptr) == game::kActMove && shown(-1) == game::kActMove && shown(game::kActIdle) == game::kActIdle);
+        CHECK(shown(game::kActWork) == game::kActAttack && shown(game::kActDie) == game::kActIdle);   // clips it does not have
+        L.anims[game::kActWork].defined = true;
+        CHECK(shown(game::kActWork) == game::kActWork);
+        L.facings = 4; L.anims[game::kActWork].start = 7;   // "facings": 1: down the rows, then on to the next column
+        CHECK((L.cell(game::kActWork, 5, 2) == std::pair{12, 2}));
+        L.anims[game::kActWork].oneSide = true;
+        CHECK((L.cell(game::kActWork, 3, 2) == std::pair{7, 3} && L.cell(game::kActWork, 5, 2) == std::pair{8, 1}));
+        L.facings = 8; L.mirror = true; CHECK((L.cell(game::kActWork, 5, 2) == std::pair{8, 0}));
+        o.build = .5f; CHECK(shown(-1) == game::kActIdle);
+        L.anims[game::kActBuild].defined = true; CHECK(shown(-1) == game::kActBuild && shown(game::kActWork) == game::kActWork);
+    }
     // "turn": 90 degrees a second, the shorter way round
     view.forgetObjects(); frame(10);
     CHECK(seen(tower, 1, 3));

@@ -739,6 +739,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
         lua_pushnumber(L, cur.v[V::kPitch]); lua_setfield(L, -2, "pitch");
         lua_pushnumber(L, cur.v[V::kRoll]); lua_setfield(L, -2, "roll");
         if (cur.v[V::kCorpseAge] >= 0) { lua_pushnumber(L, cur.v[V::kCorpseAge]); lua_setfield(L, -2, "corpse_age"); }
+        if (cur.action() >= 0) { lua_pushstring(L, kEntityFxActions[cur.action()]); lua_setfield(L, -2, "action"); }
         return 1;
     }
     if (lua_isnil(L, 2)) { im.fx->entries.erase(key); return 0; }
@@ -788,6 +789,16 @@ int vEntityFx(lua_State* L, Vm& vm) {
         lua_pop(L, 1);
         if (own) target.v[V::kCorpseAge] = -1;
         else field("corpse_age", V::kCorpseAge, 1, true, 0.0f, 1e6f);
+    }
+    {   // action = the clip a 2D sprite shows whatever its entity does (false: what it does again)
+        lua_getfield(L, 2, "action");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            const auto* at = std::find(std::begin(kEntityFxActions), std::end(kEntityFxActions), std::string_view(lua_tostring(L, -1)));
+            if (at == std::end(kEntityFxActions)) err = "view.entity_fx: action is \"idle\", \"move\", \"attack\", \"work\", \"build\", \"die\" or false";
+            else target.v[V::kAction] = float(at - std::begin(kEntityFxActions));
+        } else if (lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1)) target.v[V::kAction] = -1;
+        else if (!lua_isnil(L, -1)) err = "view.entity_fx: bad action";
+        lua_pop(L, 1);
     }
     bool ownShadowScale = false;
     {
