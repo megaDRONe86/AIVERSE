@@ -1,6 +1,6 @@
 # Astra Craft: a loading bar that never stands still (2026-12-23)
 
-Branch `claude/project-thread-cojrti` of the fork, on top of a005c20e8.
+Branch `claude/project-thread-cojrti` of the fork, on top of a005c20e8: d64c0bf19, and the commit after it, which gives the key its name (it was `creep`; a game's store build renames words like that).
 
 ## Problem
 
@@ -9,7 +9,7 @@ stands still, and a bar that stands still looks like a game that hangs.
 
 ## Change
 
-- `splash.progress.creep` (0 to 0.9, 0 by default: as before): while nothing new is heard of the bar goes on by itself, slower and slower (a time
+- `splash.progress.ahead` (0 to 0.9, 0 by default: as before): while nothing new is heard of the bar goes on by itself, slower and slower (a time
   constant of five seconds), up to this share of what is left. The real progress takes it over again, and it never goes back.
 - `docs/game-format.md` and its Russian twin.
 
@@ -24,4 +24,4 @@ Presentation only. GPU-TWIN: exempt: no bulk computation. SIMD: not applicable. 
 
 ## Next
 
-Nothing is open here. The game's side: `"creep": 0.4` in `SPLASH` of `tools/make_map.py` of Astra Craft. Its web page draws a bar of its own over this one.
+Nothing is open here. The game's side: `"ahead": 0.4` in `SPLASH` of `tools/make_map.py` of Astra Craft. Its web page draws a bar of its own over this one.

@@ -232,7 +232,7 @@ Spec parseSpec(const Json& j, std::vector<std::string>* warnings) {
         s.progress.height = std::clamp(num(p["height"], 6), 1.0f, 64.0f);
         s.progress.offset = std::clamp(num(p["offset"], 0.08f), 0.0f, 0.9f);
         s.progress.x = std::clamp(num(p["x"], 0.5f), 0.0f, 1.0f);
-        s.progress.creep = std::clamp(num(p["creep"], 0), 0.0f, 0.9f);
+        s.progress.ahead = std::clamp(num(p["ahead"], 0), 0.0f, 0.9f);
     } else if (!p.isNull()) fail(".progress", "expected true/false or an object");
     if (warnings && s.layers.empty()) warnings->push_back("splash: no image or logos — only the background colour and the progress bar are shown");
     return s;
