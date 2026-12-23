@@ -2150,6 +2150,7 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
     {"sheet": "branding/coin_sheet.png", "frame": [128, 128], "count": 8, "fps": 14, "start": 2.5, "scale": 0.2}
   ],
   "minSeconds": 3.5, "maxSeconds": 6, "loop": false, "skippable": true, "fadeOut": 0.5, "waitForContent": false,
+  "music": "title",
   "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08},
   "native": {"image": "branding/logo.png", "background": "#0a0f16", "scale": 0.35, "androidIcon": "branding/splash_icon.xml"}
 }
@@ -2170,6 +2171,15 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   end of the last layer with a duration, so a studio logo → game logo sequence plays once);
   `maxSeconds` caps that minimum (never the loading). `loop`: repeat the sequence while loading
   takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu.
+- **music**: the name of a `music` entry of the sound bank (`audio.json`) that plays from the first frame on, at the player's own
+  levels. Loading does not interrupt it, and it goes on in the first menu until a screen or a script asks for another
+  (`sound.music`); without it the client starts the bank's `menu` once the sounds are loaded. Web: a page can start it earlier
+  still, while the game is being downloaded. It plays the track itself and sets `Module.splashMusic = { position(), wait(),
+  stop(fade) }` before the engine starts (`position` in seconds, below 0 while nothing sounds). The client goes on from that
+  position once it is loaded and calls `stop`. A browser keeps a page silent until it is touched: while the loaded game is
+  not heard yet, the splash stays for as long as `wait()` answers true (the page asks for the touch), so that no opening is
+  told in silence. `Module.splashMusicLevel(level)`, if it is there, hears the player's music level (0 to 1, 0 = off) with
+  every change, to be kept for the next visit.
 - **Progress bar**: real loading progress — the client's startup steps (rules, renderer, models
   and textures of every type, effects, audio, UI), and with `waitForContent` (split builds) the
   download of every pack chunk (`platform::contentProgress`). Under the bar the client writes the

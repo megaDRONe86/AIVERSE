@@ -102,7 +102,7 @@ struct MixCmd {
     Quantize sync = Quantize::Now;  // stingers: start on the music's next beat / bar
     float intensity = 0;
     float soundVolume = 1;        // Play: the sound's own volume (part of `volume`)
-    float pan = 0, startAt = 0;   // Play / SetVoice: stereo balance; Play / SeekVoice: seconds into the clip
+    float pan = 0, startAt = 0;   // Play / SetVoice: stereo balance; Play / SeekVoice: seconds into the clip, Music: into its first track
     uint8_t setMask = 0;          // SetVoice: 1 volume, 2 pan, 4 pitch
     bool paused = false;          // PauseVoice
     uint32_t busMask = ~0u;       // StopAll

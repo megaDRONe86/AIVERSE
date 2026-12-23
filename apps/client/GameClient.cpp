@@ -346,7 +346,9 @@ void GameClient::initStep(gfx::Device& dev, int step) {
     }
 }
 
-void GameClient::initAudio() {
+void GameClient::openAudio() {
+    if (audioOpened_) return;
+    audioOpened_ = true;
     audio::AudioConfig ac;
     ac.maxVoices = platform::isTouchDevice() ? 24 : 32;
     if (const char* mode = std::getenv("AIVERSE_AUDIO")) { // off | null (audio thread without hardware, CI)
@@ -357,6 +359,65 @@ void GameClient::initAudio() {
     audio_.init(ac);
     std::ifstream settings(platform::userDataDir() + "/audio.cfg");
     if (settings) audio_.loadSettings(std::string(std::istreambuf_iterator<char>(settings), {}));
+}
+
+// game.json "splash": {"music": name}: this one track of audio.json plays from the first frame on; initAudio() adds the rest of the bank
+// while it goes on. A web page may play it itself since the download began: then the client takes it over when it is loaded.
+void GameClient::startSplashMusic(const Json& game) {
+    splashMusic_ = game["splash"].isObject() ? game["splash"].getStr("music") : std::string();
+    if (splashMusic_.empty()) return;
+    openAudio();
+    if (platform::hostMusic()) { audio_.holdMusic(); hostMusicFrames_ = 0; hostMusicWait_ = 0; }
+    std::string text, err;
+    if (!platform::readContentFile(game.getStr("audio", "audio.json"), text)) return;
+    try {
+        const Json bank = Json::parse(text);
+        Json music = Json::object(), first = Json::object();
+        music.set(splashMusic_, bank["music"][splashMusic_]);
+        first.set("music", std::move(music));
+        if (bank.has("volume")) first.set("volume", bank["volume"]);
+        if (audio_.loadBank(first, platform::readContentFile, &err)) audio_.playMusic(splashMusic_, 0.3f);
+    } catch (const std::exception& e) { err = e.what(); }   // initAudio() shows a broken audio.json to the player
+    if (!err.empty()) std::fprintf(stderr, "splash music: %s\n", err.c_str());
+}
+
+bool GameClient::waitsForTouch() const { return audio_.musicHeld() && audio_.deviceOpen() && !audio_.audible() && platform::hostMusicWaits(); }
+
+// The page hands the music over once frames come steadily: the engine's own sound is made between two frames on the web, and
+// a loading step would tear it. The page goes on for as long as the browser lets only the page sound.
+void GameClient::takeOverHostMusic(double dt) {
+    if (!audio_.musicHeld()) return;
+    constexpr int kSteadyFrames = 10;
+    constexpr double kSteady = 0.1, kLongest = 4, kFade = 0.4;   // seconds; a device that is always slow does not wait for ever
+    constexpr double kLatency = 0.1;                             // what the engine mixes now is heard that much later
+    hostMusicFrames_ = dt < kSteady ? hostMusicFrames_ + 1 : 0;
+    hostMusicWait_ += dt;
+    if (hostMusicFrames_ < kSteadyFrames && hostMusicWait_ < kLongest) return;
+    const double at = platform::hostMusicPosition();
+    if (at >= 0 && !audio_.audible()) return;
+    audio_.releaseMusic(float(kFade), at >= 0 && audio_.currentMusic() == splashMusic_ ? float(at + kLatency) : 0.0f);
+    platform::stopHostMusic(float(kFade));
+    tellHostMusicLevel();
+}
+
+void GameClient::tellHostMusicLevel() {
+    const bool on = !audio_.muted() && audio_.busEnabled(audio::Bus::Music);
+    platform::setHostMusicLevel(on ? audio_.masterVolume() * audio_.volume(audio::Bus::Music) : 0.0f);
+}
+
+// Mobile apps go quiet in the background; desktop keeps playing when the window loses focus.
+void GameClient::soundInBackground(const platform::Event& e) {
+    if (e.type == platform::EventType::FocusLost && platform::isTouchDevice()) audio_.setPaused(true);
+    if (e.type == platform::EventType::FocusGained) audio_.setPaused(false);
+}
+
+void GameClient::closeAudio() {
+    audio_.shutdown();
+    audioOpened_ = false;
+}
+
+void GameClient::initAudio() {
+    openAudio();
     volume_ = boundVolume_ = int(std::lround(audio_.masterVolume() * 100));
     musicVolume_ = boundMusicVolume_ = int(std::lround(audio_.volume(audio::Bus::Music) * 100));
     sfxVolume_ = boundSfxVolume_ = int(std::lround(audio_.volume(audio::Bus::Sfx) * 100));
@@ -390,7 +451,7 @@ void GameClient::initAudio() {
             error_ = std::string("audio.json: ") + e.what();
         }
     }
-    menuMusic();
+    if (splashMusic_.empty()) menuMusic();   // the splash's music goes on until a screen asks for another
     loadHaptics();
     voice_.configure(manifest_);   // game.json "voice" (ClientVoice.h)
     clip_.configure(manifest_);    // game.json "clips" (ClientClip.h)
@@ -513,6 +574,7 @@ void GameClient::setScreenReader(bool on, bool save) {
 void GameClient::saveAudioSettings() {
     std::ofstream f(platform::userDataDir() + "/audio.cfg");
     if (f) f << audio_.saveSettings();
+    tellHostMusicLevel();
 }
 
 void GameClient::updateAudio(double dt) {
@@ -546,6 +608,7 @@ void GameClient::updateAudio(double dt) {
         boundSfxOn_ = sfxOn_;
         saveAudioSettings();
     }
+    takeOverHostMusic(dt);
     audio_.update(dt);
     scriptSoundImpl_.speech().update();   // finished speech lines out, next queued speaker lines in
     for (const auto& warnings = scriptSoundImpl_.speech().warnings(); speechWarned_ < warnings.size(); ++speechWarned_)
@@ -774,7 +837,7 @@ void GameClient::shutdown() {
     splats_->shutdown();
     fx_->shutdown();
     sound_.detach();
-    audio_.shutdown();
+    closeAudio();
     if (pulse_) {
         if (!pulse_->shutdown(*dev_))
             std::fprintf(stderr, "[pulse] incomplete session or unable to create capture; use a new file\n");

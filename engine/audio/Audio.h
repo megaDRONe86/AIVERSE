@@ -192,6 +192,7 @@ public:
     void init(const AudioConfig& cfg = {});
     void shutdown();
     bool deviceOpen() const;
+    bool audible() const;    // the device plays and is heard: a browser keeps a page silent until it is touched
     bool running() const;    // commands reach a mixer (a device plays, or render() drives an offline engine)
     const std::string& deviceError() const;
     int sampleRate() const;
@@ -265,9 +266,14 @@ public:
     float audibility(SoundId id, float x, float y, float z) const;
 
     // ---- music (named playlists from the bank's "music" section, crossfaded)
-    bool playMusic(std::string_view name, float fadeSeconds = 1.5f);
+    bool playMusic(std::string_view name, float fadeSeconds = 1.5f, float startAt = 0);   // startAt: seconds into its first track
     void stopMusic(float fadeSeconds = 1.5f);
     const std::string& currentMusic() const;
+    // While the music is held, playMusic / stopMusic only remember what was asked for last: somebody else plays for now (the web
+    // page while the game is loading, platform::hostMusic). releaseMusic starts it.
+    void holdMusic();
+    bool musicHeld() const;
+    void releaseMusic(float fadeSeconds, float startAt = 0);
     bool musicHasLayers(std::string_view name) const;
     // Adaptive music: 0..1 (smoothed over ~1.5 s). Layers fade in as it passes their "intensity".
     void setMusicIntensity(float v);

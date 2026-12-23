@@ -386,9 +386,7 @@ void GameClient::event(const Event& incoming) {
             return;
         }
     }
-    // mobile apps go quiet in the background; desktop keeps playing when the window loses focus
-    if (e.type == EventType::FocusLost && platform::isTouchDevice()) audio_.setPaused(true);
-    if (e.type == EventType::FocusGained) audio_.setPaused(false);
+    soundInBackground(e);
     // hosted battles on phones: away in the background (nobody waits for our input), back with a reconnect if long
     if (battle_ && net_ && e.type == EventType::FocusLost && platform::isTouchDevice()) net_->suspend(net::nowMs());
     if (battle_ && net_ && e.type == EventType::FocusGained && net_->suspended()) net_->resume(net::nowMs());

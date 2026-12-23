@@ -1194,6 +1194,46 @@ TEST(audio_music_loop_points) {
     CHECK(level(b, 800, 1.2, 2.9) > 0.3 && level(b, 200, 1.2, 2.9) < 0.03);     // then the loop body only
 }
 
+TEST(audio_music_starts_inside_a_track_and_can_be_held) {
+    // the music of a loading screen: the bank is replaced under it, or the page of a web build plays it first
+    auto a = offlineAudio();
+    // 0..1 s: 300 Hz, 1..2 s: 900 Hz
+    std::map<std::string, std::string> files = {{"m.wav", wavOf(48000, 2.0f, [](float t) { return t < 1 ? tone(300, t) : tone(900, t); })},
+                                                {"b.wav", wavOf(48000, 2.0f, [](float t) { return tone(2000, t); })}};
+    CHECK(loadBank(*a, R"({"music":{"title":"m.wav"}})", nullptr, files));
+    CHECK(a->playMusic("title", 0.01f, 1.2f));
+    auto b = renderBuf(*a, 0.6f);
+    CHECK(level(b, 900, 0.1, 0.6) > 0.3 && level(b, 300, 0.1, 0.6) < 0.03);
+    CHECK(loadBank(*a, R"({"music":{"title":"m.wav","menu":"b.wav"}})", nullptr, files));
+    CHECK(a->playMusic("title", 0.01f));                                          // the whole bank: it goes on, 1.8 s so far
+    b = renderBuf(*a, 1.0f);
+    CHECK(level(b, 900, 0.0, 0.15) > 0.3 && level(b, 300, 0.3, 1.0) > 0.3);       // to its end, then from the front
+    CHECK(a->playMusic("menu", 0.01f, 9.0f));                                     // behind the end: from the front, no silence
+    renderBuf(*a, 0.2f);
+    b = renderBuf(*a, 0.3f);
+    CHECK(level(b, 2000, 0.0, 0.3) > 0.3);
+
+    a->stopMusic(0.01f);
+    renderBuf(*a, 0.1f);
+    a->holdMusic();
+    CHECK(a->musicHeld() && a->playMusic("menu", 0.01f) && a->playMusic("title", 0.01f) && a->currentMusic() == "title");
+    a->update(0.1);
+    b = renderBuf(*a, 0.3f);
+    CHECK(level(b, 300, 0.0, 0.3) < 0.01 && level(b, 2000, 0.0, 0.3) < 0.01);     // only remembered
+    a->releaseMusic(0.01f, 1.2f);
+    b = renderBuf(*a, 0.6f);
+    CHECK(!a->musicHeld() && level(b, 900, 0.1, 0.6) > 0.3 && level(b, 2000, 0.1, 0.6) < 0.03);   // the last one asked for
+    a->holdMusic();
+    a->stopMusic(0.01f);
+    renderBuf(*a, 0.1f);
+    CHECK(a->playMusic("menu", 0.01f));
+    a->stopMusic(0.01f);
+    a->releaseMusic(0.01f);
+    b = renderBuf(*a, 0.3f);
+    CHECK(level(b, 2000, 0.0, 0.3) < 0.01 && a->currentMusic().empty());          // asked for silence while it was held
+    CHECK(!a->audible());                                                          // no device
+}
+
 TEST(audio_music_layers_follow_intensity) {
     auto a = offlineAudio();
     std::map<std::string, std::string> files = {{"base.wav", wavOf(48000, 1.0f, [](float t) { return 0.5f * tone(200, t); })},

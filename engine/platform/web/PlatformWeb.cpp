@@ -152,6 +152,26 @@ EM_JS(void, aiverse_web_storage_init, (const char* path), {
 });
 EM_JS(void, aiverse_web_storage_sync, (), { if (Module.aiverseSync) Module.aiverseSync(); });
 
+// Platform.h "Music of the host page": the object is the page's own, so a missing method is not an error.
+EM_JS(int, aiverse_web_music, (), { return Module['splashMusic'] ? 1 : 0; });
+EM_JS(double, aiverse_web_music_position, (), {
+    var p = Module['splashMusic'];
+    return p && p['position'] ? +p['position']() : -1;
+});
+EM_JS(int, aiverse_web_music_waits, (), {
+    var p = Module['splashMusic'];
+    return p && p['wait'] && p['wait']() ? 1 : 0;
+});
+EM_JS(void, aiverse_web_music_stop, (double fade), {
+    var p = Module['splashMusic'];
+    Module['splashMusic'] = null;
+    if (p && p['stop']) p['stop'](fade);
+});
+EM_JS(void, aiverse_web_music_level, (double level), {
+    var f = Module['splashMusicLevel'];
+    if (f) f(level);
+});
+
 // JavaScript plugins: window.AiversePlugins.register(name, { init(config), products(args), ... }).
 // Methods may return a value or a Promise; a rejected Promise / thrown error is a failed call.
 // The shell defines a small AiversePlugins stub so plugin scripts can load before the engine.
@@ -697,6 +717,11 @@ void startAfterStorage() {
 }
 
 void syncUserData() { aiverse_web_storage_sync(); }
+bool hostMusic() { return aiverse_web_music() != 0; }
+double hostMusicPosition() { return aiverse_web_music_position(); }
+bool hostMusicWaits() { return aiverse_web_music_waits() != 0; }
+void stopHostMusic(float fadeSeconds) { aiverse_web_music_stop(fadeSeconds); }
+void setHostMusicLevel(float level) { aiverse_web_music_level(level); }
 
 std::string clipboardText() { return state().clipboard; }
 bool openUrl(const std::string& url) {

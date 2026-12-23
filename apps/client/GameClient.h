@@ -146,6 +146,11 @@ public:
     std::string initLabel(int step) const;
     bool mapLoading() const { return mapLoading_; }
     static float initWeight(int step);   // share of the loading progress bar
+    // Sound while the splash is shown (ClientSplash.h): its music, the background of a phone, a window closed before the end.
+    void startSplashMusic(const Json& game);
+    bool waitsForTouch() const;   // a browser keeps the loaded game silent until the page is touched
+    void soundInBackground(const platform::Event& e);
+    void closeAudio();
     void frame(gfx::Device& dev, double dt);
     void pulseAfterFrame() noexcept;
     // Runtime CPU/GPU selection of compute algorithms (engine/compute/ComputeRuntime.h); null until the first match.
@@ -499,7 +504,10 @@ private:
     void toMenu();
 
     // audio (main.cpp)
+    void openAudio();   // the device and the player's saved levels
     void initAudio();
+    void takeOverHostMusic(double dt);
+    void tellHostMusicLevel();
     // Haptic feedback (engine/platform/Haptics.h): game.json "haptics" + the player's haptics.cfg; sim events by
     // name ("hit", "died", ...) reach the rules here, filtered by who / magnitude. Presentation only.
     void loadHaptics();
@@ -673,6 +681,10 @@ private:
     std::vector<std::function<void()>> actions_, nextActions_;
     int shadowQuality_ = 0, boundShadowQuality_ = 0;
     render::QualityGovernor quality_;   // adaptive shadow/light/material tiers by frame time (lighting agent)
+    bool audioOpened_ = false;
+    std::string splashMusic_;            // game.json "splash": {"music"}
+    int hostMusicFrames_ = 0;            // steady frames in a row, seconds since the first one: when the page's music is taken over
+    double hostMusicWait_ = 0;
     int volume_ = 100, boundVolume_ = 100, musicVolume_ = 100, boundMusicVolume_ = 100;  // percent, pause menu
     // sound effects (every bus but music) in percent and the music / effects on-off switches (1 / 0)
     int sfxVolume_ = 100, boundSfxVolume_ = 100, musicOn_ = 1, boundMusicOn_ = 1, sfxOn_ = 1, boundSfxOn_ = 1;

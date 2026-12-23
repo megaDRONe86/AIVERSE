@@ -13,6 +13,9 @@
 #include "AudioMixer.h"
 #include "Synth.h"
 #include "gen/ProceduralSound.h"
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 
 namespace aiverse::audio {
 
@@ -107,7 +110,8 @@ struct AudioEngine::Impl {
     std::vector<int> lastVariant;
     std::string currentMusic, pendingMusic;
     float intensity = 0;
-    float pendingFade = 0;
+    float pendingFade = 0, pendingAt = 0;
+    bool musicHeld = false;
 
     float bankGain[size_t(Bus::Count)] = {1, 1, 1, 1, 1};
     float bankMaster = 1;
@@ -166,14 +170,25 @@ struct AudioEngine::Impl {
         c.listener = listener;
         mixer.push(std::move(c));
     }
-    void startMusic(const std::string& name, float fade) {
+    void startMusic(const std::string& name, float fade, float at = 0) {
         auto it = music.find(name);
         if (it == music.end() || !mixing()) return;
         MixCmd c;
         c.kind = MixCmd::Music;
         c.playlist = it->second;
         c.fade = fade;
+        c.startAt = at;
         mixer.push(std::move(c));
+    }
+    // Now, or as soon as something mixes and the music is not held any more.
+    void wantMusic(float fade, float at) {
+        if (mixing() && !musicHeld) startMusic(currentMusic, fade, at);
+        else { pendingMusic = currentMusic; pendingFade = fade; pendingAt = at; }
+    }
+    void startPending() {
+        if (pendingMusic.empty() || !mixing() || musicHeld) return;
+        startMusic(pendingMusic, pendingFade, pendingAt);
+        pendingMusic.clear();
     }
 };
 
@@ -265,6 +280,15 @@ void AudioEngine::shutdown() {
 
 bool AudioEngine::deviceOpen() const { return impl_->devOk; }
 bool AudioEngine::running() const { return impl_->mixing(); }
+#if defined(__EMSCRIPTEN__)
+EM_JS(int, aiverse_web_audio_unlocked, (), {
+    var all = (window.miniaudio && window.miniaudio.devices) || [];
+    return all.some(function (d) { return d && d.webaudio && d.webaudio.state === 'running'; }) ? 1 : 0;
+});
+bool AudioEngine::audible() const { return impl_->devOk && impl_->running && aiverse_web_audio_unlocked() != 0; }
+#else
+bool AudioEngine::audible() const { return impl_->devOk && impl_->running; }
+#endif
 const std::string& AudioEngine::deviceError() const { return impl_->devError; }
 int AudioEngine::sampleRate() const { return impl_->mixer.sampleRate(); }
 
@@ -887,22 +911,30 @@ bool AudioEngine::replaceMusic(std::string_view name, MusicHandle playlist, floa
     auto it = m.music.find(name);
     if (it == m.music.end() || !playlist || playlist->name != name) return false;
     it->second = std::move(playlist);
-    if (m.currentMusic == name) {
-        if (m.mixing()) m.startMusic(m.currentMusic, fade);
-        else { m.pendingMusic = m.currentMusic; m.pendingFade = fade; }
-    }
+    if (m.currentMusic == name) m.wantMusic(fade, 0);
     return true;
 }
 
-bool AudioEngine::playMusic(std::string_view name, float fade) {
+bool AudioEngine::playMusic(std::string_view name, float fade, float startAt) {
     Impl& m = *impl_;
     auto it = m.music.find(name);
     if (it == m.music.end()) return false;
     if (m.currentMusic == name) return true;
     m.currentMusic = std::string(name);
-    if (m.mixing()) m.startMusic(m.currentMusic, fade);
-    else { m.pendingMusic = m.currentMusic; m.pendingFade = fade; }
+    m.wantMusic(fade, std::isfinite(startAt) ? std::max(0.0f, startAt) : 0.0f);
     return true;
+}
+
+void AudioEngine::holdMusic() { impl_->musicHeld = true; }
+bool AudioEngine::musicHeld() const { return impl_->musicHeld; }
+
+void AudioEngine::releaseMusic(float fade, float startAt) {
+    Impl& m = *impl_;
+    if (!m.musicHeld) return;
+    m.musicHeld = false;
+    m.pendingFade = fade;
+    m.pendingAt = std::isfinite(startAt) ? std::max(0.0f, startAt) : 0.0f;
+    m.startPending();
 }
 
 void AudioEngine::stopMusic(float fade) {
@@ -983,7 +1015,7 @@ void AudioEngine::setPaused(bool p) {
         m.sendListener();
         m.sendEnv();
         m.sendGroups();
-        if (!m.pendingMusic.empty()) { m.startMusic(m.pendingMusic, m.pendingFade); m.pendingMusic.clear(); }
+        m.startPending();
         setMusicIntensity(m.intensity);
         const float g = m.musicGain;
         m.musicGain = -1;
@@ -1030,7 +1062,7 @@ void AudioEngine::loadSettings(const std::string& text) {
 void AudioEngine::update(double dt) {
     Impl& m = *impl_;
     m.time += std::max(0.0, dt);
-    if (!m.pendingMusic.empty() && m.mixing()) { m.startMusic(m.pendingMusic, m.pendingFade); m.pendingMusic.clear(); }
+    m.startPending();
     if (!m.pendingStarts.empty()) { // starts the mixer has applied are reported by its status
         uint64_t applied = 0;
         m.mixer.status(m.status, applied);

@@ -7,7 +7,11 @@ void ClientBoot::init(gfx::Device& dev, GameClient& client, Mode mode, std::func
     Json block;
     std::string text;
     try {
-        if (platform::readContentFile("game.json", text)) block = Json::parse(text)["splash"];
+        if (platform::readContentFile("game.json", text)) {
+            const Json game = Json::parse(text);
+            block = game["splash"];
+            client.startSplashMusic(game);   // "music": sounds before the first frame
+        }
     } catch (const std::exception&) {}   // the client reports a broken game.json in its menu
     const bool contentWait = block.isObject() && block.getBool("waitForContent", false);
     if (contentWait) platform::requestAllContent();
@@ -21,8 +25,14 @@ void ClientBoot::init(gfx::Device& dev, GameClient& client, Mode mode, std::func
     h.overlay = [&client, statusText](gfx::Device& d, double dt, float shown, int step) {
         if (step > 1 && statusText) client.drawLoadingStatus(d, dt, shown, client.initLabel(step));
     };
+    h.moreLoading = [&client, contentWait] {   // asked once the steps are done
+        if (contentWait) {
+            const platform::ContentProgress c = platform::contentProgress();
+            if (c.busy || c.ready + c.failed < c.chunks) return true;
+        }
+        return client.waitsForTouch();
+    };
     if (contentWait) {   // split builds: downloads and local loading share the bar
-        h.moreLoading = [] { platform::ContentProgress c = platform::contentProgress(); return c.busy || c.ready + c.failed < c.chunks; };
         h.moreProgress = [] { platform::ContentProgress c = platform::contentProgress(); return c.bytesTotal ? float(double(c.bytesReady) / double(c.bytesTotal)) : 1.0f; };
     }
     h.afterLoad = std::move(afterLoad);
@@ -36,6 +46,7 @@ void ClientBoot::frame(gfx::Device& dev, double dt) { boot_.frame(dev, dt); }
 
 void ClientBoot::event(const platform::Event& e) {
     if (!boot_.booting()) { client_->event(e); return; }
+    client_->soundInBackground(e);
     if (e.type == platform::EventType::MouseDown || e.type == platform::EventType::TouchBegin ||
         (e.type == platform::EventType::KeyDown && !e.repeat))
         boot_.skip();
@@ -43,8 +54,9 @@ void ClientBoot::event(const platform::Event& e) {
 
 void ClientBoot::shutdown() {
     boot_.shutdown();
-    // a window closed in the middle of loading: the half-initialised client is left to the OS
+    // a window closed in the middle of loading: the half-initialised client is left to the OS, but for the splash's music
     if (boot_.loaded()) client_->shutdown();
+    else if (client_) client_->closeAudio();
 }
 
 } // namespace aiverse::client
