@@ -179,8 +179,12 @@ void SplashScreen::update(double dt, bool stillLoading) {
     if (!firstReady) return;
     elapsed_ += float(dt);
     timeline_ = advanceTimeline(spec_, timeline_, float(dt), stillLoading);
-    // displayed progress eases towards the real one and never goes backwards
-    shown_ = std::min(1.0f, std::max(shown_, shown_ + (progress_ - shown_) * std::min(1.0f, float(dt) * 8.0f)));
+    // displayed progress eases towards the real one and never goes backwards; with "creep" it goes on by itself during a long
+    // step, slower and slower: a bar that stands still looks like a game that hangs
+    constexpr float kCreepSeconds = 5;
+    const float ahead = progress_ + (1 - progress_) * spec_.progress.creep;
+    shown_ = std::min(1.0f, std::max({shown_, shown_ + (progress_ - shown_) * std::min(1.0f, float(dt) * 8.0f),
+                                      spec_.progress.creep > 0 ? shown_ + (ahead - shown_) * (1 - std::exp(-float(dt) / kCreepSeconds)) : 0.0f}));
     if (!stillLoading) shown_ = std::min(1.0f, shown_ + float(dt) * 2.0f);
 }
 

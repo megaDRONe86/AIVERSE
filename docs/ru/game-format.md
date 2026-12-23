@@ -2040,7 +2040,7 @@ sips/iconutil — работает и на Linux), клиентом (заста�
   ],
   "minSeconds": 3.5, "maxSeconds": 6, "loop": false, "skippable": true, "fadeOut": 0.5, "waitForContent": false,
   "music": "title",
-  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08, "x": 0.5},
+  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08, "x": 0.5, "creep": 0},
   "native": {"image": "branding/logo.png", "background": "#0a0f16", "scale": 0.35, "androidIcon": "branding/splash_icon.xml"}
 }
 ```
@@ -2071,7 +2071,9 @@ sips/iconutil — работает и на Linux), клиентом (заста�
 - **Полоса прогресса** (`position`: `bottom`, `top`, `center`; `offset` от этого края, доля высоты; `x`: её середина, доля ширины, по
   умолчанию 0.5, чтобы рядом мог стоять слой): реальный прогресс загрузки — шаги запуска клиента (правила, рендерер, модели
   и текстуры всех типов, эффекты, аудио, UI), а при `waitForContent` (раздельные сборки) — загрузка
-  каждого фрагмента пака (`platform::contentProgress`).
+  каждого фрагмента пака (`platform::contentProgress`). `creep` (от 0 до 0.9, по умолчанию 0): пока долгий шаг не сообщает ничего
+  нового, полоса сама ползёт дальше, всё медленнее, не дальше этой доли остатка, поэтому никогда не стоит; реальный прогресс снова
+  её догоняет, назад она не идёт.
 - **Заставка в движке**: рисуется через RHI с первого кадра (`engine/splash`, один конвейер текстурированного
   квада, GLSL + MSL; изображения декодируются по одному за кадр и ограничены 2048 px), поэтому работает на
   любом GPU. `AIVERSE_SPLASH=off` загружает по-старому; с `--map` заставка показывается только на время загрузки

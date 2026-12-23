@@ -2151,7 +2151,7 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   ],
   "minSeconds": 3.5, "maxSeconds": 6, "loop": false, "skippable": true, "fadeOut": 0.5, "waitForContent": false,
   "music": "title",
-  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08, "x": 0.5},
+  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08, "x": 0.5, "creep": 0},
   "native": {"image": "branding/logo.png", "background": "#0a0f16", "scale": 0.35, "androidIcon": "branding/splash_icon.xml"}
 }
 ```
@@ -2183,7 +2183,9 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
 - **Progress bar** (`position`: `bottom`, `top`, `center`; `offset` from that edge, fraction of the height; `x`: its middle, fraction of
   the width, 0.5 by default, so that a layer can stand beside it): real loading progress — the client's startup steps (rules, renderer, models
   and textures of every type, effects, audio, UI), and with `waitForContent` (split builds) the
-  download of every pack chunk (`platform::contentProgress`). Under the bar the client writes the
+  download of every pack chunk (`platform::contentProgress`). `creep` (0 to 0.9, 0 by default): while a long step says nothing
+  new the bar goes on by itself, slower and slower, up to this share of what is left, so that it never stands still; the
+  real progress takes it over again and it never goes back. Under the bar the client writes the
   step or resource it is loading and the percent; `"statusText": false` hides that text (a release
   build that shows only its own art), for the start and for map loads (`mapLoading` decides for those).
 - **In-engine splash**: drawn through the RHI from the first frame (`engine/splash`, one textured
