@@ -43,6 +43,13 @@ telemetry.optIn(false)   -- also deletes every report not sent yet and a pending
 The answer is stored in `userDataDir()/telemetry/<game id>/consent.json` (one folder per game: desktop platforms share `userDataDir()`). For a test on a device without changing game.json:
 `AIVERSE_TELEMETRY_ENDPOINT=http://127.0.0.1:8791/v1/report AIVERSE_TELEMETRY_INTERVAL=30`.
 
+## On-screen readout
+
+For a test build in someone's hands `"readout": true` in game.json draws the numbers over every screen, so a screenshot is the report: frame
+rate and the slowest frame of the last second, size of the picture, time from the start of the process to the first menu frame with the steps
+over 50 ms, time of the last map, shader builds and the time spent on them, memory, heat. Nothing is stored or sent, and it is independent of
+consent. Leave the key out of a release build (`apps/client/ClientReadout.h`).
+
 ## What is collected
 
 Only after `optIn(true)`, and never in Studio's embedded game (editor play is not player data).

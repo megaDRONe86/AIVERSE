@@ -81,6 +81,7 @@
 #include "engine/core/Indirect.h"
 #include "ClientSpine.h"
 #include "ClientServices.h"
+#include "ClientReadout.h"
 #include "ClientTelemetry.h"
 #include "ClientGamepad.h"
 #include "ClientInputRouting.h"
@@ -140,6 +141,7 @@ public:
     }
     void init(gfx::Device& dev);   // every init step at once
     // Startup in steps, one per frame, so the splash screen (ClientSplash.h) keeps animating.
+    ClientReadout& readout() { return readout_; }
     static constexpr int kInitSteps = 6;
     void initStep(gfx::Device& dev, int step);
     void drawLoadingStatus(gfx::Device& dev, double dt, float progress, const std::string& label);
@@ -754,6 +756,7 @@ private:
     void renderSelectionPortrait();
     ClientServices services_;
     std::unique_ptr<ClientPulse> pulse_;  // presentation-only, local opt-in diagnostic session
+    ClientReadout readout_;               // numbers over the screen of a test build (game.json "readout")
     ClientTelemetry telemetry_;           // opt-in device telemetry (ClientTelemetry.cpp, docs/device-telemetry.md)
     ClientGamepad gamepad_;               // pad cursor / pan / zoom / bindings (ClientGamepad.cpp)
     bool padInjecting_ = false;

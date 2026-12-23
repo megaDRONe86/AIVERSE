@@ -220,6 +220,7 @@ void GameClient::initStep(gfx::Device& dev, int step) {
                 throw std::runtime_error(!protection.error.empty() ? protection.error : "game.json not found in content");
             }
             manifest_ = Json::parse(text);
+            readout_.enable(manifest_.getBool("readout", false));
             if (pulse_) pulse_->projectIdentity = pulse::identity(text);
             edgeScroll_ = render::CameraEdgeScroll::fromManifest(manifest_);
             cursors_.load(manifest_["cursors"]);
@@ -2329,6 +2330,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         pass.clearColor[0] = 0.10f; pass.clearColor[1] = 0.12f; pass.clearColor[2] = 0.14f;
         dev.beginPass(pass);
     }
+    if (!presentationOnly) readout_.draw(dev);
     overlay_.render();
     ui_.setTarget(hostColor_, hostDepth_);   // linear UI blending reopens this pass
     static const bool hideUi = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_ONLY"); return e && *e && *e != '0'; }();
@@ -2610,6 +2612,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     if (!startupReported_ && !mapLoading_) {
         startupReported_ = true;
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startupStarted_).count();
+        readout_.started(ms);
         std::printf("[loading] first %s frame in %.1f ms\n", sim_ ? "map" : "menu", ms);
         if (std::getenv("AIVERSE_BENCH_STARTUP")) platform::requestQuit();
     }

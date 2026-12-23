@@ -8,6 +8,8 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
+#include "../core/WorkerPool.h"
 #include "../data/Json.h"
 #include "AudioFeed.h"
 #include "AudioMixer.h"
@@ -23,6 +25,8 @@ namespace {
 
 constexpr const char* kBusNames[] = {"sfx", "ui", "voice", "music", "ambient"};
 constexpr int kSynthRate = 44100;
+constexpr size_t kDecodeWorkers = 7;       // threads next to the caller while a bank is loaded
+constexpr size_t kDecodeBatchPerLane = 16; // compressed files held in memory at a time, per thread
 
 float num(const Json& j, float def) { return j.isNumber() ? float(j.fx().toDouble()) : def; }
 
@@ -476,19 +480,53 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
         }
     }
 
-    std::map<std::string, std::shared_ptr<const Clip>> cache; // a file used by several sounds decodes once
-    auto loadClip = [&](const std::string& who, const std::string& path) -> std::shared_ptr<const Clip> {
-        if (auto it = cache.find(path); it != cache.end()) return it->second;
-        std::string bytes, why;
-        std::shared_ptr<const Clip> res;
-        if (!read || !read(path, bytes)) warnings.push_back(who + ": file not found '" + path + "'");
-        else {
-            auto clip = std::make_shared<Clip>();
-            if (decodeClip(bytes, *clip, why)) { clip->rms = measureRms(*clip); res = clip; }
-            else warnings.push_back(who + ": cannot decode '" + path + "': " + why);
+    struct Decoded {
+        std::shared_ptr<const Clip> clip;
+        std::string why; // the warning without the sound's name; empty when the clip is there
+    };
+    std::map<std::string, Decoded> cache; // a file used by several sounds decodes once
+    auto decodeFile = [](const std::string& path, bool found, const std::string& bytes) {
+        Decoded out;
+        std::string why;
+        if (!found) out.why = "file not found '" + path + "'";
+        else if (auto clip = std::make_shared<Clip>(); decodeClip(bytes, *clip, why)) { clip->rms = measureRms(*clip); out.clip = clip; }
+        else out.why = "cannot decode '" + path + "': " + why;
+        return out;
+    };
+    // The files of the whole bank decode on every core before the sounds are read: a bank of some hundred voices kept
+    // one core busy for seconds on a phone. The reader is called on this thread only, one batch at a time, so the
+    // compressed bytes of the bank are never in memory together.
+    if (read) {
+        std::set<std::string> wanted;
+        for (auto& [unused, j] : bank["sounds"].members()) {
+            if (!j.isObject() || j.has("generate") || j.has("synth")) continue;
+            if (j["file"].isString()) wanted.insert(j.getStr("file"));
+            else if (j["files"].isArray())
+                for (auto& f : j["files"].items())
+                    if (f.isString()) wanted.insert(f.str());
         }
-        cache[path] = res;
-        return res;
+        struct Job { const std::string* path; bool found; std::string bytes; Decoded out; };
+        std::vector<Job> jobs;
+        WorkerPool pool(wanted.size() > 1 ? WorkerPool::recommendedWorkers(kDecodeWorkers) : 0);
+        const size_t batch = pool.lanes() * kDecodeBatchPerLane;
+        auto flush = [&] {
+            pool.parallelFor(jobs.size(), [&](size_t i) { jobs[i].out = decodeFile(*jobs[i].path, jobs[i].found, jobs[i].bytes); });
+            for (Job& job : jobs) cache[*job.path] = std::move(job.out);
+            jobs.clear();
+        };
+        for (const std::string& path : wanted) {
+            Job job{&path, false, {}, {}};
+            job.found = read(path, job.bytes);
+            jobs.push_back(std::move(job));
+            if (jobs.size() >= batch) flush();
+        }
+        flush();
+    }
+    auto loadClip = [&](const std::string& who, const std::string& path) -> std::shared_ptr<const Clip> {
+        auto it = cache.find(path);
+        if (it == cache.end()) it = cache.emplace(path, decodeFile(path, false, {})).first; // no reader: nothing is found
+        if (!it->second.why.empty()) warnings.push_back(who + ": " + std::exchange(it->second.why, {})); // once per file
+        return it->second.clip;
     };
 
     static const std::set<std::string> kSoundKeys = {"file", "files", "synth", "generate", "volume", "pitch", "bus", "maxInstances", "model",

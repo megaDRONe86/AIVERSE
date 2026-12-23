@@ -24,6 +24,9 @@ struct MemoryVitals {
 };
 
 MemoryVitals memoryVitals();
+// Time since the OS started this process, in milliseconds: also what passed before main (the app shell, libraries).
+// 0 where it is not known (only Linux and Android report it).
+double processAgeMs();
 ThermalState thermalState();
 
 struct DeviceDescription {
