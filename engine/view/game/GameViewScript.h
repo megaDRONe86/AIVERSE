@@ -17,6 +17,7 @@
 struct lua_State;
 #include "ViewCanvas.h"
 #include "ScriptSound.h"
+#include "ScriptHaptics.h"
 #include "EntityFx.h"
 
 namespace aiverse { class Simulation; struct SimEvent; }
@@ -108,6 +109,8 @@ public:
     void setMapDragOffset(float dx, float dy);
     // The Lua `sound` table's host (voice handles, music; ScriptSound.h); null = silent no-ops.
     void setSound(ScriptSound* sound);
+    // The Lua `haptics` table's host (ScriptHaptics.h); null = nothing vibrates.
+    void setHaptics(ScriptHaptics* haptics);
     void setContentReader(std::function<bool(const std::string&,std::string&)> reader);
     // view.ui_call's host: called with the view state's stack (1 = function name, 2.. = arguments), pushes ok and the
     // results onto it and returns their count. The client copies them into and out of its UI Lua state.

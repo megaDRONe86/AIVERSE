@@ -77,6 +77,7 @@
 #include "engine/sim/PresentationEventQueue.h"
 #include "engine/audio/GameAudio.h"
 #include "engine/audio/AudioScriptSound.h"
+#include "apps/client/ClientScriptHaptics.h"
 #include "engine/view/game/GameViewTypes.h"
 #include "engine/core/Indirect.h"
 #include "ClientSpine.h"
@@ -516,6 +517,7 @@ private:
     // Haptic feedback (engine/platform/Haptics.h): game.json "haptics" + the player's haptics.cfg; sim events by
     // name ("hit", "died", ...) reach the rules here, filtered by who / magnitude. Presentation only.
     void loadHaptics();
+    void updateHapticsSwitch();   // the data model's hapticsOn -> the device system and haptics.cfg
     void hapticSimEvent(const SimEvent& ev);
     void updateAudio(double dt);
     void menuMusic() { if (!audio_.scripted() && !audio_.playMusic("menu")) audio_.stopMusic(); }
@@ -698,6 +700,7 @@ private:
     int volume_ = 100, boundVolume_ = 100, musicVolume_ = 100, boundMusicVolume_ = 100;  // percent, pause menu
     // sound effects (every bus but music) in percent and the music / effects on-off switches (1 / 0)
     int sfxVolume_ = 100, boundSfxVolume_ = 100, musicOn_ = 1, boundMusicOn_ = 1, sfxOn_ = 1, boundSfxOn_ = 1;
+    int hapticsOn_ = 1, boundHapticsOn_ = 1;
     int matQuality_ = 2, boundMatQuality_ = 2; // pause menu: material tier (terrain splat / normal maps, models)
     int fxQuality_ = 0, boundFxQuality_ = 0;   // pause menu: particles off/low/medium/high
     bool uiOwnsPointer_ = false;
@@ -797,6 +800,8 @@ private:
     size_t speechWarned_ = 0;   // speech warnings already printed
     game::AudioScriptSound scriptSoundImpl_{audio_};   // the Lua `sound` table of view scripts and the UI Lua
     game::ScriptSound* scriptSound_ = nullptr;          // set once the audio engine is up
+    ClientScriptHaptics scriptHapticsImpl_;             // the Lua `haptics` table of the same scripts
+    game::ScriptHaptics* scriptHaptics_ = &scriptHapticsImpl_;
     std::vector<Entity> heardSelection_;  // selection when the last select sound played
     Camera cam_;
     std::optional<Camera> campaignCamera_;

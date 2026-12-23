@@ -580,6 +580,7 @@ void GameClient::initLua() {
     lua_pushcclosure(lua_, LuaApi::log, 1);
     lua_setglobal(lua_, "print");   // print -> the client log
     game::openScriptSound(lua_, &scriptSound_);
+    game::openScriptHaptics(lua_, &scriptHaptics_);   // `haptics`: vibration effects by name (engine/view/game/ScriptHaptics.h)
 #ifndef AIVERSE_CLIENT_NO_SPINE
     openSpineLua(lua_, &spine_);   // `spine`: skeleton views (ClientSpine.h)
 #endif

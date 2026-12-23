@@ -113,7 +113,27 @@ Games built on `lib_feedback` (`libraries/include/aiverselib/gameplay/Feedback.h
 
 Tests and tools replace the backend with `hp::detail::setBackend(&fake)`.
 
+## Lua
+
+View scripts and the client's UI Lua have the table `haptics` (`engine/view/game/ScriptHaptics.h`, the client's host
+`apps/client/ClientScriptHaptics.h`; without a host nothing vibrates):
+
+| Call | What |
+|---|---|
+| `haptics.play(effect [, scale])` → sent | plays an effect of game.json `"haptics"` or of the built-in library by name; false for an unknown effect, without a device, or when the player has switched vibration off |
+| `haptics.available()` | a phone or gamepad that can vibrate is there: a game hides its switch without one |
+| `haptics.enabled()` | the player's switch |
+
+`AIVERSE_HAPTICS_LOG=1` prints every `haptics.play` (`haptics| name scale sent`, or `silent`) on stdout, also without a device.
+
+Many phones have no amplitude control: there every step above 0 runs at full strength, so an envelope that fades out becomes one long
+buzz. Author phone effects as a few flat pulses of 40 ms or more with real gaps (intensity 0) between them.
+
 ## Player setting
+
+Documents of the game client bind the switch as `hapticsOn` (1 / 0, two-way, beside `musicOn` and `sfxOn`); it is saved in `haptics.cfg`.
+Switched on, it plays the effect `enabled` when the game defines one.
+
 
 The preference (`enabled`, `strength` 0..2, `gamepad`, `phone`) is part of the InputFlow user profile
 (`"haptics"` in the profile JSON; absent = defaults, files without it load and are written back without

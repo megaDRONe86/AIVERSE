@@ -918,6 +918,48 @@ end)
     CHECK(sim.checksum() == before);
 }
 
+TEST(view_script_haptics) {
+    // haptics.play hands an effect to the host by name and tells whether it was sent; harmless without a host, never
+    // touches the simulation
+    struct Host final : game::ScriptHaptics {
+        bool phone = true, on = true;
+        std::vector<std::pair<std::string, float>> played;
+        bool play(const std::string& effect, float scale) override {
+            if (!phone || !on || effect != "knock") return false;
+            played.push_back({effect, scale});
+            return true;
+        }
+        bool available() const override { return phone; }
+        bool enabled() const override { return on; }
+    } host;
+    Json rules = Json::parseFile(kSkirmish + "/rules.json");
+    rules.set("viewScripts", Json::parse(R"(["scripts/view/haptics.lua"])"));
+    Json sources = Json::object(); sources.set("scripts/view/haptics.lua", Json::string(R"LUA(
+view.on_frame(function()
+ assert(not pcall(haptics.play, 'knock', 0 / 0) and not pcall(haptics.play, 'knock', -1))
+ assert(not haptics.play('no such effect') and not haptics.play('knock', 0))
+ view.notice(tostring(haptics.available()) .. ' ' .. tostring(haptics.enabled()) .. ' ' .. tostring(haptics.play('knock', .5)))
+end)
+)LUA")); rules.set("$scriptSources", sources);
+    Json map = Json::parseFile(kSkirmish + "/maps/valley.json");
+    Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
+    const auto before = sim.checksum();
+    game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
+    auto says = [&] {
+        view.update(sim, .016f);
+        auto r = view.takeRequests();
+        return r.size() == 1 ? r[0].text : std::string();
+    };
+    CHECK(says() == "false false false");   // no host
+    view.setHaptics(&host);
+    CHECK(says() == "true true true");
+    CHECK(host.played.size() == 1 && host.played[0].first == "knock" && host.played[0].second == .5f);
+    host.on = false;
+    CHECK(says() == "true false false" && host.played.size() == 1);
+    for (auto& e : view.log()) std::printf("  view log: %s\n", e.text.c_str());
+    CHECK(view.log().empty() && sim.checksum() == before);
+}
+
 TEST(view_draw_ground_world_triangles) {
     // view.draw_ground collects world-space triangle batches (x, y, z, rgba; with an image x, y, z, u, v, rgba) per
     // image / layer for one frame, validates its input and never touches the simulation

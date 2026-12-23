@@ -4136,7 +4136,7 @@ target_link_libraries(aiverse_game PUBLIC aiverse_lua)
 if(TARGET aiverse_editor_core)
     target_sources(aiverse_editor_core PRIVATE apps/editor/core/ScriptOps.cpp)
 endif()
-target_sources(aiverse_game_view PRIVATE engine/view/game/GameViewScript.cpp engine/view/game/ScriptSound.cpp)
+target_sources(aiverse_game_view PRIVATE engine/view/game/GameViewScript.cpp engine/view/game/ScriptSound.cpp engine/view/game/ScriptHaptics.cpp)
 
 # Generic GPU canvases and Lua world-space paint layers.
 target_sources(aiverse_game_view PRIVATE engine/render/RenderTexture.cpp engine/view/game/GamePaintLayers.cpp engine/view/game/GameGroundCanvas.cpp)
