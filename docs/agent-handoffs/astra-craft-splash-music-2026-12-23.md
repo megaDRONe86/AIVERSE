@@ -34,6 +34,8 @@ Linux x86-64, software rasteriser, no sound card (null device, recorded or asked
   the page and the loaded game waits on its splash; the track sounds from the first touch on and the game goes on with it; behind another tab the
   sound is suspended and comes back; touched while the game loads on a second visit, the page plays the track before the game is there; no errors in the console.
 
+- `aiverse_tests`, whole run on 4c74bf028 (merged with 89981308c, the bank is decoded in the background): 281,039 checks, 0 failed.
+
 Not run: `./run-tests.sh`, a Mac, an Android device, Safari on an iPhone. Nobody has listened to it: the levels and the states of the devices were read.
 
 ## Next step
