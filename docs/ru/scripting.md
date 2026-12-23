@@ -626,7 +626,7 @@ JSON правил, поэтому симуляции не нужен досту�
 
 `view.render_texture{width,height}` создаёт постоянный холст-маску; `view.paint_layer{bounds,
 texture?,color?,...}` показывает холст поверх рельефа (или создаёт собственный). `:stroke(x0,z0,x1,z1,
-{radius,softness})`, `:clear()` и `:destroy()` работают с ручными холстами. Необязательные
+{radius,softness})`, `:erase(...)` с теми же аргументами, `:clear()` и `:destroy()` работают с ручными холстами. Необязательные
 `source="territory",owner=N` строят маску из видимого владения. Эти API — только презентация;
 примеры, ограничения, время жизни и соглашения бэкендов см. в [render-texture.md](render-texture.md).
 

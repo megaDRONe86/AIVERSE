@@ -50,7 +50,8 @@ template<class Quad> void smoothLandCell(const MapGrid& g,int w,int h,int x,int 
     }
 }
 // Manual mask surface. U0: vp; bounds (x, z, w, h); color; style (opacity, border); image (x textured, y repeats per
-// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (alpha), tex1: the
+// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (white painted
+// over nothing, black where it was erased again: the mask is the smaller of red and alpha), tex1: the
 // layer's tiled image (repeat + mipmaps; the mask again when the layer has none). The edge noise is two octaves of
 // world-anchored value noise added to the mask before its 1/2 threshold (render::PaintLayer::edgeNoise).
 const char* vs=R"(
@@ -67,7 +68,7 @@ float paintNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
  return mix(mix(paintHash(i),paintHash(i+vec2(1,0)),f.x),mix(paintHash(i+vec2(0,1)),paintHash(i+vec2(1,1)),f.x),f.y);}
 void main(){
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))discard;
- float v=texture(tex0,uv).a;
+ vec4 mask=texture(tex0,uv);float v=min(mask.r,mask.a);
  if(image.z>0.0){vec2 q=world*image.w;v+=(paintNoise(q)*0.65+paintNoise(q*2.31+vec2(17.0,5.0))*0.35-0.5)*2.0*image.z;}
  float aa=max(fwidth(v),0.015);
  float fill=smoothstep(0.5-aa,0.5+aa,v);
@@ -87,7 +88,7 @@ vertex Out vs_main(In i [[stage_in]],constant U& u [[buffer(1)]]){Out o;o.uv=(i.
 fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d<float> tex0 [[texture(0)]],sampler s [[sampler(0)]],
                         texture2d<float> tex1 [[texture(1)]],sampler s1 [[sampler(1)]]){
  if(any(i.uv<float2(0))||any(i.uv>float2(1)))discard_fragment();
- float v=tex0.sample(s,i.uv).a;
+ float4 mask=tex0.sample(s,i.uv);float v=min(mask.r,mask.a);
  if(u.image.z>0){float2 q=i.world*u.image.w;v+=(paintNoise(q)*0.65f+paintNoise(q*2.31f+float2(17,5))*0.35f-0.5f)*2*u.image.z;}
  float aa=max(fwidth(v),0.015f);
  float fill=smoothstep(0.5f-aa,0.5f+aa,v);float edge=1-smoothstep(u.style.y,u.style.y+aa,abs(v-0.5f));
@@ -509,7 +510,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
     }
     float& v=l.value[i];v+=std::clamp(l.target[i]-v,-dt*5,dt*5);
     uint8_t a=uint8_t(std::clamp(v*255,0.f,255.f)+0.5f);
-    if(a!=l.bytes[size_t(i)*4+3]){l.bytes[size_t(i)*4+3]=a;x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
+    if(a!=l.bytes[size_t(i)*4+3]){l.bytes[size_t(i)*4]=l.bytes[size_t(i)*4+3]=a;x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
    }
    l.revision=revision_;
    // A previously failed partial upload left the CPU bytes newer than

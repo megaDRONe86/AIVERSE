@@ -147,7 +147,8 @@ int vPaintOpacity(lua_State* L,Vm& vm) {
     if(!std::isfinite(value))return fail(vm,"non-finite opacity");
     p->opacity=std::clamp(value,0.f,1.f);return 0;
 }
-int vPaintStroke(lua_State* L,Vm& vm) {
+// layer:stroke paints the mask, layer:erase takes it away again with the same brush: black over the white, alpha stays (GamePaintLayers.cpp)
+int paintBrush(lua_State* L,Vm& vm,float mask) {
     auto* p=layerOf(L,vm); if(!p||p->territoryOwner||p->textureId)return fail(vm,"stroke needs a manual canvas; paint linked textures directly");
     if(!lua_istable(L,6))return fail(vm,"layer:stroke(x0,z0,x1,z1,{radius=...,softness=...})");
     float radius=numberField(L,6,"radius",0.5f),soft=numberField(L,6,"softness",0.1f);
@@ -155,9 +156,11 @@ int vPaintStroke(lua_State* L,Vm& vm) {
     for(float v:{radius,soft,ax,az,bx,bz})if(!std::isfinite(v))return fail(vm,"non-finite paint stroke");
     if(radius<=0||radius>p->h*4||soft<0||p->strokes.size()>=8192)return fail(vm,"paint stroke limit");
     // UV distance metric matches texture aspect. Layers require equal texel density in x and z.
-    p->strokes.push_back({(ax-p->x)/p->w,(az-p->z)/p->h,(bx-p->x)/p->w,(bz-p->z)/p->h,radius/p->h,soft/p->h,{1,1,1,1}});
+    p->strokes.push_back({(ax-p->x)/p->w,(az-p->z)/p->h,(bx-p->x)/p->w,(bz-p->z)/p->h,radius/p->h,soft/p->h,{mask,mask,mask,1}});
     return 0;
 }
+int vPaintStroke(lua_State* L,Vm& vm) { return paintBrush(L,vm,1); }
+int vPaintErase(lua_State* L,Vm& vm) { return paintBrush(L,vm,0); }
 // layer:set_cells(bytes): a string of width * height id bytes (row-major) for a categorical layer
 int vPaintCells(lua_State* L,Vm& vm) {
     auto* p=layerOf(L,vm);if(!p||!p->categorical)return fail(vm,"set_cells needs a categorical layer (paint_layer{cells=...})");
@@ -290,6 +293,7 @@ int vPaintLayer(lua_State* L,Vm& vm) {
     const int id=store.nextId++;store.layers[id]=std::move(p);
     lua_newtable(L);lua_pushinteger(L,id);lua_setfield(L,-2,"id");
     lua_pushcfunction(L,bind<vPaintStroke>);lua_setfield(L,-2,"stroke");
+    lua_pushcfunction(L,bind<vPaintErase>);lua_setfield(L,-2,"erase");
     lua_pushcfunction(L,bind<vPaintOpacity>);lua_setfield(L,-2,"set_opacity");
     lua_pushcfunction(L,bind<vPaintCopy>);lua_setfield(L,-2,"copy_from");
     lua_pushcfunction(L,bind<vPaintClear>);lua_setfield(L,-2,"clear");

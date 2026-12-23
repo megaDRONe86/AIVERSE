@@ -25,6 +25,7 @@ local trails = view.paint_layer {
 }
 trails:stroke(10,12,14,15,{radius=0.4,softness=0.1})
 -- A zero-length stroke paints a circle. Lines are capsules, so fast movement leaves no gaps.
+trails:erase(12,13,12,13,{radius=0.5,softness=0.2}) -- the same brush takes the mask away again; what is painted later lies over it
 trails:copy_from(mask) -- overwrite from an earlier-created canvas (scaled to fit)
 trails:clear()     -- transparent; discards pending strokes/copy
 trails:destroy()   -- releases the layer and GPU resources on the next rendered frame
@@ -49,10 +50,12 @@ draws (default white at 0.55). The image is decoded from the content folder once
 `render::decodeImage`, so it also works from packed content), uploaded with mipmaps and a linear repeat sampler, and
 released with the layer. Categorical layers (`cells`) take none of these options.
 
-Brushes accumulate a white alpha mask with alpha-over blending; tint is supplied by each surface.
-The surface shader thresholds alpha at 0.5 with derivative antialiasing and optional inner outline.
+Brushes accumulate a white alpha mask with alpha-over blending; tint is supplied by each surface. An eraser is the same brush in
+black, so the mask is the smaller of red and alpha (a territory uploads both).
+The surface shader thresholds the mask at 0.5 with derivative antialiasing and optional inner outline: a soft eraser leaves the
+same living edge (`edgeNoise`, rim) as a soft brush, e.g. where a creeping ground flows round an obstacle.
 `softness` is the brush's feather width, in the same units as `radius`. This first API is for masks:
-image stamps, arbitrary shader execution, camera rendering, erasers and Lua pixel readback are not
+image stamps, arbitrary shader execution, camera rendering and Lua pixel readback are not
 exposed. Native code can sample the underlying RGBA texture in any RHI pipeline.
 
 Cost: a surface costs pixels only where a brush has been. It is drawn in blocks of 8 x 8 cells, a block from the first

@@ -2107,8 +2107,11 @@ p:stroke(10,10,14,12,{radius=0.8,softness=0.1})
 assert(not pcall(function() view.paint_layer{bounds={0,0,0,64}} end))
 assert(not pcall(function() view.paint_layer{bounds={0,0,96,64},resolution=0/0} end))
 assert(not pcall(function() p:stroke(0,0,1,1,{radius=-1}) end))
+p:erase(12,11,12,11,{radius=0.4})
+assert(not pcall(function() p:erase(0,0,1,1,{radius=-1}) end))
 local t=view.paint_layer{bounds={0,0,64,48},source="territory",owner=1}
 assert(not pcall(function() t:stroke(0,0,1,1,{}) end))
+assert(not pcall(function() t:erase(0,0,1,1,{}) end))
 local d=view.paint_layer{bounds={0,0,4,4}}
 d:destroy()
 local texture=view.render_texture{width=256,height=128}
@@ -2130,8 +2133,10 @@ view.on_frame(function(dt) p:clear();p:stroke(20,20,21,21,{radius=1}) end)
     auto layers=view.paintLayers();CHECK(layers->layers.size()==5);
     auto& layer=layers->layers.begin()->second;
     CHECK(layer.width==768&&layer.height==512);
-    CHECK(layer.strokes.size()==1);
+    CHECK(layer.strokes.size()==2);
     CHECK(std::abs(layer.strokes[0].radius-0.8f/64)<0.00001f);
+    CHECK(layer.strokes[0].color==(std::array<float,4>{1,1,1,1}));
+    CHECK(layer.strokes[1].color==(std::array<float,4>{0,0,0,1}));   // an eraser: black over the white mask
     view.update(sim,0.016f);CHECK(layer.clear&&layer.strokes.size()==1);
     CHECK(sim.checksum()==hash);
     CHECK(view.load(sim,rules,map,1));CHECK(view.paintLayers()!=layers);
