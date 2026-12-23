@@ -124,6 +124,7 @@ void GameClient::initUi() {
     c.Bind("sfx", &sfxVolume_);          // sound effects (every bus but music), percent
     c.Bind("musicOn", &musicOn_);        // music on / off (1 / 0), keeps the volume
     c.Bind("sfxOn", &sfxOn_);
+    c.Bind("hapticsOn", &hapticsOn_);    // vibration on / off (1 / 0), saved in haptics.cfg
     c.Bind("screenReader", &screenReader_);
     c.Bind("screenReaderVoice", &screenReaderVoice_);   // 1 = the OS voice, 0 = the game's VOCE voice
     c.Bind("screenReaderHover", &screenReaderHover_);   // screen reader on / off (VOCE S5); Ctrl+Alt+R does the same

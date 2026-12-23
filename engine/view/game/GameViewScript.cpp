@@ -62,6 +62,7 @@ struct ViewScripts::Impl {
     std::shared_ptr<render::PaintLayers> paint = std::make_shared<render::PaintLayers>();
     std::shared_ptr<EntityFxStore> fx = std::make_shared<EntityFxStore>();   // view.entity_fx (EntityFx.h)
     ScriptSound* sound = nullptr;   // the `sound` table's host
+    ScriptHaptics* haptics = nullptr;   // the `haptics` table's host
     std::function<int(lua_State*)> uiCall;   // view.ui_call's host (the client's UI Lua); empty = no UI state
     explicit Impl(ViewScripts& s) : self(s) {}
 
@@ -1126,6 +1127,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
     luaL_newlib(vm.L, uiFuncs);
     lua_setglobal(vm.L, "ui");
     openScriptSound(vm.L, &im.sound);
+    openScriptHaptics(vm.L, &im.haptics);
     for (auto& f : files) {
         auto it = vm.sources.find(f);
         if (it == vm.sources.end()) { im.logLine(true, f + ": view script not loaded"); continue; }
@@ -1138,6 +1140,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
 
 void ViewScripts::setContentReader(std::function<bool(const std::string&,std::string&)> reader) { impl_->animationRead=std::move(reader); }
 void ViewScripts::setSound(ScriptSound* sound) { impl_->sound = sound; }
+void ViewScripts::setHaptics(ScriptHaptics* haptics) { impl_->haptics = haptics; }
 void ViewScripts::setUiCall(std::function<int(lua_State*)> call) { impl_->uiCall = std::move(call); }
 
 void ViewScripts::attach(Simulation& sim) {

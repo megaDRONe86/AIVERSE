@@ -444,6 +444,7 @@ void GameClient::initAudio() {
     sfxOn_ = boundSfxOn_ = audio_.busEnabled(audio::Bus::Sfx) ? 1 : 0;
     scriptSound_ = &scriptSoundImpl_;
     viewScripts_.setSound(scriptSound_);
+    viewScripts_.setHaptics(scriptHaptics_);
     viewScripts_.setUiCall([this](lua_State* L) { return luaUiCall(L); });
     std::string text;
     if (platform::readContentFile(manifest_.getStr("audio", "audio.json"), text)) { // a game without audio.json is silent
@@ -501,6 +502,7 @@ void GameClient::loadHaptics() {
             std::fprintf(stderr, "haptics.cfg: %s\n", e.what());
         }
     }
+    hapticsOn_ = boundHapticsOn_ = hp::system().settings().enabled ? 1 : 0;
     // Device acceptance (AIVERSE_HAPTICS_PROBE=1; Android: setprop debug.aiverse.env0): list the devices the
     // backend sees and play the built-in explosion on all of them once.
     if (const char* probe = std::getenv("AIVERSE_HAPTICS_PROBE"); probe && *probe && std::string(probe) != "0") {
@@ -515,6 +517,18 @@ void GameClient::loadHaptics() {
         std::fprintf(stderr, "haptics: probe played explosion: phone patterns=%llu motor calls=%llu\n",
                      (unsigned long long)h.stats().patternCalls, (unsigned long long)h.stats().motorCalls);
     }
+}
+
+void GameClient::updateHapticsSwitch() {
+    if (hapticsOn_ == boundHapticsOn_) return;
+    boundHapticsOn_ = hapticsOn_;
+    auto& h = platform::haptics::system();
+    platform::haptics::Settings s = h.settings();
+    s.enabled = hapticsOn_ != 0;
+    if (!s.enabled) h.stopAll();   // a phone plays a whole waveform by itself
+    h.setSettings(s);
+    if (std::ofstream f(platform::userDataDir() + "/haptics.cfg"); f) f << platform::haptics::writeSettings(s).dump();
+    if (s.enabled) h.play("enabled");   // a game that defines this effect answers the switch with it
 }
 
 void GameClient::hapticSimEvent(const SimEvent& ev) {
@@ -1605,6 +1619,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     if (!presentationOnly) {
     time_ += dt;
     updateGamepad(float(dt));   // pad input as mouse / key events + camera pan (ClientGamepad.cpp)
+    updateHapticsSwitch();
     platform::haptics::system().update(float(dt));   // haptic voices -> gamepad motors / phone (presentation only)
     inputShortcuts_.setDirectControlEnabled(screen_==Screen::Playing && directControlActive());
     inputShortcuts_.setPlanetEnabled(screen_==Screen::Playing && planet());
