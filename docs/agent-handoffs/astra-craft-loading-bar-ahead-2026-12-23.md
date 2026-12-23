@@ -20,7 +20,9 @@ Presentation only. GPU-TWIN: exempt: no bulk computation. SIMD: not applicable. 
 - Linux, release build: `aiverse_splash_boot_steps_tests` has the new case (a step that says nothing for 20 s: the bar has grown in every single second and
   is at 0.697 of 0.7 allowed; the real progress finishes it) and `aiverse_splash_choice_tests`; both pass. `aiverse_client` and `aiverse_headless` build.
 - In the game, its start filmed frame by frame without a window: the bar grows in every frame until it is full.
-- Not run: `./run-tests.sh`, the whole of `aiverse_tests`, a Mac, a phone, a web build with this commit.
+- `aiverse_tests` on 2df1a5099: 281069 checks, 0 failed.
+- The game's own full check (`night/gate.sh` of Astra Craft) on the client built from 2df1a5099: green.
+- Not run: `./run-tests.sh`, a Mac, a phone, a web build with this commit.
 
 ## Next
 
