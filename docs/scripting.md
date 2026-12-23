@@ -516,8 +516,8 @@ view.on_frame(function(dt) end)            -- dt in seconds (float)
 View scripts are presentation: floats are fine, `game.*` queries work, actions don't exist.
 `view.screen()` tells what the host shows over the match: `"playing"`, `"paused"` (the pause screen: the simulation
 does not tick, view scripts keep running, so a game can draw its own pause panel) or `"over"` (the match has ended). Their
-outputs are requests the host shows: `view.notice(text)`, `view.effect(name, x, z[, y])` (particle
-effect of `fx/`), `view.sound(name, x, z)`, and script commands as the local player
+outputs are requests the host shows: `view.notice(text)`, `view.effect(name, x, z[, y[, dx, dy, dz]])` (particle
+effect of `fx/`, turned to the direction like a muzzle effect; up without one), `view.sound(name, x, z)`, and script commands as the local player
 (`view.send(id, args)`, above). They never change the simulation directly, so they don't need the
 determinism rules.
 
@@ -732,6 +732,25 @@ end
 view.set_camera{x = x, z = z}
 ```
 
+`view.muzzle(e [, target [, barrel]])` returns where the next shot of a drawn unit or structure leaves its picture and
+which way it goes: `x, z, y, dx, dy, dz` in the order of `view.effect`, so a flash at the barrel is one line. The point is the
+sprite's `muzzle` (of its `head`, if that has one) or the model's muzzle node. With a `target` the side of the picture that faces it
+is taken and the direction runs from the barrel to the target's `body` point as it is seen on the screen; without one it is the
+facing. `barrel` counts from 1 and picks one of several (without it they take turns). `view.body(e [, attacker])` returns `x, z, y` of the
+point where a hit lands (`body`, scattered by `bodySpread` for this attacker), also for a second after `e` is gone. Both return `nil` for
+what is not drawn, is hidden or has no such point: fall back to `view.visual_position` or the event's position.
+
+```lua
+view.on("attack", function(ev)   -- an instant weapon: the flash, and the hit where the body is seen
+  local x, z, y, dx, dy, dz = view.muzzle(ev.unit, ev.other)
+  if x then view.effect("flash", x, z, y, dx, dy, dz) end
+  x, z, y = view.body(ev.other, ev.unit)
+  if x then view.effect("hit", x, z, y) end
+end)
+```
+
+Tests: `view_shot_points_and_effect_direction`, `sprite_muzzles_heads_and_turning_guns`.
+
 If movement uses a custom velocity, sample `game.pos(hero)` only when
 `game.tick()` changes. Divide the displacement by the elapsed tick count
 over `game.tick_rate()`. Hold this velocity between ticks and reset the
@@ -802,6 +821,7 @@ on the local machine only:
 |---|---|
 | `scale` | number or `{x, y, z}`: multiplies the model in its own axes about its ground point (1) |
 | `lift` | world units the model is raised along its up (negative: lowered); the ground shadow stays (0) |
+| `offset` | `{x, z}` cells: everything that is drawn of the entity (model or sprite, shadow, muzzle and body points, bars, picking) stands that far from its place in the simulation (0, 0). A recoil, a hover, a step aside; keep it small, distances and hits do not follow |
 | `pitch`, `roll` | degrees the model tilts on top of its facing, about its origin (lift included): `pitch` > 0 lowers the nose, `roll` > 0 raises the right side; applied roll first, then pitch, then the facing (Unity's `Euler(pitch, yaw, roll)`), so a flyer can dive and bank while `game.set_facing` / its movement turn it; the sun shadow follows, the `groundShadow` image does not; 3D models only (0, 0) |
 | `corpse_age` | seconds since the death on the script's own clock: the corpse (death clip, fall, sink, `corpseFade`) shows that moment and stays while it is below the type's `corpse` (a paused match holds a dying model like Unity's frozen `Elapsed`); an entity removed without a death event (`game.kill(h, true)`, or a death in a frame that ran several ticks) becomes a corpse when its values carry `corpse_age`; `false`: the view's frame clock again (unset) |
 | `opacity` | 0..1: below .99 the model is drawn in the blended pass (sorted back to front, no shadow-map casting) and still writes depth, so the ground layers drawn after that pass (paint layers, `draw_ground`, sprites) stay behind it; 0 draws nothing (1) |
@@ -813,7 +833,7 @@ on the local machine only:
 | `time`, `ease` | seconds to ease from the values drawn now to the new ones (frame time, also while paused; default 0 = at once) and `"linear"` / `"smooth"` (smoothstep) |
 
 Fields left out keep their current target. `view.entity_fx(h)` returns the values drawn now (`scale`, `tint`,
-`team_mix`, `shadow_scale` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
+`team_mix`, `shadow_scale`, `offset` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
 a bad field raises an error and changes nothing. The values follow the entity's interpolated position and facing, its
 attachments, effect anchors, selection outline (faded with it) and, when it dies, its corpse (death clip / fall / fade)
 for up to 10 s after it left the simulation; then they are dropped. They apply on every backend (GL / GLSL and Metal

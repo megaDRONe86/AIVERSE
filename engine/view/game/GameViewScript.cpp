@@ -47,6 +47,8 @@ struct ViewScripts::Impl {
     float dragDx = 0, dragDy = 0;     // view.set_map_drag_offset (window points)
     ViewCamera camera;
     std::function<bool(uint64_t,render::float3&)> visualPosition;
+    ViewScripts::MuzzleReader muzzle;
+    ViewScripts::BodyReader body;
     std::string screen = "playing";   // host screen state (view.screen()): playing | paused | over
     ViewCameraRequest cameraRequest{};
     bool cameraRequested = false;
@@ -336,7 +338,9 @@ int vRequest(lua_State* L, Vm& vm, ViewRequest::Kind k) {
     } else if (!lua_isnoneornil(L, 2)) { r.x = float(toDouble(L, 2)); r.z = float(toDouble(L, 3)); r.positioned = true; }
     if (k == ViewRequest::Effect) {
         if (!lua_isnoneornil(L, 4)) r.y = float(toDouble(L, 4));
-        if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z))
+        if (!lua_isnoneornil(L, 5)) r.direction = {float(toDouble(L, 5)), float(toDouble(L, 6)), float(toDouble(L, 7))};
+        if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) ||
+            !std::isfinite(r.direction.x) || !std::isfinite(r.direction.y) || !std::isfinite(r.direction.z))
             return fail(vm, "view.effect coordinates must be finite");
     }
     auto& q = viewOf(vm).requests;
@@ -506,6 +510,23 @@ int vVisualPosition(lua_State* L, Vm& vm) {
     Entity e; render::float3 p{}; auto& read=viewOf(vm).visualPosition;
     if(!argEntity(L,1,e)||!e.valid()||!read||!read(e.packed(),p)){lua_pushnil(L);return 1;}
     lua_pushnumber(L,p.x);lua_pushnumber(L,p.z);lua_pushnumber(L,p.y);return 3;
+}
+// view.muzzle(e [, target [, barrel]]) -> x, z, y, dx, dy, dz: the order of view.effect, so a flash is view.effect(name, view.muzzle(e, target)).
+int vMuzzle(lua_State* L, Vm& vm) {
+    Entity e, target; render::float3 p{}, d{}; const auto& read = viewOf(vm).muzzle;
+    if (!lua_isnoneornil(L, 2)) argEntity(L, 2, target);
+    const int barrel = int(luaL_optinteger(L, 3, -1)) - 1;   // from 1; none: kNextBarrel (scripts hear of a shot before it is drawn)
+    if (!argEntity(L, 1, e) || !e.valid() || !read || !read(e, target, barrel, p, d)) { lua_pushnil(L); return 1; }
+    for (float v : {p.x, p.z, p.y, d.x, d.y, d.z}) lua_pushnumber(L, v);
+    return 6;
+}
+// view.body(e [, attacker]) -> x, z, y
+int vBody(lua_State* L, Vm& vm) {
+    Entity e, attacker; render::float3 p{}; const auto& read = viewOf(vm).body;
+    if (!lua_isnoneornil(L, 2)) argEntity(L, 2, attacker);
+    if (!argEntity(L, 1, e) || !e.valid() || !read || !read(e, attacker, p)) { lua_pushnil(L); return 1; }
+    lua_pushnumber(L, p.x); lua_pushnumber(L, p.z); lua_pushnumber(L, p.y);
+    return 3;
 }
 int vToScreen(lua_State* L, Vm& vm) {
     const auto& c = viewOf(vm).camera;
@@ -679,13 +700,13 @@ int vEntityFx(lua_State* L, Vm& vm) {
     if (lua_gettop(L) < 2) {   // read
         V cur;
         if (!im.fx->lookup(key, cur)) { lua_pushnil(L); return 1; }
-        lua_createtable(L, 0, 8);
+        lua_createtable(L, 0, 12);
         auto vec = [&](const char* k, int at, int n) {
             lua_createtable(L, n, 0);
             for (int i = 0; i < n; ++i) { lua_pushnumber(L, cur.v[at + i]); lua_rawseti(L, -2, i + 1); }
             lua_setfield(L, -2, k);
         };
-        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3);
+        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2);
         lua_pushnumber(L, cur.v[V::kOpacity]); lua_setfield(L, -2, "opacity");
         lua_pushnumber(L, cur.v[V::kHitFlash]); lua_setfield(L, -2, "hit_flash");
         lua_pushnumber(L, cur.v[V::kTeamGlow]); lua_setfield(L, -2, "team_glow");
@@ -736,6 +757,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
     field("lift", V::kLift, 1, true, -1000.0f, 1000.0f);
     field("pitch", V::kPitch, 1, true, -360.0f, 360.0f);
     field("roll", V::kRoll, 1, true, -360.0f, 360.0f);
+    field("offset", V::kOffset, 2, false, -1000.0f, 1000.0f);
     {   // corpse_age = seconds since the death on the script's clock (false: the view's own clock again)
         lua_getfield(L, 2, "corpse_age");
         const bool own = lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1);
@@ -992,6 +1014,7 @@ void ViewScripts::mapDragOffset(float& dx, float& dy) const { dx=impl_->dragDx; 
 void ViewScripts::setMapDragOffset(float dx, float dy) { impl_->dragDx=dx; impl_->dragDy=dy; }
 void ViewScripts::setCamera(const ViewCamera& camera) { impl_->camera = camera; }
 void ViewScripts::setVisualPositionReader(std::function<bool(uint64_t,render::float3&)> reader) { impl_->visualPosition=std::move(reader); }
+void ViewScripts::setShotReaders(MuzzleReader muzzle, BodyReader body) { impl_->muzzle = std::move(muzzle); impl_->body = std::move(body); }
 void ViewScripts::setScreen(const std::string& screen) { impl_->screen = screen.empty() ? "playing" : screen; }
 bool ViewScripts::fogDisabled() const { return impl_->fogDisabled; }
 bool ViewScripts::takeCameraRequest(ViewCameraRequest& out) {
@@ -1070,7 +1093,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
                                      {"progression_choose", bind<vProgressionChoose>}, {"progression_reroll", bind<vProgressionReroll>},
                                      {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>},
                                      {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>},
-                                     {"visual_position", bind<vVisualPosition>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
+                                     {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
                                      {"draw_ground", bind<vDrawGround>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
                                      {"animation_load", bind<vAnimationLoad>}, {"animation_define", bind<vAnimationDefine>}, {"animation_use", bind<vAnimationUse>}, {"animation_status", bind<vAnimationStatus>}, {"animation_notifies", bind<vAnimationNotifies>}, {nullptr, nullptr}};
     luaL_newlib(vm.L, funcs);

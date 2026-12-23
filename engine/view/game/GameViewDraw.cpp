@@ -102,11 +102,15 @@ bool GameView::effectNodeOf(Entity e, const std::string& node, mat4& frame) cons
     return true;
 }
 
-bool GameView::muzzleOf(Entity e, float3& pos, float3& dir) const {
+bool GameView::muzzleOf(Entity e, float3& pos, float3& dir, Entity target, int barrel) const {
     if (!e.valid()) return false;
-    if (twoD_ && twoD_->muzzlePoint(e.packed(), pos, dir)) {   // a sprite's "muzzle"
+    if (twoD_ && twoD_->muzzlePoint(e.packed(), pos, dir, barrel, target.valid() ? target.packed() : 0)) {   // a sprite's "muzzle"
         const float l = std::sqrt(dir.x * dir.x + dir.z * dir.z);
         dir = l > 1e-4f ? float3{dir.x / l, 0, dir.z / l} : float3{0, 0, 1};
+        if (float3 body; target.valid() && twoD_->bodyPoint(target.packed(), e.packed(), body)) {
+            const float3 way = body - pos;   // a target inside the barrel's reach: along the facing, never backwards
+            if (dot(way, dir) > 1e-2f) dir = normalize(way);
+        }
         return true;
     }
     auto it = anims_.find(e.packed());
@@ -612,7 +616,10 @@ void GameView::drawProjectile(Renderer3D& r, uint64_t key, const SceneObject& o,
         if (ps.flightAimed) {
             const auto flat = [](float3 a, float3 b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); };
             const float done = flat(ps.flightStart, o.pos), left = flat(o.pos, ps.flightAim);
-            const float k = done + left > 1e-3f ? std::clamp(done / (done + left), 0.0f, 1.0f) : 1.0f;
+            float k = done + left > 1e-3f ? std::clamp(done / (done + left), 0.0f, 1.0f) : 1.0f;
+            // a target nearer than the end of the barrel: the shot is there at once, it must not fly back to it
+            const float3 way = ps.flightTo - ps.flightFrom;
+            if (way.x * (ps.flightAim.x - ps.flightStart.x) + way.z * (ps.flightAim.z - ps.flightStart.z) <= 0) k = 1.0f;
             const float arc = twoD_->look(o.firerType < looks_.size() ? o.firerType : o.shotTargetType).shotArc;
             point = lerp(ps.flightFrom, ps.flightTo, k) + twoD_->screenUp() * (arc * length(ps.flightTo - ps.flightFrom) * 4.0f * k * (1.0f - k));
         }

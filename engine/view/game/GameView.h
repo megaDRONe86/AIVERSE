@@ -982,7 +982,10 @@ public:
     float groundAt(const MapGrid& grid, float x, float z) const;
     // Where a drawn unit's shots leave its model: the look's "muzzle" (node + offset) in world space and the unit's
     // facing; false when the unit is not drawn yet or its model has no muzzle (effects then use the simulation point).
-    bool muzzleOf(Entity e, render::float3& pos, render::float3& dir) const;
+    // With a `target` drawn as a sprite with a "body" point `dir` is the way the shot really takes on the screen, from the
+    // muzzle to that point, instead of the flat facing. `barrel`: one of several of a sprite; -1: of the last shot,
+    // -2: of the next one.
+    bool muzzleOf(Entity e, render::float3& pos, render::float3& dir, Entity target = {}, int barrel = -1) const;
     // Sprites with a "body" point: where the hits of `attacker` land on the object as drawn last (also the blow that
     // killed it).
     bool bodyOf(Entity e, Entity attacker, render::float3& pos) const;
@@ -1658,6 +1661,9 @@ private:
 // Build a scene from the live simulation (positions interpolated with alpha). `viewer` filters
 // enemies by fog of war (0 = see everything).
 void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer);
+// view.entity_fx "offset": all that is drawn of an entity (model or sprite, its shadow, muzzle and body points, bars, picking)
+// stands this far from its place in the simulation. The host calls it once a frame, when the scene has its entityFx.
+void applyEntityOffsets(GameScene& scene);
 // Planet maps (sceneFromSim calls it): objects with body-local positions, units in transit with world positions.
 class GameCore;
 void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& surf, GameScene& out, float alpha, uint8_t viewer);

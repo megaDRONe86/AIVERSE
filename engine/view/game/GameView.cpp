@@ -2579,6 +2579,22 @@ void fillRemembered(SceneObject& so, const FogMemoryRecord& r, const Rules& R) {
     so.upgradeType = kNoType; so.unpowered = false; so.fade = 1;
 }
 
+void applyEntityOffsets(GameScene& scene) {
+    if (!scene.entityFx) return;
+    constexpr int kX = EntityFxValues::kOffset, kZ = kX + 1;
+    const auto& entries = scene.entityFx->entries;
+    const auto offset = [](const EntityFxEntry& e) { return e.to.v[kX] != 0 || e.to.v[kZ] != 0 || e.from.v[kX] != 0 || e.from.v[kZ] != 0; };
+    bool any = false;
+    for (const auto& [entity, e] : entries) if ((any = offset(e))) break;
+    if (!any) return;
+    for (auto& o : scene.objects) {
+        const auto* e = o.entity.valid() ? entries.get(o.entity.packed()) : nullptr;
+        if (!e || !offset(*e)) continue;
+        const EntityFxValues now = e->current();
+        o.pos.x += now.v[kX]; o.pos.z += now.v[kZ];
+    }
+}
+
 void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) {
     World& w = sim.world();
     auto* m = sim.module().getIf<GameCore>();

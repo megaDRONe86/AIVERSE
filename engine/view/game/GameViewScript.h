@@ -114,6 +114,11 @@ public:
     void setUiCall(std::function<int(lua_State*)> call);
     void setCamera(const ViewCamera& camera);
     void setVisualPositionReader(std::function<bool(uint64_t,render::float3&)> reader);
+    // view.muzzle / view.body: where the shots of a drawn unit leave it and where they land (GameView::muzzleOf, bodyOf);
+    // empty = the functions return nil.
+    using MuzzleReader = std::function<bool(Entity e, Entity target, int barrel, render::float3& pos, render::float3& dir)>;
+    using BodyReader = std::function<bool(Entity e, Entity attacker, render::float3& pos)>;
+    void setShotReaders(MuzzleReader muzzle, BodyReader body);
     // Host screen state for view.screen(): "playing" (default), "paused", "over".
     void setScreen(const std::string& screen);
     // The last view.set_camera of this update (fields NaN = unchanged); false when there was none.

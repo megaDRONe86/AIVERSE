@@ -16,6 +16,7 @@
 #include "engine/view/game/GameLights.h"
 #include "engine/view/game/GameOverlayData.h"
 #include "engine/view/game/GameView.h"
+#include "engine/view/game/Game2DView.h"
 #include "../engine/roads/RoadView.h"
 #include "engine/view/game/GameShoreView.h"
 #include "apps/editor/core/Workspace.h"
@@ -726,6 +727,59 @@ end)
     CHECK(sim.checksum() == before);
 }
 
+TEST(view_shot_points_and_effect_direction) {
+    // view.muzzle(e [, target [, barrel]]) and view.body(e [, attacker]) hand on what the host's sprites answer, in the
+    // order view.effect takes it: a flash at the barrel is view.effect(name, view.muzzle(e, target))
+    Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/shot.lua"]})");
+    Json sources = Json::object();
+    sources.set("scripts/view/shot.lua", Json::string(R"LUA(
+view.on_frame(function()
+ local a, b = view.selection()[1], view.selection()[2]
+ if not view.muzzle(a) then assert(view.body(a) == nil and view.muzzle(nil) == nil) return end
+ view.effect('flash', view.muzzle(a, b))
+ view.effect('third', view.muzzle(a, b, 3))
+ view.effect('alone', view.muzzle(a))
+ view.effect('hit', view.body(b, a))
+ view.effect('smoke', 1, 2)
+ assert(not pcall(view.effect, 'flash', 1, 2, 3, 0 / 0, 0, 0))
+end)
+)LUA"));
+    rules.set("$scriptSources", sources);
+    Json map = Json::parse(flatMap(8,8,R"(,"entities":[{"type":"scout","owner":1,"pos":[3,3]},{"type":"scout","owner":1,"pos":[5,3]}])"));
+    Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
+    std::vector<Entity> scouts;
+    sim.world().each<game::Unit>([&](Entity e, game::Unit&) { scouts.push_back(e); });
+    CHECK(scouts.size() == 2);
+    if (scouts.size() != 2) return;
+    const auto before = sim.checksum();
+    game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
+    view.setSelection(scouts);
+    view.update(sim, .016f);
+    CHECK(view.takeRequests().empty());          // a host without sprites answers nil
+    struct Asked { Entity target; int barrel; };
+    std::vector<Asked> asked;
+    view.setShotReaders(
+        [&](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
+            CHECK(e == scouts[0]);
+            asked.push_back({target, barrel});
+            p = {1, 2, 3}; d = {0, 0, -1};
+            return true;
+        },
+        [&](Entity e, Entity attacker, render::float3& p) { CHECK(e == scouts[1] && attacker == scouts[0]); p = {4, 5, 6}; return true; });
+    view.update(sim, .016f);
+    for (auto& e : view.log()) std::printf("  shot log: %s\n", e.text.c_str());
+    CHECK(view.log().empty());
+    const auto r = view.takeRequests();
+    CHECK(r.size() == 5 && asked.size() == 4);   // the first muzzle call only asks whether there is one
+    if (r.size() != 5 || asked.size() != 4) return;
+    CHECK(asked[1].target == scouts[1] && asked[1].barrel == game::Rts2DView::kNextBarrel);
+    CHECK(asked[2].barrel == 2 && !asked[3].target.valid());
+    CHECK(r[0].text == "flash" && r[0].x == 1 && r[0].y == 2 && r[0].z == 3 && r[0].direction.z == -1 && r[0].direction.y == 0);
+    CHECK(r[3].text == "hit" && r[3].x == 4 && r[3].y == 5 && r[3].z == 6 && r[3].direction.y == 1);   // no direction: up, as ever
+    CHECK(r[4].text == "smoke" && r[4].x == 1 && r[4].z == 2 && r[4].direction.y == 1);
+    CHECK(sim.checksum() == before);
+}
+
 TEST(view_match_script_lifetime) {
     Json rules = Json::parseFile(kSkirmish + "/rules.json");
     rules.set("viewScripts", Json::parse(R"(["scripts/view/match.lua"])"));
@@ -986,6 +1040,8 @@ view.entity_fx(b, {scale = {1, 2, 3}, shadow_scale = 1, lift = -.25})
 assert(view.entity_fx(b).scale[2] == 2 and view.entity_fx(b).shadow_scale[2] == 1 and view.entity_fx(b).lift == -.25)
 assert(view.entity_fx(b).corpse_age == nil); view.entity_fx(b, {corpse_age = .5}); assert(view.entity_fx(b).corpse_age == .5)
 view.entity_fx(b, {corpse_age = false}); assert(view.entity_fx(b).corpse_age == nil)
+view.entity_fx(b, {offset = {.5, -2}}); assert(view.entity_fx(b).offset[1] == .5 and view.entity_fx(b).offset[2] == -2)
+assert(not pcall(view.entity_fx, b, {offset = 1}) and not pcall(view.entity_fx, b, {offset = {1}}))
 assert(not pcall(view.entity_fx, b, {opacity = 0 / 0}))
 assert(not pcall(view.entity_fx, b, {scale = {1, 2}}))
 assert(not pcall(view.entity_fx, b, {ease = 'bounce'}))
@@ -1023,6 +1079,17 @@ view.on_frame(function() last = view.entity_fx(a) end)
     CHECK(second.valid() && fx->lookup(second.packed(), v) && v.scale(2) == 3 && v.v[V::kShadowScale + 1] == 1);
     if (!second.valid()) return;
     mine[1] = second;
+    {   // "offset": the object is drawn that far from its place, and everything that reads the scene follows
+        game::GameScene scene; game::sceneFromSim(sim, scene, 1, 0);
+        const auto drawn = [&](Entity e) { return *scene.visibleObject(e); };
+        const auto a0 = drawn(mine[0]).pos, b0 = drawn(second).pos;
+        game::applyEntityOffsets(scene);
+        CHECK(drawn(second).pos.x == b0.x);                               // no store, no change
+        scene.entityFx = fx;
+        game::applyEntityOffsets(scene);
+        CHECK(drawn(second).pos.x == b0.x + .5f && drawn(second).pos.z == b0.z - 2 && drawn(second).pos.y == b0.y);
+        CHECK(drawn(mine[0]).pos.x == a0.x && drawn(mine[0]).pos.z == a0.z);
+    }
     // the entity leaves the simulation: its values stay for a corpse, then go
     sim.world().get<game::Unit>(mine[1]).hp = Real{};
     sim.world().get<game::Unit>(mine[1]).flags |= game::kUnitSilent;
@@ -1043,9 +1110,95 @@ view.on_frame(function() last = view.entity_fx(a) end)
 // aiverse_tests builds the 3D renderer without a platform layer (CMakeLists: view.entity_fx draw tests): no touch, no content files
 namespace aiverse::platform {
 bool isTouchDevice() { return false; }
-bool readContentFile(const std::string&, std::string&) { return false; }
+// Files a test puts here (and takes away again) are the content of the binary; there is none otherwise.
+static std::map<std::string, std::string>& testContent() { static std::map<std::string, std::string> files; return files; }
+bool readContentFile(const std::string& path, std::string& out) {
+    const auto it = testContent().find(path);
+    if (it == testContent().end()) return false;
+    out = it->second;
+    return true;
+}
 } // namespace aiverse::platform
 #include "UnitTestsRender.h"
+#include "UnitTestsAtlas.h"
+#include "tools/atlas/AtlasBuild.h"
+
+TEST(sprite_muzzles_heads_and_turning_guns) {
+    // where a shot leaves a sprite: "muzzle" by sides and barrels, a "head" of its own, "turn" (docs/game-format.md)
+    platform::testContent()["gun.png"] = atlas::encodePng(atlasTestImage(80, 80, 0, 0, 80, 80, 3, true));
+    game::Rules R = game::loadRules(Json::parse(R"({"types":{
+      "soldier":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"facings":4,"size":[2,2],"anchor":[0.5,1],
+        "muzzle":[[[0.9,0.5],[0.8,0.4]],[0.5,0.8],[0.1,0.5],[[0.5,0.1]]]}},
+      "tower":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"size":[4,4],"anchor":[0.5,1],
+        "head":{"sheet":"gun.png","frame":[10,10],"facings":8,"size":[2,2],"anchor":[0.5,0.5],"at":[0.5,0.25],"turn":90,
+          "muzzle":[[1,0.5],[0.9,0.9],[0.5,1],[0.1,0.9],[0,0.5],[0.1,0.1],[0.5,0],[0.9,0.1]]}}},
+      "plain":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"size":[1,1],"body":[0.5,0.5]}},
+      "wrong":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[[0,0],[1,1],[1,0]]}}}})"));
+    fogfaulttest::Device dev;
+    render::Renderer3D renderer; CHECK(renderer.init(dev));
+    game::Rts2DView view; CHECK(view.init(dev, R, ""));
+    const auto type = [&](const char* id) { return uint16_t(R.findType(id)); };
+    CHECK(view.look(type("tower")).head && view.look(type("tower")).head->muzzle.size() == 8 && !view.look(type("soldier")).head);
+    CHECK(view.look(type("soldier")).muzzle.size() == 4 && view.look(type("soldier")).muzzle[0].size() == 2 && view.look(type("soldier")).muzzle[1].size() == 1);
+    CHECK(!view.look(type("wrong")).hasMuzzle && !view.look(type("plain")).hasMuzzle);   // three sides are no sides
+    render::Camera camera; camera.target = {8, 0, 8}; camera.distance = 40; camera.pitch = 1.3f; camera.yaw = 0;
+    renderer.beginScene(camera, 320, 240);
+    game::MapGrid grid; grid.init(16, 16);
+    const auto object = [&](const char* id, uint32_t index, float x, float z, render::float3 facing) {
+        game::SceneObject o; o.type = type(id); o.owner = 1; o.entity = Entity{index, 1}; o.pos = {x, 0, z}; o.facing = facing;
+        return o;
+    };
+    game::SceneObject soldier = object("soldier", 1, 4, 4, {1, 0, 0}), tower = object("tower", 2, 8, 10, {1, 0, 0}), target = object("plain", 3, 4, 12, {1, 0, 0});
+    const uint64_t S = soldier.entity.packed(), T = tower.entity.packed(), P = target.entity.packed();
+    const auto frame = [&](double time, bool shot = false, uint64_t at = 0) {
+        view.beginFrame(camera, time, renderer, nullptr, 0);
+        if (shot) { view.onShot(S, at); view.onShot(T, at); }
+        for (const auto* o : {&target, &soldier, &tower}) view.addObject(*o, 0);
+        view.endFrame(grid);
+    };
+    // the muzzle seen on the screen, from the ground point of the object: cells to the right and up the picture
+    render::float3 dir{};
+    const auto seen = [&](const game::SceneObject& o, float right, float up, int barrel = -1, uint64_t at = 0) {
+        render::float3 p{};
+        if (!view.muzzlePoint(o.entity.packed(), p, dir, barrel, at)) return false;
+        const render::float3 d = p - o.pos;
+        const bool ok = std::fabs(d.x - right) < 1e-3f && std::fabs(dot(d, view.screenUp()) - up) < 1e-3f;
+        if (!ok) std::printf("  muzzle at %.3f right, %.3f up; expected %.3f, %.3f\n", d.x, dot(d, view.screenUp()), right, up);
+        return ok;
+    };
+    frame(0);
+    CHECK(seen(soldier, .8f, 1) && dir.x == 1);                                          // to the right: the first barrel
+    CHECK(seen(soldier, .6f, 1.2f, 1) && seen(soldier, .8f, 1, 2));                      // by number, it wraps round
+    CHECK(seen(soldier, 0, .4f, -1, P) && dir.z == 8 && dir.x == 0);                     // the side towards the target, and the way there
+    render::float3 p; CHECK(!view.muzzlePoint(P, p, dir) && view.bodyPoint(P, 0, p));    // no muzzle, but a body
+    CHECK(seen(tower, 1, 3));                                                            // on the head, which stands at its place on the body
+    frame(.1, true, P);
+    CHECK(seen(soldier, .8f, 1) && seen(soldier, .6f, 1.2f, game::Rts2DView::kNextBarrel));   // the first shot, and where the next one leaves
+    frame(.2, true, P);
+    CHECK(seen(soldier, .6f, 1.2f) && seen(soldier, .8f, 1, game::Rts2DView::kNextBarrel));
+    soldier.facing = {0, 0, -1}; frame(.3);
+    CHECK(seen(soldier, 0, 1.8f));
+    // "turn": 90 degrees a second, the shorter way round
+    view.forgetObjects(); frame(10);
+    CHECK(seen(tower, 1, 3));
+    tower.facing = {0, 0, 1};
+    frame(10.5); CHECK(seen(tower, .8f, 2.2f));          // half way: south-east
+    frame(11); CHECK(seen(tower, 0, 2));                 // there
+    // a shot ends the turn: it leaves the barrel that points at its target, the way seen on the screen from the head to the
+    // body, not the way on the ground (which would be the north-west one here)
+    target.pos = {2, 0, 7.4f};
+    frame(11.05, true, P); CHECK(seen(tower, -1, 3));
+    target.pos = {8, 0, 2};
+    frame(11.55); CHECK(seen(tower, -.8f, 3.8f));        // and the gun follows it
+    frame(12.05); CHECK(seen(tower, 0, 4));
+    target.pos = {14, 0, 10};
+    frame(14); CHECK(seen(tower, 0, 4));                 // two seconds after the last shot it lets go
+    tower.facing = {1, 0, 0};
+    frame(15); CHECK(seen(tower, 1, 3));                 // the simulation turns it elsewhere
+    platform::testContent().clear();
+    view.shutdown(dev);
+    renderer.shutdown();
+}
 
 #include "UnitTestsRender.h"
 

@@ -1079,8 +1079,12 @@ void GameClient::runViewScripts(float dt) {
         p = planet() ? view_->objectViewPos(*object, 0.f) : object->pos;
         return true;
     });
+    viewScripts_.setShotReaders([this](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
+                                    return view_->muzzleOf(e, p, d, target, barrel); },
+                                [this](Entity e, Entity shooter, render::float3& p) { return view_->bodyOf(e, shooter, p); });
     viewScripts_.update(*sim_, dt);
     viewScripts_.setVisualPositionReader({});
+    viewScripts_.setShotReaders({}, {});
     if (std::vector<Entity> requested; viewScripts_.takeSelectionRequest(requested)) {
         selection_.clear();
         for (Entity e : requested)
@@ -1121,7 +1125,7 @@ void GameClient::runViewScripts(float dt) {
     scriptUiFrame();
     for (auto& r : viewScripts_.takeRequests()) {
         if (r.kind == game::ViewRequest::Notice) notice(r.text, r.duration, r.style);
-        else if (r.kind == game::ViewRequest::Effect) fx_->playEffect(r.text, r.x, r.y, r.z);
+        else if (r.kind == game::ViewRequest::Effect) fx_->playEffect(r.text, r.x, r.y, r.z, r.direction);
         else if (r.kind == game::ViewRequest::ShakeCamera)
             cameraShake_.start(r.shake, float(r.shake["x"].toDouble(cam_.target.x)), float(r.shake["z"].toDouble(cam_.target.z)));
         else if (r.kind != game::ViewRequest::Sound) fx_->scriptEffect(r);
@@ -1670,6 +1674,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         sceneFromSim(*sim_, *scene_, alpha, (spectator_ || viewScripts_.fogDisabled()) ? 0 : human_);
         view_->applyEntityLooks(*scene_);   // LivePatch entity looks (presentation only)
         scene_->paintLayers = std::move(layers); scene_->entityFx = std::move(entityFx); scene_->moveMarkers = std::move(markers);
+        applyEntityOffsets(*scene_);
         cleanSelection();
         for (auto& o : scene_->objects) {
             o.selected = std::find(selection_.begin(), selection_.end(), o.entity) != selection_.end();
@@ -1683,6 +1688,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         view_->applyEntityLooks(*scene_);   // LivePatch entity looks (presentation only)
         scene_->paintLayers = viewScripts_.paintLayers();
         scene_->entityFx = viewScripts_.entityFx();
+        applyEntityOffsets(*scene_);
         if (const auto* unit = sim_->world().tryGetConst<Unit>(hover_); unit && !rules_.types[unit->type].selectable)
             hover_ = ui_.pointerOverUi() ? kNullEntity : pick(mouseX_, mouseY_);
         cleanSelection();

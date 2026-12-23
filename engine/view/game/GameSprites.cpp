@@ -233,7 +233,7 @@ void Rts2DView::shutdown(gfx::Device& dev) {
     secondaryGeometryValid_ = false;
     emittingBatch_ = nullptr;
     textures_.shutdown();
-    looks_.clear(); loadedTypes_.clear(); seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear();
+    looks_.clear(); loadedTypes_.clear(); seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); turns_.clear();
     shadowTex_={}; rules_=nullptr;
     resourceDevice_=nullptr;
     ready_ = false;
@@ -298,12 +298,38 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
         at = {f(j[0], 0.5f), f(j[1], 0.5f)};
         return true;
     };
+    auto barrels = [&place](const Json& j, std::vector<float2>& at) {   // one point or a list of them
+        at.clear();
+        float2 p;
+        if (place(j, p)) { at.push_back(p); return true; }
+        for (size_t i = 0; j.isArray() && i < j.size(); ++i) { if (!place(j[i], p)) return false; at.push_back(p); }
+        return !at.empty();
+    };
+    L.muzzle.clear();
     const Json& mz = s["muzzle"];
-    if (place(mz, L.muzzle[0])) { L.hasMuzzle = true; for (int i = 1; i < 4; ++i) L.muzzle[i] = L.muzzle[0]; }
-    else if (mz.isArray() && mz.size() == 4) { L.hasMuzzle = true; for (int i = 0; i < 4; ++i) L.hasMuzzle = place(mz[size_t(i)], L.muzzle[i]) && L.hasMuzzle; }
+    if (float2 p; place(mz, p)) L.muzzle = {{p}};   // the same whichever way it faces
+    else if (mz.isArray() && (mz.size() == 1 || (mz.size() > 0 && mz.size() % 4 == 0))) {   // one entry a side
+        L.muzzle.resize(mz.size());
+        for (size_t i = 0; i < mz.size(); ++i) if (!barrels(mz[i], L.muzzle[i])) { L.muzzle.clear(); break; }
+    }
+    L.hasMuzzle = !L.muzzle.empty();
+    L.turn = std::max(0.0f, f(s["turn"], 0));
     L.hasBody = place(s["body"], L.body);
     L.bodySpread = f(s["bodySpread"], 0);
     L.shotArc = f(s["shotArc"], 0);
+    L.head.reset();
+    if (const Json& h = s["head"]; h.isObject()) {
+        auto head = std::make_shared<SpriteLook>();
+        loadLook(*head, t, h);
+        if (head->valid && !head->head && !flat) {
+            head->mode = L.mode;
+            head->offsetRight = head->offsetFront = head->lift = 0;     // it stands on the drawing, not on the ground
+            head->depthBias = 0.05f;
+            head->shadow.mode = SpriteShadowMode::None;
+            if (!place(h["at"], L.headAt)) L.headAt = {0.5f, 0.5f};
+            L.head = std::move(head);
+        }
+    }
     L.valid = true;
 }
 
@@ -457,9 +483,11 @@ void Rts2DView::decalShape(const TextureRef& tex, float4 uv, float3 o, float3 aU
     }
 }
 
-void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool corpse, float fade, const SpriteLook* sourceLook) {
+void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool corpse, float fade, const SpriteLook* sourceLook,
+                     const SpriteLook* body, const SpriteLook* sourceBody) {
     if (!replayingPrepared_)
-        preparedSprites_.push_back({sourceLook, L.width, L.height, ground, facing, act, t0, team, tint, corpse, fade});
+        preparedSprites_.push_back({sourceLook, L.width, L.height, ground, facing, act, t0, team, tint, corpse, fade,
+                                    sourceBody, body ? body->width : 1, body ? body->height : 1});
     const SpriteLook::Anim& an = L.anims[act];
     int k = an.fps > 0 ? int(std::floor((time_ - t0) * an.fps)) : 0;
     k = an.loop ? ((k % an.count) + an.count) % an.count : std::clamp(k, 0, an.count - 1);
@@ -471,9 +499,13 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
     if (flip) std::swap(uv.x, uv.z);
     float3 c[4];
     float key;
-    corners(L, ground, c, key);
+    if (body) {   // a head: at its place on the body, and drawn right after it (same key)
+        float ownKey;
+        corners(*body, ground, c, key);
+        corners(L, framePoint(*body, ground, body->headAt), c, ownKey);
+    } else corners(L, ground, c, key);
     if (fade < 1) tint = (tint & 0x00ffffffu) | (uint32_t(float(tint >> 24) * std::max(0.0f, fade)) << 24);
-    int layer = corpse ? 1 : L.mode == SpriteLook::Ground ? 1 : L.lift > 0 ? 3 : 2;
+    int layer = corpse ? 1 : L.mode == SpriteLook::Ground ? 1 : (body ? body->lift : L.lift) > 0 ? 3 : 2;
     const uint32_t litFlag = L.shadow.lit ? uint32_t(kSpriteLit) : 0u;
     const ShadowDraw sd = shadowDrawFor(L.shadow.mode, quality_, L.structure);
     if (L.mode == SpriteLook::Ground && L.rotate && L.facings <= 1 && (facing.x != 0 || facing.z != 0)) {
@@ -550,7 +582,12 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     if (!hasSprite(o.modelType())) return;
     const SpriteLook& L = looks_[o.modelType()];
     const float3 ground{o.pos.x, groundY, o.pos.z};
-    if (o.entity.valid()) seen_.put(o.entity.packed(), {o.modelType(), o.colorOwner(), ground, o.facing, o.visible, frame_});
+    SpriteHistory::Sample now{o.modelType(), o.colorOwner(), ground, o.facing, o.visible, frame_};
+    if (o.entity.valid()) {
+        if (const SpriteLook& turning = L.head ? *L.head : L; turning.turn > 0) now.facing = turnedFacing(turning, o.entity.packed(), now);
+        seen_.put(o.entity.packed(), now);
+    }
+    const float3 facing = now.facing;
     if (!o.visible) return;
     float4 tc = GameView::playerColor(o.colorOwner());
     uint32_t team = L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0;
@@ -584,25 +621,83 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
         if (fx->scale(0) != 1 || fx->scale(1) != 1) {
             SpriteLook S = L;
             S.width *= fx->scale(0); S.height *= fx->scale(1);
-            emit(S, ground, o.facing, act, t0, team, tint, false, a, &L);
+            emit(S, ground, facing, act, t0, team, tint, false, a, &L);
+            if (L.head && o.build >= 1.0f) emitHead(L, S, o.entity.packed(), ground, facing, team, tint, a);
             return;
         }
-        emit(L, ground, o.facing, act, t0, team, tint, false, a, &L);
+        emit(L, ground, facing, act, t0, team, tint, false, a, &L);
+        if (L.head && o.build >= 1.0f) emitHead(L, L, o.entity.packed(), ground, facing, team, tint, a);
         return;
     }
-    emit(L, ground, o.facing, act, t0, team, tint, false, std::clamp(o.fade, 0.0f, 1.0f), &L);   // route end fade
+    const float fade = std::clamp(o.fade, 0.0f, 1.0f);   // route end fade
+    emit(L, ground, facing, act, t0, team, tint, false, fade, &L);
+    if (L.head && o.build >= 1.0f) emitHead(L, L, o.entity.packed(), ground, facing, team, tint, fade);
+}
+
+// `drawn`: the body as it is drawn now (entity_fx scales it, and its head with it).
+void Rts2DView::emitHead(const SpriteLook& L, const SpriteLook& drawn, uint64_t entity, float3 ground, float3 facing, uint32_t team, uint32_t tint, float fade) {
+    const SpriteLook& H = *L.head;
+    const int shot = H.anims[kActAttack].shot ? shotFrame(H, entity) : -1;
+    const int act = shot >= 0 ? kActAttack : kActIdle;
+    const double t0 = shot >= 0 ? time_ - (double(shot) + 0.5) / H.anims[kActAttack].fps : 0.0;
+    if (drawn.width == L.width && drawn.height == L.height) {
+        emit(H, ground, facing, act, t0, H.team ? team : 0, tint, false, fade, &H, &drawn, &L);
+        return;
+    }
+    SpriteLook S = H;
+    S.width *= drawn.width / L.width; S.height *= drawn.height / L.height;
+    emit(S, ground, facing, act, t0, H.team ? team : 0, tint, false, fade, &H, &drawn, &L);
+}
+
+// "turn": the picture follows the facing at its own speed, the shorter way round. A shot ends the turn: it leaves the barrel
+// that points at its target. After a shot the picture follows who was shot at, until the simulation turns it elsewhere.
+float3 Rts2DView::turnedFacing(const SpriteLook& L, uint64_t entity, const SpriteHistory::Sample& s) {
+    constexpr double kFollow = 2.0;   // seconds after the last shot
+    if (s.facing.x == 0 && s.facing.z == 0) return s.facing;
+    const float told = std::atan2(s.facing.z, s.facing.x);
+    if (turns_.size() > 4096) turns_.clear();
+    auto [it, first] = turns_.emplace(entity, Turn{told, told, told, time_, -1});
+    Turn& t = it->second;
+    if (first) return s.facing;
+    if (told != t.told) t.want = t.told = told;
+    const auto shot = shots_.find(entity);
+    const bool shoots = shot != shots_.end() && shot->second.time != t.shot;   // a new one ends the turn at once
+    if (shoots) t.shot = shot->second.time;
+    if (float3 way; shot != shots_.end() && time_ - shot->second.time < kFollow && wayTo(s, shot->second.target, way)) t.want = std::atan2(way.z, way.x);
+    const float left = std::remainder(t.want - t.angle, 2 * kPi);
+    const float step = L.turn * (kPi / 180.0f) * float(std::max(0.0, time_ - t.time));
+    if (std::fabs(left) <= step || shoots) t.angle = t.want;
+    else t.angle = std::remainder(t.angle + std::copysign(step, left), 2 * kPi);
+    t.time = time_;
+    return {std::cos(t.angle), s.facing.y, std::sin(t.angle)};
+}
+
+// The way a shot of `s` at `target` is seen to go, as a direction on the ground. From a head (a gun on a roof) it is the way on
+// the screen from the head to the body it hits, however high the one stands above the other.
+bool Rts2DView::wayTo(const SpriteHistory::Sample& s, uint64_t target, float3& way) const {
+    const SpriteHistory::Sample* to = target ? seen_.find(target) : nullptr;
+    if (!to || !to->visible) return false;
+    way = {to->pos.x - s.pos.x, 0, to->pos.z - s.pos.z};
+    const SpriteLook& L = looks_[s.type];
+    if (float3 body; L.head && bodyPointAt(to->type, to->pos, 0, body)) {
+        const float3 d = body - framePoint(L, s.pos, L.headAt);
+        way = groundRight_ * dot(d, camRight_) - groundFront_ * dot(d, camUp_);
+    }
+    return length(way) > 1e-3f;
 }
 
 // ------------------------------------------------------------------ shots
-void Rts2DView::onShot(uint64_t entity) {
+void Rts2DView::onShot(uint64_t entity, uint64_t target) {
     if (shots_.size() > 4096) shots_.clear();
-    auto [it, first] = shots_.emplace(entity, Shot{time_, 0});
+    auto [it, first] = shots_.emplace(entity, Shot{time_, 0, 0, target});
     if (first) return;
     Shot& s = it->second;
+    s.target = target;
     const float gap = float(time_ - s.time);
     if (gap <= 1e-3f) return;                       // two weapons in one tick
     s.period = gap < 6.0f ? gap : 0;                // a pause is no rhythm: back to the weapon's own
     s.time = time_;
+    ++s.count;
 }
 
 int Rts2DView::shotFrame(const SpriteLook& L, uint64_t entity) const {
@@ -627,15 +722,21 @@ float3 Rts2DView::framePoint(const SpriteLook& L, float3 ground, float2 at) cons
     return c[0] + (c[1] - c[0]) * at.x + (c[3] - c[0]) * at.y - camFwd_ * 0.3f;
 }
 
-bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing) const {
+bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int barrel, uint64_t target) const {
     const SpriteHistory::Sample* s = seen_.find(entity);
     if (!s || !s->visible || !hasSprite(s->type)) return false;
-    const SpriteLook& L = looks_[s->type];
+    const SpriteLook& body = looks_[s->type];
+    const bool onHead = body.head && body.head->hasMuzzle;
+    const SpriteLook& L = onHead ? *body.head : body;
     if (!L.hasMuzzle) return false;
     facing = s->facing;
+    if (float3 way; wayTo(*s, target, way)) facing = way;
+    const int sides = int(L.muzzle.size());      // the side is found as the picture's row is (facingIndex)
     const float a = std::atan2(dot(facing, groundFront_), dot(facing, groundRight_));   // on screen: 0 = right, then down
-    const int side = ((int(std::lround(a / (kPi * 0.5f))) % 4) + 4) % 4;
-    pos = framePoint(L, s->pos, L.muzzle[side]);
+    const auto& from = L.muzzle[size_t(((int(std::lround(a / (2 * kPi / float(sides)))) % sides) + sides) % sides)];
+    size_t n = size_t(std::max(barrel, 0));
+    if (barrel < 0) if (const auto it = shots_.find(entity); it != shots_.end()) n = it->second.count + (barrel == kNextBarrel ? 1 : 0);
+    pos = framePoint(L, onHead ? framePoint(body, s->pos, body.headAt) : s->pos, from[n % from.size()]);
     return true;
 }
 
@@ -667,6 +768,7 @@ void Rts2DView::endFrame(const MapGrid&) {
     seen_.expire(frame_, [&](uint64_t key, const SpriteHistory::Sample& s) {
         if (s.visible && gone_.size() < 1024) gone_[key] = {s.type, s.pos, time_};
         if (const auto it = shots_.find(key); it != shots_.end()) shots_.erase(it);
+        if (const auto it = turns_.find(key); it != turns_.end()) turns_.erase(it);
         if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_});
     });
     for (auto it = corpses_.begin(); it != corpses_.end();) {
@@ -793,7 +895,13 @@ void Rts2DView::submitPrepared(Renderer3D& r) {
         emittingBatch_=&secondaryBatch_;
         for(const auto& packet:preparedSprites_) {
             if(!packet.look)continue;
-            if(packet.width==packet.look->width && packet.height==packet.look->height) {
+            if(packet.body) {   // a head follows its body, both as large as they were drawn
+                SpriteLook head=*packet.look, body=*packet.body;
+                head.width=packet.width; head.height=packet.height;
+                body.width=packet.bodyWidth; body.height=packet.bodyHeight;
+                emit(head,packet.ground,packet.facing,packet.action,packet.startTime,packet.team,packet.tint,
+                     packet.corpse,packet.fade,packet.look,&body,packet.body);
+            } else if(packet.width==packet.look->width && packet.height==packet.look->height) {
                 emit(*packet.look,packet.ground,packet.facing,packet.action,
                      packet.startTime,packet.team,packet.tint,packet.corpse,packet.fade,packet.look);
             } else {

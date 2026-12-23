@@ -35,7 +35,7 @@ public:
     int quality() const { return 0; }
     void setQuality(int) {}
     void scriptEffect(const game::ViewRequest&) {}
-    void playEffect(const std::string&, float, float, float) {
+    void playEffect(const std::string&, float, float, float, render::float3 = {0, 1, 0}) {
         static bool warned = false;
         if (!warned) { warned = true; std::fprintf(stderr, "[fx] effect requested, but this client was built without the fx module\n"); }
     }
@@ -139,7 +139,7 @@ public:
     int quality() const { return int(ps_.quality()); }
     void setQuality(int q) { ps_.setQuality(fx::FxQuality(q < 0 ? 0 : q > 3 ? 3 : q)); }
     void scriptEffect(const game::ViewRequest& request);
-    void playEffect(const std::string& name, float x, float y, float z) { ps_.play(name, {x, y, z}); }
+    void playEffect(const std::string& name, float x, float y, float z, render::float3 dir = {0, 1, 0}) { ps_.play(name, {x, y, z}, dir); }
     bool hasReactiveGeometry() const { return ps_.hasReactiveGeometry(); }
     void renderReactive(gfx::Device& dev, gfx::TextureHandle depth, int w, int h) { ps_.renderReactive(dev, depth, w, h); }
     fx::ParticleSystem& particles() { return ps_; }

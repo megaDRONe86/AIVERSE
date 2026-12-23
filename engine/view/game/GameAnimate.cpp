@@ -80,7 +80,7 @@ void GameView::handleEvents(const GameScene& s) {
             case kEvAttackWindup:
             case kEvAttack: {
                 const bool windup = ev.type == kEvAttackWindup;
-                if (!windup && twoD_) twoD_->onShot(key);
+                if (!windup && twoD_) twoD_->onShot(key, ev.b.valid() ? ev.b.packed() : 0);
                 const uint8_t bit = ev.value >= 0 && ev.value < 4 ? uint8_t(1u << ev.value) : 0;
                 const bool hadWindup = it && (it->pendingAttackWindups & bit);
                 if (!windup && it) it->pendingAttackWindups &= uint8_t(~bit);
