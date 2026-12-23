@@ -1173,6 +1173,7 @@ TEST(pack_sample_games_match_folder) {
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <thread>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -1232,6 +1233,36 @@ TEST(audio_bank_errors_are_readable) {
     CHECK(!loadBank(*a, R"({"sounds":{"y":{}}})", &err) && a->find("beep") != audio::kNoSound);
     // a typo in a section name is reported instead of silently producing a game without sound
     CHECK(loadBank(*a, R"({"sound":{}})", &err) && a->warnings().size() == 1 && a->warnings()[0].find("'sound'") != std::string::npos);
+}
+
+// the files of a bank decode on several threads: every sound still gets its own clips in the order of the bank, a
+// file is read once, on the caller's thread, and a bad file is reported once with the first sound that uses it
+TEST(audio_bank_decodes_files_in_parallel) {
+    auto a = offlineAudio();
+    std::string sounds, err;
+    for (int i = 0; i < 300; ++i) sounds += "\"s" + std::to_string(i) + "\":{\"files\":[\"" + std::to_string(i) + ".wav\",\"shared.wav\"]},";
+    std::map<std::string, int> reads;
+    const auto caller = std::this_thread::get_id();
+    bool sameThread = true;
+    auto read = [&](const std::string& path, std::string& out) {
+        ++reads[path];
+        sameThread = sameThread && std::this_thread::get_id() == caller;
+        if (path == "none.wav") return false;
+        out = path == "bad.wav" ? "noise" : makeWav(8000, 1, path == "shared.wav" ? 0.2f : 0.01f + 0.001f * float(std::stoi(path)), 440);
+        return true;
+    };
+    CHECK(a->loadBank(Json::parse("{\"sounds\":{" + sounds + R"("m1":{"file":"none.wav"},"m2":{"file":"none.wav"},"b":{"file":"bad.wav"}}})"), read, &err));
+    bool clips = true;
+    const audio::Clip* shared = a->sound(a->find("s0"))->clips[1].get();
+    for (int i = 0; i < 300; ++i) {
+        const auto* d = a->sound(a->find("s" + std::to_string(i)));
+        clips = clips && d->clips.size() == 2 && std::abs(int(d->clips[0]->frames()) - int(8000 * (0.01f + 0.001f * float(i)))) <= 1 && d->clips[0]->rms > 0 && d->clips[1].get() == shared;
+    }
+    CHECK(clips && sameThread);
+    bool once = reads.size() == 303;
+    for (auto& [unused, n] : reads) once = once && n == 1;
+    CHECK(once);
+    CHECK(a->warnings().size() == 2 && a->sound(a->find("m2"))->clips.empty() && a->sound(a->find("b"))->clips.empty());
 }
 
 TEST(audio_voice_limits_and_cooldown) {

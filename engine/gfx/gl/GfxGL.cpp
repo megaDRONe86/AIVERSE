@@ -1353,7 +1353,9 @@ public:
     // WebGL / GLES link synchronously on the first status query, and a pipeline used only in HDR passes is
     // drawn through its linear variant, so building eagerly paid for a base program that never draws.
     void setDeferredShaderBuild(bool on) override { deferredBuild_ = on; }
+    PipelineBuildStats pipelineBuildStats() const override { return buildStats_; }
     bool deferredShaderBuild() const override { return deferredBuild_; }
+    PipelineBuildStats buildStats_;   // programs built and the time the device thread waited for them
     bool deferredBuild_ = false;
     bool parallelCompile_ = false;
     bool blockingBinds_ = false; // AIVERSE_BLOCKING_SHADERS: a bind waits for its program as before
@@ -1474,6 +1476,7 @@ public:
     bool finishBuild(GLShader& s) {
         if (s.state == GLShaderState::Ready) return true;
         if (s.state == GLShaderState::Failed) return false;
+        const auto waitFrom = std::chrono::steady_clock::now();
         if (s.state == GLShaderState::Source) startBuild(s);
         if (s.state == GLShaderState::Failed) { logBuildFailure(s); return false; }
         if (s.state != GLShaderState::Linking) return false;
@@ -1512,6 +1515,8 @@ public:
         }
         currentProgram_ = p;
         s.state = GLShaderState::Ready;
+        ++buildStats_.shaders;
+        buildStats_.shaderMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitFrom).count();
         // One line per program that was slow or had its draws skipped: on the web these builds are the wait
         // before a level looks complete. Eager hosts stay silent.
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.buildStart).count();

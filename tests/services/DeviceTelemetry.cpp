@@ -13,7 +13,9 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -209,6 +211,12 @@ void noAllocFramePath() {
 void vitals() {
     const auto m = platform::memoryVitals();
     const auto d = platform::deviceDescription();
+#if defined(__linux__)
+    const double age = platform::processAgeMs();
+    AIVERSE_TEST_CHECK(age >= 0 && age < 10 * 60 * 1000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    AIVERSE_TEST_CHECK(platform::processAgeMs() >= age + 50);
+#endif
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
     AIVERSE_TEST_CHECK(m.rssMiB > 0);
     AIVERSE_TEST_CHECK(d.cpuCores > 0 && d.ramMiB > 0);
