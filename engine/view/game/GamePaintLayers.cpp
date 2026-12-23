@@ -15,6 +15,7 @@ namespace {
 // off, straight edges stay where they are. Only the cells beside the edge are cut up; the mesh is built once per map.
 constexpr float kLandBlur=0.62f;
 constexpr int kLandCut=3;                       // pieces a side of such a cell
+constexpr float kSparseNoise=0.35f;             // up to this edge noise a mask of 0 stays under its 1/2 threshold, soft edge included
 bool landCell(const MapGrid& g,int w,int h,int x,int y){
     x=std::clamp(x,0,w-1);y=std::clamp(y,0,h-1);return (g.flags[size_t(y*w+x)]&kCellGround)!=0;
 }
@@ -328,6 +329,14 @@ fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d
 }
 )");
 }
+void markPaintedBlocks(std::vector<uint8_t>& painted,int bw,int bh,const render::PaintLayer& p,const render::RenderTexture::Stroke& s,int tw,int th){
+ if(bw<1||bh<1||tw<1||th<1||painted.size()<size_t(bw)*bh)return;
+ const float rx=s.radius*float(th)/tw+2.f/tw,ry=s.radius+2.f/th;
+ const auto block=[](float v,int n){return int(std::clamp(v/kPaintBlock,0.f,float(n-1)));};
+ const int x0=block(p.x+(std::min(s.ax,s.bx)-rx)*p.w,bw),x1=block(p.x+(std::max(s.ax,s.bx)+rx)*p.w,bw);
+ const int y0=block(p.z+(std::min(s.ay,s.by)-ry)*p.h,bh),y1=block(p.z+(std::max(s.ay,s.by)+ry)*p.h,bh);
+ for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x)painted[size_t(y)*bw+x]=1;
+}
 namespace {
 // ArmyUnitModelLayer.BuildCoastDistance: chamfer distance (1, 1.414214) to the sea / land edge in texels, negative on
 // land, 3x3 (1 2 1) smoothing of the staircase, stored as .5 + d / 64 (clamped) in R.
@@ -511,15 +520,18 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
     l.uploadRetry=!l.canvas.upload(x0,y0,x1-x0+1,y1-y0+1,
                   l.bytes.data()+size_t(y0*w_+x0)*4,w_*4);
   }else{
+   const int bw=(w_+kPaintBlock-1)/kPaintBlock,bh=(h_+kPaintBlock-1)/kPaintBlock;
+   if(p.clear||l.painted.empty()){l.painted.assign(size_t(bw)*bh,0);l.paintedAnywhere=false;}
    if(p.clear)l.canvas.clear();
    if(p.copyFrom){
     auto it=layers_.find(p.copyFrom);
     if(it==layers_.end() ||
        !l.canvas.blit(it->second.canvas.handle()))
      continue; // retry copy next frame, before accepting later strokes
-    p.copyFrom=0;
+    p.copyFrom=0;l.paintedAnywhere=true;
    }
-   for(auto& stroke:p.strokes)l.canvas.stroke(stroke);
+   for(auto& stroke:p.strokes)if(l.canvas.stroke(stroke))
+    markPaintedBlocks(l.painted,bw,bh,p,stroke,l.canvas.width(),l.canvas.height());
   }
   p.clear=false;p.strokes.clear();
   if(!l.canvas.flushChecked())continue; // retry authored strokes next frame
@@ -529,12 +541,17 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
   if(!sample.valid())continue;
   // Rebuild only if the visibility/land mask changes; terrain geometry itself is stable.
   // Small flat maps share a single surface draw per layer.
+  // A manual layer draws only the blocks a brush has reached: what covers a corner of a big map costs that corner.
+  const bool sparse=!field&&!p.textureId&&!l.paintedAnywhere&&p.edgeNoise<=kSparseNoise;
+  const int blocksW=(w_+kPaintBlock-1)/kPaintBlock;
   uint64_t key=kFnv64Offset;
   for(size_t i=0;i<g.flags.size();++i)key=fnvMix64(key,uint64_t(g.flags[i]) | (uint64_t(!vision||(i<vision->size()&&(*vision)[i]>0))<<8));
-  if(key!=l.meshKey||!l.mesh.vb.valid()){
+  if(sparse)for(uint8_t b:l.painted)key=fnvMix64(key,b);
+  if(key!=l.meshKey){   // (an empty mesh has its key too: it is not built again every frame)
   render::MeshBuilder mb;
   for(int y=0;y<h_;++y)for(int x=0;x<w_;++x){
    int i=y*w_+x;
+   if(sparse&&!l.painted[size_t(y/kPaintBlock)*blocksW+x/kPaintBlock])continue;
    const bool edge=p.landOnly&&p.landSmooth&&nearLandEdge(g,w_,h_,x,y);
    if(p.landOnly&&!edge&&!(g.flags[i]&kCellGround))continue;
    if(vision&&(size_t(i)>=vision->size()||(*vision)[i]==0))continue;
@@ -579,6 +596,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
     }
    }
   }
+  if(p.opacity<=0.f)continue;   // hidden: its canvas and image are kept up to date, it costs no pixel
   const bool textured=l.image.valid();
   struct U{render::mat4 vp;render::float4 bounds,color,style,image,rim;};
   U u{r.viewProj(),{p.x,p.z,p.w,p.h},{p.color[0],p.color[1],p.color[2],p.color[3]},{p.opacity,p.border,0,0},

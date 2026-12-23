@@ -7,6 +7,12 @@
 #include <utility>
 namespace aiverse::game {
 struct MapGrid; class GameView;
+// Manual layers are drawn in blocks of this many cells a side, each from the first stroke that reaches it.
+constexpr int kPaintBlock=8;
+// Marks in `painted` (blocksW x blocksH, row by row) every block a brush stroke reaches: the rectangle the stroke is drawn in
+// (RenderTexture::flushChecked) and two texels round it, because the mask is read with a linear filter.
+void markPaintedBlocks(std::vector<uint8_t>& painted,int blocksW,int blocksH,const render::PaintLayer& layer,
+                       const render::RenderTexture::Stroke& stroke,int texelsW,int texelsH);
 class GamePaintLayers {
 public:
     void setGpuDeviceLease(render::RenderDeviceLifetime::Lease lease) {
@@ -70,6 +76,10 @@ private:
         uint64_t seaKey=0;
         gfx::TextureHandle image;   // manual layers: PaintLayer::image, repeat + mipmaps (loaded once per path)
         std::string imagePath;      // the path `image` was loaded from (or failed to load: no retry every frame)
+        // Manual layers: which blocks of kPaintBlock x kPaintBlock cells a brush has reached since the last clear. The
+        // mask is empty in all others, so the surface has no triangles there (the edge noise alone never fills).
+        std::vector<uint8_t> painted;
+        bool paintedAnywhere=false; // a copied canvas: its strokes are not known
     };
     gfx::Device* dev_=nullptr;
     render::RenderDeviceLifetime::Lease gpuDeviceLease_;

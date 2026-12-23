@@ -2175,6 +2175,32 @@ assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},edg
     CHECK(sim.checksum()==hash);
 }
 
+#include "engine/view/game/GamePaintLayers.h"
+TEST(paint_layer_blocks_cover_every_stroke) {
+    // a manual paint layer is drawn only where a brush has been: no cell a stroke reaches may be left out, a small stroke stays cheap
+    render::PaintLayer layer;layer.x=-2;layer.z=3;layer.w=64;layer.h=120;
+    const int cellsW=60,cellsH=130,texelsW=512,texelsH=960;
+    const int bw=(cellsW+game::kPaintBlock-1)/game::kPaintBlock,bh=(cellsH+game::kPaintBlock-1)/game::kPaintBlock;
+    uint32_t seed=7;auto unit=[&]{seed=seed*1664525u+1013904223u;return float(seed>>8)/float(1u<<24);};
+    int missed=0,most=0;
+    for(int n=0;n<300;++n){
+        render::RenderTexture::Stroke s{unit(),unit(),unit(),unit(),0.002f+unit()*(n%3?0.02f:0.2f),1,{1,1,1,1}};
+        if(n%3){s.bx=s.ax;s.by=s.ay;}   // two of three are dabs, the third is a line
+        std::vector<uint8_t> painted(size_t(bw)*bh,0);game::markPaintedBlocks(painted,bw,bh,layer,s,texelsW,texelsH);
+        const float rx=s.radius*texelsH/texelsW;
+        for(int ty=0;ty<texelsH;ty+=3)for(int tx=0;tx<texelsW;tx+=3){
+            const float u=(tx+0.5f)/texelsW,v=(ty+0.5f)/texelsH;
+            if(u<std::min(s.ax,s.bx)-rx||u>std::max(s.ax,s.bx)+rx||v<std::min(s.ay,s.by)-s.radius||v>std::max(s.ay,s.by)+s.radius)continue;
+            const float x=layer.x+u*layer.w,z=layer.z+v*layer.h;
+            if(x<0||z<0||x>=cellsW||z>=cellsH)continue;
+            if(!painted[size_t(int(z)/game::kPaintBlock)*bw+int(x)/game::kPaintBlock])++missed;
+        }
+        if(n%3)most=std::max(most,int(std::count(painted.begin(),painted.end(),uint8_t(1))));
+    }
+    CHECK(missed==0);
+    CHECK(most>=1&&most<=4);   // a dab of 2.7 cells round at most: two blocks a side at worst, of the 136 of the map
+}
+
 TEST(script_attack_event_is_visual_only) {
     Json rules=Json::parse(R"({"victory":{"mode":"survive","seconds":600},"types":{"pawn":{"health":{"max":40},"move":{"speed":1}}}})");
     Json files=Json::array(), sources=Json::object(); files.push(Json::string("scripts/test.lua"));

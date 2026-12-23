@@ -55,6 +55,11 @@ The surface shader thresholds alpha at 0.5 with derivative antialiasing and opti
 image stamps, arbitrary shader execution, camera rendering, erasers and Lua pixel readback are not
 exposed. Native code can sample the underlying RGBA texture in any RHI pipeline.
 
+Cost: a surface costs pixels only where a brush has been. It is drawn in blocks of 8 x 8 cells, a block from the first
+stroke that reaches it until `clear`, so a stain in the corner of a big map is not paid for on the whole map. (Not so for a
+surface that shows another canvas, one that was filled by `copy_from`, and one with `edgeNoise` above 0.35: they are drawn in
+full.) With `opacity` 0 a surface is not drawn at all; its canvas goes on taking strokes, so it can be shown again at any frame.
+
 Limits: 16 live canvas/layer objects per VM, 8 million requested texels, 8192 queued strokes per
 canvas. Invalid/nonfinite dimensions, bounds and brush parameters produce script errors. Callbacks
 use the normal view-script instruction budget. Low material quality caps manual canvases at 512
