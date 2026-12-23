@@ -832,6 +832,7 @@ on the local machine only:
 | `corpse_age` | seconds since the death on the script's own clock: the corpse (death clip, fall, sink, `corpseFade`) shows that moment and stays while it is below the type's `corpse` (a paused match holds a dying model like Unity's frozen `Elapsed`); an entity removed without a death event (`game.kill(h, true)`, or a death in a frame that ran several ticks) becomes a corpse when its values carry `corpse_age`; `false`: the view's frame clock again (unset) |
 | `opacity` | 0..1: below .99 the model is drawn in the blended pass (sorted back to front, no shadow-map casting) and still writes depth, so the ground layers drawn after that pass (paint layers, `draw_ground`, sprites) stay behind it; 0 draws nothing (1) |
 | `tint` | `{r, g, b}` multiplies the surface colour (1, 1, 1) |
+| `outline` | `{r, g, b, width}`: a 2D sprite gets an outline of its own shape in that colour, `width` cells thick, under the picture and whatever stands on it (a head that turns). It keeps its colour in the dark, casts no shadow, fades with `opacity`, and `time` eases it in and out; width 0: none. Twelve more quads for a sprite that has one, nothing for the others (0, 0, 0, 0) |
 | `team_mix` | `{r, g, b, amount}`: the team colour moves towards rgb by amount, in display space, before it is applied to the team-coloured surfaces (Unity's `Color.Lerp` of a `_BaseColor`) (amount 0) |
 | `team_glow` | emission of the team colour on team-coloured surfaces: `team * team_glow` in display space (0) |
 | `shadow` | 0..1: the type's `groundShadow` image (and the air blob) fades by `opacity * shadow` (1) |
@@ -840,17 +841,20 @@ on the local machine only:
 | `time`, `ease` | seconds to ease from the values drawn now to the new ones (frame time, also while paused; default 0 = at once) and `"linear"` / `"smooth"` (smoothstep) |
 
 Fields left out keep their current target. `view.entity_fx(h)` returns the values drawn now (`scale`, `tint`,
-`team_mix`, `shadow_scale`, `offset` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
+`team_mix`, `shadow_scale`, `offset`, `outline` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
 a bad field raises an error and changes nothing. The values follow the entity's interpolated position and facing, its
 attachments, effect anchors, selection outline (faded with it) and, when it dies, its corpse (death clip / fall / fade)
 for up to 10 s after it left the simulation; then they are dropped. They apply on every backend (GL / GLSL and Metal
 share the model shaders: `ModelDraw::tint.w`, `teamGlow` = instance `draw.w`), on planets, and to 2D sprites (`scale`
 x = width, y = height, `opacity`, and since 2026-12-21 `tint`, which multiplies the sprite's vertex colour with each
-channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened). Scripts that run per frame can also set values every frame from their own clock
+channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened; to pick one out use `outline`). Scripts that run per frame can also set values every frame from their own clock
 (OpenWar computes Unity's per-tick curves from the match time it publishes in `state`). Presentation only: the
 simulation and its checksum never see them; the headless server has no view scripts. Store: `engine/view/game/EntityFx.h`
 (`ViewScripts::entityFx()` -> `GameScene::entityFx`, client and editor play-test). Tests: `view_entity_fx_script_api`,
 `view_entity_fx_renders_scaled_translucent`, `view_entity_fx_ground_shadow`, `view_entity_fx_pitch_roll`.
+
+`view.hold_corpses(on)` keeps what has fallen on the field: a dead 2D sprite stays on the last frame of its `die` clip instead of fading after
+`corpseTime` (a result screen that waits for the player's tap). `false`: each fades from then on; another match begins with it off. Presentation only.
 
 View script budget: every handler call (`view.on`, `view.on_frame`, `ui.on`) has its own budget of 5,000,000 VM
 instructions (the C functions it calls are not counted), so one heavy handler never starves the others in that frame.

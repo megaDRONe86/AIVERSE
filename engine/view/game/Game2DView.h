@@ -160,7 +160,7 @@ public:
     // view.draw_ground{at =}: pictures of a script that stand on the map, each drawn after the sprites farther up the screen than
     // its point and before those nearer (after the objects of the frame: at the very point of one, over it)
     void addStanding(const std::vector<ViewGroundBatch>& batches);
-    void endFrame(const MapGrid& grid);          // death animations of objects that disappeared
+    void endFrame(const MapGrid& grid, bool holdCorpses = false);          // death animations of objects that disappeared; held: their last frame stays
     // A new match on this view: the objects of the last one are gone, but they did not die. Without this their bodies lay
     // in the first seconds of the new match, and an entity number given out again went on with the old one's shots.
     void forgetObjects() { seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); turns_.clear(); }
@@ -261,6 +261,7 @@ private:
     render::SpriteBatch* emittingBatch_ = nullptr;
     std::vector<PreparedSprite> preparedSprites_;
     bool replayingPrepared_ = false;
+    render::float4 outline_{0, 0, 0, 0};   // while emit() draws an outline (addObject): its colour and width in world units
     // Reuse the most recent secondary geometry when another camera differs
     // only by translation/projection. The last renderer still supplies its
     // own view-projection, light map, and post-processing.

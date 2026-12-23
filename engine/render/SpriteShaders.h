@@ -11,6 +11,9 @@
 // times their brightness, like the remap ranges of classic palette games. One texture fetch, no
 // branches besides the alpha test: cheap on weak mobile GPUs.
 //
+// Silhouette: a team strength of exactly 1/255 (kSpriteFlatTeam, a remap nobody could see) draws the picture's shape in
+// the team rgb alone, in no light: the outline of view.entity_fx (Rts2DView::emit).
+//
 // Lit variant (kSpriteLit*, games with "sprites": {"lit": true}): the same colour times the light
 // at the sprite relative to a fixed daylight reference, so a sprite in full default sun keeps its
 // painted colours and darkens in shadows, at night or tints with point lights like the terrain.
@@ -55,6 +58,7 @@ void main() {
     float k = clamp((min(t.r, t.b) - t.g) * 4.0, 0.0, 1.0) * clamp(1.0 - abs(t.r - t.b) * 4.0, 0.0, 1.0) * v_team.a;
     vec3 c = mix(t.rgb, v_team.rgb * max(t.r, t.b), k);
     c *= unlitTint() + mapLight(v_wpos) * 0.8;   // lights (LightShaders.h)
+    c = mix(c, v_team.rgb, step(abs(v_team.a * 255.0 - 1.0), 0.5));   // a silhouette
     o_color = rtsDisplay(vec4(c, t.a) * v_col);
 }
 )");
@@ -77,6 +81,7 @@ fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]],
     float k = clamp((min(t.r, t.b) - t.g) * 4.0, 0.0, 1.0) * clamp(1.0 - abs(t.r - t.b) * 4.0, 0.0, 1.0) * in.team.a;
     float3 c = mix(t.rgb, in.team.rgb * max(t.r, t.b), k);
     c *= unlitTint(l) + mapLight(l, tex1, s1, in.wpos) * 0.8;
+    c = mix(c, in.team.rgb, step(abs(in.team.a * 255.0 - 1.0), 0.5));
     return rtsDisplay(float4(c, t.a) * in.col);
 }
 )";
@@ -124,11 +129,13 @@ void main() {
     vec3 sun = u_sunColor.rgb * u_sunColor.rgb * u_sunDir.w;
     vec3 light = u_skyColor.rgb * u_skyColor.rgb + sun * (max(L.y, 0.0) * sh);
     light += dynamicLight(p, vec3(0.0, 1.0, 0.0), normalize(u_camPos.xyz - p), 0.0);
+    float flatK = step(abs(v_team.a * 255.0 - 1.0), 0.5);   // a silhouette: its colour in no light
 #if AIVERSE_HDR
-    o_color = vec4(rtsSrgbDecode(c * v_col.rgb) * min(light / u_ref.rgb, vec3(2.56)), t.a * v_col.a);
+    o_color = vec4(mix(rtsSrgbDecode(c * v_col.rgb) * min(light / u_ref.rgb, vec3(2.56)), rtsSrgbDecode(v_team.rgb), flatK), t.a * v_col.a);
     return;
 #endif
     c *= min(sqrt(light / u_ref.rgb), vec3(1.6));   // linear ratio -> display (~sqrt)
+    c = mix(c, v_team.rgb, flatK);
     o_color = rtsDisplay(vec4(c, t.a) * v_col);
 }
 )");
@@ -163,10 +170,12 @@ fragment float4 fs_main(VOut in [[stage_in]], constant SU0& u [[buffer(1)]], con
     float3 sun = f.sunColor.rgb * f.sunColor.rgb * f.sunDir.w;
     float3 light = f.skyColor.rgb * f.skyColor.rgb + sun * (max(L.y, 0.0) * sh);
     light += dynamicLight(l, tex1, s1, p, float3(0.0, 1.0, 0.0), normalize(f.camPos.xyz - p), 0.0);
+    float flatK = step(abs(in.team.a * 255.0 - 1.0), 0.5);
 #if AIVERSE_HDR
-    return float4(rtsSrgbDecode(c * in.col.rgb) * min(light / u.ref.rgb, float3(2.56)), t.a * in.col.a);
+    return float4(mix(rtsSrgbDecode(c * in.col.rgb) * min(light / u.ref.rgb, float3(2.56)), rtsSrgbDecode(in.team.rgb), flatK), t.a * in.col.a);
 #endif
     c *= min(sqrt(light / u.ref.rgb), float3(1.6));
+    c = mix(c, in.team.rgb, flatK);
     return rtsDisplay(float4(c, t.a) * in.col);
 }
 )";

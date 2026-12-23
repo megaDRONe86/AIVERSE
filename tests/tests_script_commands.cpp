@@ -1121,6 +1121,11 @@ assert(view.entity_fx(b).corpse_age == nil); view.entity_fx(b, {corpse_age = .5}
 view.entity_fx(b, {corpse_age = false}); assert(view.entity_fx(b).corpse_age == nil)
 view.entity_fx(b, {offset = {.5, -2}}); assert(view.entity_fx(b).offset[1] == .5 and view.entity_fx(b).offset[2] == -2)
 assert(not pcall(view.entity_fx, b, {offset = 1}) and not pcall(view.entity_fx, b, {offset = {1}}))
+assert(view.entity_fx(b).outline[4] == 0)                            -- none until a width is given
+view.entity_fx(b, {outline = {1, .8, .2, .25}}); assert(view.entity_fx(b).outline[1] == 1 and view.entity_fx(b).outline[4] == .25)
+view.entity_fx(b, {outline = {1, .8, .2, 0}, time = 1, ease = 'linear'}); assert(view.entity_fx(b).outline[4] == .25)          -- goes out over a second
+assert(not pcall(view.entity_fx, b, {outline = {1, 1}}) and not pcall(view.entity_fx, b, {outline = 1}))
+view.hold_corpses(true)
 view.entity_fx(b, {action = 'work', time = 1}); assert(view.entity_fx(b).action == 'work')          -- a clip is not eased
 view.entity_fx(b, {action = false}); assert(view.entity_fx(b).action == nil)
 assert(not pcall(view.entity_fx, b, {action = 'dance'}) and not pcall(view.entity_fx, b, {action = true}) and not pcall(view.entity_fx, b, {action = 3}))
@@ -1143,6 +1148,7 @@ view.on_frame(function() last = view.entity_fx(a) end)
     CHECK(view.log().empty());
     auto fx = view.entityFx();
     CHECK(fx && fx->entries.size() == 2);
+    CHECK(fx && fx->holdCorpses);
     std::vector<Entity> mine;
     sim.world().each<game::Unit, Owner>([&](Entity e, game::Unit&, Owner& o) { if (o.player == 1) mine.push_back(e); });
     std::sort(mine.begin(), mine.end(), [](Entity x, Entity y) { return x.index < y.index; });

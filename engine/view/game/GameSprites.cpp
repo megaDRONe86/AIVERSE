@@ -486,7 +486,9 @@ void Rts2DView::decalShape(const TextureRef& tex, float4 uv, float3 o, float3 aU
 
 void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool corpse, float fade, const SpriteLook* sourceLook,
                      const SpriteLook* body, const SpriteLook* sourceBody) {
-    if (!replayingPrepared_)
+    const bool outline = outline_.w > 0;   // only the shape of the picture, under the picture itself: no shadow, no caster, no second view
+    if (outline && L.mode == SpriteLook::Ground) return;
+    if (!replayingPrepared_ && !outline)
         preparedSprites_.push_back({sourceLook, L.width, L.height, L.lift, ground, facing, act, t0, team, tint, corpse, fade,
                                     sourceBody, body ? body->width : 1, body ? body->height : 1, body ? body->lift : 0});
     const SpriteLook::Anim& an = L.anims[act];
@@ -553,6 +555,18 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
             st[i] = sh.uv(sh.ab[i]);
             v[i] = {bilinear(c, sh.ab[i]), st[i], tint, team, {rp.x, rp.y, rp.z, 0.15f}};
             cp[i] = rp;
+        }
+        if (outline) {   // the shape, moved to all sides by the outline's width (kSpriteFS: a team strength of 1/255 is a silhouette)
+            constexpr int kSides = 12;
+            const float3 aU = normalize(c[1] - c[0]) * outline_.w, aV = normalize(c[0] - c[3]) * outline_.w;
+            const uint32_t flat = (rgbaf({outline_.x, outline_.y, outline_.z, 0}) & 0x00ffffffu) | (kSpriteFlatTeam << 24), white = tint | 0x00ffffffu;
+            for (int d = 0; d < kSides; ++d) {
+                const float a = float(d) * 6.2831853f / kSides;
+                SpriteVertex m[kMaxSpriteShape];
+                for (int i = 0; i < sh.count; ++i) { m[i] = v[i]; m[i].pos = v[i].pos + aU * std::cos(a) + aV * std::sin(a); m[i].color = white; m[i].team = flat; }
+                emittingBatch_->polygon(sh.tex, m, sh.count, layer, key, litFlag);
+            }
+            return;
         }
         emittingBatch_->polygon(sh.tex, v, sh.count, layer, key, litFlag);
         if (sd.cast && fade >= 1 && quality_ != ShadowQuality::Off) {
@@ -626,15 +640,19 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
             tint = (tint & 0xff000000u) | ch(0, tv[0]) | ch(8, tv[1]) | ch(16, tv[2]);
         }
         if (a <= 0 || fx->scale(0) <= 0 || fx->scale(1) <= 0) return;
+        const float* ol = &fx->v[EntityFxValues::kOutline];
+        const auto draw = [&](const SpriteLook& S) {   // the outline goes round the whole of it: under the body and the head on it
+            for (int pass = ol[3] > 0 ? 0 : 1; pass < 2; ++pass) {
+                outline_ = pass ? float4{0, 0, 0, 0} : float4{ol[0], ol[1], ol[2], ol[3]};
+                emit(S, ground, facing, act, t0, team, tint, false, a, &L);
+                if (L.head && o.build >= 1.0f) emitHead(L, S, o.entity.packed(), ground, facing, team, tint, a);
+            }
+        };
         if (const float lift = fx->v[EntityFxValues::kLift]; fx->scale(0) != 1 || fx->scale(1) != 1 || lift != 0) {
             SpriteLook S = L;
             S.width *= fx->scale(0); S.height *= fx->scale(1); S.lift += lift;
-            emit(S, ground, facing, act, t0, team, tint, false, a, &L);
-            if (L.head && o.build >= 1.0f) emitHead(L, S, o.entity.packed(), ground, facing, team, tint, a);
-            return;
-        }
-        emit(L, ground, facing, act, t0, team, tint, false, a, &L);
-        if (L.head && o.build >= 1.0f) emitHead(L, L, o.entity.packed(), ground, facing, team, tint, a);
+            draw(S);
+        } else draw(L);
         return;
     }
     const float fade = std::clamp(o.fade, 0.0f, 1.0f);   // route end fade
@@ -804,7 +822,7 @@ bool Rts2DView::bodyPoint(uint64_t entity, uint64_t attacker, float3& pos) const
     return false;
 }
 
-void Rts2DView::endFrame(const MapGrid&) {
+void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
     for (auto it = gone_.begin(); it != gone_.end();) {
         if (time_ - it->second.time > 1.0 || time_ < it->second.time) it = gone_.erase(it); else ++it;
     }
@@ -818,6 +836,7 @@ void Rts2DView::endFrame(const MapGrid&) {
         const SpriteLook& L = looks_[it->type];
         const auto& an = L.anims[kActDie];
         double len = an.count / std::max(0.01, double(an.fps)), age = time_ - it->start;
+        if (holdCorpses && age > len + L.corpseTime) { age = len + L.corpseTime; it->start = time_ - age; }   // (it fades from here when it is let go)
         if (age > len + L.corpseTime + 1.0) { it = corpses_.erase(it); continue; }
         float fade = age < len + L.corpseTime ? 1.0f : float(1.0 - (age - len - L.corpseTime));
         float4 tc = GameView::playerColor(it->owner);

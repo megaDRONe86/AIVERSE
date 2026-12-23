@@ -2214,7 +2214,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     }
     if (twoD_) {
         if (!groundStanding_.empty()) twoD_->addStanding(groundStanding_);
-        twoD_->endFrame(grid);
+        twoD_->endFrame(grid, fx_ && fx_->holdCorpses);
         if(r.wantsSunVsmCasterSources()&&!twoD_->sunVsmEmptySource())r.rejectSunVsmCasterSource();
         twoD_->submit(r, grid, rules_ ? float(rules_->levelHeight.toDouble()) : 1.5f);
     }

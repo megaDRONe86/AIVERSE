@@ -485,6 +485,8 @@ int vControlButton(lua_State* L, Vm& vm) {
 }
 // view.set_camera{x =, z =, zoom =, pitch =, yaw =}: any subset; applied by the host after this frame's scripts.
 int vSetFog(lua_State* L, Vm& vm) { viewOf(vm).fogDisabled = !lua_toboolean(L, 1); return 0; }
+// view.hold_corpses(on): dead 2D sprites keep their last frame instead of fading (a result screen that waits for the player)
+int vHoldCorpses(lua_State* L, Vm& vm) { viewOf(vm).fx->holdCorpses = lua_toboolean(L, 1) != 0; return 0; }
 
 int vSetCamera(lua_State* L, Vm& vm) {
     if (!lua_istable(L, 1)) return fail(vm, "view.set_camera{x =, z =, zoom =, pitch =, yaw =}");
@@ -658,7 +660,7 @@ int vDrawGround(lua_State* L, Vm& vm) {
     im.groundVerts += count;
     return 0;
 }
-// view.entity_fx(h, {scale =, lift =, pitch =, roll =, opacity =, tint =, team_mix =, team_glow =, shadow =, shadow_scale =, time =, ease =})
+// view.entity_fx(h, {scale =, lift =, pitch =, roll =, opacity =, tint =, outline =, team_mix =, team_glow =, shadow =, shadow_scale =, time =, ease =})
 // sets an entity's presentation overrides (EntityFx.h); fields left out keep their target. view.entity_fx(h, nil)
 // removes them (drawn unchanged at once); view.entity_fx(h) returns the values drawn now, or nil.
 // Atomic parameter patch; only presentation state, shared with client and editor views.
@@ -734,7 +736,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
             for (int i = 0; i < n; ++i) { lua_pushnumber(L, cur.v[at + i]); lua_rawseti(L, -2, i + 1); }
             lua_setfield(L, -2, k);
         };
-        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2);
+        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2); vec("outline", V::kOutline, 4);
         lua_pushnumber(L, cur.v[V::kOpacity]); lua_setfield(L, -2, "opacity");
         lua_pushnumber(L, cur.v[V::kHitFlash]); lua_setfield(L, -2, "hit_flash");
         lua_pushnumber(L, cur.v[V::kTeamGlow]); lua_setfield(L, -2, "team_glow");
@@ -787,6 +789,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
     field("pitch", V::kPitch, 1, true, -360.0f, 360.0f);
     field("roll", V::kRoll, 1, true, -360.0f, 360.0f);
     field("offset", V::kOffset, 2, false, -1000.0f, 1000.0f);
+    field("outline", V::kOutline, 4, false, 0.0f, 64.0f);
     {   // corpse_age = seconds since the death on the script's clock (false: the view's own clock again)
         lua_getfield(L, 2, "corpse_age");
         const bool own = lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1);
@@ -1132,7 +1135,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
                                      {"send", bind<vSend>}, {"state", bind<vState>}, {"ui_call", bind<vUiCall>}, {"native_snapshot", bind<vNativeSnapshot>},
                                      {"progression_choose", bind<vProgressionChoose>}, {"progression_reroll", bind<vProgressionReroll>},
                                      {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>}, {"set_cursor", bind<vSetCursor>},
-                                     {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>},
+                                     {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>}, {"hold_corpses", bind<vHoldCorpses>},
                                      {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
                                      {"draw_ground", bind<vDrawGround>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
                                      {"animation_load", bind<vAnimationLoad>}, {"animation_define", bind<vAnimationDefine>}, {"animation_use", bind<vAnimationUse>}, {"animation_status", bind<vAnimationStatus>}, {"animation_notifies", bind<vAnimationNotifies>}, {nullptr, nullptr}};
