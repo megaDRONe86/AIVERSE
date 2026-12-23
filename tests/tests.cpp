@@ -1280,8 +1280,9 @@ TEST(audio_bank_decodes_in_background) {
     std::string sounds, err;
     for (int i = 0; i < 60; ++i) sounds += "\"s" + std::to_string(i) + "\":{\"files\":[\"" + std::to_string(i) + ".wav\",\"shared.wav\"]},";
     const Json bank = Json::parse("{\"sounds\":{" + sounds + R"("none":{"file":"none.wav"},"bad":{"file":"bad.wav"}}})");
-    CHECK(a.loadBank(bank, read, &err) && a.warnings().size() == 1);   // the missing file is known at once
+    CHECK(a.loadBank(bank, read, &err));
     const bool threads = a.soundsDecoding() > 0;                        // one core: decoded while loading
+    CHECK(a.warnings().empty() == threads);                             // a missing file is known once it is asked for
     if (threads) CHECK(a.sound(a.find("s0"))->clips.size() == 2 && a.play("s0") == audio::kNoVoice);
     for (int i = 0; i < 2000 && a.soundsDecoding() > 0; ++i) { a.update(0.01); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
     CHECK(a.soundsDecoding() == 0 && a.warnings().size() == 2);

@@ -143,7 +143,10 @@ public:
     // Startup in steps, one per frame, so the splash screen (ClientSplash.h) keeps animating.
     ClientReadout& readout() { return readout_; }
     static constexpr int kInitSteps = 6;
-    void initStep(gfx::Device& dev, int step);
+    void initStep(gfx::Device& dev, int step);   // a whole step
+    // The same for a loading screen that keeps moving: false = the step is not finished, call again next frame.
+    bool initSlice(gfx::Device& dev, int step);
+    float initProgress(int step) const;          // finished share of a step in pieces
     void drawLoadingStatus(gfx::Device& dev, double dt, float progress, const std::string& label);
     std::string initLabel(int step) const;
     bool mapLoading() const { return mapLoading_; }
@@ -547,6 +550,11 @@ private:
     int scriptCmd_ = -1;
     void buildOverlays(UiState& s);
     void loadDocuments();
+    static constexpr int kDocuments = 4;
+    void loadDocument(int i);
+    void documentsLoaded();
+    bool initUiSlice();
+    int uiInitSlice_ = 0;
     bool reloadUiForPatch();   // LivePatch Kind::Ui (ClientUi.cpp)
     // ClientScript.cpp: Lua for UI documents and the game's ui/*.lua
     void initLua();

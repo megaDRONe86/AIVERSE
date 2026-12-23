@@ -112,12 +112,13 @@ struct ClipFile {
     }
 };
 
-// Decodes the files of a bank on threads of its own while the game goes on. A job belongs to one worker until its index
+// Reads and decodes the files of a bank on threads of its own while the game goes on. A job belongs to one worker until its index
 // is in `done`; from there it belongs to the main thread, which puts the clips into the sounds (AudioEngine::update).
 struct BankDecode {
     struct Use { SoundId sound; size_t variation; };
     struct Job { ClipFile file; std::vector<Use> uses; };
     std::vector<Job> jobs;
+    FileReader read;
 
     // Half the cores: the main thread is still starting the game. 0: no threads (WebAssembly).
     static size_t threads() { return std::min<size_t>((WorkerPool::recommendedWorkers() + 1) / 2, 4); }
@@ -147,7 +148,9 @@ struct BankDecode {
 private:
     void run() {
         for (size_t i; !stop_ && (i = next_.fetch_add(1)) < jobs.size();) {
-            jobs[i].file.decode();
+            ClipFile& file = jobs[i].file;
+            if (read(file.path, file.bytes)) file.decode();
+            else file.why = "file not found '" + file.path + "'";
             std::lock_guard lock(mutex_);
             done_.push_back(i);
         }
@@ -553,10 +556,12 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
     }
 
     // Every file is read here, on the caller's thread, and decoded on several cores: a bank of some hundred voices kept
-    // one core busy for seconds on a phone. With AudioConfig::decodeInBackground loading does not wait for the decoding.
+    // one core busy for seconds on a phone. With AudioConfig::decodeInBackground loading waits for neither: opening the
+    // files of an encrypted pack alone took most of a second there.
     std::map<std::string, ClipFile> files; // a file used by several sounds decodes once
     const bool later = impl_->cfg.decodeInBackground && BankDecode::threads() > 0;
     auto background = std::make_unique<BankDecode>();
+    background->read = read;
     if (read) {
         std::vector<std::string> wanted;   // the interface first: its sounds are the first to be asked for
         for (const bool ui : {true, false})
@@ -578,8 +583,12 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
             if (!fresh) continue;
             ClipFile& file = it->second;
             file.path = path;
+            if (later) {
+                file.job = int(background->jobs.size());
+                background->jobs.push_back({ClipFile{path, {}, nullptr, {}, -1}, {}});
+                continue;
+            }
             if (!read(path, file.bytes)) { file.why = "file not found '" + path + "'"; continue; }
-            if (later) { file.job = int(background->jobs.size()); background->jobs.push_back({std::move(file), {}}); it->second.job = file.job; continue; }
             batch.push_back(&file);
             if (batch.size() >= pool.lanes() * kDecodeBatchPerLane) flush();   // the compressed bank is never in memory as a whole
         }

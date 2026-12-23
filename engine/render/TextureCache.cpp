@@ -21,6 +21,7 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -192,8 +193,17 @@ void TextureCache::prefetch(const std::vector<std::string>& paths, bool nearest,
     struct Job { std::string key, bytes; atlas::Image image; bool ok = false; };
     std::vector<Job> jobs;
     std::set<std::string> seen;
+    // Images of an atlas that need a texture of their own (trimmed, turned) are cut out page by page. The source keeps
+    // one decoded page, so taking them in the order of the effects decoded a whole 2048 page for almost every image.
+    std::vector<std::pair<int, std::string>> cuts;
+    if (dev_) useAtlas(base);
     for (const auto& path : paths) {
         if (!seen.insert(path).second || cache_.count(base + path + (nearest ? "#n" : "#l"))) continue;
+        if (dev_ && atlas_->atlased(path)) {
+            const atlas::Region* region = atlas_->manifest().find(path);
+            if (region && !region->plain()) cuts.emplace_back(region->page, path);
+            continue;
+        }
         Job job;
         job.key = base + path;
         if (platform::readContentFile(job.key, job.bytes)) jobs.push_back(std::move(job));   // reading stays on this thread
@@ -205,6 +215,12 @@ void TextureCache::prefetch(const std::vector<std::string>& paths, bool nearest,
         wipePlain(job.bytes);
     });
     for (Job& job : jobs) if (job.ok) prefetched_[job.key] = std::move(job.image);
+    std::sort(cuts.begin(), cuts.end());
+    for (const auto& [unused, path] : cuts) {
+        atlas::Image image;
+        if (atlas_->load(path, image)) prefetched_[base + path] = std::move(image);
+    }
+    if (!cuts.empty()) atlas_->dropCache();   // 16 MB of a 2048 page
 }
 
 void TextureCache::dropPrefetched() {
@@ -229,13 +245,13 @@ TextureRef TextureCache::resolve(const std::string& path, bool nearest, const st
         r.tex = dev_->createTexture(td);
         r.width = w; r.height = h;
     };
-    if (dev_ && !tiling && resolveAtlased(path, nearest, base, r)) {
-        // packed into a texture atlas at build time
-    } else if (auto it = prefetched_.find(base + path); dev_ && it != prefetched_.end()) {
+    if (auto it = prefetched_.find(base + path); dev_ && it != prefetched_.end()) {
         w = it->second.width; h = it->second.height;
         rgba = std::move(it->second.rgba);
         prefetched_.erase(it);
         upload();
+    } else if (dev_ && !tiling && resolveAtlased(path, nearest, base, r)) {
+        // packed into a texture atlas at build time
     } else if (!dev_ || !platform::readContentFile(base + path, bytes)) {
         error_ = "texture not found: " + path;
         std::fprintf(stderr, "[sprites] %s\n", error_.c_str());

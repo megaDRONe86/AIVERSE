@@ -175,8 +175,9 @@ struct AudioConfig {
     int periodMs = 0;        // 0 = backend default (~10 ms; web: 60 ms -> 4096 frames, see AudioEngine::init)
     bool reverb = true;      // distance reverb (switch off on the weakest devices)
     bool nullBackend = false; // real audio thread without hardware (CI): miniaudio's null device
-    bool decodeInBackground = false; // loadBank returns before the sound files are decoded: a sound is silent until its clip
-                              // is there (update() adds them). Ignored where there are no threads (web).
+    bool decodeInBackground = false; // loadBank returns before the sound files are read and decoded: a sound is silent until its
+                              // clip is there (update() adds them and reports a missing file). The bank's FileReader is
+                              // then called from other threads. Ignored where there are no threads (web).
     std::string capturePath;  // debug: record everything the device plays into this WAV on shutdown
 };
 

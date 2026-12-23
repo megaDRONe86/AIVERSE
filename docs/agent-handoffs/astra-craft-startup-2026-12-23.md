@@ -40,3 +40,23 @@ Linux x86_64, gcc 13, Release, 4 cores, software rasteriser, the content of the 
 ## Next step
 
 Read the numbers off the phone. If "shaders" is a large part of "map", keep linked programs on disk (`glProgramBinary`) for the second start.
+
+## Second stage: numbers from a phone, and a loading screen that never stops
+
+First screenshot of the readout (Android 14, Mali-G52, a packed and encrypted build of 89981308c): start 17.3 s, effects 11.8, interface 2.0,
+audio 0.7, map 1.0.
+
+- **Cause.** The build packs small pictures into 2048 atlas pages. Trimmed regions are cut out on the CPU, and `atlas::ImageSource` keeps one
+  decoded page, so the order of the effects decoded a whole page again for most pictures: 67 decodes for 133 pictures, 1960 ms on Linux
+  (76 ms with the pictures as files). `prefetch` did not see atlased pictures at all. A run from loose files never shows this.
+- `TextureCache::prefetch` cuts atlased pictures page by page; `resolve` takes a prefetched picture first.
+- `ClientFx::initSlice`, `GameClient::initSlice`, `initUiSlice`: the steps of the effects and the interface run in pieces (Boot's `stepUntil`),
+  so the loading screen keeps moving. The longest piece of the effects: 12 ms on Linux. Still in one piece: the game's `ui/main.lua` (120 ms)
+  and the sound bank (45 to 60 ms).
+- `AudioConfig::decodeInBackground` also reads the files on the workers. A missing file is reported by `update()`, not by `loadBank`.
+- The readout is drawn over full-screen UI.
+
+Evidence: `aiverse_tests` 281,040 checks, 0 failed; the client from loose files and from an atlased pack on Linux, captures of the splash and of a
+full-screen screen with the readout. NOT run: `run-tests.sh`, the Mac gate, Metal, a web build, a phone with this version.
+The UI has the same one-page cache (`ClientUi.cpp`, `setImageSource`); a game with many atlased UI pictures should group them or set
+`"atlas": {"enable": false}`, as Astra Craft does.

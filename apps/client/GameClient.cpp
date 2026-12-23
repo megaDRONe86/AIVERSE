@@ -338,13 +338,30 @@ void GameClient::initStep(gfx::Device& dev, int step) {
         view_->setSelectionOutline(manifest_.getBool("selectionOutline", true));
         break;     // models, textures, atlases of every type
     case 3:
-        fx_->setGpuDeviceLease(gpuDeviceLease_);
-        fx_->init(dev, rules_);
+        while (!initSlice(dev, step)) {}
         break;
     case 4: initAudio(); break;
-    case 5: initUi(); break;
+    case 5:
+        while (!initSlice(dev, step)) {}
+        break;
     default: break;
     }
+}
+
+bool GameClient::initSlice(gfx::Device& dev, int step) {
+    if (step == 3) {
+        fx_->setGpuDeviceLease(gpuDeviceLease_);
+        return fx_->initSlice(dev, rules_);
+    }
+    if (step == 5) return initUiSlice();
+    initStep(dev, step);
+    return true;
+}
+
+float GameClient::initProgress(int step) const {
+    if (step == 3) return fx_->initProgress();
+    if (step == 5) return float(uiInitSlice_) / float(kDocuments + 2);
+    return 0;
 }
 
 void GameClient::openAudio() {
@@ -2331,8 +2348,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         pass.clearColor[0] = 0.10f; pass.clearColor[1] = 0.12f; pass.clearColor[2] = 0.14f;
         dev.beginPass(pass);
     }
-    if (!presentationOnly) readout_.draw(dev);
-    overlay_.render();
+    const bool readout = readout_.enabled() && !presentationOnly;
+    if (readout) readout_.draw(dev);
+    else overlay_.render();
     ui_.setTarget(hostColor_, hostDepth_);   // linear UI blending reopens this pass
     static const bool hideUi = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_ONLY"); return e && *e && *e != '0'; }();
     if (!hideUi || !sim_) {
@@ -2343,6 +2361,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
 #endif
             ui_.render();
     }
+    if (readout) overlay_.render();   // over a menu that fills the screen
     if (!presentationOnly && cursors_.enabled() && !platform::isTouchDevice())
         cursors_.show(platform::pointerLocked() ? std::string{} : cursorState(), time_);
     dev.endPass();

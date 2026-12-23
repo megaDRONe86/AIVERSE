@@ -1,5 +1,6 @@
 #include "ClientSplash.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
@@ -20,14 +21,20 @@ void ClientBoot::init(gfx::Device& dev, GameClient& client, Mode mode, std::func
     if (contentWait) platform::requestAllContent();
     splash::Boot::Hooks h;
     h.steps = GameClient::kInitSteps;
-    h.step = [&client](gfx::Device& d, int i) {
+    h.stepUntil = [&client, spent = 0.0, longest = 0.0](gfx::Device& d, int i) mutable {
         static const char* const names[GameClient::kInitSteps] = {"rules", "renderer", "view", "effects", "audio", "interface"};
         const auto from = std::chrono::steady_clock::now();
-        client.initStep(d, i);
+        const bool finished = client.initSlice(d, i);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
-        std::printf("[loading] step %s in %.1f ms\n", names[i], ms);
-        client.readout().step(names[i], ms);
+        spent += ms;
+        longest = std::max(longest, ms);
+        if (!finished) return false;
+        std::printf("[loading] step %s in %.1f ms (longest stop %.1f)\n", names[i], spent, longest);
+        client.readout().step(names[i], spent);
+        spent = longest = 0;
+        return true;
     };
+    h.stepProgress = [&client](int i) { return client.initProgress(i); };
     h.weight = [](int i) { return GameClient::initWeight(i); };
     h.frame = [&client](gfx::Device& d, double dt) { client.frame(d, dt); };
     // "statusText": false (a release build): only the project's own splash, no step names and percent under the bar

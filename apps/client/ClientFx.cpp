@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <chrono>
 #include <optional>
 #include "ClientFx.h"
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include "engine/fx/FxModelMesh.h"
 #include "engine/fx/VfxGraph.h"
 #include "engine/fx/SpectraScenePoolEmission.h"
@@ -21,12 +23,19 @@ void collectStrings(const Json& j, const char* key, std::vector<std::string>& ou
     } else if (j.isArray()) for (auto& v : j.items()) collectStrings(v, key, out);
     else if (!key && j.isString()) out.push_back(j.str());
 }
-// Pictures of the effects the bank names. A picture this misses (an effect inside an effect) loads with its effect.
-std::vector<std::string> bankTextures(const Json& bank) {
-    std::vector<std::string> names, textures;
-    collectStrings(bank, nullptr, names);
-    std::sort(names.begin(), names.end());
-    names.erase(std::unique(names.begin(), names.end()), names.end());
+// Effects the bank names.
+std::vector<std::string> bankEffects(const Json& bank) {
+    std::vector<std::string> strings, names;
+    collectStrings(bank, nullptr, strings);
+    std::sort(strings.begin(), strings.end());
+    strings.erase(std::unique(strings.begin(), strings.end()), strings.end());
+    std::string text;
+    for (auto& name : strings) if (platform::readContentFile("fx/" + name + ".json", text)) names.push_back(std::move(name));
+    return names;
+}
+// Their pictures. One this misses (an effect inside an effect) loads with its effect.
+std::vector<std::string> bankTextures(const std::vector<std::string>& names) {
+    std::vector<std::string> textures;
     std::string text;
     for (const auto& name : names) {
         if (!platform::readContentFile("fx/" + name + ".json", text)) continue;
@@ -38,30 +47,62 @@ std::vector<std::string> bankTextures(const Json& bank) {
 } // namespace
 
 void ClientFx::init(gfx::Device& dev, const game::Rules& rules) {
-    dev_ = &dev;
-    rules_ = &rules;
-    ps_.setQuality(fx::defaultQualityFor(dev, platform::isTouchDevice()));
-    modelView_.setReader([](const std::string& path, std::string& out) { return platform::readContentFile(path, out); });
-    ps_.setFileReader([](const std::string& path, std::string& out) { return platform::readContentFile(path, out); });
-    textures_.init(dev);
-    ps_.setTextureLoader([this](const std::string& name, fx::FxTexture& out) {
-        render::TextureRef r = textures_.resolve(name, false);   // linear filtering: particles scale a lot
-        if (!r.valid()) return false;
-        out = {r.tex, r.u0, r.v0, r.u1, r.v1};
-        return true;
-    });
-    ps_.setMeshLoader([](const std::string& name, fx::FxMesh& out) {   // mesh particles: FBX / OBJ / glTF of the game
-        return fx::meshFromModelFile(name, [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, out);
-    });
-    if (!ps_.init(&dev)) std::fprintf(stderr, "fx: %s\n", ps_.lastError().c_str());
-    std::string text;
-    Json bank;
-    if (platform::readContentFile("fx/fx.json", text)) {   // optional: games without effects have none
-        try { bank = Json::parse(text); }
-        catch (const std::exception& e) { std::fprintf(stderr, "fx/fx.json: %s\n", e.what()); }
+    while (!initSlice(dev, rules)) {}
+}
+
+bool ClientFx::initSlice(gfx::Device& dev, const game::Rules& rules) {
+    constexpr double kSliceMs = 12;   // a frame of the loading screen stays under two of a 60 Hz display
+    constexpr size_t kPictures = 16;  // decoded together, one for each core at least
+    if (initStarted_ && pictureNext_ < bankPictures_.size()) {
+        const size_t end = std::min(pictureNext_ + kPictures, bankPictures_.size());
+        textures_.prefetch({bankPictures_.begin() + ptrdiff_t(pictureNext_), bankPictures_.begin() + ptrdiff_t(end)}, false);
+        pictureNext_ = end;
+        return false;
     }
+    if (initStarted_ && bankNext_ < bankEffects_.size()) {
+        const auto from = std::chrono::steady_clock::now();
+        while (bankNext_ < bankEffects_.size() &&
+               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() < kSliceMs)
+            ps_.effect(bankEffects_[bankNext_++]);
+        return false;
+    }
+    if (!initStarted_) {
+        dev_ = &dev;
+        rules_ = &rules;
+        ps_.setQuality(fx::defaultQualityFor(dev, platform::isTouchDevice()));
+        modelView_.setReader([](const std::string& path, std::string& out) { return platform::readContentFile(path, out); });
+        ps_.setFileReader([](const std::string& path, std::string& out) { return platform::readContentFile(path, out); });
+        textures_.init(dev);
+        ps_.setTextureLoader([this](const std::string& name, fx::FxTexture& out) {
+            render::TextureRef r = textures_.resolve(name, false);   // linear filtering: particles scale a lot
+            if (!r.valid()) return false;
+            out = {r.tex, r.u0, r.v0, r.u1, r.v1};
+            return true;
+        });
+        ps_.setMeshLoader([](const std::string& name, fx::FxMesh& out) {   // mesh particles: FBX / OBJ / glTF of the game
+            return fx::meshFromModelFile(name, [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, out);
+        });
+        if (!ps_.init(&dev)) std::fprintf(stderr, "fx: %s\n", ps_.lastError().c_str());
+        std::string text;
+        bank_ = {};
+        if (platform::readContentFile("fx/fx.json", text)) {   // optional: games without effects have none
+            try { bank_ = Json::parse(text); }
+            catch (const std::exception& e) { std::fprintf(stderr, "fx/fx.json: %s\n", e.what()); }
+        }
+        initStarted_ = true;
+        bankNext_ = 0;
+        bankEffects_ = bankEffects(bank_);
+        bankPictures_ = bankTextures(bankEffects_);
+        std::sort(bankPictures_.begin(), bankPictures_.end());
+        bankPictures_.erase(std::unique(bankPictures_.begin(), bankPictures_.end()), bankPictures_.end());
+        pictureNext_ = 0;
+        return false;
+    }
+    initStarted_ = false;
+    const Json bank = std::exchange(bank_, {});
+    bankEffects_.clear();
+    bankPictures_.clear();
     std::string err;
-    textures_.prefetch(bankTextures(bank), false);
     if (!bridge_.init(ps_, rules, bank, &err)) std::fprintf(stderr, "%s\n", err.c_str());
     textures_.dropPrefetched();
     for (auto& w : bridge_.warnings()) std::fprintf(stderr, "fx: %s\n", w.c_str());
@@ -91,7 +132,7 @@ void ClientFx::init(gfx::Device& dev, const game::Rules& rules) {
                     gpuPlayback_->route(uint32_t(type),route.playback);
         }
     }
-
+    return true;
 }
 
 bool ClientFx::ensureGpuPlayback(gfx::Device& dev) {
