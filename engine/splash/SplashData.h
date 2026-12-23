@@ -80,6 +80,7 @@ struct ProgressStyle {
     float width = 0.4f;                 // fraction of the screen width
     float height = 6;                   // logical points
     float offset = 0.08f;               // fraction of the screen height from the edge (bottom/top)
+    float x = 0.5f;                     // its middle, fraction of the screen width (a logo or a word may stand beside it)
 };
 
 struct Spec {

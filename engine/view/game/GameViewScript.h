@@ -125,6 +125,8 @@ public:
     bool takeCameraRequest(ViewCameraRequest& out);
     // view.set_fog(false): the script asked to draw the match without fog of war (debug switches); reset by load().
     bool fogDisabled() const;
+    // view.set_cursor(name): the mouse pointer the script asks for ("none": hidden, "": the host's own); reset by load().
+    const std::string& cursor() const;
     // view.control_button(id, shown) calls since the last take: button id -> shown (DirectControls::setShown)
     std::vector<std::pair<std::string, bool>> takeControlButtons();
     std::vector<ViewRequest> takeRequests();

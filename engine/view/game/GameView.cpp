@@ -896,6 +896,7 @@ void GameView::drawGround(Renderer3D& r, const std::vector<ViewGroundBatch>& bat
     if (!dev_) return;
     groundMerged_.clear();
     for (auto& b : shadowDraws_) if (!b.verts.empty()) groundMerged_.push_back(b);
+    if (!twoD_) groundMerged_.insert(groundMerged_.end(), groundStanding_.begin(), groundStanding_.end());
     if (groundMerged_.empty()) { groundCanvas_->draw(r, *dev_, batches, contentBase_); return; }
     groundMerged_.insert(groundMerged_.end(), batches.begin(), batches.end());
     groundCanvas_->draw(r, *dev_, groundMerged_, contentBase_);
@@ -2212,6 +2213,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         ++it;
     }
     if (twoD_) {
+        if (!groundStanding_.empty()) twoD_->addStanding(groundStanding_);
         twoD_->endFrame(grid);
         if(r.wantsSunVsmCasterSources()&&!twoD_->sunVsmEmptySource())r.rejectSunVsmCasterSource();
         twoD_->submit(r, grid, rules_ ? float(rules_->levelHeight.toDouble()) : 1.5f);

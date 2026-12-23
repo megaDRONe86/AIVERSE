@@ -1187,10 +1187,11 @@ void GameClient::runViewScripts(float dt) {
     }
     canvas_ = viewScripts_.takeDraws();   // view.draw: drawn after the overlays, under the UI
     groundCanvas_ = viewScripts_.takeGroundDraws();   // view.draw_ground: in the 3D scene
-    std::vector<game::ViewGroundBatch> under;          // layer < 0: under the sprites
-    for (auto& b : groundCanvas_) if (b.layer < 0) under.push_back(std::move(b));
-    std::erase_if(groundCanvas_, [](const game::ViewGroundBatch& b) { return b.layer < 0; });
+    std::vector<game::ViewGroundBatch> under, standing;   // layer < 0: under the sprites; with `at`: among them
+    for (auto& b : groundCanvas_) if (b.standing) standing.push_back(std::move(b)); else if (b.layer < 0) under.push_back(std::move(b));
+    std::erase_if(groundCanvas_, [](const game::ViewGroundBatch& b) { return b.standing || b.layer < 0; });
     view_->setGroundUnder(std::move(under));
+    view_->setGroundStanding(std::move(standing));
     for (const auto& [id, shown] : viewScripts_.takeControlButtons()) directControl_.setShown(id, shown);   // view.control_button
     if (game::ViewCameraRequest cr; viewScripts_.takeCameraRequest(cr)) {   // view.set_camera: presentation only
         if (std::isfinite(cr.x)) cam_.target.x = cr.x;
@@ -2362,8 +2363,10 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             ui_.render();
     }
     if (readout) overlay_.render();   // over a menu that fills the screen
-    if (!presentationOnly && cursors_.enabled() && !platform::isTouchDevice())
-        cursors_.show(platform::pointerLocked() ? std::string{} : cursorState(), time_);
+    if (!presentationOnly && !platform::isTouchDevice()) {
+        const std::string wanted = sim_ && screen_ == Screen::Playing ? viewScripts_.cursor() : std::string{};   // view.set_cursor
+        cursors_.show(platform::pointerLocked() || (wanted.empty() && !cursors_.enabled()) ? std::string{} : wanted.empty() ? cursorState() : wanted, time_);
+    }
     dev.endPass();
     cutscene_.draw(dev);   // a full-screen video covers the game and its UI
     g_stages.lap(6, pulseFrame);   // hud

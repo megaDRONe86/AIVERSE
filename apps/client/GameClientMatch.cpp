@@ -153,12 +153,16 @@ void GameClient::clearMatchView() {
     scriptUiReset();
     canvas_.clear();
     groundCanvas_.clear();
+    view_->setGroundUnder({});
+    view_->setGroundStanding({});
 }
 
 void GameClient::startMatchView(const Json& rules, const Json& map, uint8_t slot) {
     scriptUiReset();
     canvas_.clear();
     groundCanvas_.clear();
+    view_->setGroundUnder({});
+    view_->setGroundStanding({});
     if (std::getenv("AIVERSE_SCRIPT_LOG"))   // view scripts' log lines too ("[view]" / "[view error]")
         viewScripts_.onLog = [](const ScriptLogEntry& e) {
             std::printf("[view%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };

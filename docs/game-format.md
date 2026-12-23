@@ -2151,7 +2151,7 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   ],
   "minSeconds": 3.5, "maxSeconds": 6, "loop": false, "skippable": true, "fadeOut": 0.5, "waitForContent": false,
   "music": "title",
-  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08},
+  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08, "x": 0.5},
   "native": {"image": "branding/logo.png", "background": "#0a0f16", "scale": 0.35, "androidIcon": "branding/splash_icon.xml"}
 }
 ```
@@ -2180,7 +2180,8 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   not heard yet, the splash stays for as long as `wait()` answers true (the page asks for the touch), so that no opening is
   told in silence. `Module.splashMusicLevel(level)`, if it is there, hears the player's music level (0 to 1, 0 = off) with
   every change, to be kept for the next visit.
-- **Progress bar**: real loading progress — the client's startup steps (rules, renderer, models
+- **Progress bar** (`position`: `bottom`, `top`, `center`; `offset` from that edge, fraction of the height; `x`: its middle, fraction of
+  the width, 0.5 by default, so that a layer can stand beside it): real loading progress — the client's startup steps (rules, renderer, models
   and textures of every type, effects, audio, UI), and with `waitForContent` (split builds) the
   download of every pack chunk (`platform::contentProgress`). Under the bar the client writes the
   step or resource it is loading and the percent; `"statusText": false` hides that text (a release

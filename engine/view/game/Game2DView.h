@@ -28,6 +28,7 @@
 #include "../../game/Tiles.h"
 #include "GameSpriteShadow.h"
 #include "EntityFx.h"
+#include "ViewCanvas.h"
 
 namespace aiverse::game {
 
@@ -146,6 +147,9 @@ public:
     void beginFrame(const render::Camera& cam, double time, const render::Renderer3D& r, const MapGrid* grid, float levelHeight);
     // fx: view.entity_fx (sprite width / height scale, opacity); null = none
     void addObject(const SceneObject& o, float groundY, const EntityFxValues* fx = nullptr);
+    // view.draw_ground{at =}: pictures of a script that stand on the map, each drawn after the sprites farther up the screen than
+    // its point and before those nearer (after the objects of the frame: at the very point of one, over it)
+    void addStanding(const std::vector<ViewGroundBatch>& batches);
     void endFrame(const MapGrid& grid);          // death animations of objects that disappeared
     // A new match on this view: the objects of the last one are gone, but they did not die. Without this their bodies lay
     // in the first seconds of the new match, and an entity number given out again went on with the old one's shots.
@@ -254,7 +258,7 @@ private:
     render::float3 secondaryRight_{}, secondaryUp_{}, secondaryFwd_{};
     render::float3 secondaryGroundRight_{}, secondaryGroundFront_{}, secondaryCasterRight_{};
     render::ShadowQuality secondaryQuality_ = render::ShadowQuality::Off;
-    render::TextureRef shadowTex_;
+    render::TextureRef shadowTex_, whiteTex_;
     std::vector<SpriteLook> looks_;
     std::vector<bool> loadedTypes_;
     const Rules* rules_ = nullptr;
@@ -272,6 +276,7 @@ private:
     GroundSurface surface_;
     std::vector<render::float3> surfTris_;
     double cpuMs_ = 0;                      // AIVERSE_SPRITE_STATS
+    std::vector<std::string> warnedImages_; // pictures of addStanding that could not be read, said once
     SpriteHistory seen_;
     view::SceneRows<Shot> shots_;
     view::SceneRows<Turn> turns_;

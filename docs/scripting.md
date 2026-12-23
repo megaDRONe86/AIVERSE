@@ -690,7 +690,10 @@ as on a phone). A map-drag also reports `touch` (the drag
 is a touch, not the mouse) and `sx`, `sy` (the pointer in window points). `view.set_map_drag_offset(dx, dy)`
 (window points, reset when a map-drag starts) moves the point the drag aims at: the ground point (`x`, `z`)
 and the release tap are taken at the pointer + (dx, dy), while `overWorld` and the release over the UI stay
-the pointer's own — e.g. aim above a finger so the target is not under it.
+the pointer's own — e.g. aim above a finger so the target is not under it. `view.set_cursor(name)` picks the mouse pointer until the next
+call: a state of game.json `cursors`, or `"none"` for no pointer at all (what a script draws in its place is in step with the frame, the
+system's pointer runs a frame or two ahead of it); `nil` gives the choice back to the client, and so does a new match. Test:
+`view_set_cursor_name`.
 
 The client data-model callback `skill_drag(actionId, progress)` starts a point-target
 HUD drag on `mousedown` for an enabled action with nonnegative progress (the support
@@ -776,13 +779,15 @@ coordinates (e.g. ground coordinates under an orthographic camera, whose ground-
 `view.to_screen` calls give it) and redraws the same table every frame without rebuilding it when only the camera moves
 — the result equals the same sum written in Lua. OpenWar's nuclear scorch uses it. Test: `view_draw_transform`.
 
-`view.draw_ground(verts [, {image = "ui/x.png", layer = 0}])` is the world-space counterpart for marks lying on the
+`view.draw_ground(verts [, {image = "ui/x.png", layer = 0, at = {x, z}}])` is the world-space counterpart for marks lying on the
 map: each vertex is `x, y, z, rgba` (with `image`: `x, y, z, u, v, rgba`) in world units (`y` up, absolute height —
 put it a few hundredths above the ground). The triangles are drawn inside the 3D scene after the opaque and
 translucent meshes, depth tested without depth writes and with a small bias towards the camera, so units and buildings
 standing on a mark hide it (the screen canvas above draws over them). Batches are sorted by `layer`, then call order;
 same image and layer merge; a batch with `layer < 0` is drawn right after the ground's own layers, under the sprites
-(stains, marks under soldiers); one frame only; the texture alpha below .02 is cut (vertex alpha is free). Same limits and
+(stains, marks under soldiers). With `at = {x, z}` a batch is no mark but a picture that stands on the map at that point: it takes its
+turn among the 2D sprites as a sprite standing there would (`layer` does not count), so a fire on a building lies over the building and
+behind the soldiers in front of it; a game without 2D sprites draws it with the marks of layer 0. One frame only; the texture alpha below .02 is cut (vertex alpha is free). Same limits and
 errors as `view.draw` (1048576 vertices a frame). Client only; presentation only (`modules/rts/view/GameGroundCanvas.*`).
 OpenWar draws its ground ability areas, railways and nuclear target rings with it, as Unity's ground canvases under
 the units. Test: `view_draw_ground_world_triangles`.

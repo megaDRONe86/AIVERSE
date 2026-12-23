@@ -634,6 +634,41 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     if (L.head && o.build >= 1.0f) emitHead(L, L, o.entity.packed(), ground, facing, team, tint, fade);
 }
 
+void Rts2DView::addStanding(const std::vector<ViewGroundBatch>& batches) {
+    if (!ready_) return;
+    for (const ViewGroundBatch& b : batches) {
+        TextureRef t;
+        if (!b.image.empty()) {
+            t = textures_.resolve(b.image, false, base_);
+            if (!t.valid()) {
+                if (std::find(warnedImages_.begin(), warnedImages_.end(), b.image) == warnedImages_.end()) {
+                    warnedImages_.push_back(b.image);
+                    std::fprintf(stderr, "view.draw_ground: %s: %s\n", b.image.c_str(), textures_.lastError().c_str());
+                }
+                continue;
+            }
+        } else {
+            if (!whiteTex_.valid()) whiteTex_ = textures_.addGenerated("builtin:white", 4, 4, std::vector<uint32_t>(16, 0xffffffffu), true);
+            t = whiteTex_;
+        }
+        const float key = -dot(float3{b.atX, groundAt(b.atX, b.atZ), b.atZ}, camUp_);   // as spriteCorners
+        for (size_t i = 0; i + 2 < b.verts.size(); i += 3) {
+            SpriteVertex v[4];
+            for (int k = 0; k < 3; ++k) {
+                const ViewGroundVertex& g = b.verts[i + size_t(k)];
+                const uint32_t c = g.rgba;   // 0xRRGGBBAA -> r, g, b, a in memory
+                v[k].pos = {g.x, g.y, g.z};
+                v[k].uv = b.image.empty() ? float2{t.u(.5f), t.v(.5f)} : float2{t.u(g.u), t.v(g.v)};
+                v[k].color = ((c >> 24) & 255u) | (((c >> 16) & 255u) << 8) | (((c >> 8) & 255u) << 16) | ((c & 255u) << 24);
+                v[k].team = 0;
+                v[k].rpos = {g.x, g.y, g.z, 0};
+            }
+            v[3] = v[2];
+            emittingBatch_->quadEx(t.tex, v, 2, key, 0);   // the layer of what stands on the ground
+        }
+    }
+}
+
 // `drawn`: the body as it is drawn now (entity_fx scales it, and its head with it).
 void Rts2DView::emitHead(const SpriteLook& L, const SpriteLook& drawn, uint64_t entity, float3 ground, float3 facing, uint32_t team, uint32_t tint, float fade) {
     const SpriteLook& H = *L.head;

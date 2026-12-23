@@ -3514,6 +3514,10 @@ TEST(splash_parse_and_timeline) {
     CHECK(!splash::readyToLeave(s, 0.5f, true, false) && splash::readyToLeave(s, 0.5f, true, true) && !splash::readyToLeave(s, 9, false, true));
     float x, y, w, h;
     CHECK(splash::progressRect(s, 1000, 500, 2, x, y, w, h) && w == 500 && h == 8 && x == 250);
+    s.progress.x = splash::parseSpec(Json::parse(R"({"progress": {"x": 0.6}})")).progress.x;                  // beside the middle, never off the screen
+    CHECK(splash::progressRect(s, 1000, 500, 2, x, y, w, h) && w == 500 && x == 350);
+    s.progress.x = 1;
+    CHECK(splash::progressRect(s, 1000, 500, 2, x, y, w, h) && x == 500);
     bool threw = false;
     try { splash::parseSpec(Json::parse(R"({"logos": [{"image": "a.png", "fit": "squash"}]})")); } catch (const std::exception& e) {
         threw = std::string(e.what()).find("logos[0]") != std::string::npos;

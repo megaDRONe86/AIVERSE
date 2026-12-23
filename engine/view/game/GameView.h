@@ -965,6 +965,8 @@ public:
     // view.draw_ground batches with layer < 0: the next draw() puts them on the ground under the sprites (stains, marks
     // under soldiers); kept until replaced.
     void setGroundUnder(std::vector<ViewGroundBatch> batches) { groundUnder_ = std::move(batches); }
+    // ... with `at`: among the 2D sprites; a game without sprites gets them with the marks of drawGround
+    void setGroundStanding(std::vector<ViewGroundBatch> batches) { groundStanding_ = std::move(batches); }
     const std::vector<ViewGroundBatch>& groundShadows() const { return shadowDraws_; }
     // Building placement preview: the type's model, green when `ok`, red otherwise.
     void drawGhost(render::Renderer3D& r, uint16_t type, render::float3 pos, bool ok, const MapGrid& grid, double time);
@@ -1551,7 +1553,7 @@ private:
     Indirect<GameLights> lights_;
     Indirect<GamePaintLayers> paintLayers_;
     Indirect<GameGroundCanvas> groundCanvas_, groundUnderCanvas_;
-    std::vector<ViewGroundBatch> groundUnder_;
+    std::vector<ViewGroundBatch> groundUnder_, groundStanding_;
     std::vector<ViewGroundBatch> shadowDraws_, groundMerged_;   // "groundShadow" quads of this frame (one batch per image)
     void addGroundShadow(const TypeLook& L, const EntityAnim& st, render::float3 pos, float ground, const EntityFxValues* fx = nullptr);
     std::function<void(Entity,render::AnimationEnvironment&)> animationEnvironmentQuery_;

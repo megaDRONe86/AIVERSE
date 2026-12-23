@@ -931,6 +931,14 @@ view.on_frame(function()
  assert(not pcall(view.draw_ground, {1, 2, 3}))                             -- not whole triangles
  assert(not pcall(view.draw_ground, {0, 0, 1 / 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}))  -- non-finite
  assert(not pcall(view.draw_ground, 5))
+ local at = {4.5, 6}
+ view.draw_ground({0, 0, 0, 0, 0, -1, 1, 0, 0, 1, 0, -1, 0, 0, 1, 0, 1, -1}, {image = 'ui/x.png', at = at})      -- stands on the map there
+ view.draw_ground({0, 0, 0, 0, 0, -1, 1, 0, 0, 1, 0, -1, 0, 0, 1, 0, 1, -1}, {image = 'ui/x.png', at = at})      -- same batch
+ view.draw_ground({0, 0, 0, 0, 0, -1, 1, 0, 0, 1, 0, -1, 0, 0, 1, 0, 1, -1}, {image = 'ui/x.png', at = {4.5, 7}})
+ view.draw_ground({0, 0, 0, 0, 0, -1, 1, 0, 0, 1, 0, -1, 0, 0, 1, 0, 1, -1}, {image = 'ui/x.png'})
+ assert(not pcall(view.draw_ground, {0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1}, {at = 5}))
+ assert(not pcall(view.draw_ground, {0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1}, {at = {1}}))
+ assert(not pcall(view.draw_ground, {0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1}, {at = {1, 0 / 0}}))
 end)
 )LUA")); rules.set("$scriptSources", sources);
     Json map = Json::parseFile(kSkirmish + "/maps/valley.json");
@@ -941,15 +949,44 @@ end)
     for (auto& e : view.log()) std::printf("  view log: %s\n", e.text.c_str());
     CHECK(view.log().empty());
     auto g = view.takeGroundDraws();
-    CHECK(g.size() == 2);
-    if (g.size() == 2) {
+    CHECK(g.size() == 5);
+    if (g.size() == 5) {
+        CHECK(!g[0].standing && !g[1].standing && g[2].standing && g[2].atX == 4.5f && g[2].atZ == 6 && g[2].verts.size() == 6);
+        CHECK(g[3].standing && g[3].atZ == 7 && g[3].verts.size() == 3 && !g[4].standing && g[4].verts.size() == 3);
         CHECK(g[0].image.empty() && g[0].layer == 0 && g[0].verts.size() == 6 && g[0].verts[0].rgba == 0xff000080u && g[0].verts[2].z == 1);
         CHECK(g[0].verts[3].x == 2 && g[0].verts[3].y == .05f && g[0].verts[3].rgba == 0x00ff00ffu);
         CHECK(g[1].image == "ui/x.png" && g[1].layer == -3 && g[1].verts.size() == 3 && g[1].verts[1].u == 1 && g[1].verts[2].v == 1);
     }
     CHECK(view.takeDraws().empty());   // the screen canvas is separate
     CHECK(view.takeGroundDraws().empty());
-    view.update(sim, .016f); CHECK(view.takeGroundDraws().size() == 2);   // one frame's batches, not accumulated
+    view.update(sim, .016f); CHECK(view.takeGroundDraws().size() == 5);   // one frame's batches, not accumulated
+    CHECK(sim.checksum() == before);
+}
+
+TEST(view_set_cursor_name) {
+    // view.set_cursor(name) names the pointer the host shows until the next call; nil gives the choice back to it, and so does a new match
+    Json rules = Json::parseFile(kSkirmish + "/rules.json");
+    rules.set("viewScripts", Json::parse(R"(["scripts/view/cursor.lua"])"));
+    Json sources = Json::object(); sources.set("scripts/view/cursor.lua", Json::string(R"LUA(
+local n = 0
+view.on_frame(function()
+ n = n + 1
+ if n == 1 then view.set_cursor("none") elseif n == 3 then view.set_cursor(nil) elseif n == 4 then view.set_cursor("attack") end
+ assert(not pcall(view.set_cursor, {}))
+end)
+)LUA")); rules.set("$scriptSources", sources);
+    Json map = Json::parseFile(kSkirmish + "/maps/valley.json");
+    Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
+    const auto before = sim.checksum();
+    game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
+    CHECK(view.cursor().empty());
+    view.update(sim, .016f); CHECK(view.cursor() == "none");
+    view.update(sim, .016f); CHECK(view.cursor() == "none");
+    view.update(sim, .016f); CHECK(view.cursor().empty());
+    view.update(sim, .016f); CHECK(view.cursor() == "attack");
+    for (auto& e : view.log()) std::printf("  view log: %s\n", e.text.c_str());
+    CHECK(view.log().empty());
+    view.clear(); CHECK(view.cursor().empty());
     CHECK(sim.checksum() == before);
 }
 

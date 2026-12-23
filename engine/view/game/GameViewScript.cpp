@@ -45,6 +45,7 @@ struct ViewScripts::Impl {
     std::vector<Entity> selectionRequest;
     bool selectionRequested = false;
     float dragDx = 0, dragDy = 0;     // view.set_map_drag_offset (window points)
+    std::string cursor;               // view.set_cursor ("": the host's own choice)
     ViewCamera camera;
     std::function<bool(uint64_t,render::float3&)> visualPosition;
     ViewScripts::MuzzleReader muzzle;
@@ -447,6 +448,14 @@ int vSetMapDragOffset(lua_State* L, Vm& vm) {
     v.dragDx=float(std::clamp(dx,-4096.0,4096.0));v.dragDy=float(std::clamp(dy,-4096.0,4096.0));
     return 0;
 }
+// view.set_cursor(name): the mouse pointer until the next call: a state of game.json "cursors", "none" hides it (a script
+// draws what is held in its place, in step with the frame); nil or no argument: the host's own choice again.
+int vSetCursor(lua_State* L, Vm& vm) {
+    if (lua_isnoneornil(L, 1)) { viewOf(vm).cursor.clear(); return 0; }
+    if (lua_type(L, 1) != LUA_TSTRING) return fail(vm, "view.set_cursor(name or nil)");
+    viewOf(vm).cursor = lua_tostring(L, 1);
+    return 0;
+}
 int vCamera(lua_State* L, Vm& vm) {
     const auto& c = viewOf(vm).camera;
     lua_createtable(L, 0, 8);
@@ -593,14 +602,26 @@ int vDraw(lua_State* L, Vm& vm) {
     im.drawVerts += count;
     return 0;
 }
-// view.draw_ground(verts [, {image =, layer =}]): world triangles, x, y, z, rgba (with image: x, y, z, u, v, rgba)
+// view.draw_ground(verts [, {image =, layer =, at = {x, z}}]): world triangles, x, y, z, rgba (with image: x, y, z, u, v, rgba)
 int vDrawGround(lua_State* L, Vm& vm) {
     auto& im = viewOf(vm);
-    if (!lua_istable(L, 1)) return fail(vm, "view.draw_ground(verts [, {image =, layer =}])");
+    if (!lua_istable(L, 1)) return fail(vm, "view.draw_ground(verts [, {image =, layer =, at = {x, z}}])");
     std::string image; int layer = 0;
+    bool standing = false; float at[2] = {0, 0};
     if (lua_istable(L, 2)) {
         lua_getfield(L, 2, "image"); if (lua_isstring(L, -1)) image = lua_tostring(L, -1); lua_pop(L, 1);
         lua_getfield(L, 2, "layer"); if (lua_isnumber(L, -1)) layer = int(lua_tointeger(L, -1)); lua_pop(L, 1);
+        if (lua_getfield(L, 2, "at") != LUA_TNIL) {
+            standing = lua_istable(L, -1);
+            for (int i = 0; standing && i < 2; ++i) {
+                lua_rawgeti(L, -1, i + 1);
+                at[i] = float(toDouble(L, -1));
+                standing = !lua_isnil(L, -1) && std::isfinite(at[i]);
+                lua_pop(L, 1);
+            }
+            if (!standing) { lua_pop(L, 1); return fail(vm, "view.draw_ground: at = {x, z}"); }
+        }
+        lua_pop(L, 1);
     }
     const size_t stride = image.empty() ? 4 : 6, n = size_t(lua_rawlen(L, 1));
     if (n % (stride * 3) != 0) return fail(vm, "view.draw_ground: vertex data is not a whole number of triangles (" + std::to_string(stride) + " numbers a vertex)");
@@ -621,9 +642,11 @@ int vDrawGround(lua_State* L, Vm& vm) {
             return fail(vm, "view.draw_ground: non-finite vertex");
         out.push_back(w);
     }
-    if (im.groundDraws.empty() || im.groundDraws.back().image != image || im.groundDraws.back().layer != layer) {
-        im.groundDraws.push_back({});
-        im.groundDraws.back().image = image; im.groundDraws.back().layer = layer;
+    const ViewGroundBatch* last = im.groundDraws.empty() ? nullptr : &im.groundDraws.back();
+    if (!last || last->image != image || last->layer != layer || last->standing != standing || last->atX != at[0] || last->atZ != at[1]) {
+        ViewGroundBatch b;
+        b.image = image; b.layer = layer; b.standing = standing; b.atX = at[0]; b.atZ = at[1];
+        im.groundDraws.push_back(std::move(b));
     }
     auto& dst = im.groundDraws.back().verts;
     dst.insert(dst.end(), out.begin(), out.end());
@@ -1017,6 +1040,7 @@ void ViewScripts::setVisualPositionReader(std::function<bool(uint64_t,render::fl
 void ViewScripts::setShotReaders(MuzzleReader muzzle, BodyReader body) { impl_->muzzle = std::move(muzzle); impl_->body = std::move(body); }
 void ViewScripts::setScreen(const std::string& screen) { impl_->screen = screen.empty() ? "playing" : screen; }
 bool ViewScripts::fogDisabled() const { return impl_->fogDisabled; }
+const std::string& ViewScripts::cursor() const { return impl_->cursor; }
 bool ViewScripts::takeCameraRequest(ViewCameraRequest& out) {
     if (!impl_->cameraRequested) return false;
     out = impl_->cameraRequest;
@@ -1046,7 +1070,7 @@ void ViewScripts::clear() {
     im.handlers.clear(); im.frame.clear(); im.requests.clear(); im.commands.clear();
     im.ui.clear(); im.uiLast.clear(); im.uiHandlers.clear(); im.stats.clear(); im.statOf.clear(); im.frameCost = im.frames = im.frameTotal = im.frameMax = 0; im.stateRef = LUA_NOREF; im.stateTick = UINT32_MAX;
     log_.clear();
-    im.paint=std::make_shared<render::PaintLayers>();im.fx=std::make_shared<EntityFxStore>();im.targeting={};im.dragDx=im.dragDy=0;im.cameraRequested=false;im.fogDisabled=false;
+    im.paint=std::make_shared<render::PaintLayers>();im.fx=std::make_shared<EntityFxStore>();im.targeting={};im.dragDx=im.dragDy=0;im.cursor.clear();im.cameraRequested=false;im.fogDisabled=false;
 }
 
 bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint8_t localPlayer) {
@@ -1091,7 +1115,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
                                      {"kill_fx", bind<vPersistentFx<ViewRequest::KillFx>>}, {"effect", bind<vEffect>}, {"sound", bind<vSound>}, {"player", bind<vPlayer>}, {"screen", bind<vScreen>},
                                      {"send", bind<vSend>}, {"state", bind<vState>}, {"ui_call", bind<vUiCall>}, {"native_snapshot", bind<vNativeSnapshot>},
                                      {"progression_choose", bind<vProgressionChoose>}, {"progression_reroll", bind<vProgressionReroll>},
-                                     {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>},
+                                     {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>}, {"set_cursor", bind<vSetCursor>},
                                      {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>},
                                      {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
                                      {"draw_ground", bind<vDrawGround>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
