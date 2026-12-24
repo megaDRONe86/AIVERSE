@@ -204,14 +204,14 @@ void SpriteBatch::shutdown() {
         throw std::runtime_error("SpriteBatch frame retirement requires GPU idle");
     for (auto h : {vb_, ib_, casterVb_})
         if (h.valid()) dev_->destroyBuffer(h);
-    for (auto p : {blendPipe_, groundPipe_, decalPipe_, litPipe_, litGroundPipe_, litDecalPipe_, casterPipe_, waterPipe_})
+    for (auto p : {blendPipe_, groundPipe_, decalPipe_, litPipe_, litGroundPipe_, litDecalPipe_, casterPipe_, waterPipe_, hazePipe_})
         if (p.valid()) dev_->destroyPipeline(p);
-    for (auto sh : {shader_, litShader_, casterShader_, waterShader_})
+    for (auto sh : {shader_, litShader_, casterShader_, waterShader_, hazeShader_})
         if (sh.valid()) dev_->destroyShader(sh);
     vb_ = ib_ = casterVb_ = {};
     blendPipe_ = groundPipe_ = decalPipe_ = litGroundPipe_ = {};
-    litPipe_ = litDecalPipe_ = casterPipe_ = waterPipe_ = {};
-    shader_ = litShader_ = casterShader_ = waterShader_ = {};
+    litPipe_ = litDecalPipe_ = casterPipe_ = waterPipe_ = hazePipe_ = {};
+    shader_ = litShader_ = casterShader_ = waterShader_ = hazeShader_ = {};
     if (waterReactivePipe_.valid()) dev_->destroyPipeline(waterReactivePipe_);
     if (waterReactiveShader_.valid()) dev_->destroyShader(waterReactiveShader_);
     waterReactivePipe_ = {};
@@ -427,7 +427,55 @@ void SpriteBatch::setUniforms(gfx::Device& dev, const mat4& viewProj, bool lit, 
     }
 }
 
-void SpriteBatch::flush(gfx::Device& dev, const mat4& viewProj, const SpriteLighting* lighting) {
+// The haze pipeline is made with the first such quad: a game without one pays nothing.
+bool SpriteBatch::beginHaze(gfx::Device& dev, const mat4& viewProj, const SpriteBehind* behind, uint32_t first) {
+    // nobody pays for a copy of the picture while all of them are off the screen
+    const auto onScreen = [&](const Quad& q) {
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (const SpriteVertex& c : q.v) {
+            const float4 p = viewProj * float4{c.pos.x, c.pos.y, c.pos.z, 1};
+            if (p.w <= 1e-4f) return true;
+            x0 = std::min(x0, p.x / p.w); x1 = std::max(x1, p.x / p.w); y0 = std::min(y0, p.y / p.w); y1 = std::max(y1, p.y / p.w);
+        }
+        return x1 > -1 && x0 < 1 && y1 > -1 && y0 < 1;
+    };
+    bool seen = false;
+    for (size_t i = first; i < order_.size() && !seen; ++i) seen = onScreen(quads_[order_[i]]);
+
+    if (!hazeShader_.valid()) {
+        gfx::ShaderDesc sd;
+        sd.glslVertex = shaders::kSpriteVS; sd.glslFragment = shaders::kSpriteHazeFS; sd.msl = shaders::kSpriteHazeMSL;
+        sd.textureSlots = 2; sd.uniformSlots = 1; sd.label = "sprite haze";
+        hazeShader_ = dev.createShader(sd);
+        if (!hazeShader_.valid()) return false;
+        gfx::PipelineDesc pd;
+        pd.shader = hazeShader_;
+        pd.attrs[0] = {0, gfx::VertexFormat::Float3, 0};
+        pd.attrs[1] = {1, gfx::VertexFormat::Float2, 12};
+        pd.attrs[2] = {2, gfx::VertexFormat::UByte4N, 20};
+        pd.attrs[3] = {3, gfx::VertexFormat::UByte4N, 24};
+        pd.attrCount = 4; pd.stride = sizeof(SpriteVertex);
+        pd.indexType = gfx::IndexType::UInt16;
+        pd.cull = gfx::CullMode::None;
+        pd.blend = gfx::BlendMode::Alpha;
+        pd.depthTest = true; pd.depthWrite = false;
+        pd.label = "sprite haze";
+        hazePipe_ = dev.createPipeline(pd);
+    }
+    if (!hazePipe_.valid()) return false;
+    const gfx::TextureHandle picture = seen && behind && behind->picture ? behind->picture() : gfx::TextureHandle{};
+    dev.setPipeline(hazePipe_);
+    Uniforms u{};
+    std::memcpy(u.viewProj, viewProj.m, sizeof u.viewProj);
+    u.params[0] = kAlphaCut;
+    u.params[1] = behind ? behind->time : 0.0f;
+    u.params[2] = picture.valid() ? 1.0f : 0.0f;
+    dev.setUniforms(0, &u, sizeof u);
+    dev.setTexture(1, picture.valid() ? picture : quads_.back().tex);   // (a slot is never left empty)
+    return true;
+}
+
+void SpriteBatch::flush(gfx::Device& dev, const mat4& viewProj, const SpriteLighting* lighting, const SpriteBehind* behind) {
     drawCalls_ = 0;
     if (quads_.empty()) return;
     const bool canLight = lighting && lighting->bind && litPipe_.valid() && litDecalPipe_.valid();
@@ -442,6 +490,14 @@ void SpriteBatch::flush(gfx::Device& dev, const mat4& viewProj, const SpriteLigh
         uint32_t end = start + 1;
         while (end < order_.size() && quads_[order_[end]].tex == tex && flagsOf(order_[end]) == fl) ++end;
         const bool lit = fl & kSpriteLit;
+        if (fl & kSpriteHaze) {   // the last layer
+            if (curFlags != fl && !beginHaze(dev, viewProj, behind, start)) break;
+            curFlags = fl;
+            dev.setTexture(0, tex);
+            drawRange(dev, vb_, start, end - start);
+            start = end;
+            continue;
+        }
         if (fl != curFlags) {
             const bool decal = fl & kSpriteDecal;
             dev.setPipeline(lit ? (decal ? litDecalPipe_ : litPipe_) : (decal ? decalPipe_ : blendPipe_));

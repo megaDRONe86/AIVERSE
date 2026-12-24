@@ -1665,6 +1665,10 @@ public:
     // the main pass); an invalid handle when the capture could not be taken (draw without refraction then).
     void requestOpaqueCapture() { customCaptureDemand_ = true; }
     gfx::TextureHandle opaqueCaptureColor() const { return customCaptureTaken_ ? sceneColor_ : gfx::TextureHandle{}; }
+    // Only inside a drawCustom callback: a copy of all this pass has drawn so far, as large as the pass (moving air, glass over sprites).
+    // It closes the pass, copies the colour and goes on in the same pass without a clear, so ask at most once a callback and bind
+    // everything anew afterwards. Invalid when the target cannot be read: the caller draws without it.
+    gfx::TextureHandle pictureSoFar();
     // Inside a custom draw: bind what the lit shaders share (U1 frame, U2 + tex1 point lights, tex0
     // shadow map), so custom lit shaders built on AIVERSE_*_SHADOW / AIVERSE_*_LIGHTS get the same lighting.
     void bindLitFrame();
@@ -3384,6 +3388,10 @@ private:
     bool captureTransferDisabled_=false,captureDemandDisabled_=false;
     gfx::TextureHandle sceneColor_, sceneDepth_;   // this frame's capture
     bool customCaptureDemand_ = false, customCaptureTaken_ = false;   // requestOpaqueCapture / opaqueCaptureColor
+    const gfx::PassDesc* overlayPass_ = nullptr;   // while the drawCustom callbacks run: the open pass (pictureSoFar)
+    int overlayW_ = 0, overlayH_ = 0;
+    gfx::TextureHandle soFar_;                     // pictureSoFar's copy, made with the first call
+    int soFarFailed_ = 0;                          // copies refused one after the other: after a few nobody asks any more
     gfx::TextureHandle dummyDepth_, dummyHeight_;
     double graphEpoch_ = -1;
     float graphTime_ = 0;

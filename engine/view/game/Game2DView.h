@@ -261,6 +261,7 @@ private:
     render::SpriteBatch* emittingBatch_ = nullptr;
     std::vector<PreparedSprite> preparedSprites_;
     bool replayingPrepared_ = false;
+    float haze_ = 0;                         // while emit() draws moving air in the shape of the sprite (addObject): how strong
     render::float4 outline_{0, 0, 0, 0};   // while emit() draws an outline (addObject): its colour and width in world units
     // Reuse the most recent secondary geometry when another camera differs
     // only by translation/projection. The last renderer still supplies its

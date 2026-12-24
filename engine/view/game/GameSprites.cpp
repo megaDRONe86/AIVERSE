@@ -16,6 +16,7 @@ using namespace render;
 
 namespace {
 constexpr float kPi = 3.14159265358979f;
+constexpr int kHazeLayer = 100;   // after every other sprite: it bends the picture they have made
 static_assert(std::size(kEntityFxActions) == size_t(kActCount));   // named in this order in rules.json and by view.entity_fx{action}
 float f(const Json& j, float def) { return j.isNumber() ? float(j.fx().toDouble()) : def; }
 
@@ -488,7 +489,9 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
                      const SpriteLook* body, const SpriteLook* sourceBody) {
     const bool outline = outline_.w > 0;   // only the shape of the picture, under the picture itself: no shadow, no caster, no second view
     if (outline && L.mode == SpriteLook::Ground) return;
-    if (!replayingPrepared_ && !outline)
+    const bool haze = haze_ > 0;           // moving air in the shape of the picture, over all other sprites: no shadow, no caster, no second view
+    if (haze && L.mode == SpriteLook::Ground) return;
+    if (!replayingPrepared_ && !outline && !haze)
         preparedSprites_.push_back({sourceLook, L.width, L.height, L.lift, ground, facing, act, t0, team, tint, corpse, fade,
                                     sourceBody, body ? body->width : 1, body ? body->height : 1, body ? body->lift : 0});
     const SpriteLook::Anim& an = L.anims[act];
@@ -556,6 +559,11 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
             v[i] = {bilinear(c, sh.ab[i]), st[i], tint, team, {rp.x, rp.y, rp.z, 0.15f}};
             cp[i] = rp;
         }
+        if (haze) {
+            for (int i = 0; i < sh.count; ++i) { v[i].color = rgba(255, 255, 255, uint8_t(std::lround(255.0f * std::clamp(haze_ * fade, 0.0f, 1.0f)))); v[i].team = 0; }
+            emittingBatch_->polygon(sh.tex, v, sh.count, kHazeLayer, key, kSpriteHaze);
+            return;
+        }
         if (outline) {   // the shape, moved to all sides by the outline's width (kSpriteFS: a team strength of 1/255 is a silhouette)
             constexpr int kSides = 12;
             const float3 aU = normalize(c[1] - c[0]) * outline_.w, aV = normalize(c[0] - c[3]) * outline_.w;
@@ -613,7 +621,9 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
         seen_.put(o.entity.packed(), now);
     }
     const float3 facing = now.facing;
-    if (!o.visible) return;
+    const float haze = fx ? std::clamp(fx->v[EntityFxValues::kHaze], 0.0f, 1.0f) : 0.0f;
+    const bool airOnly = !o.visible && o.cloaked && haze > 0;   // a cloaked enemy nobody detects: only the air that bends round it
+    if (!o.visible && !airOnly) return;
     float4 tc = GameView::playerColor(o.colorOwner());
     uint32_t team = L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0;
     uint32_t tint = rgba(255, 255, 255);
@@ -639,9 +649,16 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
             auto ch = [&](int shift, float k) { return uint32_t(std::lround(float((tint >> shift) & 0xffu) * std::clamp(k, 0.0f, 1.0f))) << shift; };
             tint = (tint & 0xff000000u) | ch(0, tv[0]) | ch(8, tv[1]) | ch(16, tv[2]);
         }
-        if (a <= 0 || fx->scale(0) <= 0 || fx->scale(1) <= 0) return;
+        if ((a <= 0 && haze <= 0) || fx->scale(0) <= 0 || fx->scale(1) <= 0) return;
         const float* ol = &fx->v[EntityFxValues::kOutline];
         const auto draw = [&](const SpriteLook& S) {   // the outline goes round the whole of it: under the body and the head on it
+            if (haze > 0) {
+                haze_ = haze;
+                emit(S, ground, facing, act, t0, team, tint, false, std::clamp(o.fade, 0.0f, 1.0f), &L);
+                if (L.head && o.build >= 1.0f) emitHead(L, S, o.entity.packed(), ground, facing, team, tint, std::clamp(o.fade, 0.0f, 1.0f));
+                haze_ = 0;
+                if (airOnly || a <= 0) return;
+            }
             for (int pass = ol[3] > 0 ? 0 : 1; pass < 2; ++pass) {
                 outline_ = pass ? float4{0, 0, 0, 0} : float4{ol[0], ol[1], ol[2], ol[3]};
                 emit(S, ground, facing, act, t0, team, tint, false, a, &L);
@@ -899,7 +916,10 @@ void Rts2DView::submit(Renderer3D& r, const MapGrid& grid, float lh) {
         // receiving sun shadows costs a PCF lookup per sprite pixel: Medium and up
         lighting.receiveShadows = r.shadowQuality() >= ShadowQuality::Medium;
 
-        batch_.flush(dev, r.viewProj(), &lighting);
+        SpriteBehind behind;
+        behind.time = float(std::fmod(time_, 3600.0));
+        behind.picture = [&r] { return r.pictureSoFar(); };
+        batch_.flush(dev, r.viewProj(), &lighting, &behind);
     });
 }
 

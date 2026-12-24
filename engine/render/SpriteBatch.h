@@ -28,7 +28,7 @@ class Renderer3D; // optional reactive coverage integration
 // rpos: receive point for lighting (lit shader): xyz, w > 0 = upright sprite (see SpriteShaders.h)
 struct SpriteVertex { float3 pos; float2 uv; uint32_t color; uint32_t team; float4 rpos; };
 
-enum SpriteQuadFlags : uint32_t { kSpriteLit = 1, kSpriteDecal = 2 };
+enum SpriteQuadFlags : uint32_t { kSpriteLit = 1, kSpriteDecal = 2, kSpriteHaze = 4 };   // Haze: moving air in the picture's shape (SpriteShaders.h kSpriteHazeFS), color.a = its strength
 inline constexpr uint32_t kSpriteFlatTeam = 1;   // as the alpha of SpriteVertex::team: the picture's shape in the team rgb (SpriteShaders.h)
 
 // Lit draws: binds U1 / U2 / tex0 / tex1 (Renderer3D::bindLitFrame); `ref` = reference light
@@ -39,6 +39,13 @@ struct SpriteLighting {
     bool receiveShadows = true;
     std::function<void(int slot)> bindReflection;   // water decals: the planar reflection into `slot` (black: none)
 }; 
+
+// For kSpriteHaze quads: `picture` hands out what has been drawn so far, as a texture as large as the open pass (invalid: it cannot
+// be read here, then the air only shimmers). Called once a flush, and only when there is such a quad; it may close and reopen the pass.
+struct SpriteBehind {
+    std::function<gfx::TextureHandle()> picture;
+    float time = 0;
+};
 
 // What is drawn of a sprite over the logical uv rect (u0, v0, u1, v1) of its image: a convex
 // polygon in rect parameters (a, b: 0..1 from the rect's first corner along u and along v, so a
@@ -95,7 +102,7 @@ public:
     // A triangle is a quad whose last two corners are equal.
     void quadEx(gfx::TextureHandle tex, const SpriteVertex (&v)[4], int layer, float sortKey, uint32_t flags);
     // `lighting` is required when any quad is flagged kSpriteLit (otherwise those draw unlit).
-    void flush(gfx::Device& dev, const mat4& viewProj, const SpriteLighting* lighting = nullptr);
+    void flush(gfx::Device& dev, const mat4& viewProj, const SpriteLighting* lighting = nullptr, const SpriteBehind* behind = nullptr);
     // Convex polygon (fan around v[0]), queued as quads like quadEx (one sort position).
     void polygon(gfx::TextureHandle tex, const SpriteVertex* v, int n, int layer, float sortKey, uint32_t flags);
     // shadow casters (texture-space uv, alpha-tested at 0.5)
@@ -148,16 +155,18 @@ private:
     void drawRange(gfx::Device& dev, gfx::BufferHandle vb, uint32_t firstQuad, uint32_t count);
     void setUniforms(gfx::Device& dev, const mat4& viewProj, bool lit, const SpriteLighting* lighting);
 
+    bool beginHaze(gfx::Device& dev, const mat4& viewProj, const SpriteBehind* behind, uint32_t first);
+
     void prepareDrawUpload(gfx::Device&);
     void prepareCasterUpload(gfx::Device&);
     bool preparingFrame_=false, privateFrameBuffers_=false;
     NativePresentationRetirement frameRetirement_;
     gfx::Device* dev_ = nullptr;
-    gfx::ShaderHandle shader_, litShader_, casterShader_, waterShader_;
+    gfx::ShaderHandle shader_, litShader_, casterShader_, waterShader_, hazeShader_;
     gfx::ShaderHandle waterReactiveShader_;
     gfx::PipelineHandle waterReactivePipe_;
     std::vector<WaterReactive> waterReactive_;
-    gfx::PipelineHandle blendPipe_, groundPipe_, decalPipe_, litPipe_, litGroundPipe_, litDecalPipe_, casterPipe_, waterPipe_;
+    gfx::PipelineHandle blendPipe_, groundPipe_, decalPipe_, litPipe_, litGroundPipe_, litDecalPipe_, casterPipe_, waterPipe_, hazePipe_;
     gfx::BufferHandle vb_, ib_, casterVb_;
     std::vector<Caster> casters_;
     std::vector<SpriteVertex> casterVerts_;

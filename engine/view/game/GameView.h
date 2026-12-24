@@ -117,6 +117,7 @@ struct SceneObject {
         return visible && !isProjectile && type < rules.types.size() && (remembered || rules.types[type].selectable);
     }
     bool blip = false;           // not visible, but a radar / sonar contact of the viewer (Sensors.h): drawn as a dot
+    bool cloaked = false;        // not visible only because its cloak hides it, on ground the viewer sees: a 2D sprite with view.entity_fx{haze} shows as moving air
     float fade = 1;              // 0..1 opacity from the sim (route walkers fade at the route ends)
     bool unpowered = false;      // disabled by a power deficit / owner in low power (electric lights dim)
     uint8_t action = 0;          // SpriteAction (sprite animations): idle, move, attack, work
