@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 #include <sys/stat.h>
 
 // ------------------------------------------------------------------ on-screen keyboard
@@ -460,6 +461,19 @@ EM_BOOL onKey(int type, const EmscriptenKeyboardEvent* k, void*) {
 }
 EM_BOOL onTouch(int type, const EmscriptenTouchEvent* t, void*) {
     state().touch = true;
+    // The browser may never report the end of a touch (the page lost it to a system gesture, an alert, another window).
+    // Every touchstart lists the fingers really on the screen: whoever is not among them is taken back first.
+    static std::vector<int64_t> down;
+    if (type == EMSCRIPTEN_EVENT_TOUCHSTART) {
+        const auto lost = std::partition(down.begin(), down.end(), [&](int64_t id) {
+            for (int i = 0; i < t->numTouches; ++i)
+                if (t->touches[i].identifier == id && !t->touches[i].isChanged) return true;
+            return false;
+        });
+        const std::vector<int64_t> gone(lost, down.end());
+        down.erase(lost, down.end());
+        for (int64_t id : gone) { Event e; e.type = EventType::TouchCancel; e.touchId = id; detail::dispatch(e); }
+    }
     for (int i = 0; i < t->numTouches; ++i) {
         const auto& p = t->touches[i];
         if (!p.isChanged) continue;
@@ -468,6 +482,8 @@ EM_BOOL onTouch(int type, const EmscriptenTouchEvent* t, void*) {
                : type == EMSCRIPTEN_EVENT_TOUCHMOVE ? EventType::TouchMove
                : type == EMSCRIPTEN_EVENT_TOUCHEND ? EventType::TouchEnd : EventType::TouchCancel;
         e.x = float(p.targetX) * g_logical; e.y = float(p.targetY) * g_logical; e.touchId = p.identifier;
+        if (e.type == EventType::TouchBegin) down.push_back(e.touchId);
+        else if (e.type != EventType::TouchMove) down.erase(std::remove(down.begin(), down.end(), e.touchId), down.end());
         detail::dispatch(e);
     }
     return EM_TRUE;

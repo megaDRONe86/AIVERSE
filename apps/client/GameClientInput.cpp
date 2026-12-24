@@ -253,7 +253,16 @@ GameClient::BuildPreview GameClient::buildPreview(float sx, float sy) {
 // ------------------------------------------------------------------ input
 
 void GameClient::event(const Event& incoming) {
-    if (incoming.type == EventType::FocusLost) panning_ = false;
+    if (incoming.type == EventType::FocusLost) { panning_ = false; touches_.clear(); }
+    // A finger that is lifted is gone whoever takes the event (the pause, a loading map, a video): one left in touches_
+    // would make every later one-finger drag of the map a two-finger gesture, until the end of the session.
+    struct Lifted {
+        GameClient& client;
+        const Event& event;
+        ~Lifted() {
+            if (event.type == EventType::TouchEnd || event.type == EventType::TouchCancel) client.touches_.erase(event.touchId);
+        }
+    } lifted{*this, incoming};
     const bool videoCaptured = cutscene_.onEvent(incoming);
     if (videoCaptured || mapLoading_) debuggerInput_.route(incoming, false);
     if (videoCaptured) return;   // a full-screen video takes all input (Video.Skip)
