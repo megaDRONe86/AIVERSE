@@ -215,6 +215,13 @@ constexpr int64_t kUnaskedPicturePixels = int64_t(1) << 20;
 constexpr size_t kUnaskedBufferBytes = 0;
 constexpr int64_t kUnaskedPicturePixels = 0;
 #endif
+// A copy of the screen is made in every frame that shows moving air. One that has worked is made again without asking, as long as it is between the same two
+// pictures of the same size; asking four times a frame kept the page waiting for the graphics process.
+#if defined(__EMSCRIPTEN__)
+constexpr bool kTrustProvenCopies = true;
+#else
+constexpr bool kTrustProvenCopies = false;
+#endif
 // Browsers answer these two parts of the unpack state in the graphics process as well. On the web only this file sets
 // them and each of its uploads puts them back, so between uploads they are 0.
 void readUnpackRows(GLint& rowLength, GLint& imageHeight) {
@@ -2712,19 +2719,23 @@ public:
             sw = src->w; sh = src->h;
         }
         if (sw != dst->w || sh != dst->h) return false;
-        drainPendingGlErrors();if(!gpuHealthy())return false;
+        const bool ask = !kTrustProvenCopies || provenCopy_.from != from.id || provenCopy_.to != to.id || provenCopy_.w != sw || provenCopy_.h != sh;
+        provenCopy_ = {};
+        if (ask) drainPendingGlErrors();
+        if (!gpuHealthy()) return false;
         // a blit (not glCopyTexSubImage2D): converts RGB8 / multisampled default framebuffers too
         const GLuint readFbo = from.valid() ? framebufferFor(from.id, 0) : 0, drawFbo = framebufferFor(to.id, 0);  // may bind while creating
         glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
         glDisable(GL_SCISSOR_TEST);
-        const bool complete=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
-                            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        const bool complete=!ask||(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
+                                   glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
         if(complete)glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        const auto e=glGetError();if(e==0x0507)gpuTimelineFailed_=true;
+        const GLenum e=ask?glGetError():GLenum(GL_NO_ERROR);if(e==0x0507)gpuTimelineFailed_=true;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         invalidateGlState();
         if(!complete||e!=GL_NO_ERROR){error_="GL color copy failed";return false;}
+        provenCopy_ = {from.id, to.id, sw, sh};
         return true;
     }
 
@@ -3110,6 +3121,7 @@ private:
     GLint maxTextureSize_ = 0;
     std::string error_;
     bool loggedStaleGlError_ = false;
+    struct { uint32_t from = 0, to = 0; int w = 0, h = 0; } provenCopy_;   // kTrustProvenCopies: the last copyColor that is known to have worked
     GLuint vao_ = 0, ubo_ = 0, currentProgram_ = 0;
 #if defined(__EMSCRIPTEN__) || defined(__APPLE__)   // same guard as every use (Android: unused private field)
     GLuint slotUbos_[kMaxUniformSlots] = {};
