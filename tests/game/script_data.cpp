@@ -422,6 +422,15 @@ int main() {
     AIVERSE_TEST_CHECK(before != paused->world().resourceConst<game::ScriptStore>()->state);
     AIVERSE_TEST_CHECK(first != published(*paused) && paused->accessViolations().empty());
     std::puts("scripts.flush: global and entity writes during gameplay pause passed");
+    // what the picture between two ticks goes by (GameClient::frame): held, at half speed, as usual
+    const auto& core = paused->module().as<game::GameCore>();
+    AIVERSE_TEST_CHECK(!core.gameplayRan() && core.gameplayRate(*paused) == Real{});
+    game::triggerState(paused->world()).vars["gameplay_scale"] = Real::fromRatio(1, 2);
+    AIVERSE_TEST_CHECK(core.gameplayRate(*paused) == Real::fromRatio(1, 2));
+    game::triggerState(paused->world()).vars.erase("gameplay_scale");
+    paused->step();
+    AIVERSE_TEST_CHECK(core.gameplayRan() && core.gameplayRate(*paused) == Real::fromInt(1));
+    std::puts("gameplay_scale: held, half and full rate passed");
     playerReads();
     std::puts("players: const seat lookup, defeated player, invalid slots and recycled handles passed");
     sameTick(false);
