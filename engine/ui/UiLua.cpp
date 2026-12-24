@@ -12,6 +12,7 @@ extern "C" {
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include "engine/core/LuaCollector.h"
 #include "engine/pulse/LuaScopes.h"
 
 namespace aiverse::ui {
@@ -86,6 +87,7 @@ void removeField(lua_State* L, const char* table, const char* field) {
 } // namespace
 
 void luaSandbox(lua_State* L, LuaReader read, std::vector<std::string> requireDirs) {
+    spreadLuaCollector(L);
     const luaL_Reg libs[] = {
         {LUA_GNAME, luaopen_base}, {LUA_STRLIBNAME, luaopen_string}, {LUA_TABLIBNAME, luaopen_table},
         {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}, {LUA_COLIBNAME, luaopen_coroutine},

@@ -12,6 +12,7 @@
 #include <vector>
 #include "Internal.h"
 #include "ScriptIeee.h"
+#include "engine/core/LuaCollector.h"
 #include "engine/pulse/LuaScopes.h"
 extern "C" {
 #include "lstate.h"   // lua_State::hookcount: the count hook's residual (instructionsUsed)
@@ -603,6 +604,7 @@ bool Vm::open(Mode m, size_t limit) {
     memLimit = limit;
     L = lua_newstate(luaAlloc, this);
     if (!L) return false;
+    spreadLuaCollector(L);
     ctx.noFloats = m == Mode::Sim ? 1 : 0;
     ctx.user = this;
     *static_cast<LuaCtx**>(lua_getextraspace(L)) = &ctx;
