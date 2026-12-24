@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <vector>
 #include <sys/stat.h>
 
 // ------------------------------------------------------------------ on-screen keyboard
@@ -152,6 +153,26 @@ EM_JS(void, aiverse_web_storage_init, (const char* path), {
 });
 EM_JS(void, aiverse_web_storage_sync, (), { if (Module.aiverseSync) Module.aiverseSync(); });
 
+// Platform.h "Music of the host page": the object is the page's own, so a missing method is not an error.
+EM_JS(int, aiverse_web_music, (), { return Module['splashMusic'] ? 1 : 0; });
+EM_JS(double, aiverse_web_music_position, (), {
+    var p = Module['splashMusic'];
+    return p && p['position'] ? +p['position']() : -1;
+});
+EM_JS(int, aiverse_web_music_waits, (), {
+    var p = Module['splashMusic'];
+    return p && p['wait'] && p['wait']() ? 1 : 0;
+});
+EM_JS(void, aiverse_web_music_stop, (double fade), {
+    var p = Module['splashMusic'];
+    Module['splashMusic'] = null;
+    if (p && p['stop']) p['stop'](fade);
+});
+EM_JS(void, aiverse_web_music_level, (double level), {
+    var f = Module['splashMusicLevel'];
+    if (f) f(level);
+});
+
 // JavaScript plugins: window.AiversePlugins.register(name, { init(config), products(args), ... }).
 // Methods may return a value or a Promise; a rejected Promise / thrown error is a failed call.
 // The shell defines a small AiversePlugins stub so plugin scripts can load before the engine.
@@ -197,8 +218,9 @@ EM_JS(int, aiverse_web_text_focused, (), {
 namespace aiverse::platform {
 bool setCursorImage(const uint8_t* pixels, int w, int h, int x, int y) {
     if (pixels && (w < 1 || h < 1 || w > 256 || h > 256 || x < 0 || y < 0 || x >= w || y >= h)) return false;
+    const bool hidden = pixels && w == 1 && h == 1 && pixels[3] == 0;   // a browser may refuse so small a picture
     EM_ASM({
-        if (!$0) { Module.canvas.style.cursor = ""; return; }
+        if (!$0 || $5) { Module.canvas.style.cursor = $0 ? "none" : ""; return; }
         var surface = document.createElement("canvas");
         surface.width = $1; surface.height = $2;
         var ctx = surface.getContext("2d");
@@ -206,7 +228,7 @@ bool setCursorImage(const uint8_t* pixels, int w, int h, int x, int y) {
         img.data.set(HEAPU8.subarray($0,$0+$1*$2*4));
         ctx.putImageData(img,0,0);
         Module.canvas.style.cursor = "url(" + surface.toDataURL() + ") " + $3 + " " + $4 + ", auto";
-    }, pixels,w,h,x,y);
+    }, pixels,w,h,x,y,hidden);
     return true;
 }
 bool pointerLocked() { EmscriptenPointerlockChangeEvent status{}; return emscripten_get_pointerlock_status(&status) == EMSCRIPTEN_RESULT_SUCCESS && status.isActive; }
@@ -439,6 +461,19 @@ EM_BOOL onKey(int type, const EmscriptenKeyboardEvent* k, void*) {
 }
 EM_BOOL onTouch(int type, const EmscriptenTouchEvent* t, void*) {
     state().touch = true;
+    // The browser may never report the end of a touch (the page lost it to a system gesture, an alert, another window).
+    // Every touchstart lists the fingers really on the screen: whoever is not among them is taken back first.
+    static std::vector<int64_t> down;
+    if (type == EMSCRIPTEN_EVENT_TOUCHSTART) {
+        const auto lost = std::partition(down.begin(), down.end(), [&](int64_t id) {
+            for (int i = 0; i < t->numTouches; ++i)
+                if (t->touches[i].identifier == id && !t->touches[i].isChanged) return true;
+            return false;
+        });
+        const std::vector<int64_t> gone(lost, down.end());
+        down.erase(lost, down.end());
+        for (int64_t id : gone) { Event e; e.type = EventType::TouchCancel; e.touchId = id; detail::dispatch(e); }
+    }
     for (int i = 0; i < t->numTouches; ++i) {
         const auto& p = t->touches[i];
         if (!p.isChanged) continue;
@@ -447,6 +482,8 @@ EM_BOOL onTouch(int type, const EmscriptenTouchEvent* t, void*) {
                : type == EMSCRIPTEN_EVENT_TOUCHMOVE ? EventType::TouchMove
                : type == EMSCRIPTEN_EVENT_TOUCHEND ? EventType::TouchEnd : EventType::TouchCancel;
         e.x = float(p.targetX) * g_logical; e.y = float(p.targetY) * g_logical; e.touchId = p.identifier;
+        if (e.type == EventType::TouchBegin) down.push_back(e.touchId);
+        else if (e.type != EventType::TouchMove) down.erase(std::remove(down.begin(), down.end(), e.touchId), down.end());
         detail::dispatch(e);
     }
     return EM_TRUE;
@@ -697,6 +734,11 @@ void startAfterStorage() {
 }
 
 void syncUserData() { aiverse_web_storage_sync(); }
+bool hostMusic() { return aiverse_web_music() != 0; }
+double hostMusicPosition() { return aiverse_web_music_position(); }
+bool hostMusicWaits() { return aiverse_web_music_waits() != 0; }
+void stopHostMusic(float fadeSeconds) { aiverse_web_music_stop(fadeSeconds); }
+void setHostMusicLevel(float level) { aiverse_web_music_level(level); }
 
 std::string clipboardText() { return state().clipboard; }
 bool openUrl(const std::string& url) {

@@ -6,13 +6,20 @@
 #include <cmath>
 #include <cstdio>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
+#include <thread>
+#include <utility>
+#include "../core/WorkerPool.h"
 #include "../data/Json.h"
 #include "AudioFeed.h"
 #include "AudioMixer.h"
 #include "Synth.h"
 #include "gen/ProceduralSound.h"
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 
 namespace aiverse::audio {
 
@@ -20,6 +27,8 @@ namespace {
 
 constexpr const char* kBusNames[] = {"sfx", "ui", "voice", "music", "ambient"};
 constexpr int kSynthRate = 44100;
+constexpr size_t kDecodeWorkers = 7;       // threads next to the caller while a bank is loaded
+constexpr size_t kDecodeBatchPerLane = 16; // compressed files held in memory at a time, per thread
 
 float num(const Json& j, float def) { return j.isNumber() ? float(j.fx().toDouble()) : def; }
 
@@ -85,6 +94,77 @@ bool parseDistance(const Json& j, DistanceDef& d, const std::string& who, std::s
     return true;
 }
 
+namespace {
+
+// One sound file of a bank on its way from the compressed bytes to a clip.
+struct ClipFile {
+    std::string path, bytes;
+    std::shared_ptr<const Clip> clip;
+    std::string why; // the warning without the sound's name; empty when the clip is there
+    int job = -1;    // decoded in the background: index in BankDecode::jobs
+
+    void decode() {
+        std::string error;
+        auto c = std::make_shared<Clip>();
+        if (decodeClip(bytes, *c, error)) { c->rms = measureRms(*c); clip = c; }
+        else why = "cannot decode '" + path + "': " + error;
+        std::string().swap(bytes);
+    }
+};
+
+// Reads and decodes the files of a bank on threads of its own while the game goes on. A job belongs to one worker until its index
+// is in `done`; from there it belongs to the main thread, which puts the clips into the sounds (AudioEngine::update).
+struct BankDecode {
+    struct Use { SoundId sound; size_t variation; };
+    struct Job { ClipFile file; std::vector<Use> uses; };
+    std::vector<Job> jobs;
+    FileReader read;
+
+    // Half the cores: the main thread is still starting the game. 0: no threads (WebAssembly).
+    static size_t threads() { return std::min<size_t>((WorkerPool::recommendedWorkers() + 1) / 2, 4); }
+
+    void start() {
+        try {
+            for (size_t i = 0; i < threads(); ++i) workers_.emplace_back([this] { run(); });
+        } catch (...) {
+            if (workers_.empty()) run();   // no thread to be had: decode here
+        }
+    }
+    ~BankDecode() {
+        stop_ = true;
+        for (auto& t : workers_) t.join();
+    }
+    // Main thread: the jobs finished since the last call. `left` = how many are still to come.
+    std::vector<size_t> take(size_t& left) {
+        std::vector<size_t> out;
+        { std::lock_guard lock(mutex_); out.swap(done_); }
+        taken_ += out.size();
+        left = jobs.size() - taken_;
+        return out;
+    }
+
+    size_t pending() const { return jobs.size() - taken_; }
+
+private:
+    void run() {
+        for (size_t i; !stop_ && (i = next_.fetch_add(1)) < jobs.size();) {
+            ClipFile& file = jobs[i].file;
+            if (read(file.path, file.bytes)) file.decode();
+            else file.why = "file not found '" + file.path + "'";
+            std::lock_guard lock(mutex_);
+            done_.push_back(i);
+        }
+    }
+    std::vector<std::thread> workers_;
+    std::atomic<size_t> next_{0};
+    std::atomic<bool> stop_{false};
+    std::mutex mutex_;
+    std::vector<size_t> done_;
+    size_t taken_ = 0;
+};
+
+} // namespace
+
 struct AudioEngine::Impl {
     AudioConfig cfg;
     Mixer mixer;
@@ -100,6 +180,7 @@ struct AudioEngine::Impl {
     std::map<std::string, SoundId, std::less<>> byName;
     std::map<std::string, std::shared_ptr<const Playlist>, std::less<>> music;
     std::vector<std::string> warnings;
+    std::unique_ptr<BankDecode> decoding;   // files of the bank that are not decoded yet
     std::vector<double> lastPlay;
     std::vector<SoundGroupDef> groups;
     std::map<std::string, int, std::less<>> groupByName;
@@ -107,7 +188,8 @@ struct AudioEngine::Impl {
     std::vector<int> lastVariant;
     std::string currentMusic, pendingMusic;
     float intensity = 0;
-    float pendingFade = 0;
+    float pendingFade = 0, pendingAt = 0;
+    bool musicHeld = false;
 
     float bankGain[size_t(Bus::Count)] = {1, 1, 1, 1, 1};
     float bankMaster = 1;
@@ -166,14 +248,25 @@ struct AudioEngine::Impl {
         c.listener = listener;
         mixer.push(std::move(c));
     }
-    void startMusic(const std::string& name, float fade) {
+    void startMusic(const std::string& name, float fade, float at = 0) {
         auto it = music.find(name);
         if (it == music.end() || !mixing()) return;
         MixCmd c;
         c.kind = MixCmd::Music;
         c.playlist = it->second;
         c.fade = fade;
+        c.startAt = at;
         mixer.push(std::move(c));
+    }
+    // Now, or as soon as something mixes and the music is not held any more.
+    void wantMusic(float fade, float at) {
+        if (mixing() && !musicHeld) startMusic(currentMusic, fade, at);
+        else { pendingMusic = currentMusic; pendingFade = fade; pendingAt = at; }
+    }
+    void startPending() {
+        if (pendingMusic.empty() || !mixing() || musicHeld) return;
+        startMusic(pendingMusic, pendingFade, pendingAt);
+        pendingMusic.clear();
     }
 };
 
@@ -251,6 +344,7 @@ void AudioEngine::init(const AudioConfig& cfg) {
 
 void AudioEngine::shutdown() {
     Impl& m = *impl_;
+    m.decoding = nullptr;
     if (m.devOk) ma_device_uninit(&m.dev);   // stops the callback before the mixer goes away
     if (m.ctxOk) ma_context_uninit(&m.ctx);
     if (!m.cfg.capturePath.empty() && !m.capture.empty()) {
@@ -265,6 +359,15 @@ void AudioEngine::shutdown() {
 
 bool AudioEngine::deviceOpen() const { return impl_->devOk; }
 bool AudioEngine::running() const { return impl_->mixing(); }
+#if defined(__EMSCRIPTEN__)
+EM_JS(int, aiverse_web_audio_unlocked, (), {
+    var all = (window.miniaudio && window.miniaudio.devices) || [];
+    return all.some(function (d) { return d && d.webaudio && d.webaudio.state === 'running'; }) ? 1 : 0;
+});
+bool AudioEngine::audible() const { return impl_->devOk && impl_->running && aiverse_web_audio_unlocked() != 0; }
+#else
+bool AudioEngine::audible() const { return impl_->devOk && impl_->running; }
+#endif
 const std::string& AudioEngine::deviceError() const { return impl_->devError; }
 int AudioEngine::sampleRate() const { return impl_->mixer.sampleRate(); }
 
@@ -452,19 +555,57 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
         }
     }
 
-    std::map<std::string, std::shared_ptr<const Clip>> cache; // a file used by several sounds decodes once
-    auto loadClip = [&](const std::string& who, const std::string& path) -> std::shared_ptr<const Clip> {
-        if (auto it = cache.find(path); it != cache.end()) return it->second;
-        std::string bytes, why;
-        std::shared_ptr<const Clip> res;
-        if (!read || !read(path, bytes)) warnings.push_back(who + ": file not found '" + path + "'");
-        else {
-            auto clip = std::make_shared<Clip>();
-            if (decodeClip(bytes, *clip, why)) { clip->rms = measureRms(*clip); res = clip; }
-            else warnings.push_back(who + ": cannot decode '" + path + "': " + why);
+    // Every file is read here, on the caller's thread, and decoded on several cores: a bank of some hundred voices kept
+    // one core busy for seconds on a phone. With AudioConfig::decodeInBackground loading waits for neither: opening the
+    // files of an encrypted pack alone took most of a second there.
+    std::map<std::string, ClipFile> files; // a file used by several sounds decodes once
+    const bool later = impl_->cfg.decodeInBackground && BankDecode::threads() > 0;
+    auto background = std::make_unique<BankDecode>();
+    background->read = read;
+    if (read) {
+        std::vector<std::string> wanted;   // the interface first: its sounds are the first to be asked for
+        for (const bool ui : {true, false})
+            for (auto& [unused, j] : bank["sounds"].members()) {
+                if (!j.isObject() || j.has("generate") || j.has("synth") || (j.getStr("bus") == "ui") != ui) continue;
+                if (j["file"].isString()) wanted.push_back(j.getStr("file"));
+                else if (j["files"].isArray())
+                    for (auto& f : j["files"].items())
+                        if (f.isString()) wanted.push_back(f.str());
+            }
+        std::vector<ClipFile*> batch;
+        WorkerPool pool(!later && wanted.size() > 1 ? WorkerPool::recommendedWorkers(kDecodeWorkers) : 0);
+        auto flush = [&] {
+            pool.parallelFor(batch.size(), [&](size_t i) { batch[i]->decode(); });
+            batch.clear();
+        };
+        for (const std::string& path : wanted) {
+            auto [it, fresh] = files.try_emplace(path);
+            if (!fresh) continue;
+            ClipFile& file = it->second;
+            file.path = path;
+            if (later) {
+                file.job = int(background->jobs.size());
+                background->jobs.push_back({ClipFile{path, {}, nullptr, {}, -1}, {}});
+                continue;
+            }
+            if (!read(path, file.bytes)) { file.why = "file not found '" + path + "'"; continue; }
+            batch.push_back(&file);
+            if (batch.size() >= pool.lanes() * kDecodeBatchPerLane) flush();   // the compressed bank is never in memory as a whole
         }
-        cache[path] = res;
-        return res;
+        flush();
+    }
+    // Adds one file to the variations of a sound: its clip, or an empty place that update() fills when it is decoded.
+    auto addClip = [&](SoundDef& d, SoundId id, const std::string& who, const std::string& path) {
+        auto it = files.find(path);
+        if (it == files.end()) { it = files.try_emplace(path).first; it->second.why = "file not found '" + path + "'"; } // no reader
+        ClipFile& file = it->second;
+        if (file.job >= 0) {
+            background->jobs[size_t(file.job)].uses.push_back({id, d.clips.size()});
+            d.clips.push_back(nullptr);
+            return;
+        }
+        if (!file.why.empty()) warnings.push_back(who + ": " + std::exchange(file.why, {})); // once per file
+        if (file.clip) d.clips.push_back(file.clip);
     };
 
     static const std::set<std::string> kSoundKeys = {"file", "files", "synth", "generate", "volume", "pitch", "bus", "maxInstances", "model",
@@ -545,12 +686,12 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
             d.clips.push_back(clip);
         } else if (j.has("file")) {
             if (!j["file"].isString()) return fail(who + ": \"file\" must be a string");
-            if (auto c = loadClip(who, j.getStr("file"))) d.clips.push_back(c);
+            addClip(d, SoundId(sounds.size()), who, j.getStr("file"));
         } else {
             if (!j["files"].isArray() || j["files"].size() == 0) return fail(who + ": \"files\" must be a non-empty array");
             for (auto& f : j["files"].items()) {
                 if (!f.isString()) return fail(who + ": \"files\" must contain strings");
-                if (auto c = loadClip(who, f.str())) d.clips.push_back(c);
+                addClip(d, SoundId(sounds.size()), who, f.str());
             }
         }
         byName[name] = SoundId(sounds.size());
@@ -589,6 +730,7 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
 
     Impl& m = *impl_;
     m.scripted = scripted;
+    m.decoding = nullptr;   // what is left of the bank before
     m.sounds = std::move(sounds);
     m.byName = std::move(byName);
     m.music = std::move(music);
@@ -604,6 +746,10 @@ bool AudioEngine::loadBank(const Json& bank, const FileReader& read, std::string
     m.env = env;
     m.sendGains();
     m.sendEnv();
+    if (!background->jobs.empty()) {
+        m.decoding = std::move(background);
+        m.decoding->start();
+    }
     for (auto& w : m.warnings) std::fprintf(stderr, "audio: %s\n", w.c_str());
     return true;
 }
@@ -671,7 +817,8 @@ VoiceId AudioEngine::play(SoundId id, const PlayParams& p) {
     Impl& m = *impl_;
     const SoundDef* d = sound(id);
     const bool own = p.clip && !p.clip->pcm.empty() && p.clip->channels >= 1 && p.clip->channels <= 2 && p.clip->sampleRate > 0;
-    if (!d || (d->clips.empty() && !own) || !m.mixing()) return kNoVoice;
+    auto ready = [](const SoundDef& s) { return std::any_of(s.clips.begin(), s.clips.end(), [](const auto& c) { return c != nullptr; }); };
+    if (!d || (!own && !ready(*d)) || !m.mixing()) return kNoVoice;
     double& last = m.lastPlay[size_t(id)];
     if (m.time - last < double(d->cooldown)) return kNoVoice;
     for (int g : d->groups) if (m.time - m.lastGroupPlay[size_t(g)] < double(m.groups[size_t(g)].cooldown)) return kNoVoice;
@@ -693,7 +840,7 @@ VoiceId AudioEngine::play(SoundId id, const PlayParams& p) {
     auto pushVoice = [&](SoundId sid, MixCmd::Role role) {
         const SoundDef& s = *sound(sid);
         const bool generated = own && sid == id;
-        if (s.clips.empty() && !generated) return;
+        if (!generated && !ready(s)) return;
         int variant = 0;
         if (generated) {
             // the generated clip replaces the variations
@@ -704,6 +851,8 @@ VoiceId AudioEngine::play(SoundId id, const PlayParams& p) {
             if (variant == prev) variant = (variant + 1) % int(s.clips.size());
             prev = variant;
         }
+        // a variation that is still being decoded: the next one that is there
+        while (!generated && !s.clips[size_t(variant)]) variant = (variant + 1) % int(s.clips.size());
         MixCmd c;
         c.kind = MixCmd::Play;
         c.id = vid;   // both halves of a near/far pair answer to the same voice id
@@ -887,22 +1036,30 @@ bool AudioEngine::replaceMusic(std::string_view name, MusicHandle playlist, floa
     auto it = m.music.find(name);
     if (it == m.music.end() || !playlist || playlist->name != name) return false;
     it->second = std::move(playlist);
-    if (m.currentMusic == name) {
-        if (m.mixing()) m.startMusic(m.currentMusic, fade);
-        else { m.pendingMusic = m.currentMusic; m.pendingFade = fade; }
-    }
+    if (m.currentMusic == name) m.wantMusic(fade, 0);
     return true;
 }
 
-bool AudioEngine::playMusic(std::string_view name, float fade) {
+bool AudioEngine::playMusic(std::string_view name, float fade, float startAt) {
     Impl& m = *impl_;
     auto it = m.music.find(name);
     if (it == m.music.end()) return false;
     if (m.currentMusic == name) return true;
     m.currentMusic = std::string(name);
-    if (m.mixing()) m.startMusic(m.currentMusic, fade);
-    else { m.pendingMusic = m.currentMusic; m.pendingFade = fade; }
+    m.wantMusic(fade, std::isfinite(startAt) ? std::max(0.0f, startAt) : 0.0f);
     return true;
+}
+
+void AudioEngine::holdMusic() { impl_->musicHeld = true; }
+bool AudioEngine::musicHeld() const { return impl_->musicHeld; }
+
+void AudioEngine::releaseMusic(float fade, float startAt) {
+    Impl& m = *impl_;
+    if (!m.musicHeld) return;
+    m.musicHeld = false;
+    m.pendingFade = fade;
+    m.pendingAt = std::isfinite(startAt) ? std::max(0.0f, startAt) : 0.0f;
+    m.startPending();
 }
 
 void AudioEngine::stopMusic(float fade) {
@@ -983,7 +1140,7 @@ void AudioEngine::setPaused(bool p) {
         m.sendListener();
         m.sendEnv();
         m.sendGroups();
-        if (!m.pendingMusic.empty()) { m.startMusic(m.pendingMusic, m.pendingFade); m.pendingMusic.clear(); }
+        m.startPending();
         setMusicIntensity(m.intensity);
         const float g = m.musicGain;
         m.musicGain = -1;
@@ -1027,10 +1184,27 @@ void AudioEngine::loadSettings(const std::string& text) {
     m.sendEnv();
 }
 
+size_t AudioEngine::soundsDecoding() const { return impl_->decoding ? impl_->decoding->pending() : 0; }
+
 void AudioEngine::update(double dt) {
     Impl& m = *impl_;
+    if (m.decoding) {
+        size_t left = 0;
+        for (size_t i : m.decoding->take(left)) {
+            auto& [file, uses] = m.decoding->jobs[i];
+            for (const auto& use : uses) {
+                auto& clips = m.sounds[size_t(use.sound)].clips;
+                if (use.variation < clips.size() && !clips[use.variation]) clips[use.variation] = file.clip;
+            }
+            if (!file.why.empty() && !uses.empty()) {
+                m.warnings.push_back("sound '" + m.sounds[size_t(uses[0].sound)].name + "': " + file.why);
+                std::fprintf(stderr, "audio: %s\n", m.warnings.back().c_str());
+            }
+        }
+        if (left == 0) m.decoding = nullptr;
+    }
     m.time += std::max(0.0, dt);
-    if (!m.pendingMusic.empty() && m.mixing()) { m.startMusic(m.pendingMusic, m.pendingFade); m.pendingMusic.clear(); }
+    m.startPending();
     if (!m.pendingStarts.empty()) { // starts the mixer has applied are reported by its status
         uint64_t applied = 0;
         m.mixer.status(m.status, applied);

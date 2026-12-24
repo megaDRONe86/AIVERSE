@@ -516,8 +516,8 @@ view.on_frame(function(dt) end)            -- dt in seconds (float)
 View scripts are presentation: floats are fine, `game.*` queries work, actions don't exist.
 `view.screen()` tells what the host shows over the match: `"playing"`, `"paused"` (the pause screen: the simulation
 does not tick, view scripts keep running, so a game can draw its own pause panel) or `"over"` (the match has ended). Their
-outputs are requests the host shows: `view.notice(text)`, `view.effect(name, x, z[, y])` (particle
-effect of `fx/`), `view.sound(name, x, z)`, and script commands as the local player
+outputs are requests the host shows: `view.notice(text)`, `view.effect(name, x, z[, y[, dx, dy, dz]])` (particle
+effect of `fx/`, turned to the direction like a muzzle effect; up without one), `view.sound(name, x, z)`, and script commands as the local player
 (`view.send(id, args)`, above). They never change the simulation directly, so they don't need the
 determinism rules.
 
@@ -545,6 +545,7 @@ the battle. Presentation only, never part of the simulation.
 | `sound.silence(id [, fade])` | the character stops talking and drops its queued lines |
 | `sound.prepare(text, {voice, seed, speaker})` → ready | renders a line of a `"neural"` voice ahead (the next dialogue lines) so the later `sound.say` with the same voice / seed / speaker starts at once; true when it can already play (any other voice: always). A `say` of a neural line that is not rendered yet returns nil and plays when ready (a speaker's line counts in `queued`) |
 | `sound.captions()` → `{{speaker, label, text, before, word, after, time, seconds}, ...}` | subtitles: every speaker line playing now, oldest first, split around the spoken word |
+| `haptics.play(effect [, scale])`, `haptics.available()`, `haptics.enabled()` | vibration of phones and gamepads by effect name ([docs/haptics.md](haptics.md)); data model switch `hapticsOn` |
 | `sound.available()`, `sound.trace(text)` | a mixer runs; `trace` prints `audio\| text` on stdout when `AIVERSE_AUDIO_LOG=1` (tools compare a game's sound decisions) |
 
 **One mixer for menus and matches: `view.ui_call(name, ...)`** → `ok, results...` calls the client UI Lua's global function
@@ -664,7 +665,7 @@ rules JSON, so the simulation needs no file access. Lua 5.4.7 is vendored in `th
 
 `view.render_texture{width,height}` creates a persistent mask canvas; `view.paint_layer{bounds,
 texture?,color?,...}` displays a canvas over terrain (or creates its own). `:stroke(x0,z0,x1,z1,
-{radius,softness})`, `:clear()` and `:destroy()` operate on manual canvases. An optional
+{radius,softness})`, `:erase(...)` with the same arguments, `:clear()` and `:destroy()` operate on manual canvases. An optional
 `source="territory",owner=N` derives the mask from visible ownership. These APIs are presentation-only;
 see [render-texture.md](render-texture.md) for examples, limits, lifetime and backend conventions.
 
@@ -690,7 +691,10 @@ as on a phone). A map-drag also reports `touch` (the drag
 is a touch, not the mouse) and `sx`, `sy` (the pointer in window points). `view.set_map_drag_offset(dx, dy)`
 (window points, reset when a map-drag starts) moves the point the drag aims at: the ground point (`x`, `z`)
 and the release tap are taken at the pointer + (dx, dy), while `overWorld` and the release over the UI stay
-the pointer's own — e.g. aim above a finger so the target is not under it.
+the pointer's own — e.g. aim above a finger so the target is not under it. `view.set_cursor(name)` picks the mouse pointer until the next
+call: a state of game.json `cursors`, or `"none"` for no pointer at all (what a script draws in its place is in step with the frame, the
+system's pointer runs a frame or two ahead of it); `nil` gives the choice back to the client, and so does a new match. Test:
+`view_set_cursor_name`.
 
 The client data-model callback `skill_drag(actionId, progress)` starts a point-target
 HUD drag on `mousedown` for an enabled action with nonnegative progress (the support
@@ -732,6 +736,25 @@ end
 view.set_camera{x = x, z = z}
 ```
 
+`view.muzzle(e [, target [, barrel]])` returns where the next shot of a drawn unit or structure leaves its picture and
+which way it goes: `x, z, y, dx, dy, dz` in the order of `view.effect`, so a flash at the barrel is one line. The point is the
+sprite's `muzzle` (of its `head`, if that has one) or the model's muzzle node. With a `target` the side of the picture that faces it
+is taken and the direction runs from the barrel to the target's `body` point as it is seen on the screen; without one it is the
+facing. `barrel` counts from 1 and picks one of several (without it they take turns). `view.body(e [, attacker])` returns `x, z, y` of the
+point where a hit lands (`body`, scattered by `bodySpread` for this attacker), also for a second after `e` is gone. Both return `nil` for
+what is not drawn, is hidden or has no such point: fall back to `view.visual_position` or the event's position.
+
+```lua
+view.on("attack", function(ev)   -- an instant weapon: the flash, and the hit where the body is seen
+  local x, z, y, dx, dy, dz = view.muzzle(ev.unit, ev.other)
+  if x then view.effect("flash", x, z, y, dx, dy, dz) end
+  x, z, y = view.body(ev.other, ev.unit)
+  if x then view.effect("hit", x, z, y) end
+end)
+```
+
+Tests: `view_shot_points_and_effect_direction`, `sprite_muzzles_heads_and_turning_guns`.
+
 If movement uses a custom velocity, sample `game.pos(hero)` only when
 `game.tick()` changes. Divide the displacement by the elapsed tick count
 over `game.tick_rate()`. Hold this velocity between ticks and reset the
@@ -757,13 +780,15 @@ coordinates (e.g. ground coordinates under an orthographic camera, whose ground-
 `view.to_screen` calls give it) and redraws the same table every frame without rebuilding it when only the camera moves
 — the result equals the same sum written in Lua. OpenWar's nuclear scorch uses it. Test: `view_draw_transform`.
 
-`view.draw_ground(verts [, {image = "ui/x.png", layer = 0}])` is the world-space counterpart for marks lying on the
+`view.draw_ground(verts [, {image = "ui/x.png", layer = 0, at = {x, z}}])` is the world-space counterpart for marks lying on the
 map: each vertex is `x, y, z, rgba` (with `image`: `x, y, z, u, v, rgba`) in world units (`y` up, absolute height —
 put it a few hundredths above the ground). The triangles are drawn inside the 3D scene after the opaque and
 translucent meshes, depth tested without depth writes and with a small bias towards the camera, so units and buildings
 standing on a mark hide it (the screen canvas above draws over them). Batches are sorted by `layer`, then call order;
 same image and layer merge; a batch with `layer < 0` is drawn right after the ground's own layers, under the sprites
-(stains, marks under soldiers); one frame only; the texture alpha below .02 is cut (vertex alpha is free). Same limits and
+(stains, marks under soldiers). With `at = {x, z}` a batch is no mark but a picture that stands on the map at that point: it takes its
+turn among the 2D sprites as a sprite standing there would (`layer` does not count), so a fire on a building lies over the building and
+behind the soldiers in front of it; a game without 2D sprites draws it with the marks of layer 0. One frame only; the texture alpha below .02 is cut (vertex alpha is free). Same limits and
 errors as `view.draw` (1048576 vertices a frame). Client only; presentation only (`modules/rts/view/GameGroundCanvas.*`).
 OpenWar draws its ground ability areas, railways and nuclear target rings with it, as Unity's ground canvases under
 the units. Test: `view_draw_ground_world_triangles`.
@@ -801,29 +826,35 @@ on the local machine only:
 | field | meaning (default) |
 |---|---|
 | `scale` | number or `{x, y, z}`: multiplies the model in its own axes about its ground point (1) |
-| `lift` | world units the model is raised along its up (negative: lowered); the ground shadow stays (0) |
+| `lift` | world units the model is raised along its up (negative: lowered); the ground shadow stays (0). A 2D sprite goes up its own picture and keeps its place among the others: a soldier that jumps is still drawn over the one behind him (`offset` moves the place too) |
+| `offset` | `{x, z}` cells: everything that is drawn of the entity (model or sprite, shadow, muzzle and body points, bars, picking) stands that far from its place in the simulation (0, 0). A recoil, a hover, a step aside; keep it small, distances and hits do not follow |
 | `pitch`, `roll` | degrees the model tilts on top of its facing, about its origin (lift included): `pitch` > 0 lowers the nose, `roll` > 0 raises the right side; applied roll first, then pitch, then the facing (Unity's `Euler(pitch, yaw, roll)`), so a flyer can dive and bank while `game.set_facing` / its movement turn it; the sun shadow follows, the `groundShadow` image does not; 3D models only (0, 0) |
 | `corpse_age` | seconds since the death on the script's own clock: the corpse (death clip, fall, sink, `corpseFade`) shows that moment and stays while it is below the type's `corpse` (a paused match holds a dying model like Unity's frozen `Elapsed`); an entity removed without a death event (`game.kill(h, true)`, or a death in a frame that ran several ticks) becomes a corpse when its values carry `corpse_age`; `false`: the view's frame clock again (unset) |
 | `opacity` | 0..1: below .99 the model is drawn in the blended pass (sorted back to front, no shadow-map casting) and still writes depth, so the ground layers drawn after that pass (paint layers, `draw_ground`, sprites) stay behind it; 0 draws nothing (1) |
 | `tint` | `{r, g, b}` multiplies the surface colour (1, 1, 1) |
+| `outline` | `{r, g, b, width}`: a 2D sprite gets an outline of its own shape in that colour, `width` cells thick, under the picture and whatever stands on it (a head that turns). It keeps its colour in the dark, casts no shadow, fades with `opacity`, and `time` eases it in and out; width 0: none. Twelve more quads for a sprite that has one, nothing for the others (0, 0, 0, 0) |
 | `team_mix` | `{r, g, b, amount}`: the team colour moves towards rgb by amount, in display space, before it is applied to the team-coloured surfaces (Unity's `Color.Lerp` of a `_BaseColor`) (amount 0) |
 | `team_glow` | emission of the team colour on team-coloured surfaces: `team * team_glow` in display space (0) |
 | `shadow` | 0..1: the type's `groundShadow` image (and the air blob) fades by `opacity * shadow` (1) |
 | `shadow_scale` | number or `{x, y, z}`: size of the `groundShadow` image; by default it follows `scale`; `false` makes it follow again |
+| `action` | the clip a 2D sprite shows, whatever its entity does and however it shoots: `"idle"`, `"move"`, `"attack"`, `"work"`, `"build"`, `"die"` of its `sprite.actions` (a clip the sprite does not have falls back as usual); `false`: what the entity does again. Changes at once, `time` does not apply. A unit that never works can keep a clip of the view's own under `"work"`: soldiers that cheer when the match is over (unset) |
 | `time`, `ease` | seconds to ease from the values drawn now to the new ones (frame time, also while paused; default 0 = at once) and `"linear"` / `"smooth"` (smoothstep) |
 
 Fields left out keep their current target. `view.entity_fx(h)` returns the values drawn now (`scale`, `tint`,
-`team_mix`, `shadow_scale` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
+`team_mix`, `shadow_scale`, `offset`, `outline` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
 a bad field raises an error and changes nothing. The values follow the entity's interpolated position and facing, its
 attachments, effect anchors, selection outline (faded with it) and, when it dies, its corpse (death clip / fall / fade)
 for up to 10 s after it left the simulation; then they are dropped. They apply on every backend (GL / GLSL and Metal
 share the model shaders: `ModelDraw::tint.w`, `teamGlow` = instance `draw.w`), on planets, and to 2D sprites (`scale`
 x = width, y = height, `opacity`, and since 2026-12-21 `tint`, which multiplies the sprite's vertex colour with each
-channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened). Scripts that run per frame can also set values every frame from their own clock
+channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened; to pick one out use `outline`). Scripts that run per frame can also set values every frame from their own clock
 (OpenWar computes Unity's per-tick curves from the match time it publishes in `state`). Presentation only: the
 simulation and its checksum never see them; the headless server has no view scripts. Store: `engine/view/game/EntityFx.h`
 (`ViewScripts::entityFx()` -> `GameScene::entityFx`, client and editor play-test). Tests: `view_entity_fx_script_api`,
 `view_entity_fx_renders_scaled_translucent`, `view_entity_fx_ground_shadow`, `view_entity_fx_pitch_roll`.
+
+`view.hold_corpses(on)` keeps what has fallen on the field: a dead 2D sprite stays on the last frame of its `die` clip instead of fading after
+`corpseTime` (a result screen that waits for the player's tap). `false`: each fades from then on; another match begins with it off. Presentation only.
 
 View script budget: every handler call (`view.on`, `view.on_frame`, `ui.on`) has its own budget of 5,000,000 VM
 instructions (the C functions it calls are not counted), so one heavy handler never starves the others in that frame.

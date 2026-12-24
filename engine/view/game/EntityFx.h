@@ -18,12 +18,16 @@ namespace aiverse::game {
 
 // The drawn values. Defaults = no change.
 struct EntityFxValues {
-    enum : int { kScale = 0, kOpacity = 3, kTint = 4, kTeamMix = 7, kTeamGlow = 11, kShadow = 12, kShadowScale = 13, kLift = 16, kCorpseAge = 17, kPitch = 18, kRoll = 19, kKeepShadow = 20, kHitFlash = 21, kCount = 22 };
-    float v[kCount] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, -1, 0, 0, 0, 1};   // corpse age -1: the view's own clock; pitch / roll in degrees
+    enum : int { kScale = 0, kOpacity = 3, kTint = 4, kTeamMix = 7, kTeamGlow = 11, kShadow = 12, kShadowScale = 13, kLift = 16, kCorpseAge = 17, kPitch = 18, kRoll = 19, kKeepShadow = 20, kHitFlash = 21, kOffset = 22, kAction = 24, kOutline = 25, kCount = 29 };
+    float v[kCount] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, -1, 0, 0, 0, 1, 0, 0, -1, 1, 1, 1, 0};   // corpse age -1: the view's own clock; pitch / roll in degrees; offset x, z in cells; action -1: what the entity does; outline r, g, b and its width in cells (0: none)
     float scale(int axis) const { return v[kScale + axis]; }
     float opacity() const { return v[kOpacity]; }
+    int action() const { return int(v[kAction]); }   // an index into kEntityFxActions, or -1
     bool identity() const { static const EntityFxValues d; for (int i = 0; i < kCount; ++i) if (v[i] != d.v[i]) return false; return true; }
 };
+
+// the clips a 2D sprite can be told to show ("action"): the order of SpriteAction in Game2DView.h
+inline constexpr const char* kEntityFxActions[] = {"idle", "move", "attack", "work", "build", "die"};
 
 struct EntityFxEntry {
     EntityFxValues from, to;       // easing from -> to over `time` seconds (time 0: `to` at once)
@@ -38,6 +42,7 @@ struct EntityFxEntry {
         if (ease == 1) t = t * t * (3 - 2 * t);
         EntityFxValues o;
         for (int i = 0; i < EntityFxValues::kCount; ++i) o.v[i] = from.v[i] + (to.v[i] - from.v[i]) * t;
+        o.v[EntityFxValues::kAction] = to.v[EntityFxValues::kAction];   // another clip at once: there is nothing between two of them
         return o;
     }
 };
@@ -66,6 +71,7 @@ struct EntityFxStore {
     std::map<std::string,std::shared_ptr<const AnimationDefinition>> animationDefinitions;
     view::SceneRows<EntityAnimationEntry> animations;
     view::SceneRows<EntityFxEntry> entries;
+    bool holdCorpses = false;   // view.hold_corpses: what has fallen stays as it lies (2D sprites)
     // The values to draw for an entity (with the shadow scale resolved); false = none (draw unchanged).
     bool lookup(uint64_t entity, EntityFxValues& out) const {
         const auto* entry = entries.get(entity);

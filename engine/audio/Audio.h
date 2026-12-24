@@ -112,7 +112,7 @@ struct SoundGroupDef {
 
 struct SoundDef {
     std::string name;
-    std::vector<std::shared_ptr<const Clip>> clips;  // variations, one picked per play
+    std::vector<std::shared_ptr<const Clip>> clips;  // variations, one picked per play; null = not decoded yet (decodeInBackground)
     float volume = 1.0f;
     float pitchMin = 1.0f, pitchMax = 1.0f;
     Bus bus = Bus::Sfx;
@@ -175,6 +175,9 @@ struct AudioConfig {
     int periodMs = 0;        // 0 = backend default (~10 ms; web: 60 ms -> 4096 frames, see AudioEngine::init)
     bool reverb = true;      // distance reverb (switch off on the weakest devices)
     bool nullBackend = false; // real audio thread without hardware (CI): miniaudio's null device
+    bool decodeInBackground = false; // loadBank returns before the sound files are read and decoded: a sound is silent until its
+                              // clip is there (update() adds them and reports a missing file). The bank's FileReader is
+                              // then called from other threads. Ignored where there are no threads (web).
     std::string capturePath;  // debug: record everything the device plays into this WAV on shutdown
 };
 
@@ -192,6 +195,7 @@ public:
     void init(const AudioConfig& cfg = {});
     void shutdown();
     bool deviceOpen() const;
+    bool audible() const;    // the device plays and is heard: a browser keeps a page silent until it is touched
     bool running() const;    // commands reach a mixer (a device plays, or render() drives an offline engine)
     const std::string& deviceError() const;
     int sampleRate() const;
@@ -204,6 +208,7 @@ public:
     SoundId find(std::string_view name) const;
     const SoundDef* sound(SoundId id) const;
     size_t soundCount() const;
+    size_t soundsDecoding() const;   // files still to come (AudioConfig::decodeInBackground)
     int findGroup(std::string_view name) const;   // -1 if unknown
     const SoundGroupDef* group(int index) const;
     size_t groupCount() const;
@@ -265,9 +270,14 @@ public:
     float audibility(SoundId id, float x, float y, float z) const;
 
     // ---- music (named playlists from the bank's "music" section, crossfaded)
-    bool playMusic(std::string_view name, float fadeSeconds = 1.5f);
+    bool playMusic(std::string_view name, float fadeSeconds = 1.5f, float startAt = 0);   // startAt: seconds into its first track
     void stopMusic(float fadeSeconds = 1.5f);
     const std::string& currentMusic() const;
+    // While the music is held, playMusic / stopMusic only remember what was asked for last: somebody else plays for now (the web
+    // page while the game is loading, platform::hostMusic). releaseMusic starts it.
+    void holdMusic();
+    bool musicHeld() const;
+    void releaseMusic(float fadeSeconds, float startAt = 0);
     bool musicHasLayers(std::string_view name) const;
     // Adaptive music: 0..1 (smoothed over ~1.5 s). Layers fade in as it passes their "intensity".
     void setMusicIntensity(float v);

@@ -70,7 +70,9 @@ public:
     using NodeFn = std::function<bool(Entity,const std::string&,render::mat4&)>;
     void setNodeFn(NodeFn fn) { node_=std::move(fn); }
     void setProjectilePointFn(std::function<bool(Entity,fx::float3&)> fn) { projectilePoint_=std::move(fn); }
-    void setAttackOriginFn(std::function<bool(Entity,fx::float3&,fx::float3&)> fn) { attackOrigin_=std::move(fn); }
+    // Where the shots of `source` leave it and which way (GameView::muzzleOf); `target` may be invalid.
+    using AttackOriginFn = std::function<bool(Entity source,Entity target,fx::float3& pos,fx::float3& dir)>;
+    void setAttackOriginFn(AttackOriginFn fn) { attackOrigin_=std::move(fn); }
     // Sprites (GameView::bodyOf): where a hit lands on its target; a hit binding without a node plays there.
     using BodyPointFn = std::function<bool(Entity target,Entity attacker,fx::float3& out)>;
     void setBodyPointFn(BodyPointFn fn) { bodyPoint_=std::move(fn); }
@@ -139,7 +141,7 @@ private:
     std::shared_ptr<Collector> collector_;
     std::function<float(float, float)> height_;
     std::function<bool(Entity,fx::float3&)> projectilePoint_;
-    std::function<bool(Entity,fx::float3&,fx::float3&)> attackOrigin_;
+    AttackOriginFn attackOrigin_;
     BodyPointFn bodyPoint_;
     std::function<fx::float4(int)> playerColor_;
     PlaceFn place_;

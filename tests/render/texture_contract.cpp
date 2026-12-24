@@ -1,4 +1,5 @@
 #include "engine/gfx/Gfx.h"
+#include "engine/gfx/TextureFit.h"
 #include <limits>
 #include <cstdio>
 
@@ -240,6 +241,21 @@ int main() {
     footprint.sampleCount = 16;
     check(estimateTextureFootprint(footprint) == 0,
           "overflow-safe allocation estimate");
+    // a picture the device refuses goes up at half its size (TextureFit.h)
+    const uint8_t picture[] = {200, 100, 0, 255,  0, 0, 0, 0,     10, 20, 30, 255,  30, 40, 50, 255,  7, 7, 7, 9,
+                               200, 100, 0, 255,  0, 0, 0, 0,     10, 20, 30, 255,  30, 40, 50, 255,  7, 7, 7, 9};
+    const std::vector<uint8_t> half = halvedRgba8(picture, 5, 2);
+    check(half.size() == 8 && half[0] == 200 && half[1] == 100 && half[2] == 0 && half[3] == 128,
+          "half: an empty neighbour takes alpha, not colour");
+    check(half[4] == 20 && half[5] == 30 && half[6] == 40 && half[7] == 255, "half: the average of four");
+    const std::vector<uint8_t> line = halvedRgba8(picture, 1, 1);
+    check(line.size() == 4 && line[0] == 200 && line[3] == 255, "half: one pixel stays one");
+    d = size2D(8384, 261); d.data = picture;
+    check(canHalve(d), "half: a colour picture");
+    d.renderTarget = true;
+    check(!canHalve(d), "half: never what is drawn into");
+    d = size2D(8384, 261);
+    check(!canHalve(d), "half: never without its pixels");
     std::printf("Texture descriptor contract: %d failures\n", failures);
     return failures ? 1 : 0;
 }

@@ -5,13 +5,53 @@
 #include "../../platform/Platform.h"
 #include "../../render/TextureCache.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
 namespace aiverse::game {
 namespace {
+// landSmooth: the outline of the land as the half level of the cells blurred by a Gaussian (kLandBlur cells): corners round
+// off, straight edges stay where they are. Only the cells beside the edge are cut up; the mesh is built once per map.
+constexpr float kLandBlur=0.62f;
+constexpr int kLandCut=3;                       // pieces a side of such a cell
+constexpr float kSparseNoise=0.35f;             // up to this edge noise a mask of 0 stays under its 1/2 threshold, soft edge included
+bool landCell(const MapGrid& g,int w,int h,int x,int y){
+    x=std::clamp(x,0,w-1);y=std::clamp(y,0,h-1);return (g.flags[size_t(y*w+x)]&kCellGround)!=0;
+}
+bool nearLandEdge(const MapGrid& g,int w,int h,int x,int y){
+    const bool land=landCell(g,w,h,x,y);
+    for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)if(landCell(g,w,h,x+dx,y+dy)!=land)return true;
+    return false;
+}
+float landValue(const MapGrid& g,int w,int h,float x,float y){
+    const auto share=[](float cell,float at){const auto phi=[](float v){return 0.5f*std::erf(v/(kLandBlur*1.41421356f));};return phi(cell+1-at)-phi(cell-at);};
+    const int cx=int(std::floor(x)),cy=int(std::floor(y));
+    float sum=0,all=0;
+    for(int j=cy-2;j<=cy+2;++j)for(int i=cx-2;i<=cx+2;++i){
+        const float k=share(float(i),x)*share(float(j),y);all+=k;if(landCell(g,w,h,i,j))sum+=k;
+    }
+    return sum/all-0.5f;
+}
+// Calls quad(a,b,c,d) with the pieces of cell x, y that are land, in the winding of the whole cells.
+template<class Quad> void smoothLandCell(const MapGrid& g,int w,int h,int x,int y,Quad quad){
+    using P=std::array<float,2>;
+    for(int j=0;j<kLandCut;++j)for(int i=0;i<kLandCut;++i){
+        const float s=1.f/kLandCut,x0=float(x)+float(i)*s,y0=float(y)+float(j)*s;
+        const P c[4]={{x0,y0},{x0,y0+s},{x0+s,y0+s},{x0+s,y0}};
+        float v[4];for(int k=0;k<4;++k)v[k]=landValue(g,w,h,c[k][0],c[k][1]);
+        P out[8];int n=0;
+        for(int k=0;k<4;++k){
+            const int q=(k+1)%4;
+            if(v[k]>=0)out[n++]=c[k];
+            if((v[k]>=0)!=(v[q]>=0)){const float t=v[k]/(v[k]-v[q]);out[n++]={c[k][0]+(c[q][0]-c[k][0])*t,c[k][1]+(c[q][1]-c[k][1])*t};}
+        }
+        for(int k=1;k+1<n;k+=2)quad(out[0],out[k],out[k+1],out[std::min(k+2,n-1)]);
+    }
+}
 // Manual mask surface. U0: vp; bounds (x, z, w, h); color; style (opacity, border); image (x textured, y repeats per
-// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (alpha), tex1: the
+// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (white painted
+// over nothing, black where it was erased again: the mask is the smaller of red and alpha), tex1: the
 // layer's tiled image (repeat + mipmaps; the mask again when the layer has none). The edge noise is two octaves of
 // world-anchored value noise added to the mask before its 1/2 threshold (render::PaintLayer::edgeNoise).
 const char* vs=R"(
@@ -28,7 +68,7 @@ float paintNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
  return mix(mix(paintHash(i),paintHash(i+vec2(1,0)),f.x),mix(paintHash(i+vec2(0,1)),paintHash(i+vec2(1,1)),f.x),f.y);}
 void main(){
  if(any(lessThan(uv,vec2(0)))||any(greaterThan(uv,vec2(1))))discard;
- float v=texture(tex0,uv).a;
+ vec4 mask=texture(tex0,uv);float v=min(mask.r,mask.a);
  if(image.z>0.0){vec2 q=world*image.w;v+=(paintNoise(q)*0.65+paintNoise(q*2.31+vec2(17.0,5.0))*0.35-0.5)*2.0*image.z;}
  float aa=max(fwidth(v),0.015);
  float fill=smoothstep(0.5-aa,0.5+aa,v);
@@ -48,7 +88,7 @@ vertex Out vs_main(In i [[stage_in]],constant U& u [[buffer(1)]]){Out o;o.uv=(i.
 fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d<float> tex0 [[texture(0)]],sampler s [[sampler(0)]],
                         texture2d<float> tex1 [[texture(1)]],sampler s1 [[sampler(1)]]){
  if(any(i.uv<float2(0))||any(i.uv>float2(1)))discard_fragment();
- float v=tex0.sample(s,i.uv).a;
+ float4 mask=tex0.sample(s,i.uv);float v=min(mask.r,mask.a);
  if(u.image.z>0){float2 q=i.world*u.image.w;v+=(paintNoise(q)*0.65f+paintNoise(q*2.31f+float2(17,5))*0.35f-0.5f)*2*u.image.z;}
  float aa=max(fwidth(v),0.015f);
  float fill=smoothstep(0.5f-aa,0.5f+aa,v);float edge=1-smoothstep(u.style.y,u.style.y+aa,abs(v-0.5f));
@@ -290,6 +330,14 @@ fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d
 }
 )");
 }
+void markPaintedBlocks(std::vector<uint8_t>& painted,int bw,int bh,const render::PaintLayer& p,const render::RenderTexture::Stroke& s,int tw,int th){
+ if(bw<1||bh<1||tw<1||th<1||painted.size()<size_t(bw)*bh)return;
+ const float rx=s.radius*float(th)/tw+2.f/tw,ry=s.radius+2.f/th;
+ const auto block=[](float v,int n){return int(std::clamp(v/kPaintBlock,0.f,float(n-1)));};
+ const int x0=block(p.x+(std::min(s.ax,s.bx)-rx)*p.w,bw),x1=block(p.x+(std::max(s.ax,s.bx)+rx)*p.w,bw);
+ const int y0=block(p.z+(std::min(s.ay,s.by)-ry)*p.h,bh),y1=block(p.z+(std::max(s.ay,s.by)+ry)*p.h,bh);
+ for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x)painted[size_t(y)*bw+x]=1;
+}
 namespace {
 // ArmyUnitModelLayer.BuildCoastDistance: chamfer distance (1, 1.414214) to the sea / land edge in texels, negative on
 // land, 3x3 (1 2 1) smoothing of the staircase, stored as .5 + d / 64 (clamped) in R.
@@ -462,7 +510,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
     }
     float& v=l.value[i];v+=std::clamp(l.target[i]-v,-dt*5,dt*5);
     uint8_t a=uint8_t(std::clamp(v*255,0.f,255.f)+0.5f);
-    if(a!=l.bytes[size_t(i)*4+3]){l.bytes[size_t(i)*4+3]=a;x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
+    if(a!=l.bytes[size_t(i)*4+3]){l.bytes[size_t(i)*4]=l.bytes[size_t(i)*4+3]=a;x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);}
    }
    l.revision=revision_;
    // A previously failed partial upload left the CPU bytes newer than
@@ -473,15 +521,18 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
     l.uploadRetry=!l.canvas.upload(x0,y0,x1-x0+1,y1-y0+1,
                   l.bytes.data()+size_t(y0*w_+x0)*4,w_*4);
   }else{
+   const int bw=(w_+kPaintBlock-1)/kPaintBlock,bh=(h_+kPaintBlock-1)/kPaintBlock;
+   if(p.clear||l.painted.empty()){l.painted.assign(size_t(bw)*bh,0);l.paintedAnywhere=false;}
    if(p.clear)l.canvas.clear();
    if(p.copyFrom){
     auto it=layers_.find(p.copyFrom);
     if(it==layers_.end() ||
        !l.canvas.blit(it->second.canvas.handle()))
      continue; // retry copy next frame, before accepting later strokes
-    p.copyFrom=0;
+    p.copyFrom=0;l.paintedAnywhere=true;
    }
-   for(auto& stroke:p.strokes)l.canvas.stroke(stroke);
+   for(auto& stroke:p.strokes)if(l.canvas.stroke(stroke))
+    markPaintedBlocks(l.painted,bw,bh,p,stroke,l.canvas.width(),l.canvas.height());
   }
   p.clear=false;p.strokes.clear();
   if(!l.canvas.flushChecked())continue; // retry authored strokes next frame
@@ -491,15 +542,27 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
   if(!sample.valid())continue;
   // Rebuild only if the visibility/land mask changes; terrain geometry itself is stable.
   // Small flat maps share a single surface draw per layer.
+  // A manual layer draws only the blocks a brush has reached: what covers a corner of a big map costs that corner.
+  const bool sparse=!field&&!p.textureId&&!l.paintedAnywhere&&p.edgeNoise<=kSparseNoise;
+  const int blocksW=(w_+kPaintBlock-1)/kPaintBlock;
   uint64_t key=kFnv64Offset;
   for(size_t i=0;i<g.flags.size();++i)key=fnvMix64(key,uint64_t(g.flags[i]) | (uint64_t(!vision||(i<vision->size()&&(*vision)[i]>0))<<8));
-  if(key!=l.meshKey||!l.mesh.vb.valid()){
+  if(sparse)for(uint8_t b:l.painted)key=fnvMix64(key,b);
+  if(key!=l.meshKey){   // (an empty mesh has its key too: it is not built again every frame)
   render::MeshBuilder mb;
   for(int y=0;y<h_;++y)for(int x=0;x<w_;++x){
-   int i=y*w_+x;if(p.landOnly&&!(g.flags[i]&kCellGround))continue;
+   int i=y*w_+x;
+   if(sparse&&!l.painted[size_t(y/kPaintBlock)*blocksW+x/kPaintBlock])continue;
+   const bool edge=p.landOnly&&p.landSmooth&&nearLandEdge(g,w_,h_,x,y);
+   if(p.landOnly&&!edge&&!(g.flags[i]&kCellGround))continue;
    if(vision&&(size_t(i)>=vision->size()||(*vision)[i]==0))continue;
    if(x+1<p.x||y+1<p.z||x>p.x+p.w||y>p.z+p.h)continue;
    auto point=[&](float xx,float zz){return render::float3{xx,view.heightAt(g,xx,zz)+p.lift,zz};};
+   if(edge){
+    smoothLandCell(g,w_,h_,x,y,[&](const std::array<float,2>& a,const std::array<float,2>& b,const std::array<float,2>& c,const std::array<float,2>& d){
+     mb.quad(point(a[0],a[1]),point(b[0],b[1]),point(c[0],c[1]),point(d[0],d[1]));});
+    continue;
+   }
    mb.quad(point(float(x),float(y)),point(float(x),float(y+1)),point(float(x+1),float(y+1)),point(float(x+1),float(y)));
   }
   // Upload the replacement before retiring old frame-visible geometry.
@@ -534,6 +597,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
     }
    }
   }
+  if(p.opacity<=0.f)continue;   // hidden: its canvas and image are kept up to date, it costs no pixel
   const bool textured=l.image.valid();
   struct U{render::mat4 vp;render::float4 bounds,color,style,image,rim;};
   U u{r.viewProj(),{p.x,p.z,p.w,p.h},{p.color[0],p.color[1],p.color[2],p.color[3]},{p.opacity,p.border,0,0},

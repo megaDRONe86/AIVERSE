@@ -71,6 +71,22 @@ int main(){
             CHECK(seen>0.45f&&seen<=0.5f+1e-4f);   // shown bar eases to 0.25 + 0.5 * 0.5 = 0.5, never past it
             std::printf("partial step progress shown %.3f\n",double(seen));
         }
+        {   // progress.ahead: during a step that says nothing for 20 s the bar never stands and never goes back, stays below its share of
+            // what is left, and the real progress takes it over again
+            const Json moving=Json::parse(R"({"base":"engine","minSeconds":0,"fadeOut":0,"progress":{"ahead":0.4}})");
+            splash::Boot boot;bool wait=true;float seen=0;
+            splash::Boot::Hooks h;h.steps=2;
+            h.stepUntil=[&](gfx::Device&,int i){return i==0||!wait;};
+            h.overlay=[&](gfx::Device&,double,float shown,int){seen=shown;};
+            boot.init(*dev,moving,splash::Boot::Mode::LoadingOnly,noFiles,std::move(h));
+            auto run=[&](int frames){for(int k=0;k<frames&&boot.loading();++k){dev->beginFrame(64,64);boot.frame(*dev,1.0/60.0);dev->endFrame();}};
+            run(120);   // step 0 is half of all: the bar has eased to it
+            CHECK(boot.step()==1&&seen>0.5f&&seen<0.7f);
+            for(int second=0;second<20;++second){const float before=seen;run(60);CHECK(seen>before&&seen<0.7f);}   // 0.5 + 0.4 * 0.5
+            std::printf("the bar after 22 s of a silent step: %.3f\n",double(seen));
+            wait=false;run(60);
+            CHECK(!boot.loading());
+        }
         {   // Off: every step (including the multi-call one) finishes inside init
             splash::Boot boot;int step1=0;std::vector<int> calls;
             splash::Boot::Hooks h;h.steps=2;

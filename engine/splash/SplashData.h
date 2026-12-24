@@ -80,6 +80,8 @@ struct ProgressStyle {
     float width = 0.4f;                 // fraction of the screen width
     float height = 6;                   // logical points
     float offset = 0.08f;               // fraction of the screen height from the edge (bottom/top)
+    float x = 0.5f;                     // its middle, fraction of the screen width (a logo or a word may stand beside it)
+    float ahead = 0;                    // how far the bar goes on by itself while nothing new is heard of, a share of what is left (0: never past the real progress)
 };
 
 struct Spec {

@@ -198,6 +198,14 @@ std::string userDataDir();
 // Makes recent writes to userDataDir() durable. Native platforms write through (no-op); the web
 // keeps the folder in IndexedDB and also syncs by itself every few seconds and when the page hides.
 void syncUserData();
+// Music of the host page (web; elsewhere there is none): a page can play the splash's music (game.json "splash": {"music"}) while the
+// engine and the content are still being downloaded: Module.splashMusic = { position(), wait(), stop(fadeSeconds) }, and
+// Module.splashMusicLevel(level), called with every change of the sound settings.
+bool hostMusic();                         // the page has a player that has not been stopped
+double hostMusicPosition();               // seconds into the track, < 0 while it is silent
+bool hostMusicWaits();                    // the game is loaded and still kept silent by the browser: true until the page is touched
+void stopHostMusic(float fadeSeconds);
+void setHostMusicLevel(float level);      // the player's music level, 0 (off) to 1, for the page's next visit
 // Text clipboard (copy/paste). Web: setClipboardText writes the system clipboard; reading the
 // system clipboard silently is not allowed by browsers, so clipboardText() returns what the user
 // pasted last (Ctrl/Cmd+V is delivered after the browser handed over the pasted text).

@@ -19,6 +19,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include "../../render/Renderer3D.h"
 #include "../../render/SpriteBatch.h"
@@ -28,6 +29,7 @@
 #include "../../game/Tiles.h"
 #include "GameSpriteShadow.h"
 #include "EntityFx.h"
+#include "ViewCanvas.h"
 
 namespace aiverse::game {
 
@@ -42,6 +44,7 @@ struct SpriteLook {
         // attack with "sync": "shot": frame `hit` is on screen at the moment of a shot, the frames before it lead up to
         // the next one, those after it follow; `moving`: shown while the object walks too
         bool shot = false; int hit = 0; bool moving = false;
+        bool oneSide = false;               // "facings": 1: the same picture from every side, its frames go down the rows, then on to the next column
     };
     bool valid = false;
     std::string sheet;
@@ -57,15 +60,27 @@ struct SpriteLook {
     float lift = 0;                         // air units: drawn above the ground, shadow stays
     float corpseTime = 4;                   // seconds the last die frame stays (then fades)
     float cooldown = 1;                     // seconds between shots (first weapon), until two shots have been seen
-    // places in the frame, 0..1 from the top left (may lie outside): where shots leave it, per screen direction
-    // (east, south, west, north), and where hits land
+    // places in the frame, 0..1 from the top left (may lie outside): where shots leave it (per screen direction, from
+    // east clockwise: 1, 4, 8, ... sides, each with one or more barrels that shoot in turn), and where hits land
     bool hasMuzzle = false, hasBody = false;
-    render::float2 muzzle[4], body;
+    std::vector<std::vector<render::float2>> muzzle;
+    render::float2 body;
+    float turn = 0;                         // degrees a second the picture turns towards the facing or what it shoots at (0: at once); a shot ends the turn
     float bodySpread = 0;                   // hits of different shooters land up to this far apart (part of the frame)
     float shotArc = 0;                      // height of its projectiles' path, as a part of the path's length
+    // "head": a part with a picture of its own that turns and shoots on top of this one (a turret's gun). Its anchor stands at
+    // `headAt` of this frame. Only a finished, living object has it: the build and die clips show the whole drawing.
+    std::shared_ptr<SpriteLook> head;
+    render::float2 headAt{0.5f, 0.5f};
     bool structure = false;
     SpriteShadowSpec shadow;                // blob / cast shadow, lit (GameSpriteShadow.h)
     Anim anims[kActCount];
+    // column and row in the sheet of the frame `k` of a clip, `row` being the side it is seen from
+    std::pair<int, int> cell(int act, int k, int row) const {
+        if (!anims[act].oneSide) return {anims[act].start + k, row};
+        const int rows = mirror ? facings / 2 + 1 : std::max(1, facings);
+        return {anims[act].start + k / rows, k % rows};
+    }
 };
 
 // Two generations can appear together while a sprite disappears. Expire
@@ -138,12 +153,17 @@ public:
     // ---- per frame (GameView::draw)
     // `grid`: ground for projected decals (blob shadows, ground-mode sprites); `r`: sun + shadow tier
     void beginFrame(const render::Camera& cam, double time, const render::Renderer3D& r, const MapGrid* grid, float levelHeight);
-    // fx: view.entity_fx (sprite width / height scale, opacity); null = none
+    // fx: view.entity_fx (sprite width / height scale, lift, opacity, tint, action); null = none
     void addObject(const SceneObject& o, float groundY, const EntityFxValues* fx = nullptr);
-    void endFrame(const MapGrid& grid);          // death animations of objects that disappeared
+    // the clip `o` shows, a SpriteAction its look defines: what it does, or what view.entity_fx{action} tells it to (shots come on top)
+    static int shownAction(const SpriteLook& L, const SceneObject& o, const EntityFxValues* fx);
+    // view.draw_ground{at =}: pictures of a script that stand on the map, each drawn after the sprites farther up the screen than
+    // its point and before those nearer (after the objects of the frame: at the very point of one, over it)
+    void addStanding(const std::vector<ViewGroundBatch>& batches);
+    void endFrame(const MapGrid& grid, bool holdCorpses = false);          // death animations of objects that disappeared; held: their last frame stays
     // A new match on this view: the objects of the last one are gone, but they did not die. Without this their bodies lay
     // in the first seconds of the new match, and an entity number given out again went on with the old one's shots.
-    void forgetObjects() { seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); }
+    void forgetObjects() { seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); turns_.clear(); }
     // queues tiles + sprites into the renderer's main pass (`grid` must outlive the frame)
     void submit(render::Renderer3D& r, const MapGrid& grid, float levelHeight);
     // Secondary camera: resubmit the already evaluated sprite queue and
@@ -154,10 +174,14 @@ public:
     // world point at the top centre of the drawn sprite (health bars)
     render::float3 barPoint(const SceneObject& o, float groundY) const;
     // ---- shots ("sync": "shot" attack clips, "muzzle" / "body" points)
-    void onShot(uint64_t entity);                // the simulation reported an attack of this object
+    void onShot(uint64_t entity, uint64_t target = 0);   // the simulation reported an attack of this object
     // World point of an authored place of the object as drawn last, a little in front of the sprite; the body point is
     // also answered for a second after the object is gone (the blow that killed it). false: none authored / not drawn.
-    bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing) const;
+    // `barrel`: one of several by its number (from 0, wraps round); -1: the one the last shot left; kNextBarrel: the one the
+    // next shot leaves (for whoever hears of a shot before the frame that draws it).
+    // `target` (when drawn): the side is the one towards it, as the shot goes, also while the picture still turns.
+    static constexpr int kNextBarrel = -2;
+    bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0) const;
     // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
     bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
     bool bodyPointAt(uint16_t type, render::float3 ground, uint64_t attacker, render::float3& pos) const;
@@ -196,19 +220,26 @@ private:
         // Borrowed from the fixed-size looks_ table, never from a local scaled copy.
         // Valid until the next shutdown/init; captures are consumed in this frame.
         const SpriteLook* look = nullptr;
-        float width = 1, height = 1;
+        float width = 1, height = 1, lift = 0;
         render::float3 ground, facing;
         int action = 0;
         double startTime = 0;
         uint32_t team = 0, tint = 0;
         bool corpse = false;
         float fade = 1;
+        const SpriteLook* body = nullptr;       // a "head": the look it stands on, as wide, high and far up as drawn
+        float bodyWidth = 1, bodyHeight = 1, bodyLift = 0;
     };
     struct Corpse { uint16_t type; uint8_t owner; render::float3 pos, facing; double start; };
-    struct Shot { double time; float period; };          // last shot and the measured time between shots
+    struct Shot { double time; float period; uint32_t count; uint64_t target; };   // last shot, the measured time between shots, shots so far, who was shot at
     struct Gone { uint16_t type; render::float3 pos; double time; };
+    struct Turn { float angle, want, told; double time, shot; };   // radians: the way a turning picture ("turn") is drawn, the one it turns to, the simulation's; when it was drawn, the last shot it was turned for
     void loadLook(SpriteLook& L, const UnitType& t, const Json& s);
-    void emit(const SpriteLook& L, render::float3 ground, render::float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool loopHold, float fade, const SpriteLook* sourceLook);
+    render::float3 turnedFacing(const SpriteLook& L, uint64_t entity, const SpriteHistory::Sample& s);
+    bool wayTo(const SpriteHistory::Sample& s, uint64_t target, render::float3& way) const;
+    void emit(const SpriteLook& L, render::float3 ground, render::float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool loopHold, float fade, const SpriteLook* sourceLook,
+              const SpriteLook* body = nullptr, const SpriteLook* sourceBody = nullptr);
+    void emitHead(const SpriteLook& L, const SpriteLook& drawn, uint64_t entity, render::float3 ground, render::float3 facing, uint32_t team, uint32_t tint, float fade);
     void corners(const SpriteLook& L, render::float3 ground, render::float3 (&c)[4], float& sortKey) const;
     int facingIndex(const SpriteLook& L, render::float3 facing, bool& flip) const;
     // Frame of a shot-synced attack clip now; -1: between two shots (rest)
@@ -230,6 +261,7 @@ private:
     render::SpriteBatch* emittingBatch_ = nullptr;
     std::vector<PreparedSprite> preparedSprites_;
     bool replayingPrepared_ = false;
+    render::float4 outline_{0, 0, 0, 0};   // while emit() draws an outline (addObject): its colour and width in world units
     // Reuse the most recent secondary geometry when another camera differs
     // only by translation/projection. The last renderer still supplies its
     // own view-projection, light map, and post-processing.
@@ -237,7 +269,7 @@ private:
     render::float3 secondaryRight_{}, secondaryUp_{}, secondaryFwd_{};
     render::float3 secondaryGroundRight_{}, secondaryGroundFront_{}, secondaryCasterRight_{};
     render::ShadowQuality secondaryQuality_ = render::ShadowQuality::Off;
-    render::TextureRef shadowTex_;
+    render::TextureRef shadowTex_, whiteTex_;
     std::vector<SpriteLook> looks_;
     std::vector<bool> loadedTypes_;
     const Rules* rules_ = nullptr;
@@ -255,8 +287,10 @@ private:
     GroundSurface surface_;
     std::vector<render::float3> surfTris_;
     double cpuMs_ = 0;                      // AIVERSE_SPRITE_STATS
+    std::vector<std::string> warnedImages_; // pictures of addStanding that could not be read, said once
     SpriteHistory seen_;
     view::SceneRows<Shot> shots_;
+    view::SceneRows<Turn> turns_;
     view::SceneRows<Gone> gone_;
     std::vector<Corpse> corpses_;
 

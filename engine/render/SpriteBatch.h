@@ -29,6 +29,7 @@ class Renderer3D; // optional reactive coverage integration
 struct SpriteVertex { float3 pos; float2 uv; uint32_t color; uint32_t team; float4 rpos; };
 
 enum SpriteQuadFlags : uint32_t { kSpriteLit = 1, kSpriteDecal = 2 };
+inline constexpr uint32_t kSpriteFlatTeam = 1;   // as the alpha of SpriteVertex::team: the picture's shape in the team rgb (SpriteShaders.h)
 
 // Lit draws: binds U1 / U2 / tex0 / tex1 (Renderer3D::bindLitFrame); `ref` = reference light
 // (linear rgb) at which a lit sprite shows its painted colours; receiveShadows = sample the sun map.

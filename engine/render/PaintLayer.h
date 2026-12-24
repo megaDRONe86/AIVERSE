@@ -11,6 +11,7 @@ struct PaintLayer {
     std::array<float,4> color{1,1,1,1};
     int territoryOwner=0; // optional unit source adapter; zero means manual brush canvas
     bool landOnly=true,clear=true,surface=true;
+    bool landSmooth=false;   // with landOnly: the edge of the land is a rounded outline instead of the cells' steps
     int textureId=0,copyFrom=0;
     // Manual layers, optional (view.paint_layer{image=..., edgeNoise=...}): `image` is a game file tiled over the
     // world every `imageScale` units, its rgb times `color` fills the mask instead of the flat colour; `edgeNoise`

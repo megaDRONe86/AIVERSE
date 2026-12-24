@@ -17,6 +17,7 @@
 struct lua_State;
 #include "ViewCanvas.h"
 #include "ScriptSound.h"
+#include "ScriptHaptics.h"
 #include "EntityFx.h"
 
 namespace aiverse { class Simulation; struct SimEvent; }
@@ -108,18 +109,27 @@ public:
     void setMapDragOffset(float dx, float dy);
     // The Lua `sound` table's host (voice handles, music; ScriptSound.h); null = silent no-ops.
     void setSound(ScriptSound* sound);
+    // The Lua `haptics` table's host (ScriptHaptics.h); null = nothing vibrates.
+    void setHaptics(ScriptHaptics* haptics);
     void setContentReader(std::function<bool(const std::string&,std::string&)> reader);
     // view.ui_call's host: called with the view state's stack (1 = function name, 2.. = arguments), pushes ok and the
     // results onto it and returns their count. The client copies them into and out of its UI Lua state.
     void setUiCall(std::function<int(lua_State*)> call);
     void setCamera(const ViewCamera& camera);
     void setVisualPositionReader(std::function<bool(uint64_t,render::float3&)> reader);
+    // view.muzzle / view.body: where the shots of a drawn unit leave it and where they land (GameView::muzzleOf, bodyOf);
+    // empty = the functions return nil.
+    using MuzzleReader = std::function<bool(Entity e, Entity target, int barrel, render::float3& pos, render::float3& dir)>;
+    using BodyReader = std::function<bool(Entity e, Entity attacker, render::float3& pos)>;
+    void setShotReaders(MuzzleReader muzzle, BodyReader body);
     // Host screen state for view.screen(): "playing" (default), "paused", "over".
     void setScreen(const std::string& screen);
     // The last view.set_camera of this update (fields NaN = unchanged); false when there was none.
     bool takeCameraRequest(ViewCameraRequest& out);
     // view.set_fog(false): the script asked to draw the match without fog of war (debug switches); reset by load().
     bool fogDisabled() const;
+    // view.set_cursor(name): the mouse pointer the script asks for ("none": hidden, "": the host's own); reset by load().
+    const std::string& cursor() const;
     // view.control_button(id, shown) calls since the last take: button id -> shown (DirectControls::setShown)
     std::vector<std::pair<std::string, bool>> takeControlButtons();
     std::vector<ViewRequest> takeRequests();

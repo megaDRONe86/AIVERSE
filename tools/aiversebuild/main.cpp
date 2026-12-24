@@ -515,7 +515,8 @@ SplitConfig splitConfig(const Options& o) {
     try {
         Json rules = aiverse::readComposedJson((o.project / o.gameJson.getStr("rules", "rules.json")).string(), aiverse::fileReader());
         for (auto& [id, t] : rules["types"].members())
-            if (std::string sheet = t["sprite"].getStr("sheet"); !sheet.empty()) c.opt.base.push_back(sheet);
+            for (const Json* s : {&t["sprite"], &t["sprite"]["head"]})
+                if (std::string sheet = s->getStr("sheet"); !sheet.empty()) c.opt.base.push_back(sheet);
     } catch (const std::exception&) {}
     for (auto& g : p["base"].items()) c.opt.base.push_back(g.str());
     for (auto& g : t["base"].items()) c.opt.base.push_back(g.str());
@@ -632,7 +633,8 @@ fs::path contentPack(Options& o) {
     try {
         Json rules = aiverse::readComposedJson((o.project / o.gameJson.getStr("rules", "rules.json")).string(), aiverse::fileReader());
         for (auto& [id, t] : rules["types"].members())
-            if (std::string sheet = t["sprite"].getStr("sheet"); !sheet.empty()) fixedImages.push_back(sheet);
+            for (const Json* s : {&t["sprite"], &t["sprite"]["head"]})
+                if (std::string sheet = s->getStr("sheet"); !sheet.empty()) fixedImages.push_back(sheet);
         std::error_code e3;
         for (auto it = fs::directory_iterator(o.project / "tilesets", e3); !e3 && it != fs::directory_iterator(); it.increment(e3))
             if (std::string at = Json::parseFile(it->path().string()).getStr("atlas"); !at.empty()) fixedImages.push_back(at);

@@ -138,6 +138,11 @@ bool isFullscreen() {
 }
 #if !defined(__EMSCRIPTEN__)
 void syncUserData() {} // files are written straight to disk
+bool hostMusic() { return false; }
+double hostMusicPosition() { return -1; }
+bool hostMusicWaits() { return false; }
+void stopHostMusic(float) {}
+void setHostMusicLevel(float) {}
 #endif
 float softKeyboardHeight() { return state().keyboardH; }
 

@@ -13,6 +13,8 @@ class ClientFx {
 public:
     void setGpuDeviceLease(render::RenderDeviceLifetime::Lease) {}
     void init(gfx::Device&, const game::Rules&) {}
+    bool initSlice(gfx::Device&, const game::Rules&) { return true; }
+    float initProgress() const { return 0; }
     void shutdown() {}
     void startMatch(Simulation&, uint8_t, const game::GameView&, const game::MapGrid&) {}
     void configureEntityEffects(const Json&, const Json&) {}
@@ -35,7 +37,7 @@ public:
     int quality() const { return 0; }
     void setQuality(int) {}
     void scriptEffect(const game::ViewRequest&) {}
-    void playEffect(const std::string&, float, float, float) {
+    void playEffect(const std::string&, float, float, float, render::float3 = {0, 1, 0}) {
         static bool warned = false;
         if (!warned) { warned = true; std::fprintf(stderr, "[fx] effect requested, but this client was built without the fx module\n"); }
     }
@@ -75,6 +77,12 @@ public:
         ps_.setGpuDeviceLease(std::move(lease));
     }
     void init(gfx::Device& dev, const game::Rules& rules);
+    // The same in pieces for a loading screen that keeps moving: false = call again next frame.
+    bool initSlice(gfx::Device& dev, const game::Rules& rules);
+    float initProgress() const {
+        const size_t all = bankEffects_.size() + bankPictures_.size();
+        return all ? float(bankNext_ + pictureNext_) / float(all) : 0.0f;
+    }
     void shutdown();
     void startMatch(Simulation& sim, uint8_t viewer, const game::GameView& view, const game::MapGrid& grid);
     // Data-declared entity effects (shared SpectraFxEntityEffects): rules /
@@ -139,7 +147,7 @@ public:
     int quality() const { return int(ps_.quality()); }
     void setQuality(int q) { ps_.setQuality(fx::FxQuality(q < 0 ? 0 : q > 3 ? 3 : q)); }
     void scriptEffect(const game::ViewRequest& request);
-    void playEffect(const std::string& name, float x, float y, float z) { ps_.play(name, {x, y, z}); }
+    void playEffect(const std::string& name, float x, float y, float z, render::float3 dir = {0, 1, 0}) { ps_.play(name, {x, y, z}, dir); }
     bool hasReactiveGeometry() const { return ps_.hasReactiveGeometry(); }
     void renderReactive(gfx::Device& dev, gfx::TextureHandle depth, int w, int h) { ps_.renderReactive(dev, depth, w, h); }
     fx::ParticleSystem& particles() { return ps_; }
@@ -274,6 +282,11 @@ private:
     uint64_t graphSourceEpoch_=1;
     uint64_t graphSourceTick_=0;
     bool graphSourceHaveTick_=false;
+    Json bank_;                              // fx/fx.json while initSlice() is at work
+    std::vector<std::string> bankEffects_;   // the effects it names
+    std::vector<std::string> bankPictures_;  // and their pictures
+    size_t bankNext_ = 0, pictureNext_ = 0;
+    bool initStarted_ = false;
     game::GameFx bridge_;
     render::TextureCache textures_;   // sprite textures of effects: the same loader (and atlas) as sprites
     bool attached_ = false;

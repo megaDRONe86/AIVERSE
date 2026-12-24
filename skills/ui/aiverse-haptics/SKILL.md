@@ -25,6 +25,11 @@ Haptics are presentation only: never feed them into a tick, command or checksum.
    read the motor curves and the phone waveform, then `haptics_set` with `expectedVersion`. One History step.
 5. Studio: panel **Haptics** (Gameplay group) runs the same ops.
 
+## From a game's Lua
+
+`haptics.play("name")` in a view script or UI Lua, for moments only a script knows; `haptics.available()` to hide the switch, the data
+model variable `hapticsOn` to bind it. Keep phone effects to flat pulses with gaps (docs/haptics.md § Lua).
+
 ## Wiring a host (engine / native module code)
 
 - Configure once: `parseConfig(manifest["haptics"], config, &error)` (fall back to `defaultConfig()`),

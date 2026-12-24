@@ -22,6 +22,7 @@ import java.util.Iterator;
 public class FacebookPlugin extends AiversePlugin {
     private AppEventsLogger logger;
     private boolean consent = true;
+    private boolean activated;
 
     @Override
     @SuppressWarnings("deprecation") // sdkInitialize: only if the SDK's own ContentProvider did not run
@@ -31,7 +32,7 @@ public class FacebookPlugin extends AiversePlugin {
                 if (!FacebookSdk.isInitialized()) FacebookSdk.sdkInitialize(activity.getApplicationContext());
                 logger = AppEventsLogger.newLogger(activity);
                 // the plugin starts after the activity resumed: count this launch (later ones the SDK sees itself)
-                if (FacebookSdk.getAutoLogAppEventsEnabled()) AppEventsLogger.activateApp(activity.getApplication());
+                if (FacebookSdk.getAutoLogAppEventsEnabled()) activate();
                 reply.ok();
                 return;
             case "lifecycle": reply.ok(); return;
@@ -42,6 +43,8 @@ public class FacebookPlugin extends AiversePlugin {
                 FacebookSdk.setAdvertiserIDCollectionEnabled(consent && tracking);
                 // Limited Data Use (US state privacy laws): restrict processing without consent
                 FacebookSdk.setDataProcessingOptions(consent ? new String[] {} : new String[] {"LDU"}, 0, 0);
+                // autoLogAppEvents false in the config, consent asked at the start: this launch, the first one with the install, counts now
+                if (consent && logger != null) activate();
                 reply.ok();
                 return;
             case "user":
@@ -78,6 +81,12 @@ public class FacebookPlugin extends AiversePlugin {
             default: reply.fail("facebook: unknown method " + method); return;
         }
         reply.ok();
+    }
+
+    private void activate() {
+        if (activated) return;
+        activated = true;
+        AppEventsLogger.activateApp(activity.getApplication());
     }
 
     // The app link the player clicked in an ad before installing (deep link into the game), or {}.

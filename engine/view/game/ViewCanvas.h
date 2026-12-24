@@ -17,10 +17,14 @@ struct ViewDrawBatch {
 // view.draw_ground(...): world-space triangles (x, y up, z) drawn inside the 3D scene after the opaque and translucent
 // meshes, depth tested without depth writes (with a small bias towards the camera): marks on the ground that models
 // standing on them hide, as Unity's ground canvases under the units (ability areas, railways, scorch).
+// With `at = {x, z}` a batch is a picture that stands on the map at that point: it takes its turn among the 2D sprites
+// as a sprite standing there would (a fire on a building behind the soldiers in front of it).
 struct ViewGroundVertex { float x = 0, y = 0, z = 0, u = 0, v = 0; uint32_t rgba = 0xffffffffu; };
 struct ViewGroundBatch {
     std::string image;                 // "" = untextured
     int layer = 0;                     // ascending layer order, call order within a layer
+    bool standing = false;             // drawn among the 2D sprites, in the order of a sprite at (atX, atZ)
+    float atX = 0, atZ = 0;
     std::vector<ViewGroundVertex> verts;
 };
 

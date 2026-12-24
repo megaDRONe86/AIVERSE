@@ -965,6 +965,8 @@ public:
     // view.draw_ground batches with layer < 0: the next draw() puts them on the ground under the sprites (stains, marks
     // under soldiers); kept until replaced.
     void setGroundUnder(std::vector<ViewGroundBatch> batches) { groundUnder_ = std::move(batches); }
+    // ... with `at`: among the 2D sprites; a game without sprites gets them with the marks of drawGround
+    void setGroundStanding(std::vector<ViewGroundBatch> batches) { groundStanding_ = std::move(batches); }
     const std::vector<ViewGroundBatch>& groundShadows() const { return shadowDraws_; }
     // Building placement preview: the type's model, green when `ok`, red otherwise.
     void drawGhost(render::Renderer3D& r, uint16_t type, render::float3 pos, bool ok, const MapGrid& grid, double time);
@@ -982,7 +984,10 @@ public:
     float groundAt(const MapGrid& grid, float x, float z) const;
     // Where a drawn unit's shots leave its model: the look's "muzzle" (node + offset) in world space and the unit's
     // facing; false when the unit is not drawn yet or its model has no muzzle (effects then use the simulation point).
-    bool muzzleOf(Entity e, render::float3& pos, render::float3& dir) const;
+    // With a `target` drawn as a sprite with a "body" point `dir` is the way the shot really takes on the screen, from the
+    // muzzle to that point, instead of the flat facing. `barrel`: one of several of a sprite; -1: of the last shot,
+    // -2: of the next one.
+    bool muzzleOf(Entity e, render::float3& pos, render::float3& dir, Entity target = {}, int barrel = -1) const;
     // Sprites with a "body" point: where the hits of `attacker` land on the object as drawn last (also the blow that
     // killed it).
     bool bodyOf(Entity e, Entity attacker, render::float3& pos) const;
@@ -1548,7 +1553,7 @@ private:
     Indirect<GameLights> lights_;
     Indirect<GamePaintLayers> paintLayers_;
     Indirect<GameGroundCanvas> groundCanvas_, groundUnderCanvas_;
-    std::vector<ViewGroundBatch> groundUnder_;
+    std::vector<ViewGroundBatch> groundUnder_, groundStanding_;
     std::vector<ViewGroundBatch> shadowDraws_, groundMerged_;   // "groundShadow" quads of this frame (one batch per image)
     void addGroundShadow(const TypeLook& L, const EntityAnim& st, render::float3 pos, float ground, const EntityFxValues* fx = nullptr);
     std::function<void(Entity,render::AnimationEnvironment&)> animationEnvironmentQuery_;
@@ -1658,6 +1663,9 @@ private:
 // Build a scene from the live simulation (positions interpolated with alpha). `viewer` filters
 // enemies by fog of war (0 = see everything).
 void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer);
+// view.entity_fx "offset": all that is drawn of an entity (model or sprite, its shadow, muzzle and body points, bars, picking)
+// stands this far from its place in the simulation. The host calls it once a frame, when the scene has its entityFx.
+void applyEntityOffsets(GameScene& scene);
 // Planet maps (sceneFromSim calls it): objects with body-local positions, units in transit with world positions.
 class GameCore;
 void sceneFromSphere(Simulation& sim, GameCore& m, const Surface& surf, GameScene& out, float alpha, uint8_t viewer);

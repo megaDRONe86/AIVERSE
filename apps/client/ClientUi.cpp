@@ -124,6 +124,7 @@ void GameClient::initUi() {
     c.Bind("sfx", &sfxVolume_);          // sound effects (every bus but music), percent
     c.Bind("musicOn", &musicOn_);        // music on / off (1 / 0), keeps the volume
     c.Bind("sfxOn", &sfxOn_);
+    c.Bind("hapticsOn", &hapticsOn_);    // vibration on / off (1 / 0), saved in haptics.cfg
     c.Bind("screenReader", &screenReader_);
     c.Bind("screenReaderVoice", &screenReaderVoice_);   // 1 = the OS voice, 0 = the game's VOCE voice
     c.Bind("screenReaderHover", &screenReaderHover_);   // screen reader on / off (VOCE S5); Ctrl+Alt+R does the same
@@ -219,8 +220,20 @@ void GameClient::initUi() {
     matQuality_ = boundMatQuality_ = int(r3d_->materialQuality());
     ui_.setTranslator([this](const std::string& key) { return tr(key); });
     minimapListener_ = std::make_unique<MinimapListener>(*this);
-    loadDocuments();
-    runGameScript();   // ui/main.lua
+}
+
+// One document per frame of the loading screen, then ui/main.lua; false while there is more to do.
+bool GameClient::initUiSlice() {
+    if (!uiInitSlice_) initUi();
+    else if (!model_) return true;   // initUi() failed
+    else if (uiInitSlice_ <= kDocuments) loadDocument(uiInitSlice_ - 1);
+    else {
+        documentsLoaded();
+        runGameScript();   // ui/main.lua
+        return true;
+    }
+    ++uiInitSlice_;
+    return false;
 }
 
 // Loads every document (once; also usable to pick up edited documents). The data model survives
@@ -232,10 +245,20 @@ void GameClient::loadDocuments() {
         minimapEl_ = nullptr;
     }
     for (Rml::ElementDocument* d : {menuDoc_, hudDoc_, lobbyDoc_, howtoDoc_}) if (d) d->Close();
-    menuDoc_ = ui_.loadDocument("menu.rml");
-    lobbyDoc_ = ui_.loadDocument("lobby.rml");
-    hudDoc_ = ui_.loadDocument("hud.rml");
-    howtoDoc_ = ui_.loadDocument("howto.rml");   // last: above the menu and the pause modal
+    for (int i = 0; i < kDocuments; ++i) loadDocument(i);
+    documentsLoaded();
+}
+
+void GameClient::loadDocument(int i) {
+    switch (i) {
+    case 0: menuDoc_ = ui_.loadDocument("menu.rml"); break;
+    case 1: lobbyDoc_ = ui_.loadDocument("lobby.rml"); break;
+    case 2: hudDoc_ = ui_.loadDocument("hud.rml"); break;
+    default: howtoDoc_ = ui_.loadDocument("howto.rml"); break;   // last: above the menu and the pause modal
+    }
+}
+
+void GameClient::documentsLoaded() {
     if (!menuDoc_ || !hudDoc_ || !lobbyDoc_) error_ = "ui: documents not found (engine/ui/menu.rml, hud.rml, lobby.rml)";
     if (hudDoc_) minimapEl_ = hudDoc_->GetElementById("minimap-img");
     if (minimapEl_) {

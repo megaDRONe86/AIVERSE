@@ -220,6 +220,7 @@ void GameClient::initStep(gfx::Device& dev, int step) {
                 throw std::runtime_error(!protection.error.empty() ? protection.error : "game.json not found in content");
             }
             manifest_ = Json::parse(text);
+            readout_.enable(manifest_.getBool("readout", false));
             if (pulse_) pulse_->projectIdentity = pulse::identity(text);
             edgeScroll_ = render::CameraEdgeScroll::fromManifest(manifest_);
             cursors_.load(manifest_["cursors"]);
@@ -337,16 +338,35 @@ void GameClient::initStep(gfx::Device& dev, int step) {
         view_->setSelectionOutline(manifest_.getBool("selectionOutline", true));
         break;     // models, textures, atlases of every type
     case 3:
-        fx_->setGpuDeviceLease(gpuDeviceLease_);
-        fx_->init(dev, rules_);
+        while (!initSlice(dev, step)) {}
         break;
     case 4: initAudio(); break;
-    case 5: initUi(); break;
+    case 5:
+        while (!initSlice(dev, step)) {}
+        break;
     default: break;
     }
 }
 
-void GameClient::initAudio() {
+bool GameClient::initSlice(gfx::Device& dev, int step) {
+    if (step == 3) {
+        fx_->setGpuDeviceLease(gpuDeviceLease_);
+        return fx_->initSlice(dev, rules_);
+    }
+    if (step == 5) return initUiSlice();
+    initStep(dev, step);
+    return true;
+}
+
+float GameClient::initProgress(int step) const {
+    if (step == 3) return fx_->initProgress();
+    if (step == 5) return float(uiInitSlice_) / float(kDocuments + 2);
+    return 0;
+}
+
+void GameClient::openAudio() {
+    if (audioOpened_) return;
+    audioOpened_ = true;
     audio::AudioConfig ac;
     ac.maxVoices = platform::isTouchDevice() ? 24 : 32;
     if (const char* mode = std::getenv("AIVERSE_AUDIO")) { // off | null (audio thread without hardware, CI)
@@ -354,9 +374,69 @@ void GameClient::initAudio() {
         ac.nullBackend = std::string(mode) == "null";
     }
     if (const char* wav = std::getenv("AIVERSE_AUDIO_CAPTURE")) ac.capturePath = wav;
+    ac.decodeInBackground = true;   // the menu does not wait for hundreds of voices
     audio_.init(ac);
     std::ifstream settings(platform::userDataDir() + "/audio.cfg");
     if (settings) audio_.loadSettings(std::string(std::istreambuf_iterator<char>(settings), {}));
+}
+
+// game.json "splash": {"music": name}: this one track of audio.json plays from the first frame on; initAudio() adds the rest of the bank
+// while it goes on. A web page may play it itself since the download began: then the client takes it over when it is loaded.
+void GameClient::startSplashMusic(const Json& game) {
+    splashMusic_ = game["splash"].isObject() ? game["splash"].getStr("music") : std::string();
+    if (splashMusic_.empty()) return;
+    openAudio();
+    if (platform::hostMusic()) { audio_.holdMusic(); hostMusicFrames_ = 0; hostMusicWait_ = 0; }
+    std::string text, err;
+    if (!platform::readContentFile(game.getStr("audio", "audio.json"), text)) return;
+    try {
+        const Json bank = Json::parse(text);
+        Json music = Json::object(), first = Json::object();
+        music.set(splashMusic_, bank["music"][splashMusic_]);
+        first.set("music", std::move(music));
+        if (bank.has("volume")) first.set("volume", bank["volume"]);
+        if (audio_.loadBank(first, platform::readContentFile, &err)) audio_.playMusic(splashMusic_, 0.3f);
+    } catch (const std::exception& e) { err = e.what(); }   // initAudio() shows a broken audio.json to the player
+    if (!err.empty()) std::fprintf(stderr, "splash music: %s\n", err.c_str());
+}
+
+bool GameClient::waitsForTouch() const { return audio_.musicHeld() && audio_.deviceOpen() && !audio_.audible() && platform::hostMusicWaits(); }
+
+// The page hands the music over once frames come steadily: the engine's own sound is made between two frames on the web, and
+// a loading step would tear it. The page goes on for as long as the browser lets only the page sound.
+void GameClient::takeOverHostMusic(double dt) {
+    if (!audio_.musicHeld()) return;
+    constexpr int kSteadyFrames = 10;
+    constexpr double kSteady = 0.1, kLongest = 4, kFade = 0.4;   // seconds; a device that is always slow does not wait for ever
+    constexpr double kLatency = 0.1;                             // what the engine mixes now is heard that much later
+    hostMusicFrames_ = dt < kSteady ? hostMusicFrames_ + 1 : 0;
+    hostMusicWait_ += dt;
+    if (hostMusicFrames_ < kSteadyFrames && hostMusicWait_ < kLongest) return;
+    const double at = platform::hostMusicPosition();
+    if (at >= 0 && !audio_.audible()) return;
+    audio_.releaseMusic(float(kFade), at >= 0 && audio_.currentMusic() == splashMusic_ ? float(at + kLatency) : 0.0f);
+    platform::stopHostMusic(float(kFade));
+    tellHostMusicLevel();
+}
+
+void GameClient::tellHostMusicLevel() {
+    const bool on = !audio_.muted() && audio_.busEnabled(audio::Bus::Music);
+    platform::setHostMusicLevel(on ? audio_.masterVolume() * audio_.volume(audio::Bus::Music) : 0.0f);
+}
+
+// Mobile apps go quiet in the background; desktop keeps playing when the window loses focus.
+void GameClient::soundInBackground(const platform::Event& e) {
+    if (e.type == platform::EventType::FocusLost && platform::isTouchDevice()) audio_.setPaused(true);
+    if (e.type == platform::EventType::FocusGained) audio_.setPaused(false);
+}
+
+void GameClient::closeAudio() {
+    audio_.shutdown();
+    audioOpened_ = false;
+}
+
+void GameClient::initAudio() {
+    openAudio();
     volume_ = boundVolume_ = int(std::lround(audio_.masterVolume() * 100));
     musicVolume_ = boundMusicVolume_ = int(std::lround(audio_.volume(audio::Bus::Music) * 100));
     sfxVolume_ = boundSfxVolume_ = int(std::lround(audio_.volume(audio::Bus::Sfx) * 100));
@@ -364,6 +444,7 @@ void GameClient::initAudio() {
     sfxOn_ = boundSfxOn_ = audio_.busEnabled(audio::Bus::Sfx) ? 1 : 0;
     scriptSound_ = &scriptSoundImpl_;
     viewScripts_.setSound(scriptSound_);
+    viewScripts_.setHaptics(scriptHaptics_);
     viewScripts_.setUiCall([this](lua_State* L) { return luaUiCall(L); });
     std::string text;
     if (platform::readContentFile(manifest_.getStr("audio", "audio.json"), text)) { // a game without audio.json is silent
@@ -390,7 +471,7 @@ void GameClient::initAudio() {
             error_ = std::string("audio.json: ") + e.what();
         }
     }
-    menuMusic();
+    if (splashMusic_.empty()) menuMusic();   // the splash's music goes on until a screen asks for another
     loadHaptics();
     voice_.configure(manifest_);   // game.json "voice" (ClientVoice.h)
     clip_.configure(manifest_);    // game.json "clips" (ClientClip.h)
@@ -421,6 +502,7 @@ void GameClient::loadHaptics() {
             std::fprintf(stderr, "haptics.cfg: %s\n", e.what());
         }
     }
+    hapticsOn_ = boundHapticsOn_ = hp::system().settings().enabled ? 1 : 0;
     // Device acceptance (AIVERSE_HAPTICS_PROBE=1; Android: setprop debug.aiverse.env0): list the devices the
     // backend sees and play the built-in explosion on all of them once.
     if (const char* probe = std::getenv("AIVERSE_HAPTICS_PROBE"); probe && *probe && std::string(probe) != "0") {
@@ -435,6 +517,18 @@ void GameClient::loadHaptics() {
         std::fprintf(stderr, "haptics: probe played explosion: phone patterns=%llu motor calls=%llu\n",
                      (unsigned long long)h.stats().patternCalls, (unsigned long long)h.stats().motorCalls);
     }
+}
+
+void GameClient::updateHapticsSwitch() {
+    if (hapticsOn_ == boundHapticsOn_) return;
+    boundHapticsOn_ = hapticsOn_;
+    auto& h = platform::haptics::system();
+    platform::haptics::Settings s = h.settings();
+    s.enabled = hapticsOn_ != 0;
+    if (!s.enabled) h.stopAll();   // a phone plays a whole waveform by itself
+    h.setSettings(s);
+    if (std::ofstream f(platform::userDataDir() + "/haptics.cfg"); f) f << platform::haptics::writeSettings(s).dump();
+    if (s.enabled) h.play("enabled");   // a game that defines this effect answers the switch with it
 }
 
 void GameClient::hapticSimEvent(const SimEvent& ev) {
@@ -513,6 +607,7 @@ void GameClient::setScreenReader(bool on, bool save) {
 void GameClient::saveAudioSettings() {
     std::ofstream f(platform::userDataDir() + "/audio.cfg");
     if (f) f << audio_.saveSettings();
+    tellHostMusicLevel();
 }
 
 void GameClient::updateAudio(double dt) {
@@ -546,6 +641,7 @@ void GameClient::updateAudio(double dt) {
         boundSfxOn_ = sfxOn_;
         saveAudioSettings();
     }
+    takeOverHostMusic(dt);
     audio_.update(dt);
     scriptSoundImpl_.speech().update();   // finished speech lines out, next queued speaker lines in
     for (const auto& warnings = scriptSoundImpl_.speech().warnings(); speechWarned_ < warnings.size(); ++speechWarned_)
@@ -774,7 +870,7 @@ void GameClient::shutdown() {
     splats_->shutdown();
     fx_->shutdown();
     sound_.detach();
-    audio_.shutdown();
+    closeAudio();
     if (pulse_) {
         if (!pulse_->shutdown(*dev_))
             std::fprintf(stderr, "[pulse] incomplete session or unable to create capture; use a new file\n");
@@ -1079,8 +1175,12 @@ void GameClient::runViewScripts(float dt) {
         p = planet() ? view_->objectViewPos(*object, 0.f) : object->pos;
         return true;
     });
+    viewScripts_.setShotReaders([this](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
+                                    return view_->muzzleOf(e, p, d, target, barrel); },
+                                [this](Entity e, Entity shooter, render::float3& p) { return view_->bodyOf(e, shooter, p); });
     viewScripts_.update(*sim_, dt);
     viewScripts_.setVisualPositionReader({});
+    viewScripts_.setShotReaders({}, {});
     if (std::vector<Entity> requested; viewScripts_.takeSelectionRequest(requested)) {
         selection_.clear();
         for (Entity e : requested)
@@ -1101,10 +1201,11 @@ void GameClient::runViewScripts(float dt) {
     }
     canvas_ = viewScripts_.takeDraws();   // view.draw: drawn after the overlays, under the UI
     groundCanvas_ = viewScripts_.takeGroundDraws();   // view.draw_ground: in the 3D scene
-    std::vector<game::ViewGroundBatch> under;          // layer < 0: under the sprites
-    for (auto& b : groundCanvas_) if (b.layer < 0) under.push_back(std::move(b));
-    std::erase_if(groundCanvas_, [](const game::ViewGroundBatch& b) { return b.layer < 0; });
+    std::vector<game::ViewGroundBatch> under, standing;   // layer < 0: under the sprites; with `at`: among them
+    for (auto& b : groundCanvas_) if (b.standing) standing.push_back(std::move(b)); else if (b.layer < 0) under.push_back(std::move(b));
+    std::erase_if(groundCanvas_, [](const game::ViewGroundBatch& b) { return b.standing || b.layer < 0; });
     view_->setGroundUnder(std::move(under));
+    view_->setGroundStanding(std::move(standing));
     for (const auto& [id, shown] : viewScripts_.takeControlButtons()) directControl_.setShown(id, shown);   // view.control_button
     if (game::ViewCameraRequest cr; viewScripts_.takeCameraRequest(cr)) {   // view.set_camera: presentation only
         if (std::isfinite(cr.x)) cam_.target.x = cr.x;
@@ -1121,7 +1222,7 @@ void GameClient::runViewScripts(float dt) {
     scriptUiFrame();
     for (auto& r : viewScripts_.takeRequests()) {
         if (r.kind == game::ViewRequest::Notice) notice(r.text, r.duration, r.style);
-        else if (r.kind == game::ViewRequest::Effect) fx_->playEffect(r.text, r.x, r.y, r.z);
+        else if (r.kind == game::ViewRequest::Effect) fx_->playEffect(r.text, r.x, r.y, r.z, r.direction);
         else if (r.kind == game::ViewRequest::ShakeCamera)
             cameraShake_.start(r.shake, float(r.shake["x"].toDouble(cam_.target.x)), float(r.shake["z"].toDouble(cam_.target.z)));
         else if (r.kind != game::ViewRequest::Sound) fx_->scriptEffect(r);
@@ -1518,6 +1619,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     if (!presentationOnly) {
     time_ += dt;
     updateGamepad(float(dt));   // pad input as mouse / key events + camera pan (ClientGamepad.cpp)
+    updateHapticsSwitch();
     platform::haptics::system().update(float(dt));   // haptic voices -> gamepad motors / phone (presentation only)
     inputShortcuts_.setDirectControlEnabled(screen_==Screen::Playing && directControlActive());
     inputShortcuts_.setPlanetEnabled(screen_==Screen::Playing && planet());
@@ -1670,6 +1772,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         sceneFromSim(*sim_, *scene_, alpha, (spectator_ || viewScripts_.fogDisabled()) ? 0 : human_);
         view_->applyEntityLooks(*scene_);   // LivePatch entity looks (presentation only)
         scene_->paintLayers = std::move(layers); scene_->entityFx = std::move(entityFx); scene_->moveMarkers = std::move(markers);
+        applyEntityOffsets(*scene_);
         cleanSelection();
         for (auto& o : scene_->objects) {
             o.selected = std::find(selection_.begin(), selection_.end(), o.entity) != selection_.end();
@@ -1683,6 +1786,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         view_->applyEntityLooks(*scene_);   // LivePatch entity looks (presentation only)
         scene_->paintLayers = viewScripts_.paintLayers();
         scene_->entityFx = viewScripts_.entityFx();
+        applyEntityOffsets(*scene_);
         if (const auto* unit = sim_->world().tryGetConst<Unit>(hover_); unit && !rules_.types[unit->type].selectable)
             hover_ = ui_.pointerOverUi() ? kNullEntity : pick(mouseX_, mouseY_);
         cleanSelection();
@@ -2260,7 +2364,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         pass.clearColor[0] = 0.10f; pass.clearColor[1] = 0.12f; pass.clearColor[2] = 0.14f;
         dev.beginPass(pass);
     }
-    overlay_.render();
+    const bool readout = readout_.enabled() && !presentationOnly;
+    if (readout) readout_.draw(dev);
+    else overlay_.render();
     ui_.setTarget(hostColor_, hostDepth_);   // linear UI blending reopens this pass
     static const bool hideUi = [] { const char* e = std::getenv("AIVERSE_GEOMETRY_ONLY"); return e && *e && *e != '0'; }();
     if (!hideUi || !sim_) {
@@ -2271,8 +2377,11 @@ void GameClient::frame(gfx::Device& dev, double dt) {
 #endif
             ui_.render();
     }
-    if (!presentationOnly && cursors_.enabled() && !platform::isTouchDevice())
-        cursors_.show(platform::pointerLocked() ? std::string{} : cursorState(), time_);
+    if (readout) overlay_.render();   // over a menu that fills the screen
+    if (!presentationOnly && !platform::isTouchDevice()) {
+        const std::string wanted = sim_ && screen_ == Screen::Playing ? viewScripts_.cursor() : std::string{};   // view.set_cursor
+        cursors_.show(platform::pointerLocked() || (wanted.empty() && !cursors_.enabled()) ? std::string{} : wanted.empty() ? cursorState() : wanted, time_);
+    }
     dev.endPass();
     cutscene_.draw(dev);   // a full-screen video covers the game and its UI
     g_stages.lap(6, pulseFrame);   // hud
@@ -2541,6 +2650,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     if (!startupReported_ && !mapLoading_) {
         startupReported_ = true;
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startupStarted_).count();
+        readout_.started(ms);
         std::printf("[loading] first %s frame in %.1f ms\n", sim_ ? "map" : "menu", ms);
         if (std::getenv("AIVERSE_BENCH_STARTUP")) platform::requestQuit();
     }

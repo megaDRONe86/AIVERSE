@@ -221,6 +221,8 @@ Install attribution: Facebook counts installs / activations from `activateApp` (
 `autoLogAppEvents`) plus the advertising id (IDFA only after ATT "authorized"); AppMetrica tracks
 installs by itself. `analytics::deferredLink(cb)` returns the Facebook deferred app link of the ad that
 brought the install (`""` if none) — ask once on the first launch.
+With `autoLogAppEvents: false` on Android the launch is counted at the first `privacy.consent{analytics=true}`: a game
+that asks first sends nothing before the answer and still gets the install.
 
 ### Privacy: ATT and consent
 

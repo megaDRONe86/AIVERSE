@@ -231,6 +231,8 @@ Spec parseSpec(const Json& j, std::vector<std::string>* warnings) {
         s.progress.width = std::clamp(num(p["width"], 0.4f), 0.02f, 1.0f);
         s.progress.height = std::clamp(num(p["height"], 6), 1.0f, 64.0f);
         s.progress.offset = std::clamp(num(p["offset"], 0.08f), 0.0f, 0.9f);
+        s.progress.x = std::clamp(num(p["x"], 0.5f), 0.0f, 1.0f);
+        s.progress.ahead = std::clamp(num(p["ahead"], 0), 0.0f, 0.9f);
     } else if (!p.isNull()) fail(".progress", "expected true/false or an object");
     if (warnings && s.layers.empty()) warnings->push_back("splash: no image or logos — only the background colour and the progress bar are shown");
     return s;
@@ -320,7 +322,7 @@ bool progressRect(const Spec& s, float W, float H, float pixelScale, float& x, f
     if (!s.progress.show) return false;
     w = std::round(W * s.progress.width);
     h = std::max(1.0f, std::round(s.progress.height * pixelScale));
-    x = std::round((W - w) * 0.5f);
+    x = std::round(std::clamp(W * s.progress.x - w * 0.5f, 0.0f, W - w));
     if (s.progress.position == "top") y = std::round(H * s.progress.offset);
     else if (s.progress.position == "center") y = std::round(H * 0.5f - h * 0.5f);
     else y = std::round(H * (1 - s.progress.offset) - h);

@@ -896,6 +896,7 @@ void GameView::drawGround(Renderer3D& r, const std::vector<ViewGroundBatch>& bat
     if (!dev_) return;
     groundMerged_.clear();
     for (auto& b : shadowDraws_) if (!b.verts.empty()) groundMerged_.push_back(b);
+    if (!twoD_) groundMerged_.insert(groundMerged_.end(), groundStanding_.begin(), groundStanding_.end());
     if (groundMerged_.empty()) { groundCanvas_->draw(r, *dev_, batches, contentBase_); return; }
     groundMerged_.insert(groundMerged_.end(), batches.begin(), batches.end());
     groundCanvas_->draw(r, *dev_, groundMerged_, contentBase_);
@@ -2212,7 +2213,8 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         ++it;
     }
     if (twoD_) {
-        twoD_->endFrame(grid);
+        if (!groundStanding_.empty()) twoD_->addStanding(groundStanding_);
+        twoD_->endFrame(grid, fx_ && fx_->holdCorpses);
         if(r.wantsSunVsmCasterSources()&&!twoD_->sunVsmEmptySource())r.rejectSunVsmCasterSource();
         twoD_->submit(r, grid, rules_ ? float(rules_->levelHeight.toDouble()) : 1.5f);
     }
@@ -2577,6 +2579,22 @@ void fillRemembered(SceneObject& so, const FogMemoryRecord& r, const Rules& R) {
     so.garrison = -1; so.carry = 0; so.carryRes = -1; so.heldWeapon.clear(); so.weaponAim = false;
     so.action = 0; so.order = 0; so.moving = false; so.producing = false; so.hasTarget = false; so.steer = 0;
     so.upgradeType = kNoType; so.unpowered = false; so.fade = 1;
+}
+
+void applyEntityOffsets(GameScene& scene) {
+    if (!scene.entityFx) return;
+    constexpr int kX = EntityFxValues::kOffset, kZ = kX + 1;
+    const auto& entries = scene.entityFx->entries;
+    const auto offset = [](const EntityFxEntry& e) { return e.to.v[kX] != 0 || e.to.v[kZ] != 0 || e.from.v[kX] != 0 || e.from.v[kZ] != 0; };
+    bool any = false;
+    for (const auto& [entity, e] : entries) if ((any = offset(e))) break;
+    if (!any) return;
+    for (auto& o : scene.objects) {
+        const auto* e = o.entity.valid() ? entries.get(o.entity.packed()) : nullptr;
+        if (!e || !offset(*e)) continue;
+        const EntityFxValues now = e->current();
+        o.pos.x += now.v[kX]; o.pos.z += now.v[kZ];
+    }
 }
 
 void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) {

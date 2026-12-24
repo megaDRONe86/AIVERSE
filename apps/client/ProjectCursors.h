@@ -20,6 +20,7 @@ class ProjectCursors {
     std::string state_, installed_;
     double started_ = 0;
     int installedX_ = -1, installedY_ = -1;
+    static constexpr const char* kHidden = "<none>";   // installed_ while the pointer is hidden
 
     void restore() {
         if (!installed_.empty()) platform::setCursorImage(nullptr,0,0,0,0);
@@ -47,6 +48,14 @@ public:
     void show(const std::string& requested, double now) {
         if (requested.empty()) { restore(); state_.clear(); return; }
         auto found = states_.find(requested);
+        if (found == states_.end() && requested == "none") {   // no pointer at all (view.set_cursor)
+            static constexpr uint8_t clear[4] = {};
+            state_.clear();
+            if (installed_ == kHidden) return;
+            if (!platform::setCursorImage(clear,1,1,0,0)) { restore(); return; }
+            installed_ = kHidden; installedX_ = installedY_ = 0;
+            return;
+        }
         if (found == states_.end()) found = states_.find("normal");
         if (found == states_.end()) { restore(); state_.clear(); return; }
         if (state_ != found->first) { state_ = found->first; started_ = now; }

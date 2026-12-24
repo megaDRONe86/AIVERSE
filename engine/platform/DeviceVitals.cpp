@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <thread>
 
 #if defined(__EMSCRIPTEN__)
@@ -126,6 +127,27 @@ MemoryVitals memoryVitals() {
     m.availMiB = meminfoMiB("MemAvailable");
 #endif
     return m;
+}
+
+double processAgeMs() {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    FILE* f = std::fopen("/proc/self/stat", "r");
+    if (!f) return 0;
+    char text[1024];
+    const size_t n = std::fread(text, 1, sizeof text - 1, f);
+    std::fclose(f);
+    text[n] = 0;
+    // the name in brackets (field 2) may hold spaces and brackets: count from the last bracket; start time is field 22
+    const char* at = std::strrchr(text, ')');
+    for (int field = 2; at && field < 22; ++field) at = std::strchr(at + 1, ' ');
+    timespec now{};
+    if (!at || clock_gettime(CLOCK_BOOTTIME, &now) != 0) return 0;
+    const double started = std::strtod(at, nullptr) / double(sysconf(_SC_CLK_TCK));
+    const double age = double(now.tv_sec) + double(now.tv_nsec) * 1e-9 - started;
+    return age > 0 ? age * 1000 : 0;
+#else
+    return 0;
+#endif
 }
 
 ThermalState thermalState() {

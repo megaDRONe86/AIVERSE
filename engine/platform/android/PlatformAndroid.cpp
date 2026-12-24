@@ -60,6 +60,7 @@ int g_bufW = 0, g_bufH = 0;      // window buffer size (render resolution); Vulk
 bool g_weakGpu = false;       // gfx::isWeakMobileGpu: a lower render resolution (540 instead of 720 lines)
 float g_scaleFactor = 1.0f;   // setRenderScaleFactor: run-time factor on top of the default render scale
 float g_scaleRequest = -1.0f; // pending factor, applied between frames on the game thread
+float g_scaleNext = -1.0f;    // GLES: framebuffer px per point of the new render scale, until the surface hands out a buffer of that size
 
 // Render resolution: the window's buffers are made smaller than the screen and the compositor / display
 // controller scales them up for free (both GLES and Vulkan, no extra pass). A 2400x1080 phone drew
@@ -77,6 +78,7 @@ void applyRenderScale(ANativeWindow* win) {
     g_renderScale = s < 1.0f ? float(bw) / float(w) : 1.0f;
     g_bufW = s < 1.0f ? bw : w; g_bufH = s < 1.0f ? bh : h;
     state().scale = g_density * g_renderScale;   // framebuffer px per point
+    g_scaleNext = -1.0f;
     static int logged = -1;
     const int logKey = int(g_weakGpu) + 2 * int(g_scaleFactor * 1000.0f + 0.5f);
     if (logged != logKey) { logged = logKey; __android_log_print(ANDROID_LOG_INFO, "AIVERSE", "[gfx] screen %dx%d, render %dx%d (scale %.3f)", w, h, s < 1.0f ? bw : w, s < 1.0f ? bh : h, double(g_renderScale)); }
@@ -786,11 +788,16 @@ int run(const AppConfig& cfg, AppCallbacks cb) {
         if (g_scaleRequest > 0 && g_app->window) {
             // setRenderScaleFactor: new window buffer size between frames. GLES: the next buffer the surface
             // dequeues has it (eglQuerySurface reports it after this swap); Vulkan: the swapchain follows g_bufW/H.
+            // The scale changes together with the buffer: laid out for the new size and drawn into the last buffer of the
+            // old one, the whole interface was too small for a frame.
+            const float scale = S.scale;
             g_scaleFactor = g_scaleRequest; g_scaleRequest = -1.0f;
             applyRenderScale(g_app->window);
             if (g_vulkan) { w = g_bufW; h = g_bufH; }
+            else if (w != g_bufW || h != g_bufH) { g_scaleNext = S.scale; S.scale = scale; }
         }
         if (w != S.fbW || h != S.fbH) {
+            if (g_scaleNext > 0) { S.scale = g_scaleNext; g_scaleNext = -1.0f; }
             S.fbW = w; S.fbH = h; S.winW = float(w) / S.scale; S.winH = float(h) / S.scale;
             Event e; e.type = EventType::Resized; detail::dispatch(e);
         }

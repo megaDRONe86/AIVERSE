@@ -45,8 +45,11 @@ struct ViewScripts::Impl {
     std::vector<Entity> selectionRequest;
     bool selectionRequested = false;
     float dragDx = 0, dragDy = 0;     // view.set_map_drag_offset (window points)
+    std::string cursor;               // view.set_cursor ("": the host's own choice)
     ViewCamera camera;
     std::function<bool(uint64_t,render::float3&)> visualPosition;
+    ViewScripts::MuzzleReader muzzle;
+    ViewScripts::BodyReader body;
     std::string screen = "playing";   // host screen state (view.screen()): playing | paused | over
     ViewCameraRequest cameraRequest{};
     bool cameraRequested = false;
@@ -59,6 +62,7 @@ struct ViewScripts::Impl {
     std::shared_ptr<render::PaintLayers> paint = std::make_shared<render::PaintLayers>();
     std::shared_ptr<EntityFxStore> fx = std::make_shared<EntityFxStore>();   // view.entity_fx (EntityFx.h)
     ScriptSound* sound = nullptr;   // the `sound` table's host
+    ScriptHaptics* haptics = nullptr;   // the `haptics` table's host
     std::function<int(lua_State*)> uiCall;   // view.ui_call's host (the client's UI Lua); empty = no UI state
     explicit Impl(ViewScripts& s) : self(s) {}
 
@@ -143,7 +147,8 @@ int vPaintOpacity(lua_State* L,Vm& vm) {
     if(!std::isfinite(value))return fail(vm,"non-finite opacity");
     p->opacity=std::clamp(value,0.f,1.f);return 0;
 }
-int vPaintStroke(lua_State* L,Vm& vm) {
+// layer:stroke paints the mask, layer:erase takes it away again with the same brush: black over the white, alpha stays (GamePaintLayers.cpp)
+int paintBrush(lua_State* L,Vm& vm,float mask) {
     auto* p=layerOf(L,vm); if(!p||p->territoryOwner||p->textureId)return fail(vm,"stroke needs a manual canvas; paint linked textures directly");
     if(!lua_istable(L,6))return fail(vm,"layer:stroke(x0,z0,x1,z1,{radius=...,softness=...})");
     float radius=numberField(L,6,"radius",0.5f),soft=numberField(L,6,"softness",0.1f);
@@ -151,9 +156,11 @@ int vPaintStroke(lua_State* L,Vm& vm) {
     for(float v:{radius,soft,ax,az,bx,bz})if(!std::isfinite(v))return fail(vm,"non-finite paint stroke");
     if(radius<=0||radius>p->h*4||soft<0||p->strokes.size()>=8192)return fail(vm,"paint stroke limit");
     // UV distance metric matches texture aspect. Layers require equal texel density in x and z.
-    p->strokes.push_back({(ax-p->x)/p->w,(az-p->z)/p->h,(bx-p->x)/p->w,(bz-p->z)/p->h,radius/p->h,soft/p->h,{1,1,1,1}});
+    p->strokes.push_back({(ax-p->x)/p->w,(az-p->z)/p->h,(bx-p->x)/p->w,(bz-p->z)/p->h,radius/p->h,soft/p->h,{mask,mask,mask,1}});
     return 0;
 }
+int vPaintStroke(lua_State* L,Vm& vm) { return paintBrush(L,vm,1); }
+int vPaintErase(lua_State* L,Vm& vm) { return paintBrush(L,vm,0); }
 // layer:set_cells(bytes): a string of width * height id bytes (row-major) for a categorical layer
 int vPaintCells(lua_State* L,Vm& vm) {
     auto* p=layerOf(L,vm);if(!p||!p->categorical)return fail(vm,"set_cells needs a categorical layer (paint_layer{cells=...})");
@@ -195,6 +202,7 @@ int vPaintLayer(lua_State* L,Vm& vm) {
     p.opacity=std::clamp(p.opacity,0.f,1.f);p.border=std::clamp(p.border,0.f,0.4f);p.lift=std::clamp(p.lift,0.f,2.f);
     lua_getfield(L,1,"color");if(lua_istable(L,-1))for(int i=0;i<3;++i){lua_rawgeti(L,-1,i+1);float v=float(toDouble(L,-1));lua_pop(L,1);if(!std::isfinite(v)){lua_pop(L,1);return fail(vm,"invalid paint color");}p.color[i]=std::clamp(v,0.f,1.f);}lua_pop(L,1);
     lua_getfield(L,1,"landOnly");if(!lua_isnil(L,-1))p.landOnly=lua_toboolean(L,-1);lua_pop(L,1);
+    lua_getfield(L,1,"landSmooth");p.landSmooth=lua_toboolean(L,-1);lua_pop(L,1);
     // image = "<game file>", imageScale, edgeNoise, edgeScale, rimColor = {r, g, b [, a]} (render::PaintLayer)
     lua_getfield(L,1,"image");
     if(!lua_isnil(L,-1)){
@@ -285,6 +293,7 @@ int vPaintLayer(lua_State* L,Vm& vm) {
     const int id=store.nextId++;store.layers[id]=std::move(p);
     lua_newtable(L);lua_pushinteger(L,id);lua_setfield(L,-2,"id");
     lua_pushcfunction(L,bind<vPaintStroke>);lua_setfield(L,-2,"stroke");
+    lua_pushcfunction(L,bind<vPaintErase>);lua_setfield(L,-2,"erase");
     lua_pushcfunction(L,bind<vPaintOpacity>);lua_setfield(L,-2,"set_opacity");
     lua_pushcfunction(L,bind<vPaintCopy>);lua_setfield(L,-2,"copy_from");
     lua_pushcfunction(L,bind<vPaintClear>);lua_setfield(L,-2,"clear");
@@ -335,7 +344,9 @@ int vRequest(lua_State* L, Vm& vm, ViewRequest::Kind k) {
     } else if (!lua_isnoneornil(L, 2)) { r.x = float(toDouble(L, 2)); r.z = float(toDouble(L, 3)); r.positioned = true; }
     if (k == ViewRequest::Effect) {
         if (!lua_isnoneornil(L, 4)) r.y = float(toDouble(L, 4));
-        if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z))
+        if (!lua_isnoneornil(L, 5)) r.direction = {float(toDouble(L, 5)), float(toDouble(L, 6)), float(toDouble(L, 7))};
+        if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) ||
+            !std::isfinite(r.direction.x) || !std::isfinite(r.direction.y) || !std::isfinite(r.direction.z))
             return fail(vm, "view.effect coordinates must be finite");
     }
     auto& q = viewOf(vm).requests;
@@ -442,6 +453,14 @@ int vSetMapDragOffset(lua_State* L, Vm& vm) {
     v.dragDx=float(std::clamp(dx,-4096.0,4096.0));v.dragDy=float(std::clamp(dy,-4096.0,4096.0));
     return 0;
 }
+// view.set_cursor(name): the mouse pointer until the next call: a state of game.json "cursors", "none" hides it (a script
+// draws what is held in its place, in step with the frame); nil or no argument: the host's own choice again.
+int vSetCursor(lua_State* L, Vm& vm) {
+    if (lua_isnoneornil(L, 1)) { viewOf(vm).cursor.clear(); return 0; }
+    if (lua_type(L, 1) != LUA_TSTRING) return fail(vm, "view.set_cursor(name or nil)");
+    viewOf(vm).cursor = lua_tostring(L, 1);
+    return 0;
+}
 int vCamera(lua_State* L, Vm& vm) {
     const auto& c = viewOf(vm).camera;
     lua_createtable(L, 0, 8);
@@ -466,6 +485,8 @@ int vControlButton(lua_State* L, Vm& vm) {
 }
 // view.set_camera{x =, z =, zoom =, pitch =, yaw =}: any subset; applied by the host after this frame's scripts.
 int vSetFog(lua_State* L, Vm& vm) { viewOf(vm).fogDisabled = !lua_toboolean(L, 1); return 0; }
+// view.hold_corpses(on): dead 2D sprites keep their last frame instead of fading (a result screen that waits for the player)
+int vHoldCorpses(lua_State* L, Vm& vm) { viewOf(vm).fx->holdCorpses = lua_toboolean(L, 1) != 0; return 0; }
 
 int vSetCamera(lua_State* L, Vm& vm) {
     if (!lua_istable(L, 1)) return fail(vm, "view.set_camera{x =, z =, zoom =, pitch =, yaw =}");
@@ -505,6 +526,23 @@ int vVisualPosition(lua_State* L, Vm& vm) {
     Entity e; render::float3 p{}; auto& read=viewOf(vm).visualPosition;
     if(!argEntity(L,1,e)||!e.valid()||!read||!read(e.packed(),p)){lua_pushnil(L);return 1;}
     lua_pushnumber(L,p.x);lua_pushnumber(L,p.z);lua_pushnumber(L,p.y);return 3;
+}
+// view.muzzle(e [, target [, barrel]]) -> x, z, y, dx, dy, dz: the order of view.effect, so a flash is view.effect(name, view.muzzle(e, target)).
+int vMuzzle(lua_State* L, Vm& vm) {
+    Entity e, target; render::float3 p{}, d{}; const auto& read = viewOf(vm).muzzle;
+    if (!lua_isnoneornil(L, 2)) argEntity(L, 2, target);
+    const int barrel = int(luaL_optinteger(L, 3, -1)) - 1;   // from 1; none: kNextBarrel (scripts hear of a shot before it is drawn)
+    if (!argEntity(L, 1, e) || !e.valid() || !read || !read(e, target, barrel, p, d)) { lua_pushnil(L); return 1; }
+    for (float v : {p.x, p.z, p.y, d.x, d.y, d.z}) lua_pushnumber(L, v);
+    return 6;
+}
+// view.body(e [, attacker]) -> x, z, y
+int vBody(lua_State* L, Vm& vm) {
+    Entity e, attacker; render::float3 p{}; const auto& read = viewOf(vm).body;
+    if (!lua_isnoneornil(L, 2)) argEntity(L, 2, attacker);
+    if (!argEntity(L, 1, e) || !e.valid() || !read || !read(e, attacker, p)) { lua_pushnil(L); return 1; }
+    lua_pushnumber(L, p.x); lua_pushnumber(L, p.z); lua_pushnumber(L, p.y);
+    return 3;
 }
 int vToScreen(lua_State* L, Vm& vm) {
     const auto& c = viewOf(vm).camera;
@@ -571,14 +609,26 @@ int vDraw(lua_State* L, Vm& vm) {
     im.drawVerts += count;
     return 0;
 }
-// view.draw_ground(verts [, {image =, layer =}]): world triangles, x, y, z, rgba (with image: x, y, z, u, v, rgba)
+// view.draw_ground(verts [, {image =, layer =, at = {x, z}}]): world triangles, x, y, z, rgba (with image: x, y, z, u, v, rgba)
 int vDrawGround(lua_State* L, Vm& vm) {
     auto& im = viewOf(vm);
-    if (!lua_istable(L, 1)) return fail(vm, "view.draw_ground(verts [, {image =, layer =}])");
+    if (!lua_istable(L, 1)) return fail(vm, "view.draw_ground(verts [, {image =, layer =, at = {x, z}}])");
     std::string image; int layer = 0;
+    bool standing = false; float at[2] = {0, 0};
     if (lua_istable(L, 2)) {
         lua_getfield(L, 2, "image"); if (lua_isstring(L, -1)) image = lua_tostring(L, -1); lua_pop(L, 1);
         lua_getfield(L, 2, "layer"); if (lua_isnumber(L, -1)) layer = int(lua_tointeger(L, -1)); lua_pop(L, 1);
+        if (lua_getfield(L, 2, "at") != LUA_TNIL) {
+            standing = lua_istable(L, -1);
+            for (int i = 0; standing && i < 2; ++i) {
+                lua_rawgeti(L, -1, i + 1);
+                at[i] = float(toDouble(L, -1));
+                standing = !lua_isnil(L, -1) && std::isfinite(at[i]);
+                lua_pop(L, 1);
+            }
+            if (!standing) { lua_pop(L, 1); return fail(vm, "view.draw_ground: at = {x, z}"); }
+        }
+        lua_pop(L, 1);
     }
     const size_t stride = image.empty() ? 4 : 6, n = size_t(lua_rawlen(L, 1));
     if (n % (stride * 3) != 0) return fail(vm, "view.draw_ground: vertex data is not a whole number of triangles (" + std::to_string(stride) + " numbers a vertex)");
@@ -599,16 +649,18 @@ int vDrawGround(lua_State* L, Vm& vm) {
             return fail(vm, "view.draw_ground: non-finite vertex");
         out.push_back(w);
     }
-    if (im.groundDraws.empty() || im.groundDraws.back().image != image || im.groundDraws.back().layer != layer) {
-        im.groundDraws.push_back({});
-        im.groundDraws.back().image = image; im.groundDraws.back().layer = layer;
+    const ViewGroundBatch* last = im.groundDraws.empty() ? nullptr : &im.groundDraws.back();
+    if (!last || last->image != image || last->layer != layer || last->standing != standing || last->atX != at[0] || last->atZ != at[1]) {
+        ViewGroundBatch b;
+        b.image = image; b.layer = layer; b.standing = standing; b.atX = at[0]; b.atZ = at[1];
+        im.groundDraws.push_back(std::move(b));
     }
     auto& dst = im.groundDraws.back().verts;
     dst.insert(dst.end(), out.begin(), out.end());
     im.groundVerts += count;
     return 0;
 }
-// view.entity_fx(h, {scale =, lift =, pitch =, roll =, opacity =, tint =, team_mix =, team_glow =, shadow =, shadow_scale =, time =, ease =})
+// view.entity_fx(h, {scale =, lift =, pitch =, roll =, opacity =, tint =, outline =, team_mix =, team_glow =, shadow =, shadow_scale =, time =, ease =})
 // sets an entity's presentation overrides (EntityFx.h); fields left out keep their target. view.entity_fx(h, nil)
 // removes them (drawn unchanged at once); view.entity_fx(h) returns the values drawn now, or nil.
 // Atomic parameter patch; only presentation state, shared with client and editor views.
@@ -678,13 +730,13 @@ int vEntityFx(lua_State* L, Vm& vm) {
     if (lua_gettop(L) < 2) {   // read
         V cur;
         if (!im.fx->lookup(key, cur)) { lua_pushnil(L); return 1; }
-        lua_createtable(L, 0, 8);
+        lua_createtable(L, 0, 12);
         auto vec = [&](const char* k, int at, int n) {
             lua_createtable(L, n, 0);
             for (int i = 0; i < n; ++i) { lua_pushnumber(L, cur.v[at + i]); lua_rawseti(L, -2, i + 1); }
             lua_setfield(L, -2, k);
         };
-        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3);
+        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2); vec("outline", V::kOutline, 4);
         lua_pushnumber(L, cur.v[V::kOpacity]); lua_setfield(L, -2, "opacity");
         lua_pushnumber(L, cur.v[V::kHitFlash]); lua_setfield(L, -2, "hit_flash");
         lua_pushnumber(L, cur.v[V::kTeamGlow]); lua_setfield(L, -2, "team_glow");
@@ -693,6 +745,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
         lua_pushnumber(L, cur.v[V::kPitch]); lua_setfield(L, -2, "pitch");
         lua_pushnumber(L, cur.v[V::kRoll]); lua_setfield(L, -2, "roll");
         if (cur.v[V::kCorpseAge] >= 0) { lua_pushnumber(L, cur.v[V::kCorpseAge]); lua_setfield(L, -2, "corpse_age"); }
+        if (cur.action() >= 0) { lua_pushstring(L, kEntityFxActions[cur.action()]); lua_setfield(L, -2, "action"); }
         return 1;
     }
     if (lua_isnil(L, 2)) { im.fx->entries.erase(key); return 0; }
@@ -735,12 +788,24 @@ int vEntityFx(lua_State* L, Vm& vm) {
     field("lift", V::kLift, 1, true, -1000.0f, 1000.0f);
     field("pitch", V::kPitch, 1, true, -360.0f, 360.0f);
     field("roll", V::kRoll, 1, true, -360.0f, 360.0f);
+    field("offset", V::kOffset, 2, false, -1000.0f, 1000.0f);
+    field("outline", V::kOutline, 4, false, 0.0f, 64.0f);
     {   // corpse_age = seconds since the death on the script's clock (false: the view's own clock again)
         lua_getfield(L, 2, "corpse_age");
         const bool own = lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1);
         lua_pop(L, 1);
         if (own) target.v[V::kCorpseAge] = -1;
         else field("corpse_age", V::kCorpseAge, 1, true, 0.0f, 1e6f);
+    }
+    {   // action = the clip a 2D sprite shows whatever its entity does (false: what it does again)
+        lua_getfield(L, 2, "action");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            const auto* at = std::find(std::begin(kEntityFxActions), std::end(kEntityFxActions), std::string_view(lua_tostring(L, -1)));
+            if (at == std::end(kEntityFxActions)) err = "view.entity_fx: action is \"idle\", \"move\", \"attack\", \"work\", \"build\", \"die\" or false";
+            else target.v[V::kAction] = float(at - std::begin(kEntityFxActions));
+        } else if (lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1)) target.v[V::kAction] = -1;
+        else if (!lua_isnil(L, -1)) err = "view.entity_fx: bad action";
+        lua_pop(L, 1);
     }
     bool ownShadowScale = false;
     {
@@ -991,8 +1056,10 @@ void ViewScripts::mapDragOffset(float& dx, float& dy) const { dx=impl_->dragDx; 
 void ViewScripts::setMapDragOffset(float dx, float dy) { impl_->dragDx=dx; impl_->dragDy=dy; }
 void ViewScripts::setCamera(const ViewCamera& camera) { impl_->camera = camera; }
 void ViewScripts::setVisualPositionReader(std::function<bool(uint64_t,render::float3&)> reader) { impl_->visualPosition=std::move(reader); }
+void ViewScripts::setShotReaders(MuzzleReader muzzle, BodyReader body) { impl_->muzzle = std::move(muzzle); impl_->body = std::move(body); }
 void ViewScripts::setScreen(const std::string& screen) { impl_->screen = screen.empty() ? "playing" : screen; }
 bool ViewScripts::fogDisabled() const { return impl_->fogDisabled; }
+const std::string& ViewScripts::cursor() const { return impl_->cursor; }
 bool ViewScripts::takeCameraRequest(ViewCameraRequest& out) {
     if (!impl_->cameraRequested) return false;
     out = impl_->cameraRequest;
@@ -1022,7 +1089,7 @@ void ViewScripts::clear() {
     im.handlers.clear(); im.frame.clear(); im.requests.clear(); im.commands.clear();
     im.ui.clear(); im.uiLast.clear(); im.uiHandlers.clear(); im.stats.clear(); im.statOf.clear(); im.frameCost = im.frames = im.frameTotal = im.frameMax = 0; im.stateRef = LUA_NOREF; im.stateTick = UINT32_MAX;
     log_.clear();
-    im.paint=std::make_shared<render::PaintLayers>();im.fx=std::make_shared<EntityFxStore>();im.targeting={};im.dragDx=im.dragDy=0;im.cameraRequested=false;im.fogDisabled=false;
+    im.paint=std::make_shared<render::PaintLayers>();im.fx=std::make_shared<EntityFxStore>();im.targeting={};im.dragDx=im.dragDy=0;im.cursor.clear();im.cameraRequested=false;im.fogDisabled=false;
 }
 
 bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint8_t localPlayer) {
@@ -1067,9 +1134,9 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
                                      {"kill_fx", bind<vPersistentFx<ViewRequest::KillFx>>}, {"effect", bind<vEffect>}, {"sound", bind<vSound>}, {"player", bind<vPlayer>}, {"screen", bind<vScreen>},
                                      {"send", bind<vSend>}, {"state", bind<vState>}, {"ui_call", bind<vUiCall>}, {"native_snapshot", bind<vNativeSnapshot>},
                                      {"progression_choose", bind<vProgressionChoose>}, {"progression_reroll", bind<vProgressionReroll>},
-                                     {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>},
-                                     {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>},
-                                     {"visual_position", bind<vVisualPosition>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
+                                     {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>}, {"set_cursor", bind<vSetCursor>},
+                                     {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>}, {"hold_corpses", bind<vHoldCorpses>},
+                                     {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
                                      {"draw_ground", bind<vDrawGround>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
                                      {"animation_load", bind<vAnimationLoad>}, {"animation_define", bind<vAnimationDefine>}, {"animation_use", bind<vAnimationUse>}, {"animation_status", bind<vAnimationStatus>}, {"animation_notifies", bind<vAnimationNotifies>}, {nullptr, nullptr}};
     luaL_newlib(vm.L, funcs);
@@ -1078,6 +1145,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
     luaL_newlib(vm.L, uiFuncs);
     lua_setglobal(vm.L, "ui");
     openScriptSound(vm.L, &im.sound);
+    openScriptHaptics(vm.L, &im.haptics);
     for (auto& f : files) {
         auto it = vm.sources.find(f);
         if (it == vm.sources.end()) { im.logLine(true, f + ": view script not loaded"); continue; }
@@ -1090,6 +1158,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
 
 void ViewScripts::setContentReader(std::function<bool(const std::string&,std::string&)> reader) { impl_->animationRead=std::move(reader); }
 void ViewScripts::setSound(ScriptSound* sound) { impl_->sound = sound; }
+void ViewScripts::setHaptics(ScriptHaptics* haptics) { impl_->haptics = haptics; }
 void ViewScripts::setUiCall(std::function<int(lua_State*)> call) { impl_->uiCall = std::move(call); }
 
 void ViewScripts::attach(Simulation& sim) {

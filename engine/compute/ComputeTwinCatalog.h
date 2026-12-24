@@ -87,6 +87,7 @@ enum class TwinCheck : uint8_t { BitExact, Tolerance, Conservative, Exempt };
     X("geometry.voronoi", "geometry", "libraries/include/aiverselib/algorithms/Voronoi.h", "", Exempt) \
     X("texture.bc_encode", "texture", "engine/render/TextureBcEncode.h", "engine/render/TextureBcGpu.h", BitExact) \
     X("texture.mip_downsample", "texture", "engine/render/TextureBcEncode.h", "engine/render/TextureBcGpu.h", Tolerance) \
+    X("texture.fit", "texture", "engine/gfx/TextureFit.h", "", Exempt) \
     X("gen.map_noise", "gen", "engine/game/gen/GenNoise.h", "engine/game/gen/GpuGen.h", BitExact) \
     X("gen.water_distance", "gen", "engine/game/gen/GenDistance.h", "engine/game/gen/GpuGen.h", BitExact) \
     X("bake.mesh_distance_grid", "bake", "engine/bake/MeshDistanceGrid.h", "engine/bake/GpuMeshDistanceGrid.h", Tolerance) \

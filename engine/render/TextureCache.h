@@ -73,6 +73,11 @@ public:
     // `tiling`: a repeating world-space texture (terrain splat layers): never taken from an atlas
     // page (wrap needs its own texture), created with repeat + mipmaps.
     TextureRef resolve(const std::string& path, bool nearest = true, const std::string& base = "", bool tiling = false);
+    // Decodes these images on several cores and keeps the pixels until resolve() asks for them: a list of small images
+    // known in advance (particle textures) loads faster. Missing, broken, atlased and loaded ones are left to resolve().
+    // `dropPrefetched` frees what nobody asked for.
+    void prefetch(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");
+    void dropPrefetched();
     // For shape-drawing renderers (sprites through SpriteBatch): an image the build trimmed,
     // rotated, meshed or split into frames is drawn from its atlas page (TextureRef::sprite) instead
     // of being rebuilt as its own texture. frameW / frameH: the renderer's frame grid (0 = image
@@ -110,6 +115,7 @@ private:
     gfx::Device* dev_ = nullptr;
     GpuResourceRetirement* gpuRetirement_ = nullptr;
     std::map<std::string, TextureRef> cache_;
+    std::map<std::string, atlas::Image> prefetched_;   // base + path -> pixels
     std::string error_;
 };
 

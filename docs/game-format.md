@@ -2150,7 +2150,8 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
     {"sheet": "branding/coin_sheet.png", "frame": [128, 128], "count": 8, "fps": 14, "start": 2.5, "scale": 0.2}
   ],
   "minSeconds": 3.5, "maxSeconds": 6, "loop": false, "skippable": true, "fadeOut": 0.5, "waitForContent": false,
-  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08},
+  "music": "title",
+  "progress": {"show": true, "color": "#e8b640", "track": "#ffffff26", "position": "bottom", "width": 0.36, "height": 5, "offset": 0.08, "x": 0.5, "ahead": 0},
   "native": {"image": "branding/logo.png", "background": "#0a0f16", "scale": 0.35, "androidIcon": "branding/splash_icon.xml"}
 }
 ```
@@ -2170,9 +2171,21 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   end of the last layer with a duration, so a studio logo → game logo sequence plays once);
   `maxSeconds` caps that minimum (never the loading). `loop`: repeat the sequence while loading
   takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu.
-- **Progress bar**: real loading progress — the client's startup steps (rules, renderer, models
+- **music**: the name of a `music` entry of the sound bank (`audio.json`) that plays from the first frame on, at the player's own
+  levels. Loading does not interrupt it, and it goes on in the first menu until a screen or a script asks for another
+  (`sound.music`); without it the client starts the bank's `menu` once the sounds are loaded. Web: a page can start it earlier
+  still, while the game is being downloaded. It plays the track itself and sets `Module.splashMusic = { position(), wait(),
+  stop(fade) }` before the engine starts (`position` in seconds, below 0 while nothing sounds). The client goes on from that
+  position once it is loaded and calls `stop`. A browser keeps a page silent until it is touched: while the loaded game is
+  not heard yet, the splash stays for as long as `wait()` answers true (the page asks for the touch), so that no opening is
+  told in silence. `Module.splashMusicLevel(level)`, if it is there, hears the player's music level (0 to 1, 0 = off) with
+  every change, to be kept for the next visit.
+- **Progress bar** (`position`: `bottom`, `top`, `center`; `offset` from that edge, fraction of the height; `x`: its middle, fraction of
+  the width, 0.5 by default, so that a layer can stand beside it): real loading progress — the client's startup steps (rules, renderer, models
   and textures of every type, effects, audio, UI), and with `waitForContent` (split builds) the
-  download of every pack chunk (`platform::contentProgress`). Under the bar the client writes the
+  download of every pack chunk (`platform::contentProgress`). `ahead` (0 to 0.9, 0 by default): while a long step says nothing
+  new the bar goes on by itself, slower and slower, up to this share of what is left, so that it never stands still; the
+  real progress takes it over again and it never goes back. Under the bar the client writes the
   step or resource it is loading and the percent; `"statusText": false` hides that text (a release
   build that shows only its own art), for the start and for map loads (`mapLoading` decides for those).
 - **In-engine splash**: drawn through the RHI from the first frame (`engine/splash`, one textured
@@ -2249,6 +2262,12 @@ colours per cell kind, plateaus with sharp cliff walls, ramps, soft colour trans
 
 **Map key `terrainMaterial`** (optional, visual): rows of `0`..`3` (layer index) per cell, other characters = by cell
 kind. Painted with the editor's **Рельеф** window or `terrain_material`.
+
+**Map key `terrainLook`** (optional, visual): the ground of this map only. The same keys as the visual `terrain` block
+(`layers`, `cells`, `cliff`, `splatStrength`, `detailLook`, `style`, `water` ...), laid over the game's: a key that is left out keeps
+the game's value, `layers` replaces the whole list (name the ids `cells` refers to). The textures of the previous map's
+ground are released when a map with another look starts. A map without the key looks as before. A layer whose `scale` is the
+size of the map draws one painted picture of the whole ground.
 
 **Quality tiers** (pause menu *Ground textures*, `Renderer3D::materialQuality()`, capped by the device default;
 `AIVERSE_TERRAIN=low|medium|high` overrides for testing): Low = vertex colours (weak Mali / Adreno / PowerVR, also every
@@ -2711,13 +2730,15 @@ The editor uses the projection and angle for its Scene and Game views.
 | `sheet` | image (PNG/JPEG/TGA), required. **Rows = facings** (row 0 faces east/+X, then clockwise on screen: SE, S, SW, W, ...), **columns = animation frames** |
 | `frame` | frame size in pixels (default: whole sheet width, square — give it for single images that are not square, otherwise the frame reaches past or stops short of the image) |
 | `facings` | 1, 4, 8, 16, 32... rows; `mirror: true` stores only north → east → south (`facings/2 + 1` rows) and flips them for the west side |
-| `actions` | column ranges `[start, count, fps]` or `{"start", "count", "fps", "loop"}`. `idle`, `move`, `attack`, `work` (gathering/building workers), `build` (structure under construction; non-looping = frame follows the progress), `die` (played where the object disappeared, then the last frame stays `corpseTime` s). Missing actions fall back to `idle` (`work` → `attack` → `idle`) |
+| `actions` | column ranges `[start, count, fps]` or `{"start", "count", "fps", "loop"}`. `idle`, `move`, `attack`, `work` (gathering/building workers), `build` (structure under construction; non-looping = frame follows the progress), `die` (played where the object disappeared, then the last frame stays `corpseTime` s). Missing actions fall back to `idle` (`work` → `attack` → `idle`). `"facings": 1` in the object form: the clip looks the same from every side, so its frames fill the rows of a column from the top before they go on to the next one (eight frames of a sheet with four facings take two columns) |
 | `mode` | `billboard` (faces the camera; default), `upright` (vertical quad), `ground` (lies on the terrain; top-down games) |
 | `rotate` | ground mode with one facing: the quad turns with the object, the top of the image is its front (cars seen from above) |
 | `size` / `pixelsPerCell` / `scale` | world size: `[w, h]` cells, or frame pixels / `pixelsPerCell`; default width = footprint width (structures) or 1 |
 | `anchor` | pivot in the frame, 0..1 from the top-left (default `[0.5, 1]`, ground mode `[0.5, 0.5]`) |
 | `actions.attack` `sync` | `"sync": "shot"`: the clip is played once per shot, `hit` (a column of the clip, default 0) falls on the moment of the shot (weapons with `windup` reach it when the wind-up ends) and the pose returns to `idle` / `move` between shots; `"moving": true` also plays it for a unit that shoots on the move. Without `sync` the clip loops while the unit fires, as before |
-| `muzzle` | where shots leave the picture, `[x, y]` in the frame like `anchor` (values outside 0..1 are allowed), or four pairs for a unit facing east, south, west and north: muzzle effects, projectiles and tracers start there |
+| `muzzle` | where shots leave the picture, `[x, y]` in the frame like `anchor` (values outside 0..1 are allowed), or a list with one entry a side: 4, 8, 16 ... entries from east clockwise (a list of one is the same on every side). An entry is a point, or a list of points: barrels that fire in turn. The number of sides need not be that of the pictures. Muzzle effects, projectiles, tracers and `view.muzzle` start there, on the side of the target that is shot at |
+| `turn` | degrees a second the picture turns at (default 0: it shows the facing of the simulation at once), the shorter way round. A shot ends the turn, so that it leaves the barrel that points at its target; for 2 s after a shot the picture follows that target. For guns that aim: their body needs no facing in the simulation |
+| `head` | a second picture that stands on the first and turns by itself (the gun on a tower or a roof): an object with the keys `sheet`, `frame`, `facings`, `mirror`, `size`, `anchor`, `actions`, `muzzle`, `turn` as above and `at`, the point of the body's frame its `anchor` stands on (default the middle). The body keeps its own sheet and may have a single facing; the head follows the facing and the targets, is drawn right after the body, from a finished structure on, takes the body's tint, opacity and scale, casts no shadow and shows `idle` or a `"sync": "shot"` `attack`. With a `muzzle` of the head the shots leave the head |
 | `body`, `bodySpread` | the point of the picture that shots hit (default: the middle of a unit's frame above its anchor) and how far, in frame heights, the hits of different shooters scatter round it: projectiles end there, and effects bound to `hit` without a `node` play there. Effect bindings may name `"node": "muzzle"` or `"node": "body"` |
 | `shotArc` | the shots of this unit fly in an arc this high, as a share of the way (0 = straight) |
 | `offset` | `[right, front]` cells from the object centre; default for standing structures: the front edge of the footprint, so a 3/4-view drawing stands on its footprint |

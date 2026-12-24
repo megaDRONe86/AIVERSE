@@ -2,6 +2,7 @@
 #include "../Gfx.h"
 #include "../ColorSpace.h"
 #include "../GlesShaderPrelude.h"
+#include "../TextureFit.h"
 #include "GLApi.h"
 #if defined(_WIN32)
 #include "WglWindow.h"
@@ -213,6 +214,9 @@ public:
         info_.backend = flavor;
         info_.clipDepthZeroToOne = false;
         glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &fragmentSamplerLimit_);
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize_);
+        if (const char* most = std::getenv("AIVERSE_GL_MAX_TEXTURE"); most && std::atoi(most) >= 64)   // a weaker device, for a test
+            maxTextureSize_ = std::min<GLint>(maxTextureSize_, std::atoi(most));
         const char* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
 #if defined(__EMSCRIPTEN__)
         // Browsers mask GL_RENDERER ("WebKit WebGL"). The name GpuTier.h matches needs this extension;
@@ -842,6 +846,14 @@ public:
         }
         if (d.dimension != TextureDimension::Texture2D)
             return createDimensionalTexture(d);
+        if (maxTextureSize_ > 0 && std::max(d.width, d.height) > maxTextureSize_ && canHalve(d)) {   // TextureFit.h: refused otherwise
+            std::fprintf(stderr, "[gfx] %s: %d x %d, this device takes %d: drawn at half its size\n", d.label ? d.label : "texture", d.width, d.height,
+                         int(maxTextureSize_));
+            const std::vector<uint8_t> pixels = halvedRgba8(static_cast<const uint8_t*>(d.data), d.width, d.height);
+            TextureDesc half = d;
+            half.width = std::max(1, d.width / 2); half.height = std::max(1, d.height / 2); half.data = pixels.data();
+            return createTexture(half);
+        }
         if (d.sampleCount > 1) {
             // GLES3/WebGL2 lack a portable multisample sampled texture target.
             // Store MSAA render attachments in renderbuffers; resolve into
@@ -1353,7 +1365,9 @@ public:
     // WebGL / GLES link synchronously on the first status query, and a pipeline used only in HDR passes is
     // drawn through its linear variant, so building eagerly paid for a base program that never draws.
     void setDeferredShaderBuild(bool on) override { deferredBuild_ = on; }
+    PipelineBuildStats pipelineBuildStats() const override { return buildStats_; }
     bool deferredShaderBuild() const override { return deferredBuild_; }
+    PipelineBuildStats buildStats_;   // programs built and the time the device thread waited for them
     bool deferredBuild_ = false;
     bool parallelCompile_ = false;
     bool blockingBinds_ = false; // AIVERSE_BLOCKING_SHADERS: a bind waits for its program as before
@@ -1474,6 +1488,7 @@ public:
     bool finishBuild(GLShader& s) {
         if (s.state == GLShaderState::Ready) return true;
         if (s.state == GLShaderState::Failed) return false;
+        const auto waitFrom = std::chrono::steady_clock::now();
         if (s.state == GLShaderState::Source) startBuild(s);
         if (s.state == GLShaderState::Failed) { logBuildFailure(s); return false; }
         if (s.state != GLShaderState::Linking) return false;
@@ -1512,6 +1527,8 @@ public:
         }
         currentProgram_ = p;
         s.state = GLShaderState::Ready;
+        ++buildStats_.shaders;
+        buildStats_.shaderMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitFrom).count();
         // One line per program that was slow or had its draws skipped: on the web these builds are the wait
         // before a level looks complete. Eager hosts stay silent.
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.buildStart).count();
@@ -3068,6 +3085,7 @@ private:
     bool hdrPass_ = false;
     DeviceInfo info_;
     GLint fragmentSamplerLimit_ = 0;
+    GLint maxTextureSize_ = 0;
     std::string error_;
     bool loggedStaleGlError_ = false;
     GLuint vao_ = 0, ubo_ = 0, currentProgram_ = 0;

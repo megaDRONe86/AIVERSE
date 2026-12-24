@@ -332,6 +332,7 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
     if (shadersReady && loadingCursor_ == loadingTypes_.size() && (mapSplashOff_ || (loadingSplash_.imagesLoaded() && loadingSplash_.shownProgress() >= 0.98f))) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - loadingStarted_).count();
         std::printf("[loading] map assets ready in %.1f ms (%zu types)\n", ms, loadingTypes_.size());
+        readout_.mapLoaded(ms);
         loadingSplash_.shutdown();
         mapLoading_ = false; mapJustLoaded_ = true;
     }

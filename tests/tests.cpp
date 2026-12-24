@@ -1173,6 +1173,7 @@ TEST(pack_sample_games_match_folder) {
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <thread>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -1232,6 +1233,67 @@ TEST(audio_bank_errors_are_readable) {
     CHECK(!loadBank(*a, R"({"sounds":{"y":{}}})", &err) && a->find("beep") != audio::kNoSound);
     // a typo in a section name is reported instead of silently producing a game without sound
     CHECK(loadBank(*a, R"({"sound":{}})", &err) && a->warnings().size() == 1 && a->warnings()[0].find("'sound'") != std::string::npos);
+}
+
+// the files of a bank decode on several threads: every sound still gets its own clips in the order of the bank, a
+// file is read once, on the caller's thread, and a bad file is reported once with the first sound that uses it
+TEST(audio_bank_decodes_files_in_parallel) {
+    auto a = offlineAudio();
+    std::string sounds, err;
+    for (int i = 0; i < 300; ++i) sounds += "\"s" + std::to_string(i) + "\":{\"files\":[\"" + std::to_string(i) + ".wav\",\"shared.wav\"]},";
+    std::map<std::string, int> reads;
+    const auto caller = std::this_thread::get_id();
+    bool sameThread = true;
+    auto read = [&](const std::string& path, std::string& out) {
+        ++reads[path];
+        sameThread = sameThread && std::this_thread::get_id() == caller;
+        if (path == "none.wav") return false;
+        out = path == "bad.wav" ? "noise" : makeWav(8000, 1, path == "shared.wav" ? 0.2f : 0.01f + 0.001f * float(std::stoi(path)), 440);
+        return true;
+    };
+    CHECK(a->loadBank(Json::parse("{\"sounds\":{" + sounds + R"("m1":{"file":"none.wav"},"m2":{"file":"none.wav"},"b":{"file":"bad.wav"}}})"), read, &err));
+    bool clips = true;
+    const audio::Clip* shared = a->sound(a->find("s0"))->clips[1].get();
+    for (int i = 0; i < 300; ++i) {
+        const auto* d = a->sound(a->find("s" + std::to_string(i)));
+        clips = clips && d->clips.size() == 2 && std::abs(int(d->clips[0]->frames()) - int(8000 * (0.01f + 0.001f * float(i)))) <= 1 && d->clips[0]->rms > 0 && d->clips[1].get() == shared;
+    }
+    CHECK(clips && sameThread);
+    bool once = reads.size() == 303;
+    for (auto& [unused, n] : reads) once = once && n == 1;
+    CHECK(once);
+    CHECK(a->warnings().size() == 2 && a->sound(a->find("m2"))->clips.empty() && a->sound(a->find("b"))->clips.empty());
+}
+
+// AudioConfig::decodeInBackground: the bank is there at once, a sound is silent until update() has brought its clip
+TEST(audio_bank_decodes_in_background) {
+    audio::AudioEngine a;
+    audio::AudioConfig cfg;
+    cfg.openDevice = false;
+    cfg.decodeInBackground = true;
+    a.init(cfg);
+    auto read = [](const std::string& path, std::string& out) {
+        if (path == "none.wav") return false;
+        out = path == "bad.wav" ? "noise" : makeWav(22050, 1, 0.5f, 440);
+        return true;
+    };
+    std::string sounds, err;
+    for (int i = 0; i < 60; ++i) sounds += "\"s" + std::to_string(i) + "\":{\"files\":[\"" + std::to_string(i) + ".wav\",\"shared.wav\"]},";
+    const Json bank = Json::parse("{\"sounds\":{" + sounds + R"("none":{"file":"none.wav"},"bad":{"file":"bad.wav"}}})");
+    CHECK(a.loadBank(bank, read, &err));
+    const bool threads = a.soundsDecoding() > 0;                        // one core: decoded while loading
+    CHECK(a.warnings().empty() == threads);                             // a missing file is known once it is asked for
+    if (threads) CHECK(a.sound(a.find("s0"))->clips.size() == 2 && a.play("s0") == audio::kNoVoice);
+    for (int i = 0; i < 2000 && a.soundsDecoding() > 0; ++i) { a.update(0.01); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    CHECK(a.soundsDecoding() == 0 && a.warnings().size() == 2);
+    bool all = true;
+    for (int i = 0; i < 60; ++i)
+        for (const auto& c : a.sound(a.find("s" + std::to_string(i)))->clips) all = all && c && c->frames() == 11025 && c->rms > 0;
+    CHECK(all && a.play("s0") != audio::kNoVoice && a.play("bad") == audio::kNoVoice && a.play("none") == audio::kNoVoice);
+    CHECK(a.sound(a.find("s0"))->clips[1] == a.sound(a.find("s59"))->clips[1]);   // a shared file is one clip
+    // a new bank, and the end of the engine, while files are still being decoded
+    CHECK(a.loadBank(bank, read, &err) && a.loadBank(bank, read, &err));
+    a.update(0.01);
 }
 
 TEST(audio_voice_limits_and_cooldown) {

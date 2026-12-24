@@ -1,5 +1,6 @@
 #include "TextureCache.h"
 #include "GpuResourceRetirement.h"
+#include "../core/WorkerPool.h"
 #include "../platform/Platform.h"
 
 // Private copy of stb_image (static functions) so this file links next to the UI's copy.
@@ -20,8 +21,10 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 #include "engine/atlas/AtlasFormat.h"
 #include "engine/pack/ProtectedKey.h"
@@ -29,6 +32,8 @@
 namespace aiverse::render {
 
 namespace {
+constexpr size_t kPrefetchWorkers = 7;   // threads next to the caller in TextureCache::prefetch
+
 // Protected builds (docs/protected-build.md, Stage 5): the encoded file and the decoded pixels are
 // plaintext copies of encrypted content. Once the GPU texture exists (createTexture copies the data),
 // zero them, so a memory dump finds the pixels only in GPU memory, not in freed heap blocks.
@@ -87,6 +92,7 @@ void TextureCache::shutdown() {
     atlasPages_.clear();
     sprites_.clear();
     atlas_.reset();
+    dropPrefetched();
 }
 
 void TextureCache::useAtlas(const std::string& base) {
@@ -183,6 +189,45 @@ TextureRef TextureCache::resolveSprite(const std::string& path, bool nearest, co
     return r;
 }
 
+void TextureCache::prefetch(const std::vector<std::string>& paths, bool nearest, const std::string& base) {
+    struct Job { std::string key, bytes; atlas::Image image; bool ok = false; };
+    std::vector<Job> jobs;
+    std::set<std::string> seen;
+    // Images of an atlas that need a texture of their own (trimmed, turned) are cut out page by page. The source keeps
+    // one decoded page, so taking them in the order of the effects decoded a whole 2048 page for almost every image.
+    std::vector<std::pair<int, std::string>> cuts;
+    if (dev_) useAtlas(base);
+    for (const auto& path : paths) {
+        if (!seen.insert(path).second || cache_.count(base + path + (nearest ? "#n" : "#l"))) continue;
+        if (dev_ && atlas_->atlased(path)) {
+            const atlas::Region* region = atlas_->manifest().find(path);
+            if (region && !region->plain()) cuts.emplace_back(region->page, path);
+            continue;
+        }
+        Job job;
+        job.key = base + path;
+        if (platform::readContentFile(job.key, job.bytes)) jobs.push_back(std::move(job));   // reading stays on this thread
+    }
+    WorkerPool pool(jobs.size() > 1 ? WorkerPool::recommendedWorkers(kPrefetchWorkers) : 0);
+    pool.parallelFor(jobs.size(), [&](size_t i) {
+        Job& job = jobs[i];
+        job.ok = decodeImage(job.bytes, job.image.width, job.image.height, job.image.rgba);
+        wipePlain(job.bytes);
+    });
+    for (Job& job : jobs) if (job.ok) prefetched_[job.key] = std::move(job.image);
+    std::sort(cuts.begin(), cuts.end());
+    for (const auto& [unused, path] : cuts) {
+        atlas::Image image;
+        if (atlas_->load(path, image)) prefetched_[base + path] = std::move(image);
+    }
+    if (!cuts.empty()) atlas_->dropCache();   // 16 MB of a 2048 page
+}
+
+void TextureCache::dropPrefetched() {
+    for (auto& [unused, image] : prefetched_) wipePlain(image.rgba);
+    prefetched_.clear();
+}
+
 TextureRef TextureCache::resolve(const std::string& path, bool nearest, const std::string& base, bool tiling) {
     std::string key = base + path + (nearest ? "#n" : "#l") + (tiling ? "#t" : "");
     if (auto it = cache_.find(key); it != cache_.end()) return it->second;
@@ -190,15 +235,7 @@ TextureRef TextureCache::resolve(const std::string& path, bool nearest, const st
     std::string bytes;
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
-    if (dev_ && !tiling && resolveAtlased(path, nearest, base, r)) {
-        // packed into a texture atlas at build time
-    } else if (!dev_ || !platform::readContentFile(base + path, bytes)) {
-        error_ = "texture not found: " + path;
-        std::fprintf(stderr, "[sprites] %s\n", error_.c_str());
-    } else if (!decodeImage(bytes, w, h, rgba)) {
-        error_ = "texture: cannot decode " + path;
-        std::fprintf(stderr, "[sprites] %s\n", error_.c_str());
-    } else {
+    auto upload = [&] {
         gfx::TextureDesc td;
         td.width = w; td.height = h;
         td.filter = nearest ? gfx::Filter::Nearest : gfx::Filter::Linear;
@@ -207,6 +244,22 @@ TextureRef TextureCache::resolve(const std::string& path, bool nearest, const st
         td.repeat = tiling; td.mipmaps = tiling;
         r.tex = dev_->createTexture(td);
         r.width = w; r.height = h;
+    };
+    if (auto it = prefetched_.find(base + path); dev_ && it != prefetched_.end()) {
+        w = it->second.width; h = it->second.height;
+        rgba = std::move(it->second.rgba);
+        prefetched_.erase(it);
+        upload();
+    } else if (dev_ && !tiling && resolveAtlased(path, nearest, base, r)) {
+        // packed into a texture atlas at build time
+    } else if (!dev_ || !platform::readContentFile(base + path, bytes)) {
+        error_ = "texture not found: " + path;
+        std::fprintf(stderr, "[sprites] %s\n", error_.c_str());
+    } else if (!decodeImage(bytes, w, h, rgba)) {
+        error_ = "texture: cannot decode " + path;
+        std::fprintf(stderr, "[sprites] %s\n", error_.c_str());
+    } else {
+        upload();
     }
     wipePlain(bytes);
     wipePlain(rgba);

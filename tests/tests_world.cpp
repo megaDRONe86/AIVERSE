@@ -2107,8 +2107,11 @@ p:stroke(10,10,14,12,{radius=0.8,softness=0.1})
 assert(not pcall(function() view.paint_layer{bounds={0,0,0,64}} end))
 assert(not pcall(function() view.paint_layer{bounds={0,0,96,64},resolution=0/0} end))
 assert(not pcall(function() p:stroke(0,0,1,1,{radius=-1}) end))
+p:erase(12,11,12,11,{radius=0.4})
+assert(not pcall(function() p:erase(0,0,1,1,{radius=-1}) end))
 local t=view.paint_layer{bounds={0,0,64,48},source="territory",owner=1}
 assert(not pcall(function() t:stroke(0,0,1,1,{}) end))
+assert(not pcall(function() t:erase(0,0,1,1,{}) end))
 local d=view.paint_layer{bounds={0,0,4,4}}
 d:destroy()
 local texture=view.render_texture{width=256,height=128}
@@ -2130,8 +2133,10 @@ view.on_frame(function(dt) p:clear();p:stroke(20,20,21,21,{radius=1}) end)
     auto layers=view.paintLayers();CHECK(layers->layers.size()==5);
     auto& layer=layers->layers.begin()->second;
     CHECK(layer.width==768&&layer.height==512);
-    CHECK(layer.strokes.size()==1);
+    CHECK(layer.strokes.size()==2);
     CHECK(std::abs(layer.strokes[0].radius-0.8f/64)<0.00001f);
+    CHECK(layer.strokes[0].color==(std::array<float,4>{1,1,1,1}));
+    CHECK(layer.strokes[1].color==(std::array<float,4>{0,0,0,1}));   // an eraser: black over the white mask
     view.update(sim,0.016f);CHECK(layer.clear&&layer.strokes.size()==1);
     CHECK(sim.checksum()==hash);
     CHECK(view.load(sim,rules,map,1));CHECK(view.paintLayers()!=layers);
@@ -2145,7 +2150,7 @@ TEST(script_paint_layer_image_and_edge_options) {
     Json sources=Json::object();
     sources.set("scripts/view/creep.lua",Json::string(R"LUA(
 local c=view.paint_layer{bounds={0,0,96,64},resolution=512,color={1,1,1},image="textures/creep.png",imageScale=7,
- edgeNoise=0.9,edgeScale=1.6,rimColor={0.24,0.05,0.27}}
+ edgeNoise=0.9,edgeScale=1.6,rimColor={0.24,0.05,0.27},landSmooth=true}
 c:stroke(10,10,10,10,{radius=3,softness=1})
 assert(not pcall(view.paint_layer,{bounds={0,0,8,8},image="../outside.png"}))
 assert(not pcall(view.paint_layer,{bounds={0,0,8,8},image="/absolute.png"}))
@@ -2166,12 +2171,39 @@ assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},edg
     auto& layer=layers->layers.begin()->second;
     CHECK(layer.image=="textures/creep.png");
     CHECK(layer.imageScale==7.f);
+    CHECK(layer.landOnly&&layer.landSmooth);
     CHECK(layer.edgeNoise==0.5f);   // clamped
     CHECK(std::abs(layer.edgeScale-1.6f)<0.0001f);
     CHECK(std::abs(layer.rimColor[0]-0.24f)<0.0001f&&layer.rimColor[3]==0.55f);   // alpha left out: the default
     CHECK(layer.strokes.size()==1);
     view.update(sim,0.016f);
     CHECK(sim.checksum()==hash);
+}
+
+#include "engine/view/game/GamePaintLayers.h"
+TEST(paint_layer_blocks_cover_every_stroke) {
+    // a manual paint layer is drawn only where a brush has been: no cell a stroke reaches may be left out, a small stroke stays cheap
+    render::PaintLayer layer;layer.x=-2;layer.z=3;layer.w=64;layer.h=120;
+    const int cellsW=60,cellsH=130,texelsW=512,texelsH=960;
+    const int bw=(cellsW+game::kPaintBlock-1)/game::kPaintBlock,bh=(cellsH+game::kPaintBlock-1)/game::kPaintBlock;
+    uint32_t seed=7;auto unit=[&]{seed=seed*1664525u+1013904223u;return float(seed>>8)/float(1u<<24);};
+    int missed=0,most=0;
+    for(int n=0;n<300;++n){
+        render::RenderTexture::Stroke s{unit(),unit(),unit(),unit(),0.002f+unit()*(n%3?0.02f:0.2f),1,{1,1,1,1}};
+        if(n%3){s.bx=s.ax;s.by=s.ay;}   // two of three are dabs, the third is a line
+        std::vector<uint8_t> painted(size_t(bw)*bh,0);game::markPaintedBlocks(painted,bw,bh,layer,s,texelsW,texelsH);
+        const float rx=s.radius*texelsH/texelsW;
+        for(int ty=0;ty<texelsH;ty+=3)for(int tx=0;tx<texelsW;tx+=3){
+            const float u=(tx+0.5f)/texelsW,v=(ty+0.5f)/texelsH;
+            if(u<std::min(s.ax,s.bx)-rx||u>std::max(s.ax,s.bx)+rx||v<std::min(s.ay,s.by)-s.radius||v>std::max(s.ay,s.by)+s.radius)continue;
+            const float x=layer.x+u*layer.w,z=layer.z+v*layer.h;
+            if(x<0||z<0||x>=cellsW||z>=cellsH)continue;
+            if(!painted[size_t(int(z)/game::kPaintBlock)*bw+int(x)/game::kPaintBlock])++missed;
+        }
+        if(n%3)most=std::max(most,int(std::count(painted.begin(),painted.end(),uint8_t(1))));
+    }
+    CHECK(missed==0);
+    CHECK(most>=1&&most<=4);   // a dab of 2.7 cells round at most: two blocks a side at worst, of the 136 of the map
 }
 
 TEST(script_attack_event_is_visual_only) {

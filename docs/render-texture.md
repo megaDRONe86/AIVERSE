@@ -25,6 +25,7 @@ local trails = view.paint_layer {
 }
 trails:stroke(10,12,14,15,{radius=0.4,softness=0.1})
 -- A zero-length stroke paints a circle. Lines are capsules, so fast movement leaves no gaps.
+trails:erase(12,13,12,13,{radius=0.5,softness=0.2}) -- the same brush takes the mask away again; what is painted later lies over it
 trails:copy_from(mask) -- overwrite from an earlier-created canvas (scaled to fit)
 trails:clear()     -- transparent; discards pending strokes/copy
 trails:destroy()   -- releases the layer and GPU resources on the next rendered frame
@@ -32,7 +33,8 @@ trails:destroy()   -- releases the layer and GPU resources on the next rendered 
 
 Options: `bounds={x,z,width,height}` (required for a surface), `resolution` (longest texture side,
 32..2048; default 512), RGB `color`, `opacity` (0..1), `border` (0..0.4 in mask-value units),
-`lift` (0..2 world units), `landOnly` (default true). Texture attachments use the source canvas;
+`lift` (0..2 world units), `landOnly` (default true), `landSmooth` (default false: with `landOnly`, the layer ends at a rounded outline of the
+land instead of the steps of its cells; for grounds that are painted, map key `terrainLook`). Texture attachments use the source canvas;
 paint that canvas directly. `copy_from(source)` requires an earlier-created source canvas,
 preventing cycles and making the per-frame processing order explicit. It discards earlier pending
 brushes on the destination; later brushes are drawn over the copy. Destroying its source makes the attachment invisible. Texture-reference
@@ -48,11 +50,18 @@ draws (default white at 0.55). The image is decoded from the content folder once
 `render::decodeImage`, so it also works from packed content), uploaded with mipmaps and a linear repeat sampler, and
 released with the layer. Categorical layers (`cells`) take none of these options.
 
-Brushes accumulate a white alpha mask with alpha-over blending; tint is supplied by each surface.
-The surface shader thresholds alpha at 0.5 with derivative antialiasing and optional inner outline.
+Brushes accumulate a white alpha mask with alpha-over blending; tint is supplied by each surface. An eraser is the same brush in
+black, so the mask is the smaller of red and alpha (a territory uploads both).
+The surface shader thresholds the mask at 0.5 with derivative antialiasing and optional inner outline: a soft eraser leaves the
+same living edge (`edgeNoise`, rim) as a soft brush, e.g. where a creeping ground flows round an obstacle.
 `softness` is the brush's feather width, in the same units as `radius`. This first API is for masks:
-image stamps, arbitrary shader execution, camera rendering, erasers and Lua pixel readback are not
+image stamps, arbitrary shader execution, camera rendering and Lua pixel readback are not
 exposed. Native code can sample the underlying RGBA texture in any RHI pipeline.
+
+Cost: a surface costs pixels only where a brush has been. It is drawn in blocks of 8 x 8 cells, a block from the first
+stroke that reaches it until `clear`, so a stain in the corner of a big map is not paid for on the whole map. (Not so for a
+surface that shows another canvas, one that was filled by `copy_from`, and one with `edgeNoise` above 0.35: they are drawn in
+full.) With `opacity` 0 a surface is not drawn at all; its canvas goes on taking strokes, so it can be shown again at any frame.
 
 Limits: 16 live canvas/layer objects per VM, 8 million requested texels, 8192 queued strokes per
 canvas. Invalid/nonfinite dimensions, bounds and brush parameters produce script errors. Callbacks

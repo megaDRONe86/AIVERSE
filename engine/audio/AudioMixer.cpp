@@ -535,6 +535,10 @@ void Mixer::startMusic(MixCmd& c) {
     if (s.list->shuffle && n > 1) for (size_t i = n - 1; i > 0; --i) std::swap(s.order[i], s.order[nextRandom() % (i + 1)]);
     s.index = 0;
     if (!openTrack(s)) return;
+    if (c.startAt > 0) {   // behind the end of the track nothing is left to read, and it starts over
+        s.pos = int64_t(double(c.startAt) * rate_);
+        for (auto& l : s.layers) l->dec.seek(s.pos);
+    }
     s.active = true;
     s.gain = 0;
     s.target = s.list->volume;
