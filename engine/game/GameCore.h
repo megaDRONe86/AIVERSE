@@ -395,6 +395,11 @@ public:
     int gatherersAt(Simulation& sim, Entity node) const;
     bool canCrew(Simulation& sim, Entity unit, Entity vehicle) const;
 
+    // For the picture between two ticks. gameplayRan: the last tick ran the gameplay systems; when it did not, nobody
+    // has a place to glide to. gameplayRate: how fast the gameplay goes now, 0 (it stands still) to 1.
+    bool gameplayRan() const { return gameplayRun_; }
+    Real gameplayRate(Simulation& sim) const;
+
     // ---- agent-mech mechanics (Mech*.cpp)
     bool mechOn(Simulation& sim) const { return rules_->mech.any || sim.world().resource<GameState>()->mechActive; }
     bool applyMechCommand(Simulation& sim, const Command& cmd);   // true: handled (kCmdStance...; smart click on a transport)

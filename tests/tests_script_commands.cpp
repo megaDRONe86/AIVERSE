@@ -1125,6 +1125,9 @@ assert(view.entity_fx(b).outline[4] == 0)                            -- none unt
 view.entity_fx(b, {outline = {1, .8, .2, .25}}); assert(view.entity_fx(b).outline[1] == 1 and view.entity_fx(b).outline[4] == .25)
 view.entity_fx(b, {outline = {1, .8, .2, 0}, time = 1, ease = 'linear'}); assert(view.entity_fx(b).outline[4] == .25)          -- goes out over a second
 assert(not pcall(view.entity_fx, b, {outline = {1, 1}}) and not pcall(view.entity_fx, b, {outline = 1}))
+assert(view.entity_fx(b).haze == 0)
+view.entity_fx(b, {haze = 1}); assert(view.entity_fx(b).haze == 1)                                -- moving air in the shape of its picture
+view.entity_fx(b, {haze = 0, time = 1, ease = 'linear'}); assert(view.entity_fx(b).haze == 1)       -- goes over a second
 view.hold_corpses(true)
 view.entity_fx(b, {action = 'work', time = 1}); assert(view.entity_fx(b).action == 'work')          -- a clip is not eased
 view.entity_fx(b, {action = false}); assert(view.entity_fx(b).action == nil)

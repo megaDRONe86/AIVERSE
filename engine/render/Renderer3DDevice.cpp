@@ -480,6 +480,8 @@ void Renderer3D::shutdown() {
     lineVB_=triVB_={};
     retireRenderTargets(sceneSelectionMask_);
     sceneSelectionMask_={};
+    retireRenderTargets(soFar_);
+    soFar_={};
     retireRenderTargets(surfaceGBuffer_);
     surfaceGBuffer_={}; surfaceGBufferW_=surfaceGBufferH_=0; surfaceGBufferStatus_={};
     for (auto& t : specularGBuffer_) { retireRenderTargets(t); t = {}; }
@@ -573,6 +575,7 @@ Renderer3D::ResidentMemoryStats Renderer3D::residentMemoryStats() const {
     // Renderer-owned scene/render targets (NOT shared by Prisma).
     addTexture(shadowMap_,nullptr);
     addTexture(sceneSelectionMask_,nullptr);
+    addTexture(soFar_,nullptr);
     addTexture(surfaceGBuffer_,nullptr);   // only while a surface G-buffer is requested
     for (const auto& t : specularGBuffer_) addTexture(t,nullptr);   // RT reflections only
     addTexture(indirectDiffuseGBuffer_,nullptr);

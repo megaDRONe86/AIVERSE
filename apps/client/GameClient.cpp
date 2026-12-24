@@ -1615,7 +1615,8 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     if (pulseFrame && sim_ && !pulseFrame->streaming) pulseStreaming(view_->pendingModelVariants());
     const double backgroundMs = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStarted).count();
     double worldMs = 0;
-    float alpha = 0;
+    float alpha = viewAlpha_;
+    double viewDt = 0;   // this frame's step of viewTime_
     if (!presentationOnly) {
     time_ += dt;
     updateGamepad(float(dt));   // pad input as mouse / key events + camera pan (ClientGamepad.cpp)
@@ -1763,6 +1764,15 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             }
         }
     }
+    viewDt = screen_ == Screen::Paused ? 0.0 : dt;
+    if (sim_ && screen_ == Screen::Playing && !city_) {
+        viewDt *= mod().gameplayRate(*sim_).toDouble();
+        // A tick that moved nobody leaves the places of the tick before in Transform::prevPos: gliding from there
+        // again would swing everybody back and forth as long as the gameplay is held.
+        if (!mod().gameplayRan()) alpha = 1.0f;
+    }
+    viewTime_ += viewDt;
+    viewAlpha_ = alpha;
     }
     g_stages.lap(0, pulseFrame);   // sim (and everything before it)
 #if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
@@ -1854,7 +1864,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         // Publish PHYSIS wind before the world update uploads its current
         // overlays, and before any shadow source receipt is prepared.
         const bool earlyNature=!presentationOnly&&sunVsmSettings_.enabled()&&nature_->configured();
-        if(earlyNature)natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
+        if(earlyNature)natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(viewDt) : 0.0f);
         if (!presentationOnly && worldScene_ && !planet()) {   // load / unload chunks for where the camera looks (GPU uploads: before the scene pass)
             horizonFrameTiming_->begin(dev,worldScene_.get());
             const Vec3 focus{Real::fromInt(int64_t(cam_.target.x)), Real{}, Real::fromInt(int64_t(cam_.target.z))};
@@ -1956,9 +1966,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                                               dev.info().clipDepthZeroToOne)*renderCam.view();
         if(!presentationOnly) {
         fx_->prepareGraphGpuFrame(*sim_,*scene_,renderCam,graphViewProj,int(renderW),int(renderH),
-            screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.f);
+            screen_ == Screen::Playing || screen_ == Screen::Over ? float(viewDt) : 0.f);
         fx_->prepareGpuFrame(screen_ == Screen::Playing || screen_ == Screen::Over
-                                ? float(std::clamp(dt,0.0,0.1)) : 0.0f,shakenCam);
+                                ? float(std::clamp(viewDt,0.0,0.1)) : 0.0f,shakenCam);
         } else {
             // Publish render-only per-slot texture without stepping simulation.
             fx_->prepareGpuLiveAppearanceFrame();
@@ -2115,7 +2125,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                     (finiteForest?worldScene_->appendSunVsmResidentBounds(proof,{},1,dev,r3d_->sceneWind()):
                         worldScene_->appendSunVsmResidentBounds(proof,{},1)));
                 if(worldCertified&&
-                   ((geometryTerrain||production)?view_->appendSunVsmTerrainBenchmarkBounds(proof,*scene_,*r3d_,gs.grid,time_,lensCamerasActive_,production):
+                   ((geometryTerrain||production)?view_->appendSunVsmTerrainBenchmarkBounds(proof,*scene_,*r3d_,gs.grid,viewTime_,lensCamerasActive_,production):
                     view_->appendSunVsmStaticViewBounds(proof,*scene_,nullptr,*r3d_))&&
                    proof.finish(envelope)){
                     const auto viewRevision=view_->sunVsmGeometryRevision();
@@ -2206,7 +2216,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
 #endif
         // REEL: decode/upload this frame's pictures and bind entity screens before the view records its draws.
         if(!presentationOnly)videoUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
-        view_->draw(*r3d_, *scene_, time_, (spectator_ || viewScripts_.fogDisabled()) ? nullptr : &game::sideOf<game::SideVision>(sim_->world(), human_).cells, gs.grid);
+        view_->draw(*r3d_, *scene_, viewTime_, (spectator_ || viewScripts_.fogDisabled()) ? nullptr : &game::sideOf<game::SideVision>(sim_->world(), human_).cells, gs.grid);
         // 3D fog of war (optional fogOfWar.volume): PRISMA LocalFog layer shaped by the field the view just updated.
         {
             const bool fog3d = !(spectator_ || viewScripts_.fogDisabled()) && !planet() && view_->fogField().look().volume.enabled;
@@ -2226,9 +2236,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         g_stages.lap(3, pulseFrame);   // view
         if(!presentationOnly) {
         for (auto& fe : view_->fieldView().takeEffects()) fx_->playEffect(fe.name, fe.pos.x, fe.pos.y + 0.2f, fe.pos.z);   // grid field particles
-        if(!earlyNature)natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
+        if(!earlyNature)natureUpdate(screen_ == Screen::Playing || screen_ == Screen::Over ? float(viewDt) : 0.0f);
         fx_->update(*sim_, *scene_, shakenCam, r3d_->viewProj(),renderW,renderH,
-                   screen_ == Screen::Playing || screen_ == Screen::Over ? float(dt) : 0.0f);
+                   screen_ == Screen::Playing || screen_ == Screen::Over ? float(viewDt) : 0.0f);
         }
         fx_->drawModels(*r3d_);
         if (sim_) splats_->update(sim_->world(), scene_->objects, *r3d_, dev_);   // splat scans (docs/splats.md)
@@ -2295,7 +2305,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 const char* checked=std::getenv("AIVERSE_VSM_CHECKED_LENS");
                 const auto epoch=view_->publishedVisualFrame().id;
                 if(checked&&std::strcmp(checked,"1")==0&&
-                   view_->sunVsmCheckedReplayEligible(*scene_,gs.grid,time_,epoch,sunVsmViewRevision_)&&
+                   view_->sunVsmCheckedReplayEligible(*scene_,gs.grid,viewTime_,epoch,sunVsmViewRevision_)&&
                    lensModelSnapshot_->canSubmitFinalizedModels(r3d_->modelRenderPolicyOverrides(),true)){
                     lensSunVsmPublication=r3d_->publishSunVsmForViews(epoch);
                     lensSunVsmVisualEpoch=epoch;
@@ -2390,12 +2400,12 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     // Never replay GameView::draw: its animation, event and appearance updates
     // are stateful, even with MotionWeave's universal View adapter.
     if(!presentationOnly && lensCamerasActive_ && sim_ && !mapLoading_ && dev.gpuHealthy() &&
-       view_->visualFrameReadyFor(mod().state(*sim_).grid,time_)) {
+       view_->visualFrameReadyFor(mod().state(*sim_).grid,viewTime_)) {
         // Use the actual multi-owner committed epoch, never an unrelated
         // client counter. Failed primary updates cannot be replayed by RT.
         const auto published=view_->publishedVisualFrame();
         const render::CameraVisualFrameId visualId{
-            uint64_t(sim_->tick()),published.id,time_};
+            uint64_t(sim_->tick()),published.id,viewTime_};
         // Current primary proof + the exact same published visual epoch.
         // Initial LENS AO admits only complete rigid opaque snapshots;
         // dynamic/terrain/custom/streamed/planet paths retain ordinary LENS.
@@ -2455,7 +2465,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 if(!lensSunVsmPublication.expired()&&lensSunVsmVisualEpoch==visualId.presentationFrame&&
                    !secondaryAoCoverage&&!camera.camera.obliqueClip&&camera.visibilityMask==UINT32_MAX&&
                    !worldScene_&&!cavernsVisual_&&spectator_&&
-                   view_->sunVsmCheckedReplayEligible(*scene_,mod().state(*sim_).grid,time_,
+                   view_->sunVsmCheckedReplayEligible(*scene_,mod().state(*sim_).grid,viewTime_,
                        visualId.presentationFrame,sunVsmViewRevision_)){
                     auto policy=renderer.modelRenderPolicyOverrides();
                     policy.lod=policy.multiDraw=policy.gpuAuthored=false;
@@ -2477,7 +2487,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                 if(!planet()) {
                     auto& gs=mod().state(*sim_);
                     view_->drawPreparedTerrainFog(renderer,gs.grid,
-                        (spectator_ || viewScripts_.fogDisabled())?nullptr:&game::sideOf<game::SideVision>(sim_->world(), human_).cells,time_,published.id);
+                        (spectator_ || viewScripts_.fogDisabled())?nullptr:&game::sideOf<game::SideVision>(sim_->world(), human_).cells,viewTime_,published.id);
                     view_->drawPreparedSprites(renderer,published.id);
                 }
                 // Renderer3D::beginScene reset the per-camera light list.
@@ -2492,10 +2502,10 @@ void GameClient::frame(gfx::Device& dev, double dt) {
                     const auto replaceGeometry=[&](){
                         if(!snapshot.canSubmitFinalizedModels(renderer.modelRenderPolicyOverrides(),true))return false;
                         if(!residentReplay)return view_->submitSunVsmCheckedGeometryReplay(renderer,*scene_,
-                            mod().state(*sim_).grid,time_,visualId.presentationFrame,sunVsmViewRevision_);
+                            mod().state(*sim_).grid,viewTime_,visualId.presentationFrame,sunVsmViewRevision_);
                         const auto start=std::chrono::steady_clock::now();
                         residentReplaySubmitted=view_->submitSunVsmCheckedResidentReplay(renderer,*scene_,
-                            mod().state(*sim_).grid,time_,visualId.presentationFrame,sunVsmViewRevision_,
+                            mod().state(*sim_).grid,viewTime_,visualId.presentationFrame,sunVsmViewRevision_,
                             camera.entity.packed(),residentBenchmark.selection,residentBenchmark.errorPixels);
                         residentSubmitUs=std::chrono::duration<double,std::micro>(
                             std::chrono::steady_clock::now()-start).count();

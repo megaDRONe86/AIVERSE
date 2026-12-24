@@ -87,6 +87,80 @@ fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]],
 )";
 #endif
 
+// Moving air in the shape of a sprite (kSpriteHaze, view.entity_fx{haze}): what is behind it is seen through it, bent by slow waves and
+// by a lens along its edge, a little lighter, with a thin rim and a band of light that runs over it.
+//   vertex as kSpriteVS (color.a = strength); U0: params (x alpha cutoff, y seconds, z 1: tex1 is there)
+//   tex0: the sheet, tex1: the picture drawn so far, pixel for pixel as large as the pass
+// All lengths are in cells and reach the screen through the derivatives, so it looks the same at every resolution.
+AIVERSE_WEB_SHADER_SOURCE(kSpriteHazeFS,
+    R"(
+layout(std140) uniform U0 { mat4 u_viewProj; vec4 u_params; };
+uniform sampler2D tex0;
+uniform sampler2D tex1;
+in vec2 v_uv;
+in vec4 v_col;
+in vec4 v_team;
+in vec3 v_wpos;
+out vec4 o_color;
+void main() {
+    float cell = max(length(dFdx(v_wpos)), 1e-4);                 // cells a pixel
+    float edge = max(0.13 / cell, 1.3);                           // how wide the rim is, in pixels
+    vec2 dx = dFdx(v_uv) * edge, dy = dFdy(v_uv) * edge;
+    float a = texture(tex0, v_uv).a;
+    float r = texture(tex0, v_uv + dx).a, l = texture(tex0, v_uv - dx).a;
+    float u = texture(tex0, v_uv + dy).a, d = texture(tex0, v_uv - dy).a;
+    if (a < u_params.x) discard;
+    float rim = clamp(a - min(min(r, l), min(u, d)), 0.0, 1.0);
+    vec2 q = gl_FragCoord.xy * cell;
+    float t = u_params.y;
+    vec2 wave = vec2(sin(q.y * 4.6 + t * 4.0) + 0.6 * sin(q.x * 3.1 - t * 2.7), sin(q.x * 4.2 - t * 3.4) + 0.6 * sin(q.y * 3.7 + t * 2.2));
+    float band = smoothstep(0.80, 1.0, sin((q.x + q.y) * 1.5 - t * 3.2));
+    float light = 0.04 + 0.26 * band + 0.72 * rim;
+    if (u_params.z < 0.5) { o_color = vec4(mix(vec3(0.42, 0.55, 0.66), v_col.rgb, light), max(light, 0.3) * a * v_col.a); return; }   // no copy to be had: plain glass
+    vec2 size = vec2(textureSize(tex1, 0));
+    vec2 p = gl_FragCoord.xy + (wave * 0.19 + vec2(r - l, u - d) * 0.35) / cell;
+    vec3 c = texture(tex1, clamp(p, vec2(0.5), size - 0.5) / size).rgb;
+    o_color = vec4(mix(c * vec3(0.76, 0.86, 0.96), v_col.rgb, light), a * v_col.a);
+}
+)");
+
+#if !AIVERSE_MSL_SOURCE_KEPT  // engine/gfx/MetalShaderSource.h: web and size-optimised non-Apple builds
+inline constexpr const char* kSpriteHazeMSL = "";
+#else
+inline const char* kSpriteHazeMSL = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct U0 { float4x4 viewProj; float4 params; };
+struct VIn { float3 pos [[attribute(0)]]; float2 uv [[attribute(1)]]; float4 col [[attribute(2)]]; float4 team [[attribute(3)]]; };
+struct VOut { float4 pos [[position]]; float2 uv; float4 col; float3 wpos; };
+vertex VOut vs_main(VIn in [[stage_in]], constant U0& u [[buffer(1)]]) {
+    VOut o; o.pos = u.viewProj * float4(in.pos, 1.0); o.uv = in.uv; o.col = in.col; o.wpos = in.pos; return o;
+}
+fragment float4 fs_main(VOut in [[stage_in]], constant U0& u [[buffer(1)]],
+                        texture2d<float> tex0 [[texture(0)]], sampler s0 [[sampler(0)]],
+                        texture2d<float> tex1 [[texture(1)]], sampler s1 [[sampler(1)]]) {
+    float cell = max(length(dfdx(in.wpos)), 1e-4);
+    float edge = max(0.13 / cell, 1.3);
+    float2 dx = dfdx(in.uv) * edge, dy = dfdy(in.uv) * edge;
+    float a = tex0.sample(s0, in.uv).a;
+    float r = tex0.sample(s0, in.uv + dx).a, l = tex0.sample(s0, in.uv - dx).a;
+    float up = tex0.sample(s0, in.uv + dy).a, d = tex0.sample(s0, in.uv - dy).a;
+    if (a < u.params.x) discard_fragment();
+    float rim = clamp(a - min(min(r, l), min(up, d)), 0.0, 1.0);
+    float2 q = in.pos.xy * cell;
+    float t = u.params.y;
+    float2 wave = float2(sin(q.y * 4.6 + t * 4.0) + 0.6 * sin(q.x * 3.1 - t * 2.7), sin(q.x * 4.2 - t * 3.4) + 0.6 * sin(q.y * 3.7 + t * 2.2));
+    float band = smoothstep(0.80, 1.0, sin((q.x + q.y) * 1.5 - t * 3.2));
+    float light = 0.04 + 0.26 * band + 0.72 * rim;
+    if (u.params.z < 0.5) return float4(mix(float3(0.42, 0.55, 0.66), in.col.rgb, light), max(light, 0.3) * a * in.col.a);
+    float2 size = float2(tex1.get_width(), tex1.get_height());
+    float2 p = in.pos.xy + (wave * 0.19 + float2(r - l, up - d) * 0.35) / cell;
+    float3 c = tex1.sample(s1, clamp(p, float2(0.5), size - 0.5) / size).rgb;
+    return float4(mix(c * float3(0.76, 0.86, 0.96), in.col.rgb, light), a * in.col.a);
+}
+)";
+#endif
+
 #define AIVERSE_GLSL_SPRITE_LIT_U0 "layout(std140) uniform U0 { mat4 u_spriteVP; vec4 u_sp; vec4 u_ref; };\n"
 
 AIVERSE_WEB_SHADER_SOURCE(kSpriteLitVS,

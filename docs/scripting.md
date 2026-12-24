@@ -325,7 +325,7 @@ Actions (simulation scripts only):
 | `game.command(p, {type = "train", units = {h}, param = "footman", x =, z =, target =, queue =})` | any player command, validated like network input (see below) |
 | `game.cast(h, ability, target \| x, z)`, `game.player_ability(p, id, x, z [, free])` | abilities |
 | `game.set_var(name, v)`, `game.add_var(name, v)` | trigger variables, shared with rules triggers |
-| variable `gameplay_scale` | gameplay time scale in [0, 1] (unset / >= 1: normal): 0 freezes every gameplay system (economy, production, movement, weapons, abilities, modes, environment, ...) while commands, vision, victory, triggers and scripts keep running; 0.5 runs them on every second tick (tutorial windows, slow motion). The engine keeps its accumulator in `gameplay_scale_acc` |
+| variable `gameplay_scale` | gameplay time scale in [0, 1] (unset / >= 1: normal): 0 freezes every gameplay system (economy, production, movement, weapons, abilities, modes, environment, ...) while commands, vision, victory, triggers and scripts keep running; 0.5 runs them on every second tick (tutorial windows, slow motion). The engine keeps its accumulator in `gameplay_scale_acc` The picture goes at the same rate: sprites, clips, particles, wind and water of the world stand still at 0 and in a pause (view scripts keep their `dt`: what they animate in the world is theirs to hold). |
 | `game.message(p, text [, x, z])` | a notice (p = 0: everyone) |
 | `game.victory(p)`, `game.defeat(p)`, `game.draw()` | end conditions |
 | `game.clear_data(h)` | forget the entity's `game.data` table |
@@ -833,6 +833,7 @@ on the local machine only:
 | `opacity` | 0..1: below .99 the model is drawn in the blended pass (sorted back to front, no shadow-map casting) and still writes depth, so the ground layers drawn after that pass (paint layers, `draw_ground`, sprites) stay behind it; 0 draws nothing (1) |
 | `tint` | `{r, g, b}` multiplies the surface colour (1, 1, 1) |
 | `outline` | `{r, g, b, width}`: a 2D sprite gets an outline of its own shape in that colour, `width` cells thick, under the picture and whatever stands on it (a head that turns). It keeps its colour in the dark, casts no shadow, fades with `opacity`, and `time` eases it in and out; width 0: none. Twelve more quads for a sprite that has one, nothing for the others (0, 0, 0, 0) |
+| `haze` | 0..1: a 2D sprite becomes moving air of its own shape as well: what is behind it is seen bent through it, with a thin light rim. With `opacity` 0 only the air is left. A cloaked enemy the viewer has nothing to detect with, on ground he sees, is not drawn, but with `haze` its air is: he sees that something is there. One copy of the picture a frame while there is any, whatever their number; where the picture cannot be read the air only shimmers (0) |
 | `team_mix` | `{r, g, b, amount}`: the team colour moves towards rgb by amount, in display space, before it is applied to the team-coloured surfaces (Unity's `Color.Lerp` of a `_BaseColor`) (amount 0) |
 | `team_glow` | emission of the team colour on team-coloured surfaces: `team * team_glow` in display space (0) |
 | `shadow` | 0..1: the type's `groundShadow` image (and the air blob) fades by `opacity * shadow` (1) |

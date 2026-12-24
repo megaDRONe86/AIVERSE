@@ -24,3 +24,18 @@ New in this last stage: the row `texture.fit` (exempt) in `engine/compute/Comput
   machine has the programs for: 86 passed, `aiverse_tests` and `compute_twin_catalog` among them. Four matches of the game are the same to the tick as on `e39f0b667`.
 - The game on this engine: its own gate, all its lessons, matches the same to the tick; the web build (Emscripten 6.0.13) in Chromium and WebKit.
 - Not run: the Mac quick gate, `./run-tests.sh` as a whole, the tests of the programs that machine does not build, Metal, an iOS device.
+
+## The second squash of the same day (`5d1dd68bd` before it; stages `6b66fc8ab`, `981f0e8f0`, `0a0aaa2ab`, `5b27fd592`)
+
+- `haze` of `view.entity_fx`: moving air in the shape of a 2D sprite, also for a cloaked enemy nobody detects (`astra-craft-sprite-haze-2026-12-24.md`);
+- what is drawn in the world goes by the clock of the match: a pause and `gameplay_scale` 0 stop every animation (`astra-craft-view-clock-2026-12-24.md`);
+- WebGL: small uploads and a repeated copy of the screen no longer ask the graphics process for an error (`astra-craft-webgl-round-trips-2026-12-24.md`).
+
+Evidence, all on `5b27fd592` (Linux, Release; the client, the headless runner, the builder and the test programs built from it):
+
+- `aiverse_tests`: 281070 checks, 0 failed; `script_data`: passed; the other 85 tests that machine has the programs for: 85 passed.
+- Four matches of the game are the same to the tick as on `5d1dd68bd`.
+- A film of a paused match: not one pixel changes from picture to picture.
+- A web build (Emscripten 6.0.13) in Chromium: a fight of fifteen cloaked soldiers and more goes at the pace of the empty field, one copy of the screen a picture, no question to the graphics process for it, no error of
+  WebGL; the same fight in WebKit, no error. The first frame after the first tap takes 0.4 to 0.6 s where it took 1.8 to 2.1.
+- Not run: the Mac quick gate, `./run-tests.sh` as a whole, Metal, an iOS device, a real phone.

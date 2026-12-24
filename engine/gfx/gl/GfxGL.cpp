@@ -195,13 +195,43 @@ struct GLTextureRead {
 
 constexpr size_t kUniformRingSize = 1 << 20;
 constexpr int kMaxUniformSlots = 8;
-// Avoid synchronous WebGL round trips on legacy texture uploads only.
-// Buffer allocation and the fallible region API still report errors.
+// Avoid synchronous WebGL round trips on legacy texture uploads.
+// The fallible region API still reports errors.
 #if defined(__EMSCRIPTEN__)
 constexpr bool kCheckFrameUploadErrors = false;
 #else
 constexpr bool kCheckFrameUploadErrors = true;
 #endif
+// In a browser glGetError is a question to the graphics process, which answers only after everything it was given
+// before is done. A page of an interface makes hundreds of small buffers and pictures, each asked about twice: 1100
+// questions held the first frame of a game up for 1.6 s on a slow machine. So what fails only when there is no memory
+// left at all is made there without asking: a buffer of up to 1 MiB, a plain 8-bit picture of up to 1024 x 1024 pixels.
+// An error it may leave behind is drained by the next checked section, and a lost context still shows, because it hands
+// out no names (id 0). Everything larger, render targets and formats a device may lack are asked about as before.
+#if defined(__EMSCRIPTEN__)
+constexpr size_t kUnaskedBufferBytes = size_t(1) << 20;
+constexpr int64_t kUnaskedPicturePixels = int64_t(1) << 20;
+#else
+constexpr size_t kUnaskedBufferBytes = 0;
+constexpr int64_t kUnaskedPicturePixels = 0;
+#endif
+// A copy of the screen is made in every frame that shows moving air. One that has worked is made again without asking, as long as it is between the same two
+// pictures of the same size; asking four times a frame kept the page waiting for the graphics process.
+#if defined(__EMSCRIPTEN__)
+constexpr bool kTrustProvenCopies = true;
+#else
+constexpr bool kTrustProvenCopies = false;
+#endif
+// Browsers answer these two parts of the unpack state in the graphics process as well. On the web only this file sets
+// them and each of its uploads puts them back, so between uploads they are 0.
+void readUnpackRows(GLint& rowLength, GLint& imageHeight) {
+#if defined(__EMSCRIPTEN__)
+    rowLength = 0; imageHeight = 0;
+#else
+    glGetIntegerv(0x0CF2, &rowLength);   // GL_UNPACK_ROW_LENGTH
+    glGetIntegerv(0x806E, &imageHeight); // GL_UNPACK_IMAGE_HEIGHT
+#endif
+}
 
 class GLDevice final : public Device {
 public:
@@ -482,7 +512,8 @@ public:
     BufferHandle createBuffer(const BufferDesc& d) override {
         activateWindow();
         if(!d.size||d.size>size_t(std::numeric_limits<GLsizeiptr>::max()))return {};
-        drainPendingGlErrors();
+        const bool ask=d.size>kUnaskedBufferBytes;
+        if(ask)drainPendingGlErrors();
         GLBuffer b;
         b.target = d.type == BufferType::Index ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
         b.size = d.size; b.usage = d.usage;
@@ -514,7 +545,7 @@ public:
                      d.usage == Usage::Dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
         if(physical!=d.size&&d.data)glBufferSubData(b.target,0,GLsizeiptr(d.size),d.data);
         attribsDirty_ = true;
-        if(glGetError()!=GL_NO_ERROR){glDeleteBuffers(1,&b.id);gl_.elementKnown=false;error_="GL buffer allocation failed";return {};}
+        if(ask&&glGetError()!=GL_NO_ERROR){glDeleteBuffers(1,&b.id);gl_.elementKnown=false;error_="GL buffer allocation failed";return {};}
         return {buffers_.add(b)};
     }
     void updateBuffer(BufferHandle h, const void* data, size_t size, size_t offset) override {
@@ -758,8 +789,7 @@ public:
                 glGetIntegerv(bindingQuery,&texture);
                 glGetIntegerv(kPboBinding,&pbo);
                 glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
-                glGetIntegerv(kRowLength,&rowLength);
-                glGetIntegerv(kImageHeight,&imageHeight);
+                readUnpackRows(rowLength,imageHeight);
                 glGetIntegerv(kSkipPixels,&skipPixels);
                 glGetIntegerv(kSkipRows,&skipRows);
                 glGetIntegerv(kSkipImages,&skipImages);
@@ -903,7 +933,8 @@ public:
             error_ = "GL: requested compressed pixel format unsupported";
             return {};
         }
-        drainPendingGlErrors();
+        const bool ask=!canHalve(d)||int64_t(d.width)*d.height>kUnaskedPicturePixels;
+        if(ask)drainPendingGlErrors();
         // Legacy Texture2D and compressed uploads also consume CPU pointers.
         // Inherit no pixel-unpack/PBO state from previous render systems.
         struct Scoped2DUnpack {
@@ -917,8 +948,7 @@ public:
                 glGetIntegerv(TextureBinding,&texture);
                 glGetIntegerv(PboBinding,&pbo);
                 glGetIntegerv(GL_UNPACK_ALIGNMENT,&align);
-                glGetIntegerv(RowLength,&row);
-                glGetIntegerv(ImageHeight,&image);
+                readUnpackRows(row,image);
                 glGetIntegerv(SkipPixels,&pixels);
                 glGetIntegerv(SkipRows,&rows);
                 glGetIntegerv(SkipImages,&images);
@@ -1044,7 +1074,7 @@ public:
         GLint wrap = d.repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
-        if(glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&t.id);error_="GL: uncompressed texture upload failed";return {};}
+        if(ask&&glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&t.id);error_="GL: uncompressed texture upload failed";return {};}
         return {textures_.add(t)};
     }
     void updateTexture(TextureHandle h, int x, int y, int w, int hh, const void* pixels, int rowPitch) override {
@@ -1115,8 +1145,7 @@ public:
         glGetIntegerv(bindingQuery, &previousBinding);
         glGetIntegerv(kUnpackBufferBinding, &previousUnpackBuffer);
         glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
-        glGetIntegerv(kRowLength,&previousRowLength);
-        glGetIntegerv(kImageHeight,&previousImageHeight);
+        readUnpackRows(previousRowLength,previousImageHeight);
         glGetIntegerv(kSkipPixels,&previousSkipPixels);
         glGetIntegerv(kSkipRows,&previousSkipRows);
         glGetIntegerv(kSkipImages,&previousSkipImages);
@@ -2690,19 +2719,23 @@ public:
             sw = src->w; sh = src->h;
         }
         if (sw != dst->w || sh != dst->h) return false;
-        drainPendingGlErrors();if(!gpuHealthy())return false;
+        const bool ask = !kTrustProvenCopies || provenCopy_.from != from.id || provenCopy_.to != to.id || provenCopy_.w != sw || provenCopy_.h != sh;
+        provenCopy_ = {};
+        if (ask) drainPendingGlErrors();
+        if (!gpuHealthy()) return false;
         // a blit (not glCopyTexSubImage2D): converts RGB8 / multisampled default framebuffers too
         const GLuint readFbo = from.valid() ? framebufferFor(from.id, 0) : 0, drawFbo = framebufferFor(to.id, 0);  // may bind while creating
         glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
         glDisable(GL_SCISSOR_TEST);
-        const bool complete=glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
-                            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        const bool complete=!ask||(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
+                                   glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
         if(complete)glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        const auto e=glGetError();if(e==0x0507)gpuTimelineFailed_=true;
+        const GLenum e=ask?glGetError():GLenum(GL_NO_ERROR);if(e==0x0507)gpuTimelineFailed_=true;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         invalidateGlState();
         if(!complete||e!=GL_NO_ERROR){error_="GL color copy failed";return false;}
+        provenCopy_ = {from.id, to.id, sw, sh};
         return true;
     }
 
@@ -3088,6 +3121,7 @@ private:
     GLint maxTextureSize_ = 0;
     std::string error_;
     bool loggedStaleGlError_ = false;
+    struct { uint32_t from = 0, to = 0; int w = 0, h = 0; } provenCopy_;   // kTrustProvenCopies: the last copyColor that is known to have worked
     GLuint vao_ = 0, ubo_ = 0, currentProgram_ = 0;
 #if defined(__EMSCRIPTEN__) || defined(__APPLE__)   // same guard as every use (Android: unused private field)
     GLuint slotUbos_[kMaxUniformSlots] = {};

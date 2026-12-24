@@ -862,6 +862,10 @@ private:
     int difficulty_ = 1;
     size_t mapIndex_ = 0;
     double time_ = 0;
+    // The clock of what is drawn in the world: it stands still in a pause and goes at the gameplay's rate
+    // (GameCore::gameplayRate), so sprites, corpses and particles wait together with a battle that is held.
+    double viewTime_ = 0;
+    float viewAlpha_ = 0;   // where between two ticks the last frame was drawn: a paused or finished match stays there
     std::string error_;
     std::vector<Notice> notices_;
     std::vector<size_t> activeNoticeIndices_;

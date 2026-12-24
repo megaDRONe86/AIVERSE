@@ -2717,7 +2717,12 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
             OrderType ot = OrderType(so.order - 1);
             if (ot == OrderType::Gather || ot == OrderType::Build || ot == OrderType::Repair) so.action = kActWork;
         }
-        if (viewer != 0 && o.player != viewer && !sim.allied(o.player, viewer) && !m->canSee(sim, e, viewer)) so.visible = false;   // cloaked, not detected
+        if (viewer != 0 && o.player != viewer && !sim.allied(o.player, viewer) && !m->canSee(sim, e, viewer)) {   // cloaked, not detected
+            so.visible = false;
+            const int x = int(t.pos.x.floorInt()), y = int(t.pos.z.floorInt());
+            so.cloaked = (m->statusFlags(sim, e) & kStInvisible) && gs.grid.inside(x, y) &&
+                         game::sideOf<game::SideVision>(w, viewer).cells[size_t(gs.grid.index(x, y))] == 2;
+        }
         else if (viewer != 0 && o.player != viewer && !sim.allied(o.player, viewer)) {
             // enemies only when visible; neutral structures (resources) once explored
             int x = int(t.pos.x.floorInt()), y = int(t.pos.z.floorInt());

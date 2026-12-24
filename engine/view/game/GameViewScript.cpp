@@ -660,7 +660,7 @@ int vDrawGround(lua_State* L, Vm& vm) {
     im.groundVerts += count;
     return 0;
 }
-// view.entity_fx(h, {scale =, lift =, pitch =, roll =, opacity =, tint =, outline =, team_mix =, team_glow =, shadow =, shadow_scale =, time =, ease =})
+// view.entity_fx(h, {scale =, lift =, pitch =, roll =, opacity =, tint =, outline =, haze =, team_mix =, team_glow =, shadow =, shadow_scale =, time =, ease =})
 // sets an entity's presentation overrides (EntityFx.h); fields left out keep their target. view.entity_fx(h, nil)
 // removes them (drawn unchanged at once); view.entity_fx(h) returns the values drawn now, or nil.
 // Atomic parameter patch; only presentation state, shared with client and editor views.
@@ -730,7 +730,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
     if (lua_gettop(L) < 2) {   // read
         V cur;
         if (!im.fx->lookup(key, cur)) { lua_pushnil(L); return 1; }
-        lua_createtable(L, 0, 12);
+        lua_createtable(L, 0, 13);
         auto vec = [&](const char* k, int at, int n) {
             lua_createtable(L, n, 0);
             for (int i = 0; i < n; ++i) { lua_pushnumber(L, cur.v[at + i]); lua_rawseti(L, -2, i + 1); }
@@ -742,6 +742,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
         lua_pushnumber(L, cur.v[V::kTeamGlow]); lua_setfield(L, -2, "team_glow");
         lua_pushnumber(L, cur.v[V::kShadow]); lua_setfield(L, -2, "shadow");
         lua_pushnumber(L, cur.v[V::kLift]); lua_setfield(L, -2, "lift");
+        lua_pushnumber(L, cur.v[V::kHaze]); lua_setfield(L, -2, "haze");
         lua_pushnumber(L, cur.v[V::kPitch]); lua_setfield(L, -2, "pitch");
         lua_pushnumber(L, cur.v[V::kRoll]); lua_setfield(L, -2, "roll");
         if (cur.v[V::kCorpseAge] >= 0) { lua_pushnumber(L, cur.v[V::kCorpseAge]); lua_setfield(L, -2, "corpse_age"); }
@@ -790,6 +791,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
     field("roll", V::kRoll, 1, true, -360.0f, 360.0f);
     field("offset", V::kOffset, 2, false, -1000.0f, 1000.0f);
     field("outline", V::kOutline, 4, false, 0.0f, 64.0f);
+    field("haze", V::kHaze, 1, true, 0.0f, 1.0f);
     {   // corpse_age = seconds since the death on the script's clock (false: the view's own clock again)
         lua_getfield(L, 2, "corpse_age");
         const bool own = lua_type(L, -1) == LUA_TBOOLEAN && !lua_toboolean(L, -1);

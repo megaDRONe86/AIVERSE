@@ -2212,6 +2212,13 @@ void GameCore::hashArchivedState(Simulation& sim, Hasher& h, uint32_t layout) {
 namespace aiverse::game {
 // "gameplay_scale" in [0, 1): an accumulator (variable "gameplay_scale_acc") lets that share of ticks through, so
 // 0 freezes the battle and 0.5 runs it at half speed (a tween 1 -> 0 slows it down on the way).
+Real GameCore::gameplayRate(Simulation& sim) const {
+    if (progressionConfig(sim.world()) && progressionPausesGameplay(sim)) return Real{};
+    const auto& vars = triggerState(sim.world()).vars;
+    const auto it = vars.find("gameplay_scale");
+    return it == vars.end() ? Real::fromInt(1) : std::clamp(it->second, Real{}, Real::fromInt(1));
+}
+
 void GameCore::gameplayClock(Simulation& sim) {
     // rules progression.pauseOnOffer: an open level-up offer holds the battle (commands still reach the offer)
     if (progressionConfig(sim.world()) && progressionPausesGameplay(sim)) { gameplayRun_ = false; return; }
