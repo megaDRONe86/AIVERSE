@@ -1175,12 +1175,19 @@ void GameClient::runViewScripts(float dt) {
         p = planet() ? view_->objectViewPos(*object, 0.f) : object->pos;
         return true;
     });
+    viewScripts_.setNodeReader([this](Entity e, const std::string& node, render::float3 offset, render::float3& p) {
+        render::mat4 frame;
+        if (!view_->effectNodeOf(e, node, frame)) return false;
+        p = frame.transformPoint(offset);
+        return true;
+    });
     viewScripts_.setShotReaders([this](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
                                     return view_->muzzleOf(e, p, d, target, barrel); },
                                 [this](Entity e, Entity shooter, render::float3& p) { return view_->bodyOf(e, shooter, p); });
     viewScripts_.update(*sim_, dt);
     viewScripts_.setVisualPositionReader({});
     viewScripts_.setShotReaders({}, {});
+    viewScripts_.setNodeReader({});
     if (std::vector<Entity> requested; viewScripts_.takeSelectionRequest(requested)) {
         selection_.clear();
         for (Entity e : requested)

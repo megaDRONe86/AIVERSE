@@ -753,7 +753,13 @@ view.on("attack", function(ev)   -- an instant weapon: the flash, and the hit wh
 end)
 ```
 
-Tests: `view_shot_points_and_effect_direction`, `sprite_muzzles_heads_and_turning_guns`.
+`view.node(e, node [, x, y, z])` returns `x, z, y` of a point of a drawn 3D model: the point is given in the frame of the named node
+(in the model's own units) and follows the pose, the tilt and the scale the model was last drawn with. `"origin"` names the model
+itself, so a point known in the model's coordinates needs no node. `nil` for what is not drawn or has no such node. Use it for flashes,
+trails and jets that must stay on a barrel or a nozzle; subtract the `"origin"` point and add `view.visual_position` when the unit
+moves fast, because the frame being built is one ahead of the drawn one.
+
+Tests: `view_node_points`, `view_shot_points_and_effect_direction`, `sprite_muzzles_heads_and_turning_guns`.
 
 If movement uses a custom velocity, sample `game.pos(hero)` only when
 `game.tick()` changes. Divide the displacement by the elapsed tick count

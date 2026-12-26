@@ -780,6 +780,39 @@ end)
     CHECK(sim.checksum() == before);
 }
 
+TEST(view_node_points) {
+    // view.node(e, node [, x, y, z]) hands the point to the host and answers x, z, y; without a host it answers nil
+    Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/node.lua"]})");
+    Json sources = Json::object();
+    sources.set("scripts/view/node.lua", Json::string(R"LUA(
+view.on_frame(function()
+ local a = view.selection()[1]
+ if not view.node(a, 'Barrel') then assert(view.node(nil, 'Barrel') == nil) return end
+ view.effect('jet', view.node(a, 'Barrel', 1, 2, 3))
+ assert(view.node(a, 'Tail') == nil)
+end)
+)LUA"));
+    rules.set("$scriptSources", sources);
+    Json map = Json::parse(flatMap(8,8,R"(,"entities":[{"type":"scout","owner":1,"pos":[3,3]}])"));
+    Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
+    std::vector<Entity> scouts;
+    sim.world().each<game::Unit>([&](Entity e, game::Unit&) { scouts.push_back(e); });
+    game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
+    view.setSelection(scouts);
+    view.update(sim, .016f);
+    CHECK(view.takeRequests().empty() && view.log().empty());
+    view.setNodeReader([&](Entity e, const std::string& node, render::float3 offset, render::float3& p) {
+        CHECK(e == scouts[0]);
+        p = {offset.x + 10, offset.y + 20, offset.z + 30};
+        return node == "Barrel";
+    });
+    view.update(sim, .016f);
+    for (auto& e : view.log()) std::printf("  node log: %s\n", e.text.c_str());
+    CHECK(view.log().empty());
+    const auto r = view.takeRequests();
+    CHECK(r.size() == 1 && r[0].x == 11 && r[0].y == 22 && r[0].z == 33);
+}
+
 TEST(view_match_script_lifetime) {
     Json rules = Json::parseFile(kSkirmish + "/rules.json");
     rules.set("viewScripts", Json::parse(R"(["scripts/view/match.lua"])"));

@@ -122,6 +122,9 @@ public:
     using MuzzleReader = std::function<bool(Entity e, Entity target, int barrel, render::float3& pos, render::float3& dir)>;
     using BodyReader = std::function<bool(Entity e, Entity attacker, render::float3& pos)>;
     void setShotReaders(MuzzleReader muzzle, BodyReader body);
+    // view.node: a point of a node of the drawn model (GameView::effectNodeOf); empty = the function returns nil.
+    using NodeReader = std::function<bool(Entity e, const std::string& node, render::float3 offset, render::float3& pos)>;
+    void setNodeReader(NodeReader node);
     // Host screen state for view.screen(): "playing" (default), "paused", "over".
     void setScreen(const std::string& screen);
     // The last view.set_camera of this update (fields NaN = unchanged); false when there was none.
