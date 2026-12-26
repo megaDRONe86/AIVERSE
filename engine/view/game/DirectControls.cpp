@@ -35,6 +35,12 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
     if (j["area"].isArray() && j["area"].items().size() == 4)
         for (int i = 0; i < 4; ++i) c.area[i] = std::clamp(float(j["area"][size_t(i)].toDouble(c.area[i])), 0.0f, 1.0f);
     readPair(j["center"], c.center);
+    if (const Json& f = j["flick"]; f.isObject()) {
+        c.flickAbility = f.getStr("ability", c.flickAbility);
+        c.flickTravel = std::clamp(float(f["travel"].toDouble(c.flickTravel)), 0.1f, 3.0f);
+        c.flickTime = std::clamp(float(f["time"].toDouble(c.flickTime)), 0.03f, 0.5f);
+        c.flickCone = std::clamp(float(f["cone"].toDouble(c.flickCone)), 5.0f, 90.0f);
+    }
     return c;
 }
 // Screen vector (x right, y down) -> world ground direction for a camera with this yaw (Camera: the camera
@@ -197,6 +203,47 @@ bool VirtualStick::end(int64_t id) {
     return true;
 }
 
+// A jab is a fast move along the direction the stick was already held in. "Held" means deflected with the finger not
+// running outwards, so the first quick push that starts a movement cannot count, and neither can a reversal or a turn.
+bool VirtualStick::flicked(float time) {
+    constexpr float kHeldDeflection = 0.7f, kRestShare = 0.35f, kArmedFor = 0.35f;
+    if (cfg_.flickAbility.empty() || !active_) return false;
+    const float fx = ox_ + vx_, fy = oy_ + vy_, len = std::hypot(vx_, vy_);
+    if (trailCount_ >= 2 && trail_[trailCount_ - 1].t == time && trail_[trailCount_ - 2].t == time) --trailCount_;   // one frame's events
+    if (trailCount_ == kTrail) { std::copy(trail_ + 1, trail_ + kTrail, trail_); --trailCount_; }
+    trail_[trailCount_++] = {time, fx, fy};
+    // the longest jump along the armed direction inside the window
+    const float need = cfg_.flickTravel * cfg_.radius, slope = std::cos(cfg_.flickCone * 0.017453293f);
+    if (armed_ && time - armedAt_ <= kArmedFor && len >= cfg_.radius * kHeldDeflection) {
+        // at a low frame rate the previous frame may be older than the window: it still counts
+        bool lastFrame = false;
+        for (int i = trailCount_ - 2; i >= 0; --i) {
+            const float age = time - trail_[i].t;
+            if (age > cfg_.flickTime && (lastFrame || age > kArmedFor)) break;
+            lastFrame = lastFrame || age > 0;
+            const float dx = fx - trail_[i].x, dy = fy - trail_[i].y, along = dx * armX_ + dy * armY_;
+            if (along < need || along < slope * std::hypot(dx, dy) || vx_ * armX_ + vy_ * armY_ < slope * len) continue;
+            armed_ = false;
+            trail_[0] = trail_[trailCount_ - 1];   // the same jab is not counted twice
+            trailCount_ = 1;
+            return true;
+        }
+    }
+    // (re)arm: deflected, and over the whole window the finger did not run outwards
+    if (len >= cfg_.radius * kHeldDeflection) {
+        const float ux = vx_ / len, uy = vy_ / len;
+        int start = trailCount_ - 1;
+        const auto outward = [&] { return (fx - trail_[start].x) * ux + (fy - trail_[start].y) * uy; };
+        while (start > 0 && time - trail_[start].t < cfg_.flickTime * 0.5f && outward() <= need * kRestShare) --start;
+        if (time - trail_[start].t >= cfg_.flickTime * 0.5f && outward() <= need * kRestShare) {
+            armed_ = true; armedAt_ = time; armX_ = ux; armY_ = uy;
+            std::copy(trail_ + start, trail_ + trailCount_, trail_);   // a jab begins from here: the push that led here is spent
+            trailCount_ -= start;
+        }
+    }
+    return false;
+}
+
 float VirtualStick::rawDeflection() const {
     return active_ && cfg_.radius > 0 ? std::hypot(vx_, vy_) / cfg_.radius : 0.0f;
 }
@@ -248,7 +295,7 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
         buttonDown(b);
         return true;
     }
-    if (move_.begin(id, x, y, W, H)) return true;
+    if (move_.begin(id, x, y, W, H)) { stickFlick(); return true; }
     if (!aim_.begin(id, x, y, W, H)) return false;
     aimDownAt_ = clock_;
     aimMaxDefl_ = aim_.rawDeflection();
@@ -258,6 +305,7 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
 bool DirectControls::pointerMove(int64_t id, float x, float y) {
     if (!active()) return false;
     bool used = move_.move(id, x, y);
+    if (used) stickFlick();
     if (!used && aim_.move(id, x, y)) { used = true; aimMaxDefl_ = std::max(aimMaxDefl_, aim_.rawDeflection()); }
     for (size_t i = 0; i < buttonPointers_.size(); ++i)
         if (buttonPointers_[i] == id) { dragX_[i] = x; dragY_[i] = y; used = true; }
@@ -280,6 +328,17 @@ bool DirectControls::pointerUp(int64_t id, float x, float y) {
             used = true;
         }
     return used;
+}
+
+void DirectControls::stickFlick() {
+    if (!move_.flicked(clock_)) return;
+    for (size_t i = 0; i < cfg_.buttons.size(); ++i)
+        if (cfg_.buttons[i].ability == cfg_.move.flickAbility) {
+            float x, y;
+            move_.value(x, y);
+            events_.push_back({int(i), direct_control::Phase::Tap, true, x, y});
+            return;
+        }
 }
 
 void DirectControls::cancelAll() {
@@ -381,6 +440,7 @@ bool DirectControlEscapePreview::update(float dt, float dirX, float dirZ, const 
 
 direct_control::Input DirectControls::compose(const DirectControlFrameInput& in, float yaw) {
     clock_ = in.time;
+    stickFlick();
     // move: the touch stick, else the pad stick, else the keys (screen axes, +y down)
     float sx = 0, sy = 0;
     move_.value(sx, sy);

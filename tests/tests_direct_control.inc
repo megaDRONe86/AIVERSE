@@ -789,6 +789,64 @@ TEST(direct_control_aim_assist_bends_touch_aim_and_taps_fire) {
     CHECK(!plain.config().assist.any());
 }
 
+TEST(direct_control_stick_flick) {
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    Json gj = Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "flick": {"ability": "missile"}},
+        "buttons": [{"ability": "missile", "anchor": [1, 1], "offset": [-10, -10], "radius": 5}]}})");
+    game::DirectControls tc;
+    tc.configure(gj, r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1, px = 300, py = 300, fps = 60;
+    // the finger goes to (x, y) in `seconds`; returns the taps it made
+    auto drag = [&](float x, float y, float seconds) {
+        const int n = std::max(1, int(seconds * fps + 0.5f));
+        const float x0 = px, y0 = py;
+        size_t taps = 0;
+        for (int i = 1; i <= n; ++i) {
+            px = x0 + (x - x0) * float(i) / float(n); py = y0 + (y - y0) * float(i) / float(n);
+            tc.pointerMove(1, px, py);
+            t += 1 / fps; in.time = t;
+            tc.compose(in, 0);
+            taps += tc.takeButtonEvents().size();
+        }
+        return taps;
+    };
+    CHECK(tc.pointerDown(1, px, py, 1000, 600, true));
+    CHECK(drag(420, 300, 0.1f) == 0);   // the first push from rest, even far past the edge
+    CHECK(drag(420, 300, 0.4f) == 0);   // held
+    CHECK(drag(460, 300, 0.07f) == 1);  // a jab past the edge
+    CHECK(drag(460, 300, 0.3f) == 0);
+    CHECK(drag(425, 300, 0.07f) == 0);  // back
+    CHECK(drag(460, 300, 0.07f) == 1);  // and forth
+    CHECK(drag(460, 300, 0.3f) == 0);
+    CHECK(drag(340, 300, 0.12f) == 0);  // a reversal
+    CHECK(drag(340, 300, 0.3f) == 0);
+    CHECK(drag(400, 380, 0.15f) == 0);  // a turn
+    CHECK(drag(400, 380, 0.3f) == 0);
+    CHECK(drag(440, 420, 0.6f) == 0);   // a slow pull of the base
+    tc.pointerUp(1, px, py);
+    CHECK(tc.pointerDown(1, 300, 300, 1000, 600, true));   // lifted and pushed again the same way
+    px = py = 300;
+    CHECK(drag(335, 335, 0.07f) == 1);
+    tc.pointerUp(1, px, py);
+    in.time = t += 1; tc.compose(in, 0);
+    CHECK(tc.pointerDown(1, 300, 300, 1000, 600, true));   // too late: an ordinary start
+    px = py = 300;
+    CHECK(drag(335, 335, 0.07f) == 0);
+    fps = 7;                             // a slow phone: the jab fits into one frame
+    CHECK(drag(335, 335, 0.6f) == 0);
+    CHECK(drag(370, 370, 0.07f) == 1);
+    CHECK(drag(370, 370, 0.6f) == 0);
+    CHECK(drag(300, 300, 0.2f) == 0);
+}
+
 TEST(direct_control_speed_camera_zooms_out_and_looks_ahead) {
     std::vector<std::string> ids = {"drone"};
     game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);

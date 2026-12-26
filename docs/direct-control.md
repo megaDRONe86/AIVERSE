@@ -175,6 +175,11 @@ The map can change these per map (map `rules`, docs/game-format.md § Per-map ru
 }
 ```
 
+**Flick** (`joystick.flick`, absent = off): `{"ability": "dash", "travel": 0.5, "time": 0.12, "cone": 45}`. While the stick
+is held, a quick jab the way it already points (past the edge, back and forth, or lifted and pushed again) taps the button
+of that ability: the finger covers `travel` of the radius within `time` seconds, at most `cone` degrees off. The first push
+from rest, a turn and a reversal do not count. The button may stay visible as well.
+
 **Aim assist** (`aimAssist`, absent = off; `true` = touch + pad). Client side only: the aim of an assisted source
 (touch aim stick, pad stick, mouse) bends to the target least off it inside `cone` degrees (nearer ones win ties; the
 locked target stays inside `cone * stickiness`), and the sim receives an ordinary aim angle. Targets are

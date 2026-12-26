@@ -27,6 +27,12 @@ struct DirectControlStickConfig {
     float deadzone = 0.12f;          // fraction of the radius
     float area[4] = {0, 0.3f, 0.5f, 1};   // normalized screen rect x0 y0 x1 y1 that captures the finger
     float center[2] = {0.14f, 0.78f};     // fixed stick centre / idle drawing position (normalized)
+    // "flick": a held stick jabbed once more the way it already points (past the edge, back and forth, or lifted and
+    // pushed again) taps the button of this ability. The first push from rest never counts.
+    std::string flickAbility;             // empty: off
+    float flickTravel = 0.5f;             // how far the finger jumps along the stick, fraction of the radius
+    float flickTime = 0.12f;              // ... within this many seconds
+    float flickCone = 45;                 // degrees between the jab and where the stick pointed
 };
 
 struct DirectControlButtonConfig {
@@ -99,8 +105,10 @@ public:
     bool begin(int64_t id, float x, float y, float screenW, float screenH);
     bool move(int64_t id, float x, float y);
     bool end(int64_t id);                 // true when it was this stick's pointer
-    void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; }
+    void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; trailCount_ = 0; }
     bool active() const { return active_; }
+    // Flick detector: called with the clock on every pointer move and every frame; true once per jab.
+    bool flicked(float time);
     int64_t pointer() const { return pointer_; }
     float rawDeflection() const;          // |offset| / radius of the held stick (0 when idle), before the dead zone
     // deflection in [-1, 1]^2 (screen axes: +y down), dead zone removed and rescaled; length <= 1
@@ -114,6 +122,13 @@ private:
     bool active_ = false;
     int64_t pointer_ = -1;
     float ox_ = 0, oy_ = 0, vx_ = 0, vy_ = 0;   // origin, raw offset (points)
+    // flick: the finger's last positions, and the direction the stick was held in (armed)
+    struct TrailPoint { float t, x, y; };
+    static constexpr int kTrail = 32;
+    TrailPoint trail_[kTrail] = {};
+    int trailCount_ = 0;
+    bool armed_ = false;
+    float armedAt_ = 0, armX_ = 0, armY_ = 0;
 };
 
 // A button event for the host to send as kCmdDirectControlAbility (direct_control::Ability). dirX / dirY: the button's drag in
@@ -209,6 +224,7 @@ public:
     static ViewDrawBatch drawLock(float x, float y, float radius, float time);
 
 private:
+    void stickFlick();                      // the move stick's flick gesture -> a tap of its ability button
     void buttonCenter(size_t i, float screenW, float screenH, float& x, float& y) const;
     DirectControlControlConfig cfg_;
     DirectControlRules rules_;
