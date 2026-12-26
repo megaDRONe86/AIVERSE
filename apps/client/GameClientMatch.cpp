@@ -168,6 +168,7 @@ void GameClient::startMatchView(const Json& rules, const Json& map, uint8_t slot
             std::printf("[view%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };
     if (viewScripts_.load(*sim_, rules, map, slot)) viewScripts_.attach(*sim_);
     view_->lights().configure(manifest_["lighting"], map["lighting"], map["lights"]); // day/night, map lights
+    view_->configureEnvironment(manifest_["lighting"]);
     sunVsmSettings_ = render::parseSunVsmSettings(manifest_["lighting"], map["lighting"]);
     sunVsmLastStatus_.clear();
     ++sunVsmWorldEpoch_;sunVsmViewRevision_=sunVsmRigidWorldRevision_=0;

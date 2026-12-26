@@ -73,7 +73,7 @@ namespace aiverse::game::terrain { struct DetailSurface; }
 namespace aiverse::world { class NereidWaterScene; }
 namespace aiverse::view { struct VisibilityLook; class VisibilityField; }
 namespace aiverse::game {
-class TerrainRenderer; class GameLights; class GamePaintLayers; class GameGroundCanvas; class GameGroundFx;
+class TerrainRenderer; class GameLights; class GameEnvironmentMap; class GamePaintLayers; class GameGroundCanvas; class GameGroundFx;
 class GameOverlays; struct OverlayContext; class GameFieldView; class PlanetRenderer; class GamePlanetGroundFx;
 class Rts2DView;
 using FogLook=::aiverse::view::VisibilityLook;
@@ -1104,6 +1104,7 @@ public:
     bool isSprite(uint16_t type) const;
     bool spriteHit(const render::Camera& cam, const SceneObject& o, const MapGrid& grid, float sx, float sy, float w, float h) const;
     GameLights& lights() { return *lights_; }
+    void configureEnvironment(const Json& lighting);   // after init(): "environment" of the lighting block, GameEnvironmentMap.h
     const FogLook& fogLook() const;
     const FogOfWar& fogField() const { return *fog_; }   // the field + look (3D fog, engine/view/VisibilityVolume.h)
 
@@ -1552,6 +1553,7 @@ private:
     uint64_t terrainGeneration_ = 1;
     uint32_t staticAnimateFastHits_ = 0;
     Indirect<GameLights> lights_;
+    Indirect<GameEnvironmentMap> environmentMap_;   // what glossy models reflect (game.json "lighting"."environment")
     Indirect<GamePaintLayers> paintLayers_;
     Indirect<GameGroundCanvas> groundCanvas_, groundUnderCanvas_;
     std::vector<ViewGroundBatch> groundUnder_, groundStanding_;

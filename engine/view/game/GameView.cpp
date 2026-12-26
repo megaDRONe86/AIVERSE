@@ -28,6 +28,7 @@
 #include <unistd.h>
 #endif
 #include "../../platform/Platform.h"
+#include "GameEnvironmentMap.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -766,6 +767,10 @@ void GameView::drawNereidLegacyWater(Renderer3D& r,bool terrainReady) {
     }
 }
 
+void GameView::configureEnvironment(const Json& lighting) {
+    if (dev_) environmentMap_->init(*dev_, lighting, read_, contentBase_);
+}
+
 void GameView::shutdown(gfx::Device& dev) {
     // Fail before clearing ANY host state or waiting on the GPU.
     if(modelMutationBlocked())
@@ -825,6 +830,7 @@ void GameView::shutdown(gfx::Device& dev) {
     setAutomaticGraphImageCollection({}); // do not carry external native callbacks into a new host epoch
     drawTypeStamps_.clear(); drawTypes_.clear(); drawTypeEpoch_ = 0;
     for (Mesh* m : {&projectile_}) { dev.destroyBuffer(m->vb); dev.destroyBuffer(m->ib); *m = Mesh{}; }
+    environmentMap_->shutdown(dev);
     terrain_->shutdown(dev);
     fog_->shutdown();
     fieldView_->shutdown();
@@ -1576,6 +1582,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     r.setModelLodScale(modelLodScale_);
     r.setShadowLodScale(shadowLodScale_);
     r.setReflectionCullPixels(reflectionCullPixels_);
+    environmentMap_->apply(r);
     if(lodFadeWidth_>=0.f) r.setModelLodFadeWidth(lodFadeWidth_);
     applySeasonPresentation(input,grid);
     r.lighting.snowCoat=terrain_->modelSnowCoat();   // seasonal snow on models (terrain.cover "models")
