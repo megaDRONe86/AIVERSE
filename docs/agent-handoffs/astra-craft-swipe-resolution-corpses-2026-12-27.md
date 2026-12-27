@@ -26,7 +26,7 @@ Evidence (Linux, Release):
   `sprite_muzzles_heads_and_turning_guns`, `view_preload_hands_the_pictures_to_the_host`); `aiverse_ui_viewport_tests`: passed (new: the swipe, a finger past the edge, a touch taken away).
 - The game: a film of a blow that kills five soldiers, before and after: they fly back and lie there.
 
-- `view.preload`: the 3 pictures a match begins with in 269 ms on four cores, 478 ms one after another on the render thread. PULSE, the first 7 s of a
+- `view.preload`: the 43 pictures a match begins with (29 of them larger than 512 x 512) in 269 ms on four cores, 478 ms one after another on the render thread. PULSE, the first 7 s of a
   match on the software rasteriser: 16 frames over 24 ms before (two of 54 and 58 ms in the flight), afterwards one of 313 ms under the loading picture
   and then none that waits for a picture.
 
