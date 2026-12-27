@@ -601,6 +601,8 @@ std::string urlGraphicsOverride() {
     return buf;
 }
 void registerInputCallbacks() {
+    // Inside a frame of another page a press does not move the keyboard here by itself, because the press is consumed.
+    EM_ASM({ addEventListener("pointerdown", function() { if (!document.hasFocus()) window.focus(); }, true); });
     emscripten_set_mousedown_callback(kCanvas, nullptr, EM_TRUE, onMouse);
     emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, nullptr, EM_TRUE, onMouse);
     emscripten_set_mousemove_callback(kCanvas, nullptr, EM_TRUE, onMouse);
