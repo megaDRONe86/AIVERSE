@@ -24,6 +24,11 @@
 // at least 1.4x over the absolute bound may take the resolution step after one slow window instead of two, and
 // jumps to the level whose pixel count brings the mean under the bound (fill-bound estimate), so a weak phone in a
 // heavy scene settles within seconds.
+// Every change of the resolution is seen (the whole interface is laid out and its letters are cut anew), so a host can ask for few
+// of them (ResolutionPolicy): only a frame longer than slowMs on average takes such a step, at most `changes` of them between two
+// reset(), and a match begins behind its loading screen at the level the last one has settled on (nextStartResolution(),
+// startResolution()) instead of finding it again in the middle of a fight. A step that brought nothing (the frame waits for the CPU)
+// is not tried again.
 // A manual choice by the player (lock()) stops it. AIVERSE_ADAPTIVE=off disables it,
 // AIVERSE_ADAPTIVE_FAKE_MS=<ms> adds load to every frame, AIVERSE_ADAPTIVE_MIN_FPS=<fps> overrides setMinFps
 // (0 = no absolute bound; testing).
@@ -56,6 +61,18 @@ public:
     int resolutionSteps() const { return resolutionSteps_; }
     int resolutionLevel() const { return resolution_; }
     float resolutionScale() const { return kResolutionScales[resolution_]; }
+    // How the resolution steps are used; kept across reset(). The defaults leave the ladder as it is.
+    struct ResolutionPolicy {
+        float slowMs = 0;   // a step only when the mean frame is longer than this
+        int changes = 0;    // changes between two reset(), 0 = as many as the ladder wants
+    };
+    void setResolutionPolicy(ResolutionPolicy policy) { policy_ = policy; }
+    const ResolutionPolicy& resolutionPolicy() const { return policy_; }
+    // The level the next match should begin at: 0 without a limit of changes, after a step that brought nothing and after a match that
+    // needed none; one level sharper when the last match had time to spare at its end. Ask before reset().
+    int nextStartResolution();
+    // After reset() and setResolutionSteps(): begin at this level. It is not one of the changes.
+    void startResolution(int level);
     float minFps() const { return minFps_; }
     float absoluteSlowMs() const { return absoluteMs_; }   // 0 when off
     // tiers as ints: ShadowQuality / LightQuality (0 off .. 3 high), MaterialQuality (0 low .. 2 high);
@@ -95,12 +112,16 @@ public:
 
 private:
     bool stepDown(float windowMs = 0);
+    bool resolutionMayChange() const { return policy_.changes <= 0 || resolutionChanges_ < policy_.changes; }
     bool stepUp(bool measuredNoGain = false);
     bool tiersAtFloor() const;
 
     int shadows_ = 2, lights_ = 2, materials_ = -1, startShadows_ = 2, startLights_ = 2, startMaterials_ = -1;
     int sunVsmPageJobs_=-1,startSunVsmPageJobs_=-1;
-    int down_ = 0, ups_ = 0, resolution_ = 0, resolutionSteps_ = 0;
+    int down_ = 0, ups_ = 0, resolution_ = 0, resolutionSteps_ = 0, resolutionChanges_ = 0;
+    ResolutionPolicy policy_{};
+    bool resolutionUseless_ = false;   // the last resolution step made no frame shorter: kept across reset()
+    bool resolutionStep_ = false;      // the step whose gain is being measured was one of the resolution
     int frames_ = 0, windowFrames_ = 0, windowSlow_ = 0, slowWindows_ = 0, longRun_ = 0;
     double windowTime_ = 0, windowFrameMs_ = 0, sinceChange_ = 0, fastTime_ = 0;
     float minFps_ = kDefaultMinFps, absoluteMs_ = 1000.0f / kDefaultMinFps * kFrameJitter, envMinFps_ = -1;

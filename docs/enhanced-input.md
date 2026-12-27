@@ -694,6 +694,10 @@ values:
 - Past 8 dp it becomes a pan of the nearest ancestor that scrolls along the finger's main axis (the other axis if
   only that one scrolls). The press is cancelled, so a swipe over a button never clicks it. Content follows the
   finger 1:1 with sub-pixel offsets.
+- An element with the attribute `swipe="x" | "y" | "both"` turns its page itself. A gesture along that axis falls back to
+  an ancestor that only scrolls the other way no longer: the page hears the move and the release, also of a finger that has
+  left the window (its position is clamped to the edge). A touch the system takes away (`TouchCancel`) is no release: the
+  page hears `mouseout` only.
 - On release the velocity of the last 100 ms becomes a fling with exponential friction (frame-rate independent:
   the distance is v / 2.6). It stops at the box's edge, on a mouse wheel, or when a finger touches the gliding
   box; that catching touch is not a tap. A finger that rested 80 ms before lifting does not fling.

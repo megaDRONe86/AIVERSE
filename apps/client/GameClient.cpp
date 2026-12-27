@@ -1699,6 +1699,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         }
     }
 
+    // The menu costs little: whatever the last match had to give up, it is drawn at the full resolution again.
+    if (!sim_ && platform::renderScaleFactor() < 1.0f) platform::setRenderScaleFactor(1.0f);
+
     // Results keep drawing the same 3D world after simulation ticks stop.
     // Sample that frame cost too, without advancing gameplay or sampling paused menus.
     if (sim_ && (screen_ == Screen::Playing || screen_ == Screen::Over)) {

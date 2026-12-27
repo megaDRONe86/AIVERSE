@@ -24,7 +24,8 @@ void QualityGovernor::reset(int shadows, int lights, int materials, int sunVsmPa
     lights_ = startLights_ = lights;
     materials_ = startMaterials_ = materials < 0 ? -1 : std::min(materials, 2);
     sunVsmPageJobs_=startSunVsmPageJobs_=sunVsmPageJobs<0?-1:clampSunVsmPageJobs(sunVsmPageJobs);
-    down_ = ups_ = frames_ = windowFrames_ = windowSlow_ = slowWindows_ = longRun_ = resolution_ = 0;
+    down_ = ups_ = frames_ = windowFrames_ = windowSlow_ = slowWindows_ = longRun_ = resolution_ = resolutionChanges_ = 0;
+    resolutionStep_ = false;
     windowTime_ = sinceChange_ = fastTime_ = 0;
     bestMs_ = 1e9f;
     windowMeanMs_ = beforeStepMs_ = gainPct_ = 0;
@@ -52,6 +53,19 @@ void QualityGovernor::setResolutionSteps(int steps) {
     resolution_ = std::min(resolution_, resolutionSteps_);
 }
 
+void QualityGovernor::startResolution(int level) {
+    resolution_ = std::clamp(level, 0, resolutionSteps_);
+}
+
+int QualityGovernor::nextStartResolution() {
+    if (policy_.changes <= 0 || resolutionUseless_) return 0;
+    if (resolution_ == 0 || windowMeanMs_ <= 0) return resolution_;
+    // the frame at the sharper level (as if it were all pixels) must stay well under the bound, or the next match would only step down again
+    const float more = kResolutionScales[resolution_ - 1] / kResolutionScales[resolution_];
+    const float bound = policy_.slowMs > 0 ? policy_.slowMs : absoluteMs_;
+    return bound > 0 && windowMeanMs_ * more * more < bound * 0.8f ? resolution_ - 1 : resolution_;
+}
+
 bool QualityGovernor::tiersAtFloor() const {
     return lights_ <= 1 && shadows_ <= 1 && materials_ <= 0;
 }
@@ -70,7 +84,8 @@ bool QualityGovernor::stepDown(float windowMs) {
     else if (lights_ == 2) lights_ = 1;
     // shadows stay on (low): without them the world looks flat, and they rarely are what a frame is waiting for
     // lights stay on (low) as well: a night city without headlights and street lamps is unreadable
-    else if (resolution_ < resolutionSteps_) {
+    else if (resolution_ < resolutionSteps_ && resolutionMayChange() && !resolutionUseless_ &&
+             (policy_.slowMs <= 0 || windowMs > policy_.slowMs)) {
         // last: fewer pixels. Far over the bound: the level whose pixel share (scale^2) brings the mean under it.
         int level = resolution_ + 1;
         if (absoluteMs_ > 0 && windowMs > absoluteMs_ * 1.4f)
@@ -79,6 +94,8 @@ bool QualityGovernor::stepDown(float windowMs) {
                 ++level;
         down_ += level - resolution_ - 1;   // one counted step per level: stepUp gives them back one by one
         resolution_ = level;
+        ++resolutionChanges_;
+        resolutionStep_ = true;
     }
     else return false;
     ++down_;
@@ -88,11 +105,13 @@ bool QualityGovernor::stepDown(float windowMs) {
 bool QualityGovernor::stepUp(bool measuredNoGain) {
     // exact reverse of stepDown, never above where the match started (resolution was the last step down)
     if (resolution_ > 0) {
+        if (!resolutionMayChange()) return false;
         // only with headroom: the frame at the larger resolution (fill-bound estimate) must stay under the bound,
         // or the player sees the frame rate drop every half minute
         const float more = kResolutionScales[resolution_ - 1] / kResolutionScales[resolution_];
         if (!measuredNoGain && absoluteMs_ > 0 && windowMeanMs_ * more * more > absoluteMs_ / kFrameJitter) return false;
         --resolution_;
+        ++resolutionChanges_;
     }
     else if (lights_ < 2 && startLights_ >= 2) lights_ = 2;
     else if (materials_ >= 0 && materials_ < 1 && startMaterials_ >= 1) materials_ = 1;
@@ -140,6 +159,8 @@ bool QualityGovernor::update(double dt) {
     if (gainPending_) {   // the first settled window after a step down: what did it bring?
         gainPct_ = beforeStepMs_ > 0 ? (beforeStepMs_ - windowMeanMs_) / beforeStepMs_ * 100.0f : 0.0f;
         gainPending_ = false; gainMeasured_ = true;
+        if (resolutionStep_ && policy_.changes > 0 && gainPct_ < kMeaningfulGain * 100.0f) resolutionUseless_ = true;
+        resolutionStep_ = false;
     }
     slowWindows_ = slowShare > 0.5f ? slowWindows_ + 1 : 0;
     if (slowWindows_ > 0) slowRunMs_[slowWindows_ % kSustainedWindows] = windowMeanMs_;

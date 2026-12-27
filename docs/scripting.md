@@ -848,7 +848,9 @@ attachments, effect anchors, selection outline (faded with it) and, when it dies
 for up to 10 s after it left the simulation; then they are dropped. They apply on every backend (GL / GLSL and Metal
 share the model shaders: `ModelDraw::tint.w`, `teamGlow` = instance `draw.w`), on planets, and to 2D sprites (`scale`
 x = width, y = height, `opacity`, and since 2026-12-21 `tint`, which multiplies the sprite's vertex colour with each
-channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened; to pick one out use `outline`). Scripts that run per frame can also set values every frame from their own clock
+channel clamped to 0..1: a sprite can be darkened or shifted towards a colour, not brightened; to pick one out use `outline`).
+What has fallen as a 2D sprite lies where it was drawn last, and an `offset` or `lift` given to it after that moves it on
+(since 2026-12-27: whom a blow has killed can be thrown back). Scripts that run per frame can also set values every frame from their own clock
 (OpenWar computes Unity's per-tick curves from the match time it publishes in `state`). Presentation only: the
 simulation and its checksum never see them; the headless server has no view scripts. Store: `engine/view/game/EntityFx.h`
 (`ViewScripts::entityFx()` -> `GameScene::entityFx`, client and editor play-test). Tests: `view_entity_fx_script_api`,

@@ -1675,6 +1675,60 @@ TEST(lighting_quality_governor) {
     CHECK(rec.shadows() + rec.lights() == std::min(afterDrop + 2, 4));
 }
 
+// A host that asks for few changes of the resolution: the picture is laid out anew at each of them, and the player sees it.
+TEST(lighting_quality_governor_resolution_policy) {
+    using render::QualityGovernor;
+    auto run = [](QualityGovernor& g, double seconds, auto frameMs) {
+        int changes = 0;
+        for (double t = 0; t < seconds;) {
+            const int level = g.resolutionLevel();
+            const double ms = frameMs(g);
+            t += ms / 1000.0;
+            g.update(ms / 1000.0);
+            changes += g.resolutionLevel() != level;
+        }
+        return changes;
+    };
+    auto match = [](QualityGovernor& g) {   // what the client does before a match
+        const int start = g.nextStartResolution();
+        g.reset(0, 1, 0);
+        g.setResolutionSteps(QualityGovernor::kResolutionLevels - 1);
+        g.startResolution(start);
+    };
+    auto fill = [](double full) { return [full](const QualityGovernor& g) { return full * g.resolutionScale() * g.resolutionScale(); }; };
+    QualityGovernor g;
+    g.setResolutionPolicy({33, 1});
+    match(g);
+    run(g, 5, fill(16.7));
+    CHECK(run(g, 60, fill(30)) == 0 && g.resolutionLevel() == 0);   // 33 frames a second: sharp rather than smooth
+    CHECK(run(g, 60, fill(45)) == 1 && g.resolutionLevel() > 0);    // 22 of them: one step, and no way back in this match
+    const int settled = g.resolutionLevel();
+    CHECK(run(g, 120, fill(16.7)) == 0);
+    run(g, 10, fill(45));
+    match(g);
+    CHECK(g.resolutionLevel() == settled);                          // the next match begins where this one has ended
+    CHECK(run(g, 60, fill(45)) == 0 && g.netStepsDown() == 0);
+    run(g, 60, fill(12));
+    match(g);
+    CHECK(g.resolutionLevel() == settled - 1);                      // time to spare: a little sharper
+    // the frame waits for the CPU: fewer pixels bring nothing, so the next match is sharp again and stays so
+    QualityGovernor cpu;
+    cpu.setResolutionPolicy({33, 1});
+    match(cpu);
+    run(cpu, 5, [](const QualityGovernor&) { return 16.7; });
+    CHECK(run(cpu, 60, [](const QualityGovernor&) { return 45.0; }) == 1);
+    match(cpu);
+    CHECK(cpu.resolutionLevel() == 0);
+    CHECK(run(cpu, 60, [](const QualityGovernor&) { return 45.0; }) == 0);
+    // without a policy nothing has changed: a match begins at the default
+    QualityGovernor plain;
+    match(plain);
+    run(plain, 5, fill(16.7));
+    CHECK(run(plain, 60, fill(45)) >= 1);
+    match(plain);
+    CHECK(plain.resolutionLevel() == 0);
+}
+
 // #319: relative-only quality loss without benefit, and a failed recovery on a borderline device.
 TEST(lighting_quality_governor_no_gain_and_recovery_hysteresis) {
     using render::QualityGovernor;

@@ -1286,6 +1286,19 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
         o.build = .5f; CHECK(shown(-1) == game::kActIdle);
         L.anims[game::kActBuild].defined = true; CHECK(shown(-1) == game::kActBuild && shown(game::kActWork) == game::kActWork);
     }
+    {   // what has fallen: an offset it had stays in its place, one it is given afterwards moves it on, and it stays there when the values are dropped
+        game::EntityFxStore store;
+        game::Rts2DView::Corpse body{type("soldier"), 1, {4, 0, 4}, {1, 0, 0}, 0, S};
+        const auto lies = [&](float x, float y, float z) { const render::float3 p = body.at(&store); return std::fabs(p.x - x) + std::fabs(p.y - y) + std::fabs(p.z - z) < 1e-4f; };
+        body.fall(nullptr); CHECK(lies(4, 0, 4));
+        store.entries[S].to.v[game::EntityFxValues::kOffset] = 1;
+        body.fall(&store); CHECK(lies(4, 0, 4));
+        auto& e = store.entries[S];
+        e.from = e.to; e.to.v[game::EntityFxValues::kOffset] = 3; e.to.v[game::EntityFxValues::kOffset + 1] = -1; e.to.v[game::EntityFxValues::kLift] = .5f; e.time = 1; e.age = .5f;
+        CHECK(lies(5, .25f, 3.5f));
+        store.advance(1); CHECK(lies(6, .5f, 3));
+        store.entries.erase(store.entries.find(S)); CHECK(lies(6, .5f, 3));
+    }
     // "turn": 90 degrees a second, the shorter way round
     view.forgetObjects(); frame(10);
     CHECK(seen(tower, 1, 3));
