@@ -40,6 +40,8 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
         c.flickTravel = std::clamp(float(f["travel"].toDouble(c.flickTravel)), 0.1f, 3.0f);
         c.flickTime = std::clamp(float(f["time"].toDouble(c.flickTime)), 0.03f, 0.5f);
         c.flickCone = std::clamp(float(f["cone"].toDouble(c.flickCone)), 5.0f, 90.0f);
+        const float pull = float(f["pull"].toDouble(c.flickPull));
+        c.flickPull = pull > 0 ? std::clamp(pull, 1.1f, 4.0f) : 0;
     }
     return c;
 }
@@ -67,10 +69,10 @@ void disc(ViewDrawBatch& b, float cx, float cy, float r, uint32_t col, float fro
         b.verts.push_back({cx + std::cos(a1) * r, cy + std::sin(a1) * r, 0, 0, col});
     }
 }
-void ring(ViewDrawBatch& b, float cx, float cy, float r, float w, uint32_t col) {
+void ring(ViewDrawBatch& b, float cx, float cy, float r, float w, uint32_t col, float to = 1) {   // clockwise from the top
     const int n = 48;
-    for (int k = 0; k < n; ++k) {
-        float a0 = float(k) / n * 2 * kPi, a1 = float(k + 1) / n * 2 * kPi;
+    for (int k = 0; k < int(std::ceil(to * n)); ++k) {
+        float a0 = float(k) / n * 2 * kPi - kPi / 2, a1 = std::min(to, float(k + 1) / n) * 2 * kPi - kPi / 2;
         float ix0 = cx + std::cos(a0) * (r - w), iy0 = cy + std::sin(a0) * (r - w), ox0 = cx + std::cos(a0) * r, oy0 = cy + std::sin(a0) * r;
         float ix1 = cx + std::cos(a1) * (r - w), iy1 = cy + std::sin(a1) * (r - w), ox1 = cx + std::cos(a1) * r, oy1 = cy + std::sin(a1) * r;
         b.verts.push_back({ix0, iy0, 0, 0, col}); b.verts.push_back({ox0, oy0, 0, 0, col}); b.verts.push_back({ox1, oy1, 0, 0, col});
@@ -190,7 +192,9 @@ bool VirtualStick::move(int64_t id, float x, float y) {
     if (!active_ || id != pointer_) return false;
     vx_ = x - ox_; vy_ = y - oy_;
     const float len = std::hypot(vx_, vy_);
-    if (cfg_.floating && len > cfg_.radius * 1.5f) {   // a floating base follows a finger that runs away
+    const bool pulls = cfg_.flickPull > 0 && !cfg_.flickAbility.empty();
+    if (pulls && len > cfg_.radius * cfg_.flickPull) pulled_ = true;
+    if (cfg_.floating && len > cfg_.radius * (pulls ? cfg_.flickPull : 1.5f)) {   // a floating base follows a finger that runs away
         const float k = (len - cfg_.radius) / len;
         ox_ += vx_ * k; oy_ += vy_ * k;
         vx_ = x - ox_; vy_ = y - oy_;
@@ -209,6 +213,7 @@ bool VirtualStick::end(int64_t id) {
 bool VirtualStick::flicked(float time) {
     constexpr float kHeldDeflection = 0.7f, kRestShare = 0.35f, kArmedFor = 0.35f;
     if (cfg_.flickAbility.empty() || !active_) return false;
+    if (pulled_) { pulled_ = armed_ = false; trailCount_ = 0; return true; }
     const float fx = ox_ + vx_, fy = oy_ + vy_, len = std::hypot(vx_, vy_);
     if (trailCount_ >= 2 && trail_[trailCount_ - 1].t == time && trail_[trailCount_ - 2].t == time) --trailCount_;   // one frame's events
     if (trailCount_ == kTrail) { std::copy(trail_ + 1, trail_ + kTrail, trail_); --trailCount_; }
@@ -557,6 +562,20 @@ std::vector<ViewDrawBatch> DirectControls::draw(float W, float H, const std::vec
         float bx, by, kx, ky;
         s.geometry(W, H, bx, by, kx, ky);
         const float r = s.config().radius;
+        if (!s.config().flickAbility.empty() && s.config().flickPull > 0) {   // the charge of the pull: a ring around the stick
+            float charge = 1;
+            for (size_t i = 0; i < cfg_.buttons.size() && i < ready.size(); ++i)
+                if (cfg_.buttons[i].ability == s.config().flickAbility) { charge = std::clamp(ready[i], 0.0f, 1.0f); break; }
+            const float pull = std::clamp((s.rawDeflection() - 1) / (s.config().flickPull - 1), 0.0f, 1.0f);
+            const float out = r * 1.28f + 5;
+            ring(b, bx, by, out, 7, rgba(16, 20, 28, 110));
+            if (charge < 1) ring(b, bx, by, out - 1, 5, rgba(120, 220, 240, 170), charge);
+            else ring(b, bx, by, out - 1 + 3 * pull, 5 + 3 * pull, rgba(150 + int(80 * pull), 245, 255, s.active() ? 200 + int(55 * pull) : 120));
+            if (charge >= 1 && pull > 0) {   // the knob stretches towards the ring
+                const float len = std::hypot(kx - bx, ky - by);
+                if (len > 1) { const float k = 1 + 0.28f * pull; kx = bx + (kx - bx) * k; ky = by + (ky - by) * k; }
+            }
+        }
         disc(b, bx, by, r, rgba(16, 20, 28, s.active() ? 110 : 60));
         ring(b, bx, by, r, 3, rgba(235, 240, 255, s.active() ? 200 : 110));
         disc(b, kx, ky, r * 0.42f, rgba(235, 240, 255, s.active() ? 230 : 140));

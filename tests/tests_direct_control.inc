@@ -853,6 +853,30 @@ TEST(direct_control_stick_flick) {
     CHECK(drag(300, 300, 0.2f) == 0);
 }
 
+TEST(direct_control_stick_pull) {
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "flick": {"ability": "missile", "pull": 1.7}},
+        "buttons": [{"ability": "missile", "anchor": [1, 1], "offset": [-10, -10], "radius": 5, "shown": false}]}})"), r, rts);
+    CHECK(tc.pointerDown(1, 300, 300, 1000, 600, true));
+    tc.pointerMove(1, 380, 300);
+    CHECK(tc.takeButtonEvents().empty());        // past the edge, not far enough
+    tc.pointerMove(1, 390, 300);
+    CHECK(tc.takeButtonEvents().size() == 1);    // a strong pull, the hidden button is tapped once
+    tc.pointerMove(1, 395, 300);
+    CHECK(tc.takeButtonEvents().empty());        // the base has followed
+    tc.pointerMove(1, 350, 300);
+    tc.pointerMove(1, 430, 300);
+    CHECK(tc.takeButtonEvents().size() == 1);
+}
+
 TEST(direct_control_speed_camera_zooms_out_and_looks_ahead) {
     std::vector<std::string> ids = {"drone"};
     game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);

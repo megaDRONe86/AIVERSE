@@ -33,6 +33,7 @@ struct DirectControlStickConfig {
     float flickTravel = 0.5f;             // how far the finger jumps along the stick, fraction of the radius
     float flickTime = 0.12f;              // ... within this many seconds
     float flickCone = 45;                 // degrees between the jab and where the stick pointed
+    float flickPull = 0;                  // a strong pull this many radii away from the base counts as well (0: off)
 };
 
 struct DirectControlButtonConfig {
@@ -105,7 +106,7 @@ public:
     bool begin(int64_t id, float x, float y, float screenW, float screenH);
     bool move(int64_t id, float x, float y);
     bool end(int64_t id);                 // true when it was this stick's pointer
-    void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; trailCount_ = 0; }
+    void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; trailCount_ = 0; pulled_ = false; }
     bool active() const { return active_; }
     // Flick detector: called with the clock on every pointer move and every frame; true once per jab.
     bool flicked(float time);
@@ -127,7 +128,7 @@ private:
     static constexpr int kTrail = 32;
     TrailPoint trail_[kTrail] = {};
     int trailCount_ = 0;
-    bool armed_ = false;
+    bool armed_ = false, pulled_ = false;       // pulled_: the finger has just run flickPull radii away
     float armedAt_ = 0, armX_ = 0, armY_ = 0;
 };
 
