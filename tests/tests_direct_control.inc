@@ -351,6 +351,18 @@ TEST(direct_control_controls_sticks_keys_quantize_and_camera) {
     CHECK(tc.compose(none, 3.14159265f / 2).moveAngle == 49152);
     tc.pointerUp(2, 200, 390);
     CHECK(tc.compose(none, 0).moveMag == 0);
+    {   // a floating base moves after a finger that runs away; "follow": false keeps it where the finger landed
+        for (const bool follow : {true, false}) {
+            Json sj = Json::parse(follow ? R"({"directControl": {"touchControls": "always", "joystick": {"radius": 50, "area": [0, 0.5, 0.5, 1]}}})"
+                                         : R"({"directControl": {"touchControls": "always", "joystick": {"radius": 50, "area": [0, 0.5, 0.5, 1], "follow": false}}})");
+            game::DirectControls sc;
+            sc.configure(sj, r, rts);
+            CHECK(sc.pointerDown(9, 200, 450, W, H, true));
+            sc.pointerMove(9, 400, 450);
+            sc.pointerMove(9, 300, 450);        // back, still to the right of the landing point
+            CHECK(sc.compose(none, 0).moveMag == 1000 && sc.compose(none, 0).moveAngle == (follow ? 49152 : 16384));
+        }
+    }
     // keys: W + D diagonal, full speed
     game::DirectControlFrameInput keys; keys.up = true; keys.right = true;
     q = tc.compose(keys, 0);

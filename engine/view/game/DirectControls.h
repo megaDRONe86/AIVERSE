@@ -23,6 +23,7 @@ struct Rules;
 struct DirectControlStickConfig {
     bool enabled = true;
     bool floating = true;            // floating: appears where the finger lands inside `area`; fixed: at `center`
+    bool follow = true;              // a floating base moves after a finger that runs away; false: it stays where it appeared
     float radius = 64;               // logical points: full deflection
     float deadzone = 0.12f;          // fraction of the radius
     float area[4] = {0, 0.3f, 0.5f, 1};   // normalized screen rect x0 y0 x1 y1 that captures the finger

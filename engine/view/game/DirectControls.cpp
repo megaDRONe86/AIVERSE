@@ -30,6 +30,7 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
     if (!j.isObject()) { if (!j.isNull()) c.enabled = j.boolean(c.enabled); return c; }   // "aimStick": true
     c.enabled = j.getBool("enabled", c.enabled);
     c.floating = j.getStr("mode", c.floating ? "floating" : "fixed") != "fixed";
+    c.follow = j.getBool("follow", c.follow);
     c.radius = std::max(8.0f, float(j["radius"].toDouble(c.radius)));
     c.deadzone = std::clamp(float(j["deadzone"].toDouble(c.deadzone)), 0.0f, 0.9f);
     if (j["area"].isArray() && j["area"].items().size() == 4)
@@ -194,7 +195,7 @@ bool VirtualStick::move(int64_t id, float x, float y) {
     const float len = std::hypot(vx_, vy_);
     const bool pulls = cfg_.flickPull > 0 && !cfg_.flickAbility.empty();
     if (pulls && len > cfg_.radius * cfg_.flickPull) pulled_ = true;
-    if (cfg_.floating && len > cfg_.radius * (pulls ? cfg_.flickPull : 1.5f)) {   // a floating base follows a finger that runs away
+    if (cfg_.floating && cfg_.follow && len > cfg_.radius * (pulls ? cfg_.flickPull : 1.5f)) {   // a floating base follows a finger that runs away
         const float k = (len - cfg_.radius) / len;
         ox_ += vx_ * k; oy_ += vy_ * k;
         vx_ = x - ox_; vy_ = y - oy_;

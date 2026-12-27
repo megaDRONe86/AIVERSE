@@ -43,6 +43,11 @@ Optional `"graphics"`: the RHI backend on Windows, Linux and Android — `"gl"` 
 or per platform `{"windows": "vulkan", "android": "gl"}`. Vulkan falls back to GL when the machine has no
 driver; `--gfx` and `AIVERSE_GFX` override it (docs/vulkan.md). macOS / iOS use Metal, the web WebGL2.
 
+Optional `"adaptiveQuality"`: `"live"` (default) lets the quality governor change shadow, light and material tiers while a
+match runs; `"between-matches"` keeps every tier for the whole match, because a new tier rebuilds the model programs and the
+scene can blink. The governor then only watches for frames below the minimum rate and lowers the tiers once, on the next
+loading screen. `AIVERSE_ADAPTIVE=off` switches it off in both modes.
+
 Optional `"window"` block: how the game window opens on desktops (macOS, Windows, Linux; phones and
 tablets are always fullscreen, the web build fills the page). Editor: **Сборка → Окно игры** (window «Сборка»).
 

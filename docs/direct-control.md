@@ -175,6 +175,9 @@ The map can change these per map (map `rules`, docs/game-format.md § Per-map ru
 }
 ```
 
+`"follow": false` on a floating stick keeps its base where the finger landed. By default the base moves after a finger that
+runs farther than one and a half radii away, so the thumb can end up in the middle of the screen.
+
 **Flick** (`joystick.flick`, absent = off): `{"ability": "dash", "travel": 0.5, "time": 0.12, "cone": 45}`. While the stick
 is held, a quick jab the way it already points (past the edge, back and forth, or lifted and pushed again) taps the button
 of that ability: the finger covers `travel` of the radius within `time` seconds, at most `cone` degrees off. The first push

@@ -1709,7 +1709,20 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     // Results keep drawing the same 3D world after simulation ticks stop.
     // Sample that frame cost too, without advancing gameplay or sampling paused menus.
     if (sim_ && (screen_ == Screen::Playing || screen_ == Screen::Over)) {
-        if (quality_.update(dt)) { // too slow for these tiers: step down (keeps the pause menu in sync)
+        if (qualityBetweenMatches_) {
+            // New tiers rebuild the model programs, and draws are skipped until the driver has them: the scene would blink
+            // in the middle of the match. The first step is kept for the next loading screen, nothing is given back.
+            // Only frames below the minimum rate count; a busy scene on a fast display is no reason.
+            const bool step = !qualityStepWaits_ && quality_.update(dt);
+            if (step && !(quality_.lastChangeDown() && quality_.windowMeanMs() > quality_.absoluteSlowMs()))
+                quality_.reset(int(r3d_->shadowQuality()), int(r3d_->lights.quality()), int(r3d_->materialQuality()));
+            else if (step) {
+                qualityStepWaits_ = true;
+                std::printf("[quality] next match: shadows %d lights %d materials %d (window %.1f ms)\n", quality_.shadows(),
+                            quality_.lights(), quality_.materials(), double(quality_.windowMeanMs()));
+                std::fflush(stdout);
+            }
+        } else if (quality_.update(dt)) { // too slow for these tiers: step down (keeps the pause menu in sync)
             r3d_->setShadowQuality(ShadowQuality(quality_.shadows()));
             r3d_->lights.setQuality(aiverse::render::LightQuality(quality_.lights()));
             shadowQuality_ = boundShadowQuality_ = quality_.shadows();

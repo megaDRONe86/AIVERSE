@@ -344,6 +344,15 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         configurePrisma(map);
         natureStart(map);
         configureBakedLighting(maps_[idx].file);
+        if (qualityStepWaits_ && !quality_.locked()) {   // the step the last match asked for
+            r3d_->setShadowQuality(render::ShadowQuality(quality_.shadows()));
+            r3d_->lights.setQuality(render::LightQuality(quality_.lights()));
+            r3d_->setMaterialQuality(render::MaterialQuality(quality_.materials()));
+            shadowQuality_ = boundShadowQuality_ = quality_.shadows();
+            matQuality_ = boundMatQuality_ = quality_.materials();
+        }
+        qualityStepWaits_ = false;
+        qualityBetweenMatches_ = manifest_.getStr("adaptiveQuality", "live") == "between-matches";
         quality_.reset(int(r3d_->shadowQuality()), int(r3d_->lights.quality()), int(r3d_->materialQuality()));
         // resolution steps after the tiers where the platform can change the render size at run time (Android);
         // every match starts at the device's default resolution
