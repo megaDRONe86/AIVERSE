@@ -839,7 +839,20 @@ bool Rts2DView::bodyPoint(uint64_t entity, uint64_t attacker, float3& pos) const
     return false;
 }
 
-void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
+static bool fxPlace(const EntityFxStore* fx, uint64_t entity, float3& out) {
+    EntityFxValues v;
+    if (!fx || !fx->lookup(entity, v)) return false;
+    out = {v.v[EntityFxValues::kOffset], v.v[EntityFxValues::kLift], v.v[EntityFxValues::kOffset + 1]};
+    return true;
+}
+void Rts2DView::Corpse::fall(const EntityFxStore* fx) { fxPlace(fx, entity, had); }
+float3 Rts2DView::Corpse::at(const EntityFxStore* fx) {
+    if (float3 now; fxPlace(fx, entity, now)) moved = now - had;
+    return pos + moved;
+}
+
+void Rts2DView::endFrame(const MapGrid&, const EntityFxStore* fx) {
+    const bool holdCorpses = fx && fx->holdCorpses;
     for (auto it = gone_.begin(); it != gone_.end();) {
         if (time_ - it->second.time > 1.0 || time_ < it->second.time) it = gone_.erase(it); else ++it;
     }
@@ -847,7 +860,10 @@ void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
         if (s.visible && gone_.size() < 1024) gone_[key] = {s.type, s.pos, time_};
         if (const auto it = shots_.find(key); it != shots_.end()) shots_.erase(it);
         if (const auto it = turns_.find(key); it != turns_.end()) turns_.erase(it);
-        if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_});
+        if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) {
+            corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_, key});
+            corpses_.back().fall(fx);
+        }
     });
     for (auto it = corpses_.begin(); it != corpses_.end();) {
         const SpriteLook& L = looks_[it->type];
@@ -857,7 +873,7 @@ void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
         if (age > len + L.corpseTime + 1.0) { it = corpses_.erase(it); continue; }
         float fade = age < len + L.corpseTime ? 1.0f : float(1.0 - (age - len - L.corpseTime));
         float4 tc = GameView::playerColor(it->owner);
-        emit(L, it->pos, it->facing, kActDie, it->start, L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0, rgba(255, 255, 255), true, fade, &L);
+        emit(L, it->at(fx), it->facing, kActDie, it->start, L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0, rgba(255, 255, 255), true, fade, &L);
         ++it;
     }
     if (corpses_.size() > 256) corpses_.erase(corpses_.begin(), corpses_.begin() + 64);

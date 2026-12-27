@@ -3286,6 +3286,11 @@ To put a unit shortcut beside the minimap, set `"selectionShortcut":{"type":"bui
 
 The game.json camera block accepts a shakes array. For example, `"shakes":[{"event":"unit_died","type":"fortress","amplitude":0.6,"frequency":10,"duration":0.5,"radius":30}]`. Events use view-script names. An ability event may filter by ability ID. The radius uses horizontal distance from the camera focus to the event.
 
+**How readily the resolution changes.** Every step of the adaptive resolution lays the interface out anew and is seen. game.json
+`"quality": {"resolutionSlowMs": 33, "resolutionChanges": 1}` asks for few of them: a step only when the mean frame is longer than
+`resolutionSlowMs`, at most `resolutionChanges` of them in a match, and the next match begins behind its loading screen at the level
+the last one has settled on. Without the block the ladder is as before. The menu is always drawn at the full resolution.
+
 **Haptic feedback.** game.json `"haptics"` holds vibration effects (intensity / sharpness envelopes) and rules
 that play them from physics contacts, vehicle telemetry, PHYSIS quakes, damage, shots and sim events by name
 (`{"event": "hit", "effect": "impact", "who": "target", "magnitude": "fixed", "min": 0, "max": 40}`).

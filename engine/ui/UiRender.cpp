@@ -6,7 +6,10 @@
 #include <RmlUi/Core/Log.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "UiColor.h"
@@ -320,7 +323,21 @@ void UiRenderer::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
     freeGeos_.push_back(handle);
 }
 
+namespace {
+// AIVERSE_LOAD_TRACE: what a picture of the interface costs the render thread, the first time it is drawn.
+struct PictureTrace {
+    const Rml::Vector2i& dims; const Rml::String& source;
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    ~PictureTrace() {
+        static const bool on = std::getenv("AIVERSE_LOAD_TRACE") != nullptr;
+        if (on) std::printf("[loading] picture %s %dx%d ms=%.2f\n", source.c_str(), dims.x, dims.y,
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+    }
+};
+} // namespace
+
 Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i& dims, const Rml::String& source) {
+    PictureTrace trace{dims, source};
     if (!source.empty() && source[0] == '#') {
         Texture t;
         t.dynamicName = source.substr(1);

@@ -179,6 +179,17 @@ Rml::Element* scrollContainer(Rml::Element* e, bool vertical) {
     return nullptr;
 }
 
+// A page that turns with the finger by itself says so with the attribute swipe="x" (or "y", "both") on the element that listens
+// to the pointer. A gesture along that axis then stays with the page unless a box under the finger scrolls that way: without it a
+// sideways swipe over a list that only scrolls up and down was taken by the list, the page never heard the finger lift and stood
+// still half way.
+bool pageSwipes(Rml::Element* e, bool vertical) {
+    for (; e; e = e->GetParentNode())
+        if (const Rml::String way = e->GetAttribute<Rml::String>("swipe", ""); !way.empty())
+            return way == "both" || way == (vertical ? "y" : "x");
+    return false;
+}
+
 // Widgets that follow the finger themselves: scrollbars, sliders, text fields and anything with `drag`.
 bool ownsDrag(Rml::Element* e) {
     for (; e; e = e->GetParentNode()) {
@@ -554,6 +565,9 @@ bool UiLayer::processEvent(const platform::Event& e) {
     case EventType::TouchMove: case EventType::TouchEnd: case EventType::TouchCancel: {
         if (e.touchId != m.primaryTouch) return false;
         const double now = m.system.GetElapsedTime();
+        // a finger that has left the window is at its edge: released out there, it is still released over the page
+        const Rml::Vector2i size = c.GetDimensions();
+        const int tx = std::clamp(x, 0, std::max(0, size.x - 1)), ty = std::clamp(y, 0, std::max(0, size.y - 1));
         m.scrollInput.onEvent(e);
         m.scrollFlow.update(float(std::max(0.0, now - m.inputClock)));
         m.inputClock = now;
@@ -571,7 +585,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
                 const bool vertical = std::abs(total.y) >= std::abs(total.x);
                 Rml::Element* from = m.scrollFrom.get();
                 Rml::Element* t = from ? scrollContainer(from, vertical) : nullptr;
-                if (!t && from) t = scrollContainer(from, !vertical);
+                if (!t && from && !pageSwipes(from, vertical)) t = scrollContainer(from, !vertical);
                 if (t) {
                     m.scrollTarget = t->GetObserverPtr();
                     m.scrollX = t->GetScrollLeft(); m.scrollY = t->GetScrollTop();
@@ -586,7 +600,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
             }
         }
         if (!released) {
-            if (pressLive) c.ProcessMouseMove(x, y, 0);
+            if (pressLive) c.ProcessMouseMove(tx, ty, 0);
             return true;
         }
         m.primaryTouch = -1;
@@ -596,7 +610,8 @@ bool UiLayer::processEvent(const platform::Event& e) {
             m.touchScroll.cancel();
         }
         if (pressLive) {
-            c.ProcessMouseMove(x, y, 0);
+            // taken away by the system (its own edge gesture, a call): neither a tap nor the end of a swipe, the page only hears `mouseout`
+            if (e.type == EventType::TouchCancel) c.ProcessMouseLeave(); else c.ProcessMouseMove(tx, ty, 0);
             c.ProcessMouseButtonUp(0, 0);
         }
         c.ProcessMouseLeave(); // no hover state on touch screens

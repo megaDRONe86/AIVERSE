@@ -31,7 +31,9 @@ resources in the same queue. They must also handle types first seen later at run
 `[loading] map=... types=N/M` reports the actual initial queue. Completion logs distinguish map
 asset preparation from the first rendered menu/map frame. `AIVERSE_BENCH_STARTUP=1` exits after
 that first frame. `AIVERSE_EAGER_LOADING=1` restores eager type loading for same-binary A/B checks.
-`AIVERSE_LOAD_TRACE=1` logs render-thread type finalization costs.
+`AIVERSE_LOAD_TRACE=1` logs render-thread type finalization costs, of single textures
+(`[loading] texture`), sprite types that first appear in a match (`look`) and interface pictures (`picture`): what a frame
+of the match pays for a picture nobody asked for in time (`view.preload`, docs/scripting.md).
 Use identical content, seed, resolution, splash mode and machine load. `AIVERSE_SPLASH=off`
 removes the branding minimum delay but does not disable the map asset progress screen.
 

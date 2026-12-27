@@ -78,6 +78,10 @@ public:
     // `dropPrefetched` frees what nobody asked for.
     void prefetch(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");
     void dropPrefetched();
+    // resolve() for a list of images that are needed soon, decoded on several cores (prefetch) a dozen at a time, so
+    // that the pixels of a long list are never in memory together. Returns how many threads helped the caller: 0 where
+    // there are none (WebAssembly), the list then costs what resolve() of each costs.
+    size_t preload(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");
     // For shape-drawing renderers (sprites through SpriteBatch): an image the build trimmed,
     // rotated, meshed or split into frames is drawn from its atlas page (TextureRef::sprite) instead
     // of being rebuilt as its own texture. frameW / frameH: the renderer's frame grid (0 = image

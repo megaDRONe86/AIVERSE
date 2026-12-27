@@ -160,7 +160,15 @@ public:
     // view.draw_ground{at =}: pictures of a script that stand on the map, each drawn after the sprites farther up the screen than
     // its point and before those nearer (after the objects of the frame: at the very point of one, over it)
     void addStanding(const std::vector<ViewGroundBatch>& batches);
-    void endFrame(const MapGrid& grid, bool holdCorpses = false);          // death animations of objects that disappeared; held: their last frame stays
+    void endFrame(const MapGrid& grid, const EntityFxStore* fx = nullptr);   // death animations of objects that disappeared; fx->holdCorpses: their last frame stays
+    // What has fallen plays its "die" clip where it was drawn last. view.entity_fx keeps its values for a while: an `offset` or
+    // `lift` a script gives it only now moves it on from there (whom a blow has killed is thrown back).
+    struct Corpse {
+        uint16_t type; uint8_t owner; render::float3 pos, facing; double start; uint64_t entity = 0;
+        render::float3 had{}, moved{};      // offset and lift when it fell, and how much they have changed since
+        void fall(const EntityFxStore* fx);
+        render::float3 at(const EntityFxStore* fx);
+    };
     // A new match on this view: the objects of the last one are gone, but they did not die. Without this their bodies lay
     // in the first seconds of the new match, and an entity number given out again went on with the old one's shots.
     void forgetObjects() { seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); turns_.clear(); }
@@ -184,6 +192,8 @@ public:
     bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0) const;
     // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
     bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
+    // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload).
+    size_t preload(const std::vector<std::string>& images) { return textures_.preload(images, false, base_); }
     bool bodyPointAt(uint16_t type, render::float3 ground, uint64_t attacker, render::float3& pos) const;
     render::float3 screenUp() const { return camUp_; }
     // screen-space hit test against the drawn sprite quad
@@ -230,7 +240,6 @@ private:
         const SpriteLook* body = nullptr;       // a "head": the look it stands on, as wide, high and far up as drawn
         float bodyWidth = 1, bodyHeight = 1, bodyLift = 0;
     };
-    struct Corpse { uint16_t type; uint8_t owner; render::float3 pos, facing; double start; };
     struct Shot { double time; float period; uint32_t count; uint64_t target; };   // last shot, the measured time between shots, shots so far, who was shot at
     struct Gone { uint16_t type; render::float3 pos; double time; };
     struct Turn { float angle, want, told; double time, shot; };   // radians: the way a turning picture ("turn") is drawn, the one it turns to, the simulation's; when it was drawn, the last shot it was turned for
