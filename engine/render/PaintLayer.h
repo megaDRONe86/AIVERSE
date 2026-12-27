@@ -21,6 +21,12 @@ struct PaintLayer {
     std::string image;
     float imageScale=4,edgeNoise=0,edgeScale=2;
     std::array<float,4> rimColor{1,1,1,0.55f};
+    // Optional (view.paint_layer{stencil=..., stencilBounds={x, z, width, height}}): a game file laid once over that
+    // rectangle of the world, its edge texels go on outside. Red is how much of the layer is seen: 0 where something that is
+    // painted into the ground stands in front of it. Its half level is an outline, drawn with derivative antialiasing at any
+    // zoom, so a coarse picture of a distance field is enough. Green multiplies the layer's colour: the shade such things throw.
+    std::string stencil;
+    std::array<float,4> stencilBounds{0,0,1,1};
     std::vector<RenderTexture::Stroke> strokes;
     // Categorical cell raster (view.paint_layer{cells=...}): one id byte per cell (row-major, z rows), drawn as
     // smooth categorical regions with borders between different ids (a 5x5 smoothstep coverage filter; 2x2 on low

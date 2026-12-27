@@ -2159,6 +2159,14 @@ assert(not pcall(view.paint_layer,{bounds={0,0,8,8},imageScale=0}))
 assert(not pcall(view.paint_layer,{bounds={0,0,8,8},edgeScale=1/0}))
 assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},image="textures/creep.png"}))
 assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},edgeNoise=0.2}))
+-- what is painted into the ground stands in front of it (stencil): laid over the layer's own bounds, or over others
+view.paint_layer{bounds={1,2,8,9},stencil="textures/over.png"}
+view.paint_layer{bounds={1,2,8,9},landOnly=false,stencil="textures/over.png",stencilBounds={0,0,96,64}}
+assert(not pcall(view.paint_layer,{bounds={0,0,8,8},stencil="../outside.png"}))
+assert(not pcall(view.paint_layer,{bounds={0,0,8,8},stencil=5}))
+assert(not pcall(view.paint_layer,{bounds={0,0,8,8},stencil="textures/over.png",stencilBounds={0,0,0,8}}))
+assert(not pcall(view.paint_layer,{bounds={0,0,8,8},stencil="textures/over.png",stencilBounds={0,0,8,0/0}}))
+assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},stencil="textures/over.png"}))
 )LUA"));
     rules.set("$scriptSources",sources);
     Json map=Json::parseFile(kSkirmish+"/maps/valley.json");
@@ -2167,9 +2175,12 @@ assert(not pcall(view.paint_layer,{bounds={0,0,4,2},cells={width=4,height=2},edg
     CHECK(view.load(sim,rules,map,1));
     for(auto& e:view.log())if(e.error)std::printf("paint error: %s\n",e.text.c_str());
     CHECK(view.log().empty());
-    auto layers=view.paintLayers();CHECK(layers->layers.size()==1);
+    auto layers=view.paintLayers();CHECK(layers->layers.size()==3);
     auto& layer=layers->layers.begin()->second;
-    CHECK(layer.image=="textures/creep.png");
+    CHECK(layer.image=="textures/creep.png"&&layer.stencil.empty());
+    const auto& own=std::next(layers->layers.begin())->second;const auto& other=layers->layers.rbegin()->second;
+    CHECK(own.stencil=="textures/over.png"&&own.stencilBounds==(std::array<float,4>{1,2,8,9}));
+    CHECK(other.stencil=="textures/over.png"&&other.stencilBounds==(std::array<float,4>{0,0,96,64})&&!other.landOnly);
     CHECK(layer.imageScale==7.f);
     CHECK(layer.landOnly&&layer.landSmooth);
     CHECK(layer.edgeNoise==0.5f);   // clamped
