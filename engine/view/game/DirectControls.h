@@ -194,6 +194,7 @@ public:
     void worldMove(float& x, float& z) const { x = moveDirX_; z = moveDirZ_; }   // last composed move stick (world)
     int buttonAt(float x, float y, float screenW, float screenH) const;   // -1: none (hidden buttons are skipped)
     // view.control_button(id, shown): a hidden button is not drawn and takes no touches; hiding a held one releases it
+    // The sticks answer to "joystick" and "aimStick": only their picture is hidden, for scenes without a player's hand in them
     void setShown(const std::string& id, bool shown);
     bool shown(size_t button) const { return button < shown_.size() && shown_[button]; }
     bool actionHeld(const std::string& action) const;   // an "action" button of that action is held by a finger
@@ -232,6 +233,7 @@ private:
     std::vector<int64_t> buttonPointers_;   // per button: pointer holding it (-1 none)
     std::vector<float> dragX_, dragY_, downX_, downY_;   // per button: where the finger went down / is now
     std::vector<uint8_t> keyHeld_;          // per button: held by its key / pad button
+    bool moveDrawn_ = true, aimDrawn_ = true;   // setShown("joystick" / "aimStick")
     std::vector<uint8_t> shown_;            // per button: drawn and touchable (setShown)
     std::vector<DirectControlButtonEvent> events_;
     DirectControlEscapePreview escape_;

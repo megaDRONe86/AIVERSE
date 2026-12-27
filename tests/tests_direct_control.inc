@@ -448,6 +448,12 @@ TEST(direct_control_action_buttons_show_hide_and_hold) {
     CHECK(!tc.actionHeld("TopDownFire"));
     evs = tc.takeButtonEvents();
     CHECK(evs.size() == 1 && evs[0].button == 0 && evs[0].phase == direct_control::Phase::Release);
+    // the picture of the stick goes the same way
+    const size_t withStick = tc.draw(W, H, {1.0f, 1.0f})[0].verts.size();
+    tc.setShown("joystick", false);
+    CHECK(tc.draw(W, H, {1.0f, 1.0f})[0].verts.size() < withStick);
+    tc.setShown("joystick", true);
+    CHECK(tc.draw(W, H, {1.0f, 1.0f})[0].verts.size() == withStick);
     tc.pointerUp(1, 940, 540);
     CHECK(tc.takeButtonEvents().empty());
 }

@@ -160,6 +160,7 @@ void DirectControls::configure(const Json& gameJson, const DirectControlRules& r
     dragX_.assign(cfg_.buttons.size(), 0); dragY_ = downX_ = downY_ = dragX_;
     keyHeld_.assign(cfg_.buttons.size(), 0);
     shown_.assign(cfg_.buttons.size(), 1);
+    moveDrawn_ = aimDrawn_ = true;
     for (size_t i = 0; i < cfg_.buttons.size(); ++i) shown_[i] = cfg_.buttons[i].shown ? 1 : 0;
     events_.clear();
     escape_ = {};
@@ -380,6 +381,8 @@ void DirectControls::buttonUp(int b) {
 }
 
 void DirectControls::setShown(const std::string& id, bool on) {
+    if (id == "joystick") moveDrawn_ = on;
+    if (id == "aimStick") aimDrawn_ = on;
     for (size_t i = 0; i < cfg_.buttons.size() && i < shown_.size(); ++i) {
         if (id.empty() || cfg_.buttons[i].id != id || bool(shown_[i]) == on) continue;
         shown_[i] = on ? 1 : 0;
@@ -558,8 +561,8 @@ std::vector<ViewDrawBatch> DirectControls::draw(float W, float H, const std::vec
         ring(b, bx, by, r, 3, rgba(235, 240, 255, s.active() ? 200 : 110));
         disc(b, kx, ky, r * 0.42f, rgba(235, 240, 255, s.active() ? 230 : 140));
     };
-    stick(move_);
-    stick(aim_);
+    if (moveDrawn_) stick(move_);
+    if (aimDrawn_) stick(aim_);
     for (size_t i = 0; i < cfg_.buttons.size(); ++i) {
         if (!shown(i)) continue;
         float x, y;

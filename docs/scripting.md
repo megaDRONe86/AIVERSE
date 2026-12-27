@@ -720,7 +720,8 @@ editor Game view does not yet. Test: `openwar_player_colors_flat_lighting_view_c
 
 During the game client's `view.on_frame`, `view.visual_position(hero)` returns
 the current scene position as Lua numbers in **x, z, y** order, including
-interpolation and local prediction. It returns `nil` when unavailable, hidden,
+interpolation, local prediction and the `offset` of `view.entity_fx`: to hold an entity at a place of the
+script's own, take the offset it was given last off first, or it jumps to and fro every other frame. It returns `nil` when unavailable, hidden,
 remembered or only a radar contact. `game.pos(hero)` still reads simulation
 coordinates. For a hero using the Mobile component's velocity, use this
 inside your view callback with the current hero handle.
@@ -802,7 +803,7 @@ the units. Test: `view_draw_ground_world_triangles`.
 `view.control_button(id, shown)` shows or hides a touch button of game.json `directControl.buttons` (`topDown`) by
 its `id` (default: its `action`): contextual buttons such as "strike" only while a threat is near. The host applies
 the calls after the frame's scripts; a hidden button is not drawn and takes no touches (docs/direct-control.md
-"Action buttons"). Client only; presentation only. Test: `view_control_button_requests`.
+"Action buttons"). The ids `"joystick"` and `"aimStick"` hide only the picture of the sticks, for scenes the player does not steer. Client only; presentation only. Test: `view_control_button_requests`.
 
 A unit type's view can carry a flat ground shadow image drawn through the same ground canvas (layer -1, before the
 view scripts' `draw_ground` batches of layer >= 0): `"groundShadow": {"image": "ui/shadows/Tank.png", "size": [w, d],
