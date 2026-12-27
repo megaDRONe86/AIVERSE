@@ -60,6 +60,8 @@ enum class OverlayQuality : uint8_t { Low, Medium, High };
 class GameOverlays {
 public:
     class PreparedFrame;
+    // Pictures of view.draw that are needed soon (TextureCache::preload).
+    size_t preload(const std::vector<std::string>& images) { return dev_ ? textures_.preload(images, false, base_) : 0; }
     // Capture before drawWorld; discard pending renderer queues before rollback.
     // Candidate CPU state and a replacement VB publish only at commit.
     std::shared_ptr<PreparedFrame> beginFramePreparation();

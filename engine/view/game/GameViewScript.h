@@ -122,6 +122,10 @@ public:
     using MuzzleReader = std::function<bool(Entity e, Entity target, int barrel, render::float3& pos, render::float3& dir)>;
     using BodyReader = std::function<bool(Entity e, Entity attacker, render::float3& pos)>;
     void setShotReaders(MuzzleReader muzzle, BodyReader body);
+    // view.preload's host (GameView::preload): decodes and uploads the pictures now and returns how many threads helped;
+    // empty = nothing is loaded and the function returns 0.
+    using Preloader = std::function<size_t(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures)>;
+    void setPreloader(Preloader preloader);
     // Host screen state for view.screen(): "playing" (default), "paused", "over".
     void setScreen(const std::string& screen);
     // The last view.set_camera of this update (fields NaN = unchanged); false when there was none.

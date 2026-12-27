@@ -192,6 +192,8 @@ public:
     bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0) const;
     // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
     bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
+    // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload).
+    size_t preload(const std::vector<std::string>& images) { return textures_.preload(images, false, base_); }
     bool bodyPointAt(uint16_t type, render::float3 ground, uint64_t attacker, render::float3& pos) const;
     render::float3 screenUp() const { return camUp_; }
     // screen-space hit test against the drawn sprite quad

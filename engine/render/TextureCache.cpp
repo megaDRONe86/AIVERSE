@@ -22,7 +22,9 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 
@@ -223,6 +225,17 @@ void TextureCache::prefetch(const std::vector<std::string>& paths, bool nearest,
     if (!cuts.empty()) atlas_->dropCache();   // 16 MB of a 2048 page
 }
 
+size_t TextureCache::preload(const std::vector<std::string>& paths, bool nearest, const std::string& base) {
+    constexpr size_t kTogether = 12;
+    for (size_t from = 0; from < paths.size(); from += kTogether) {
+        const std::vector<std::string> some(paths.begin() + ptrdiff_t(from),
+                                            paths.begin() + ptrdiff_t(std::min(paths.size(), from + kTogether)));
+        prefetch(some, nearest, base);
+        for (const auto& path : some) resolve(path, nearest, base);
+    }
+    return WorkerPool::recommendedWorkers(kPrefetchWorkers);
+}
+
 void TextureCache::dropPrefetched() {
     for (auto& [unused, image] : prefetched_) wipePlain(image.rgba);
     prefetched_.clear();
@@ -235,6 +248,16 @@ TextureRef TextureCache::resolve(const std::string& path, bool nearest, const st
     std::string bytes;
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
+    // AIVERSE_LOAD_TRACE: what a texture costs the render thread, the first time it is asked for.
+    struct Trace {
+        const std::string& path; const int& w; const int& h;
+        std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+        ~Trace() {
+            static const bool on = std::getenv("AIVERSE_LOAD_TRACE") != nullptr;
+            if (on) std::printf("[loading] texture %s %dx%d ms=%.2f\n", path.c_str(), w, h,
+                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        }
+    } trace{path, w, h};
     auto upload = [&] {
         gfx::TextureDesc td;
         td.width = w; td.height = h;

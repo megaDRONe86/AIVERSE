@@ -736,6 +736,21 @@ end
 view.set_camera{x = x, z = z}
 ```
 
+`view.preload{sprites = {image, ...}, pictures = {image, ...}}` has large images ready before this frame is drawn. An image is
+otherwise read and decoded on the render thread in the frame that draws it first, which is a visible hitch for a sheet of some
+thousand pixels on a phone. `sprites` are the sheets of unit and structure sprites and the images of `view.draw_ground{at = ...}`,
+`pictures` those of `view.draw`; both at most 512, paths from the content folder. They are decoded on several cores, a dozen at a
+time, and the call returns when all are uploaded: ask in the first frame of a match, before anything moves. The result is the number
+of threads that helped, 0 in a browser without threads: there a script keeps the list short. An image that is loaded already costs
+nothing. What the simulation and a match without a view do is not affected.
+
+```lua
+local help = view.preload{ sprites = { "sprites/tank_sheet.png" }, pictures = { "ui/blast.png" } }
+if help > 0 then view.preload{ sprites = everything_else } end
+```
+
+`AIVERSE_LOAD_TRACE=1` prints what every type, sheet and interface picture costs when it is loaded.
+
 `view.muzzle(e [, target [, barrel]])` returns where the next shot of a drawn unit or structure leaves its picture and
 which way it goes: `x, z, y, dx, dy, dz` in the order of `view.effect`, so a flash at the barrel is one line. The point is the
 sprite's `muzzle` (of its `head`, if that has one) or the model's muzzle node. With a `target` the side of the picture that faces it

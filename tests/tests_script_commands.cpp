@@ -673,6 +673,35 @@ view.on_frame(function() if frame == 3 then error('bug') end; view.notice('fails
     CHECK(sim.checksum() == before);
 }
 
+TEST(view_preload_hands_the_pictures_to_the_host) {
+    Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/warm.lua"]})");
+    Json sources = Json::object();
+    sources.set("scripts/view/warm.lua", Json::string(R"LUA(
+local frame, helped = 0, nil
+view.on_frame(function()
+ frame = frame + 1
+ if frame == 1 then
+  helped = view.preload{ sprites = { "sprites/a.png", "sprites/b.png" }, pictures = { "ui/c.png" } }
+  assert(helped == 3)
+ elseif frame == 2 then assert(view.preload{ pictures = { "ui/d.png" } } == 0)     -- no host: nothing is loaded
+ elseif frame == 3 then view.preload{ sprites = { "sprites/a.png", {} } } end
+end)
+)LUA"));
+    rules.set("$scriptSources", sources);
+    Json map = Json::parse(flatMap(8,8,""));
+    Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
+    game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
+    std::vector<std::string> sprites, pictures; int calls = 0;
+    view.setPreloader([&](const std::vector<std::string>& a, const std::vector<std::string>& b) {
+        sprites = a; pictures = b; ++calls; return size_t(3); });
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 1 && sprites == std::vector<std::string>({"sprites/a.png", "sprites/b.png"}) && pictures == std::vector<std::string>{"ui/c.png"});
+    view.setPreloader({});
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 1 && view.log().empty());
+    view.update(sim, 1.f / 60);
+    CHECK(view.log().size() == 1 && view.log()[0].error && view.log()[0].text.find("view.preload: sprites") != std::string::npos);
+}
 TEST(view_visual_position_follows_presented_unit) {
     Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/follow.lua"]})");
     Json sources = Json::object();
