@@ -311,6 +311,12 @@ std::vector<DrawItem> evaluate(const Spec& s, const std::vector<ImageSize>& size
     return out;
 }
 
+bool covers(const DrawItem& d, float W, float H) {
+    constexpr float kEdge = 0.5f;   // pixels: a cover fit ends on the edge but for rounding
+    return d.opacity > 0.999f && std::fabs(d.rotation) < 1e-4f && std::fabs(d.cx - W * 0.5f) * 2 <= d.w - W + kEdge &&
+           std::fabs(d.cy - H * 0.5f) * 2 <= d.h - H + kEdge;
+}
+
 float advanceTimeline(const Spec& s, float timeline, float dt, bool stillLoading) {
     timeline += dt;
     float len = s.sequenceLength();

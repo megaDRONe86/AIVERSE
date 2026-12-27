@@ -169,6 +169,10 @@ void SplashScreen::loadImage(int index) {
     } else {
         t.frames[size_t(fi)] = h;
         if (t.w == 0) { t.w = srcW; t.h = srcH; }
+        if (l.images.size() == 1 && l.fit != Fit::Contain) {   // could it cover the screen? Looked at once, as it is loaded
+            t.opaque = h.valid();
+            for (size_t i = 3; t.opaque && i < img.rgba.size(); i += 4) t.opaque = img.rgba[i] == 255;
+        }
     }
 }
 
@@ -220,12 +224,15 @@ void SplashScreen::draw(gfx::Device& dev, float opacity, bool clear, float pixel
         else calls.push_back({t, first, uint32_t(verts_.size()) - first});
     };
     auto tint = [&](const Color& c, float a) { Color k = c; k.a *= a * opacity; return k.rgba8(); };
-    // fading out over the game: the background colour goes too
-    if (!clear && opacity > 0) {
+    const std::vector<DrawItem> items = evaluate(spec_, sizes, timeline_, W, H, pixelScale);
+    // Fading out over the game: the background colour goes too, unless an opaque picture hides it. Blended under such a picture it would show
+    // through for as long as the fade lasts: a game whose first page is the same picture blinked in the background's colour.
+    const bool hidden = std::any_of(items.begin(), items.end(), [&](const DrawItem& d) { return tex_[size_t(d.layer)].opaque && covers(d, W, H); });
+    if (!clear && opacity > 0 && !hidden) {
         const float full[4] = {0, 0, 1, 1};
         add(white_, [&] { quad(W * 0.5f, H * 0.5f, W, H, 0, full, tint(spec_.background, 1)); });
     }
-    for (const DrawItem& d : evaluate(spec_, sizes, timeline_, W, H, pixelScale)) {
+    for (const DrawItem& d : items) {
         const LayerTex& t = tex_[size_t(d.layer)];
         const Layer& l = spec_.layers[size_t(d.layer)];
         float uv[4] = {d.uv[0], d.uv[1], d.uv[2], d.uv[3]};
