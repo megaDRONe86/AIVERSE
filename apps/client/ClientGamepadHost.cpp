@@ -19,9 +19,8 @@ void GameClient::updateGamepad(float dt) {
     if (!configured) { gamepad_.configure(manifest_); configured = true; }
     int n = platform::pollGamepads();
     if (n == 0) return;
-    int idx = 0;
-    while (idx < platform::kMaxGamepads - 1 && !platform::gamepad(idx).connected) idx++;
-    padIndex_ = idx;
+    padIndex_ = platform::activeGamepad(padIndex_);   // the pad in the player's hands, not a silent device listed before it
+    const int idx = padIndex_;
     std::vector<ClientGamepad::Target> targets;
     const std::string& want = gamepad_.snapTargets();
     if (sim_ && screen_ == Screen::Playing && want != "none")

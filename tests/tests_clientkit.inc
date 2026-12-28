@@ -355,6 +355,26 @@ TEST(gamepad_state_edges_dead_zone_and_names) {
     ckit::g_fakePad.buttons[int(PadButton::B)] = true;
     CHECK(platform::pollGamepads() == 0 && !platform::gamepad(1).down(PadButton::B));   // gone: all released
     platform::detail::setGamepadBackend(nullptr);
+    // a silent device listed first does not keep the pad in use away
+    platform::detail::setGamepadBackend([](platform::GamepadState (&pads)[platform::kMaxGamepads]) {
+        pads[0] = {};
+        pads[0].connected = true;
+        ckit::fakePads(pads);
+    });
+    ckit::g_fakePad = {};
+    ckit::g_fakePad.connected = true;
+    platform::pollGamepads();
+    CHECK(platform::activeGamepad(0) == 0 && platform::activeGamepad(3) == 0);
+    ckit::g_fakePad.axes[int(platform::PadAxis::LX)] = 0.9f;
+    platform::pollGamepads();
+    CHECK(platform::activeGamepad(0) == 1);
+    ckit::g_fakePad.axes[int(platform::PadAxis::LX)] = 0;
+    platform::pollGamepads();
+    CHECK(platform::activeGamepad(1) == 1);
+    ckit::g_fakePad.connected = false;
+    platform::pollGamepads();
+    CHECK(platform::activeGamepad(1) == 0);
+    platform::detail::setGamepadBackend(nullptr);
     float x = 0.1f, y = 0.1f;
     platform::applyDeadZone(x, y, 0.2f);
     CHECK(x == 0 && y == 0);

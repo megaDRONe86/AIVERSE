@@ -38,3 +38,6 @@ A press taken by a screen button does not reach the bindings of the match until 
 also work while the match is paused, so a game can use a button to go on.
 
 UI Lua: `game.gamepad()` (true while a pad was the last device used), `game.sendPercent(p?)`, `game.useAbility(i)`. Tests: `aiverse_tests gamepad_` (tests/tests_clientkit.inc).
+
+One pad steers the client: the one touched last (`platform::activeGamepad`). Silent devices that a system lists as pads do not
+block it. On the web a PlayStation pad without the standard mapping is read by its raw layout.
