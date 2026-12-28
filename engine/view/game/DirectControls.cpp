@@ -337,6 +337,17 @@ bool DirectControls::pointerUp(int64_t id, float x, float y) {
     return used;
 }
 
+void DirectControls::pointerLost(int64_t id) {
+    move_.end(id);
+    aim_.end(id);
+    for (size_t i = 0; i < buttonPointers_.size(); ++i) {
+        if (buttonPointers_[i] != id) continue;
+        if (cfg_.buttons[i].mode != DirectControlButtonConfig::Mode::Tap)
+            events_.push_back({int(i), direct_control::Phase::Cancel, false, 0, 0});
+        buttonPointers_[i] = -1;
+    }
+}
+
 void DirectControls::stickFlick() {
     if (!move_.flicked(clock_)) return;
     for (size_t i = 0; i < cfg_.buttons.size(); ++i)

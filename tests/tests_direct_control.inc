@@ -351,6 +351,21 @@ TEST(direct_control_controls_sticks_keys_quantize_and_camera) {
     CHECK(tc.compose(none, 3.14159265f / 2).moveAngle == 49152);
     tc.pointerUp(2, 200, 390);
     CHECK(tc.compose(none, 0).moveMag == 0);
+    {   // the finger is lifted while a pause takes the events: the stick is let go and the next finger gets it
+        game::DirectControls lost = tc;
+        CHECK(lost.pointerDown(7, 200, 400, W, H, true));
+        lost.pointerMove(7, 200, 500);
+        CHECK(lost.compose(none, 0).moveMag > 0);
+        CHECK(!lost.pointerDown(8, 220, 400, W, H, true));   // one finger holds the stick
+        lost.pointerLost(8);                                 // another finger's end changes nothing
+        CHECK(lost.compose(none, 0).moveMag > 0);
+        lost.pointerLost(7);
+        CHECK(lost.compose(none, 0).moveMag == 0);
+        CHECK(lost.pointerDown(9, 220, 400, W, H, true));
+        lost.pointerUp(9, 220, 400);
+        lost.pointerLost(9);
+        CHECK(lost.takeButtonEvents().empty());
+    }
     {   // a floating base moves after a finger that runs away; "follow": false keeps it where the finger landed
         for (const bool follow : {true, false}) {
             Json sj = Json::parse(follow ? R"({"directControl": {"touchControls": "always", "joystick": {"radius": 50, "area": [0, 0.5, 0.5, 1]}}})"

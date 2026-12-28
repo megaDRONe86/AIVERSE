@@ -182,6 +182,9 @@ public:
     bool pointerDown(int64_t id, float x, float y, float screenW, float screenH, bool touchUi);
     bool pointerMove(int64_t id, float x, float y);
     bool pointerUp(int64_t id, float x, float y);
+    // The finger is gone while the match did not take events (a pause, a panel over it): the stick is let go and a held
+    // aim / hold button is cancelled, nothing is cast. Nothing happens for a pointer that pointerUp already ended.
+    void pointerLost(int64_t id);
     void cancelAll();
     // keyboard / pad buttons: down / up (aim buttons aim with the cursor / aim stick then: no drag direction)
     void buttonDown(int button);
