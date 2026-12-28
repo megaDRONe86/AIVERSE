@@ -9,6 +9,7 @@
 #include "../SystemSpeech.h"
 #include "../../gfx/Gfx.h"
 #include "../../gfx/GpuTier.h"
+#include "../../i18n/Localization.h"
 #if defined(AIVERSE_WITH_VULKAN)
 #include "../../gfx/vulkan/Vulkan.h"
 #endif
@@ -745,8 +746,25 @@ bool readContentFile(const std::string& rel, std::string& out) {
     return readOwnContentFile(rel, out);
 }
 
+// AiverseActivity.systemLocales(): "de-DE,en-US", most preferred first.
+void readSystemLanguages() {
+    JNIEnv* env = gameThreadEnv();
+    if (!env || !g_app->activity->clazz) return;
+    jobject act = g_app->activity->clazz;
+    jclass cls = env->GetObjectClass(act);
+    jmethodID m = cls ? env->GetMethodID(cls, "systemLocales", "()Ljava/lang/String;") : nullptr;
+    if (m && !env->ExceptionCheck()) {
+        auto list = static_cast<jstring>(env->CallObjectMethod(act, m));
+        if (!env->ExceptionCheck()) i18n::setPlatformLanguages(utf8(env, list));
+        if (list) env->DeleteLocalRef(list);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();   // an older activity without the method
+    if (cls) env->DeleteLocalRef(cls);
+}
+
 int run(const AppConfig& cfg, AppCallbacks cb) {
     auto& S = state();
+    readSystemLanguages();
     S.cfg = cfg; S.cb = std::move(cb);
     S.touch = true;
     S.contentRoot = "content";

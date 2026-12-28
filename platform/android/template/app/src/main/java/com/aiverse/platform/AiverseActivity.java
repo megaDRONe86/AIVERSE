@@ -274,6 +274,11 @@ public class AiverseActivity extends NativeActivity {
         else super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
+    // Game thread (JNI): the user's languages, most preferred first (engine/i18n/SystemLanguage.cpp). The list of the
+    // process follows the per-app language of Android 13+ and keeps the user's order; the configuration's does not
+    // (Android moves a language the APK has resources for to the front).
+    public String systemLocales() { return android.os.LocaleList.getDefault().toLanguageTags(); }
+
     // Called from the game thread (JNI): a link in the browser (PlatformAndroid.cpp openUrl).
     public boolean openUrl(String url) {
         try {
