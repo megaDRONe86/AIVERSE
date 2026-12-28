@@ -105,7 +105,7 @@ void requestQuit();        // Android's Back button arrives as Key::Escape; quit
 void setTitle(const std::string& title);
 // Render resolution at run time, relative to this device's default (1 = default: 720 lines, 540 on a weak mobile
 // GPU; 0.5 .. 1). Fewer pixels to shade; the display scales the frame up, UI and touch keep logical points.
-// Applied between frames, a Resized event follows. Android only (window buffers / Vulkan swapchain); false
+// Applied between frames, a Resized event follows. Android (window buffers / Vulkan swapchain) and web (canvas); false
 // elsewhere and when AIVERSE_RENDER_SCALE fixes the scale. Used by render::QualityGovernor's resolution steps.
 bool setRenderScaleFactor(float factor);
 float renderScaleFactor();

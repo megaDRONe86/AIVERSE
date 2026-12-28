@@ -695,6 +695,7 @@ private:
     render::QualityGovernor quality_;   // adaptive shadow/light/material tiers by frame time (lighting agent)
     bool qualityBetweenMatches_ = false;   // game.json "adaptiveQuality": "between-matches": a step waits for the next match
     bool qualityStepWaits_ = false;
+    render::QualityGovernor matchResolution_;   // between-matches: the size of the picture is all that may change during a match
     bool audioOpened_ = false;
     std::string splashMusic_;            // game.json "splash": {"music"}
     int hostMusicFrames_ = 0;            // steady frames in a row, seconds since the first one: when the page's music is taken over

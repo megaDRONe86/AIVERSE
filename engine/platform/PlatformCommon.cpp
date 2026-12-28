@@ -123,8 +123,8 @@ Insets safeAreaInsets() {
     in.bottom += state().bannerBottom;
     return in;
 }
-#if !defined(__ANDROID__)
-bool setRenderScaleFactor(float) { return false; }   // Platform.h: Android only for now
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+bool setRenderScaleFactor(float) { return false; }   // Platform.h: Android and web
 float renderScaleFactor() { return 1.0f; }
 #endif
 void setFullscreen(bool on) { if (!g_hosted) detail::applyFullscreen(on); }

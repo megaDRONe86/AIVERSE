@@ -1715,6 +1715,13 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             // in the middle of the match. The first step is kept for the next loading screen, nothing is given back.
             // Only frames below the minimum rate count; a busy scene on a fast display is no reason.
             const bool step = !qualityStepWaits_ && quality_.update(dt);
+            // Fewer pixels rebuild nothing, so a slow device gets them at once (the governor's resolution steps).
+            if (matchResolution_.resolutionSteps() > 0 && !quality_.locked() && matchResolution_.update(dt)) {
+                platform::setRenderScaleFactor(matchResolution_.resolutionScale());
+                std::printf("[quality] resolution %.3f (window %.1f ms)\n", double(matchResolution_.resolutionScale()),
+                            double(matchResolution_.windowMeanMs()));
+                std::fflush(stdout);
+            }
             if (step && !(quality_.lastChangeDown() && quality_.windowMeanMs() > quality_.absoluteSlowMs()))
                 quality_.reset(int(r3d_->shadowQuality()), int(r3d_->lights.quality()), int(r3d_->materialQuality()));
             else if (step) {
