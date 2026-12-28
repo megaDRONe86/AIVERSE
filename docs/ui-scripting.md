@@ -54,6 +54,9 @@ Engine side: `engine/assets/ui/lib/meta.lua` (ui / profile / shop, runs before `
   `start(i, {difficulty, spectate, initialVars, ruleSets, players, deck})` (`players = {[slot] = {deck = {...}, ...}}`: per-seat start
   data merged key by key into the map's `players[slot]` before setup, as a hosted battle does with loadouts; `deck = {...}` is
   `players[<local slot>].deck`, the battle deck of in-match progression), `difficulty(n?)`, `screen()`, `pause()`, `resume()`, `menu()`, `online()`,
+  `speed(n?)` (how many times faster than the clock the match runs, 0.25 to 16, and the legs, shots and effects of the field with it; 1 again
+  with the next match, nil for a match with others, a city or a replay: a battle that went on while the app was away can catch up before the player's eyes),
+  `keepScreenOn(on?)` (a page that is watched and not touched, such as a film, keeps a phone's screen from going dark; a match does so by itself),
   `connect(address, queue?)` (join the game server the game's own matchmaker named; `"ticket:<ticket>"` claims a reserved seat; docs/native-modules.md "Remote backends"), `joinBattle(ticket, {name, compatKey})` (a hosted battle by the sealed ticket of the game's matchmaker: true, or false + reason; docs/battle-net.md "Game client"), `on('plugin', fn{plugin, event, data})` (events of native plugins),
   `howto(open?)`, `engineMenu(on?)`, `notice(text)`, `lastResult()`, `safeArea()`, `touch()`, `platform()`, `openUrl(url)` (http(s) / mailto in the system browser; false if refused),
   `preview()`, `time()`, `sendPercent(p?)` (share of a garrison a send takes, 1..100; pads and the HUD use it), `useAbility(i)` (player ability by rules index, as its HUD card: instant cast or targeting), `json('ui/x.json')`, `decode(text)`, `encode(v)`, `log(...)` (= `print`),

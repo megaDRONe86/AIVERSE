@@ -13,6 +13,7 @@
 #include "../../gfx/vulkan/Vulkan.h"
 #endif
 #include <android/native_window.h>
+#include <android/window.h>
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -59,6 +60,7 @@ float g_renderScale = 1.0f;   // window buffer / physical size; the display hard
 int g_bufW = 0, g_bufH = 0;      // window buffer size (render resolution); Vulkan reads it, not the window
 bool g_weakGpu = false;       // gfx::isWeakMobileGpu: a lower render resolution (540 instead of 720 lines)
 float g_scaleFactor = 1.0f;   // setRenderScaleFactor: run-time factor on top of the default render scale
+bool g_keepScreenOn = false;  // keepScreenOn: a flag of the window, so each new window is told again
 float g_scaleRequest = -1.0f; // pending factor, applied between frames on the game thread
 float g_scaleNext = -1.0f;    // GLES: framebuffer px per point of the new render scale, until the surface hands out a buffer of that size
 
@@ -237,6 +239,12 @@ bool initEGL() {
     return true;
 }
 
+void applyKeepScreenOn() {   // from any thread: the activity's main thread does it
+    if (!g_app || !g_app->activity) return;
+    if (g_keepScreenOn) ANativeActivity_setWindowFlags(g_app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+    else ANativeActivity_setWindowFlags(g_app->activity, 0, AWINDOW_FLAG_KEEP_SCREEN_ON);
+}
+
 void termSurface() {
     if (g_surf != EGL_NO_SURFACE) {
         eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -249,6 +257,7 @@ void onCmd(android_app* app, int32_t cmd) {
     auto& S = state();
     switch (cmd) {
     case APP_CMD_INIT_WINDOW:
+        if (g_keepScreenOn) applyKeepScreenOn();
         if (app->window) applyRenderScale(app->window);   // before the EGL surface / swapchain exist
 #if defined(AIVERSE_WITH_VULKAN)
         if (app->window && (g_vulkan || (!g_device && wantVulkan(S.cfg)))) {   // GraphicsSettings.h
@@ -667,6 +676,10 @@ bool openUrl(const std::string& url) {
     return ok;
 }
 void setTitle(const std::string&) {}
+void keepScreenOn(bool on) {
+    g_keepScreenOn = on;
+    applyKeepScreenOn();
+}
 
 namespace {
 // Packs inside the APK. `noCompress 'rpak'` in Gradle keeps them uncompressed in the APK, so

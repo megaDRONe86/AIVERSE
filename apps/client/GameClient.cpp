@@ -654,7 +654,7 @@ void GameClient::toMenu() {
     pendingOrders_.clear();
     markers_.clear();
     hostPaused_ = false; pendingHostSteps_ = 0;
-    hostSpeed_=0;
+    hostSpeed_=0;scriptSpeed_=1;
     hostCheckpoint_.clear();
     mapLoading_ = false; loadingTypes_.clear(); loadingSplash_.shutdown();
     sound_.detach();
@@ -1269,7 +1269,7 @@ bool GameClient::hostCheckpoint(bool restore) {
 }
 double GameClient::simulationSpeed() const {
     static const double defaultSimSpeed = [] { const char* v = std::getenv("AIVERSE_SIM_SPEED"); return v ? std::clamp(std::atof(v), 0.1, 16.0) : 1.0; }();
-    return hostCanControl()&&hostSpeed_>0?hostSpeed_:defaultSimSpeed;
+    return (hostCanControl()&&hostSpeed_>0?hostSpeed_:defaultSimSpeed)*scriptSpeed_;
 }
 bool GameClient::setHostSpeed(double speed) {
 #if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
@@ -1758,7 +1758,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             const bool localDebug=hostCanDebug();
             if (singleStep) sim_->step();
             else if (simSpeed == 1.0) sim_->advance(dt,8,localDebug);
-            else sim_->advance(dt * simSpeed, int(8 * simSpeed + .5),localDebug);   // testing: match time faster than real time
+            else sim_->advance(dt * simSpeed, int(8 * simSpeed + .5),localDebug);   // game.speed; testing: match time faster than real time
             // All systems/commands completed and tick advanced before this pause.
             if(localDebug&&sim_->consumeDiagnosticPause()){hostPaused_=true;pendingHostSteps_=0;}
             alpha = float(sim_->alpha());
@@ -1772,7 +1772,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     }
     viewDt = screen_ == Screen::Paused ? 0.0 : dt;
     if (sim_ && screen_ == Screen::Playing && !city_) {
-        viewDt *= mod().gameplayRate(*sim_).toDouble();
+        viewDt *= mod().gameplayRate(*sim_).toDouble() * scriptSpeed_;   // legs, shots and effects hurry with the match
         // A tick that moved nobody leaves the places of the tick before in Transform::prevPos: gliding from there
         // again would swing everybody back and forth as long as the gameplay is held.
         if (!mod().gameplayRan()) alpha = 1.0f;

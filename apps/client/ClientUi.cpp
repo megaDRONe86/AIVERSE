@@ -299,6 +299,8 @@ void GameClient::shutdownUi() {
     minimapListener_.reset();
 }
 
+void GameClient::keepScreenOn() { platform::keepScreenOn(screen_ == Screen::Playing || scriptScreenOn_); }
+
 void GameClient::setScreen(Screen s) {
     const bool changed = screen_ != s;
     screen_ = s;
@@ -308,6 +310,7 @@ void GameClient::setScreen(Screen s) {
         boxing_ = panning_ = sendDrag_ = false; mode_ = Mode::Normal;
     }
     if (!changed) return;
+    keepScreenOn();
     if (s == Screen::Over && sim_) {   // UI scripts: rewards, progress (game.on("matchEnd", fn))
         const int res = sim_->result();
         auto* me = sim_->player(human_);

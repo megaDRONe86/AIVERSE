@@ -2191,8 +2191,10 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   step or resource it is loading and the percent; `"statusText": false` hides that text (a release
   build that shows only its own art), for the start and for map loads (`mapLoading` decides for those).
 - **In-engine splash**: drawn through the RHI from the first frame (`engine/splash`, one textured
-  quad pipeline, GLSL + MSL; images decoded one per frame and capped at 2048 px), so it runs on
-  any GPU. `AIVERSE_SPLASH=off` loads the old way; with `--map` the splash only covers loading
+  quad pipeline, GLSL + MSL; images decoded a few per frame and capped at 2048 px), so it runs on
+  any GPU. The base picture comes first, then the first picture of every layer; the clocks of the layers start when all of
+  these are there, and the first heavy load step waits for them (half a second at the most), so a title made of many
+  pictures never arrives in bits. `AIVERSE_SPLASH=off` loads the old way; with `--map` the splash only covers loading
   (`AIVERSE_SPLASH=full` plays it all).
 - **Native launch screen** (shown by the OS before the engine starts; a static image on a colour —
   `native`, else the first logo on `background`): iOS `LaunchScreen.storyboard` + `LaunchImage` /
