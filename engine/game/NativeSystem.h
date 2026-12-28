@@ -22,6 +22,8 @@ public:
         system->init_ = &Logic::setup;
         system->hash_ = [](const World&, Hasher& hash) { hash.u32(0); hash.u32(0); };
         system->project_ = [](const World&) { return NativeState{}; };
+        // rules "commands" of this module; setup declares what the handler touches (Simulation::setCommandAccess)
+        if constexpr (requires { &Logic::scriptCommand; }) system->scriptCommand_ = &Logic::scriptCommand;
         if constexpr (requires { &Logic::viewSnapshot; }) module->viewSnapshot = &Logic::viewSnapshot;
         if constexpr (requires { &Logic::inspectComponents; }) module->inspectComponents = &Logic::inspectComponents;
         return module;

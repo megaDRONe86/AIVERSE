@@ -48,7 +48,9 @@ values. Compare every checksum against the legacy factory before using it.
 For new formats prefer registered resource IO. See [the strategy module](../examples/native/strategy/Strategy.cpp).
 
 For setup-only modules use `NativeSystem::installer<Logic>()` with static
-`setup(Simulation&, const Json&)`. Keep component registration inside setup. Static
+`setup(Simulation&, const Json&)`. Keep component registration inside setup. An optional
+static `bool scriptCommand(Simulation&, const ScriptCommandDef&, const Command&)` handles the
+rules "commands" of the module; setup declares what it writes with `setCommandAccess`.
 Register `inspectComponents` and `viewSnapshot` as static callbacks. The host writes
 the old empty maps and skips the idle tick.
 
