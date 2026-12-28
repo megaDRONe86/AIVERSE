@@ -162,6 +162,19 @@ int main() {
         }
     }
     check(testScreenReader(ui)==0,"screen reader");
+    {   // the main button of the front document, pressed by a gamepad: hidden and disabled ones are passed over
+        struct Clicks final : Rml::EventListener { std::string last; void ProcessEvent(Rml::Event& e) override { last=e.GetCurrentElement()->GetId(); } } clicks;
+        auto* page=ui.context()->LoadDocumentFromMemory("<rml><head><style>body{width:100px;height:100px;} .off{display:none;} .dead{pointer-events:none;}</style></head><body>"
+            "<div class=\"off\"><button id=\"a\" pad-default=\"\">a</button></div><button id=\"b\" class=\"dead\" pad-default=\"\">b</button><button id=\"c\" pad-default=\"\">c</button></body></rml>");
+        check(page!=nullptr,"pad document");
+        if(page) {
+            page->Show(); page->PullToFront(); ui.update();
+            for(const char* id:{"a","b","c"}) page->GetElementById(id)->AddEventListener(Rml::EventId::Click,&clicks);
+            check(ui.pressDefault()&&clicks.last=="c","the visible default button is pressed");
+            for(const char* id:{"a","b","c"}) page->GetElementById(id)->RemoveEventListener(Rml::EventId::Click,&clicks);
+            page->Close(); ui.update();
+        }
+    }
     ui.setViewport(800,600,1); ui.update();
     check(testTouchScroll(ui)==0,"touch scrolling");
     {   // The RmlUi debugger exists only after F8: its hidden documents would be updated every frame.

@@ -88,6 +88,11 @@ public:
     // Do not poll a gamepad backend twice in a single frame when another host owns polling.
     void pollGamepads() {
         ::aiverse::platform::pollGamepads();
+        readGamepads();
+    }
+    // All pads as the host polled them last: a second consumer in a frame must not poll again, the presses of the first
+    // one would be lost (GamepadState::prev).
+    void readGamepads() {
         for (int pad = 0; pad < kMaxGamepads; ++pad) readGamepad(::aiverse::platform::gamepad(pad), pad);
     }
     // One pad the host has already polled, as logical pad `index`. A disconnected pad releases everything it held.
