@@ -60,6 +60,7 @@ public:
             c.texture(layer.image);
             c.buffer(layer.mesh.vb);c.buffer(layer.mesh.ib);
         }
+        for (const auto& [path, texture] : stencils_) { (void)path; c.texture(texture); }
         return c.stats();
     }
 private:
@@ -89,6 +90,7 @@ private:
     void drawCells(render::Renderer3D&,gfx::Device&,render::PaintLayer&,const MapGrid&,const GameView&,int id,double time);
     std::shared_ptr<render::PaintLayers> source_;
     std::map<int,Layer> layers_;
+    std::map<std::string,gfx::TextureHandle> stencils_; // PaintLayer::stencil by path, one texture for all layers that name it (invalid: it did not load)
     std::vector<uint8_t> memory_;
     int w_=0,h_=0;
     uint8_t viewer_=0;

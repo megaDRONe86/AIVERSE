@@ -1,6 +1,8 @@
 #include "engine/gfx/MetalShaderSource.h"
 #include "engine/core/HashPrimitives.h"
 #include "GamePaintLayers.h"
+#include "GameTerrainRender.h"
+#include "GameTerrainSurface.h"
 #include "GameView.h"
 #include "../../platform/Platform.h"
 #include "../../render/TextureCache.h"
@@ -49,20 +51,31 @@ template<class Quad> void smoothLandCell(const MapGrid& g,int w,int h,int x,int 
         for(int k=1;k+1<n;k+=2)quad(out[0],out[k],out[k+1],out[std::min(k+2,n-1)]);
     }
 }
+// The ground as it is drawn at a corner of a cell, for a layer that goes on over cells nobody walks on (landOnly = false). The levels
+// mesh raises rock and lowers water (terrain::fineHeight) and slopes to them from the cells beside; heightAt knows neither, so such a
+// layer would lie under the rock and tear at its foot.
+float drawnCorner(const GameView& view,const MapGrid& g,int x,int y,int cx,int cy){
+    const size_t i=terrain::cellIndexClamped(g,x,y);
+    if(g.hasCorners()||view.terrainRenderer().detailActive()||(g.flags[i]&kCellRamp))return view.heightAt(g,float(x+cx),float(y+cy));
+    const float level=view.heightAt(g,float(x)+0.5f,float(y)+0.5f)-float(g.height[i])*terrain::kHeightUnit;
+    return level+terrain::cellCorner(g,0,x,y,cx,cy,g.dig.size()==g.flags.size());
+}
 // Manual mask surface. U0: vp; bounds (x, z, w, h); color; style (opacity, border); image (x textured, y repeats per
-// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix). tex0: the mask canvas (white painted
+// world unit, z edge noise, w noise frequency per world unit); rim (rgb, mix); stencil (x, z, 1 / width, 1 / height; z 0:
+// none). tex0: the mask canvas (white painted
 // over nothing, black where it was erased again: the mask is the smaller of red and alpha), tex1: the
-// layer's tiled image (repeat + mipmaps; the mask again when the layer has none). The edge noise is two octaves of
+// layer's tiled image (repeat + mipmaps; the mask again when the layer has none), tex2: its stencil (the mask again without
+// one). The edge noise is two octaves of
 // world-anchored value noise added to the mask before its 1/2 threshold (render::PaintLayer::edgeNoise).
 const char* vs=R"(
 layout(location=0) in vec3 pos;
-layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; vec4 image; vec4 rim; };
+layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; vec4 image; vec4 rim; vec4 stencil; };
 out vec2 uv;out vec2 world;
 void main(){uv=(pos.xz-bounds.xy)/bounds.zw;world=pos.xz;gl_Position=vp*vec4(pos,1);}
 )";
 const char* fs=R"(
-layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; vec4 image; vec4 rim; };
-uniform sampler2D tex0;uniform sampler2D tex1;in vec2 uv;in vec2 world;out vec4 outColor;
+layout(std140) uniform U0 { mat4 vp; vec4 bounds; vec4 color; vec4 style; vec4 image; vec4 rim; vec4 stencil; };
+uniform sampler2D tex0;uniform sampler2D tex1;uniform sampler2D tex2;in vec2 uv;in vec2 world;out vec4 outColor;
 float paintHash(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float paintNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
  return mix(mix(paintHash(i),paintHash(i+vec2(1,0)),f.x),mix(paintHash(i+vec2(0,1)),paintHash(i+vec2(1,1)),f.x),f.y);}
@@ -74,26 +87,30 @@ void main(){
  float fill=smoothstep(0.5-aa,0.5+aa,v);
  float edge=1.0-smoothstep(style.y,style.y+aa,abs(v-0.5));
  vec3 base=image.x>0.5?texture(tex1,world*image.y).rgb*color.rgb:color.rgb;
- outColor=rtsDisplay(vec4(mix(base,rim.rgb,edge*rim.a),fill*style.x));
+ float shade=1.0;
+ if(stencil.z>0.0){vec4 s=texture(tex2,(world-stencil.xy)*stencil.zw);float sa=max(fwidth(s.r),0.01);fill*=smoothstep(0.5-sa,0.5+sa,s.r);shade=s.g;}
+ outColor=rtsDisplay(vec4(mix(base,rim.rgb,edge*rim.a)*shade,fill*style.x));
 }
 )";
 const char* msl=AIVERSE_MSL_SOURCE(R"(
 #include <metal_stdlib>
 using namespace metal;
-struct U {float4x4 vp;float4 bounds,color,style,image,rim;};struct In {float3 pos [[attribute(0)]];};struct Out {float4 pos [[position]];float2 uv;float2 world;};
+struct U {float4x4 vp;float4 bounds,color,style,image,rim,stencil;};struct In {float3 pos [[attribute(0)]];};struct Out {float4 pos [[position]];float2 uv;float2 world;};
 static float paintHash(float2 p){float3 q=fract(float3(p.xyx)*0.1031f);q+=dot(q,q.yzx+33.33f);return fract((q.x+q.y)*q.z);}
 static float paintNoise(float2 p){float2 i=floor(p),f=fract(p);f=f*f*(3.0f-2.0f*f);
  return mix(mix(paintHash(i),paintHash(i+float2(1,0)),f.x),mix(paintHash(i+float2(0,1)),paintHash(i+float2(1,1)),f.x),f.y);}
 vertex Out vs_main(In i [[stage_in]],constant U& u [[buffer(1)]]){Out o;o.uv=(i.pos.xz-u.bounds.xy)/u.bounds.zw;o.world=i.pos.xz;o.pos=u.vp*float4(i.pos,1);return o;}
 fragment float4 fs_main(Out i [[stage_in]],constant U& u [[buffer(1)]],texture2d<float> tex0 [[texture(0)]],sampler s [[sampler(0)]],
-                        texture2d<float> tex1 [[texture(1)]],sampler s1 [[sampler(1)]]){
+                        texture2d<float> tex1 [[texture(1)]],sampler s1 [[sampler(1)]],texture2d<float> tex2 [[texture(2)]],sampler s2 [[sampler(2)]]){
  if(any(i.uv<float2(0))||any(i.uv>float2(1)))discard_fragment();
  float4 mask=tex0.sample(s,i.uv);float v=min(mask.r,mask.a);
  if(u.image.z>0){float2 q=i.world*u.image.w;v+=(paintNoise(q)*0.65f+paintNoise(q*2.31f+float2(17,5))*0.35f-0.5f)*2*u.image.z;}
  float aa=max(fwidth(v),0.015f);
  float fill=smoothstep(0.5f-aa,0.5f+aa,v);float edge=1-smoothstep(u.style.y,u.style.y+aa,abs(v-0.5f));
  float3 base=u.image.x>0.5f?tex1.sample(s1,i.world*u.image.y).rgb*u.color.rgb:u.color.rgb;
- return rtsDisplay(float4(mix(base,u.rim.rgb,edge*u.rim.a),fill*u.style.x));
+ float shade=1;
+ if(u.stencil.z>0){float4 t=tex2.sample(s2,(i.world-u.stencil.xy)*u.stencil.zw);float sa=max(fwidth(t.r),0.01f);fill*=smoothstep(0.5f-sa,0.5f+sa,t.r);shade=t.g;}
+ return rtsDisplay(float4(mix(base,u.rim.rgb,edge*u.rim.a)*shade,fill*u.style.x));
 }
 )");
 // Categorical cell raster: port of the ownership look of OpenWar's ArmyMapWorld.shader (desktop 5x5 smoothstep
@@ -432,13 +449,14 @@ void GamePaintLayers::resetLayers(){
    retirement_->retire(l.mesh.vb);
    retirement_->retire(l.mesh.ib);
   }
+  for(auto& [path,texture]:stencils_){(void)path;retirement_->retire(texture);}
   // These programs may remain referenced by earlier drawCustom packets.
   retirement_->retire(pipe_);
   retirement_->retire(cellPipe_);
   retirement_->retire(shader_);
   retirement_->retire(cellShader_);
  }
- layers_.clear();memory_.clear();source_.reset();
+ layers_.clear();stencils_.clear();memory_.clear();source_.reset();
  shader_={};pipe_={};cellShader_={};cellPipe_={};
  w_=h_=0;lastTime_=-1;revision_=0;
 }
@@ -466,7 +484,7 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
  }
  if(!pipe_.valid()){
   if(shader_.valid()){retirement_->retire(shader_);shader_={};}
-  gfx::ShaderDesc sd;sd.glslVertex=vs;sd.glslFragment=fs;sd.msl=msl;sd.textureSlots=2;sd.label="paint surface";shader_=dev.createShader(sd);
+  gfx::ShaderDesc sd;sd.glslVertex=vs;sd.glslFragment=fs;sd.msl=msl;sd.textureSlots=3;sd.label="paint surface";shader_=dev.createShader(sd);
   gfx::PipelineDesc pd;pd.shader=shader_;pd.attrs[0]={0,gfx::VertexFormat::Float3,0};pd.attrCount=1;pd.stride=sizeof(render::MeshVertex);
   pd.indexType=gfx::IndexType::UInt32;pd.depthWrite=false;pd.cull=gfx::CullMode::None;pd.blend=gfx::BlendMode::Alpha;
   if(shader_.valid())pipe_=dev.createPipeline(pd);
@@ -487,6 +505,22 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
   retirement_->retire(it->second.mesh.ib);
   it=layers_.erase(it);
  }else ++it;
+ for(auto it=stencils_.begin();it!=stencils_.end();){   // no layer names it any more
+  const bool used=std::any_of(source->layers.begin(),source->layers.end(),[&](const auto& q){return q.second.stencil==it->first;});
+  if(used)++it;else{retirement_->retire(it->second);it=stencils_.erase(it);}
+ }
+ // a picture of the game as a texture; a failure is reported and gives an invalid handle
+ const auto load=[&](const std::string& path,bool repeat,const char* label){
+  // by logical content path: a build may have packed the image into an atlas page
+  atlas::ImageSource files([&contentBase](const std::string& f,std::string& o){return platform::readContentFile(contentBase+f,o);},
+                           [](const std::string& b,atlas::Image& img){return render::decodeImage(b,img.width,img.height,img.rgba);});
+  atlas::Image img;gfx::TextureHandle out;
+  if(!files.loadImage(path,img)||img.width<1||img.height<1){std::fprintf(stderr,"[paint] image not loaded: %s\n",path.c_str());return out;}
+  gfx::TextureDesc td;td.width=img.width;td.height=img.height;td.filter=gfx::Filter::Linear;td.repeat=repeat;td.mipmaps=true;
+  td.data=img.rgba.data();td.label=label;out=dev.createTexture(td);
+  if(!out.valid())std::fprintf(stderr,"[paint] image texture: %s\n",dev.lastError().c_str());
+  return out;
+ };
  for(auto& [id,p]:source->layers){
   if(p.categorical){drawCells(r,dev,p,g,view,id,time);continue;}
   auto& l=layers_[id];const bool field=p.territoryOwner>0;
@@ -563,6 +597,11 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
      mb.quad(point(a[0],a[1]),point(b[0],b[1]),point(c[0],c[1]),point(d[0],d[1]));});
     continue;
    }
+   if(!p.landOnly){
+    auto drawn=[&](int cx,int cy){return render::float3{float(x+cx),drawnCorner(view,g,x,y,cx,cy)+p.lift,float(y+cy)};};
+    mb.quad(drawn(0,0),drawn(0,1),drawn(1,1),drawn(1,0));
+    continue;
+   }
    mb.quad(point(float(x),float(y)),point(float(x),float(y+1)),point(float(x+1),float(y+1)),point(float(x+1),float(y)));
   }
   // Upload the replacement before retiring old frame-visible geometry.
@@ -583,27 +622,19 @@ void GamePaintLayers::draw(render::Renderer3D& r,gfx::Device& dev,const std::sha
   if(!l.mesh.vb.valid()||!l.mesh.ib.valid()||!l.mesh.indexCount)continue;
   if(p.image!=l.imagePath){   // the layer's tiled image: read once per path, a failure is reported once
    retirement_->retire(l.image);l.image={};l.imagePath=p.image;
-   if(!p.image.empty()){
-    // by logical content path: a build may have packed the image into an atlas page
-    atlas::ImageSource source([&contentBase](const std::string& f,std::string& o){return platform::readContentFile(contentBase+f,o);},
-                              [](const std::string& b,atlas::Image& img){return render::decodeImage(b,img.width,img.height,img.rgba);});
-    atlas::Image img;
-    if(!source.loadImage(p.image,img)||img.width<1||img.height<1)
-     std::fprintf(stderr,"[paint] image not loaded: %s\n",p.image.c_str());
-    else{
-     gfx::TextureDesc td;td.width=img.width;td.height=img.height;td.filter=gfx::Filter::Linear;td.repeat=true;td.mipmaps=true;
-     td.data=img.rgba.data();td.label="paint image";l.image=dev.createTexture(td);
-     if(!l.image.valid())std::fprintf(stderr,"[paint] image texture: %s\n",dev.lastError().c_str());
-    }
-   }
+   if(!p.image.empty())l.image=load(p.image,true,"paint image");
   }
+  if(!p.stencil.empty()&&!stencils_.count(p.stencil))stencils_[p.stencil]=load(p.stencil,false,"paint stencil");
   if(p.opacity<=0.f)continue;   // hidden: its canvas and image are kept up to date, it costs no pixel
   const bool textured=l.image.valid();
-  struct U{render::mat4 vp;render::float4 bounds,color,style,image,rim;};
+  const gfx::TextureHandle stencil=p.stencil.empty()?gfx::TextureHandle{}:stencils_[p.stencil];
+  const auto& sb=p.stencilBounds;
+  struct U{render::mat4 vp;render::float4 bounds,color,style,image,rim,stencil;};
   U u{r.viewProj(),{p.x,p.z,p.w,p.h},{p.color[0],p.color[1],p.color[2],p.color[3]},{p.opacity,p.border,0,0},
-      {textured?1.f:0.f,1.f/p.imageScale,p.edgeNoise,1.f/p.edgeScale},{p.rimColor[0],p.rimColor[1],p.rimColor[2],p.rimColor[3]}};
-  auto mesh=l.mesh;auto texture=sample;auto pipe=pipe_;auto imageTex=textured?l.image:sample;
-  r.queueSunVsmGameplayOverlay([u,mesh,texture,imageTex,pipe](gfx::Device& d){d.setPipeline(pipe);d.setUniforms(0,&u,sizeof(u));d.setTexture(0,texture);d.setTexture(1,imageTex);d.setVertexBuffer(mesh.vb);d.setIndexBuffer(mesh.ib);d.drawIndexed(mesh.indexCount);});
+      {textured?1.f:0.f,1.f/p.imageScale,p.edgeNoise,1.f/p.edgeScale},{p.rimColor[0],p.rimColor[1],p.rimColor[2],p.rimColor[3]},
+      stencil.valid()?render::float4{sb[0],sb[1],1.f/sb[2],1.f/sb[3]}:render::float4{0,0,0,0}};
+  auto mesh=l.mesh;auto texture=sample;auto pipe=pipe_;auto imageTex=textured?l.image:sample;auto stencilTex=stencil.valid()?stencil:sample;
+  r.queueSunVsmGameplayOverlay([u,mesh,texture,imageTex,stencilTex,pipe](gfx::Device& d){d.setPipeline(pipe);d.setUniforms(0,&u,sizeof(u));d.setTexture(0,texture);d.setTexture(1,imageTex);d.setTexture(2,stencilTex);d.setVertexBuffer(mesh.vb);d.setIndexBuffer(mesh.ib);d.drawIndexed(mesh.indexCount);});
  }
 }
 }

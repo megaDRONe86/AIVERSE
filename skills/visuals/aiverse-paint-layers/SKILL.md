@@ -15,6 +15,8 @@ Authority: `docs/render-texture.md`; view Lua in general: `docs/ui-scripting.md`
 2. `view.paint_layer{texture | resolution, bounds, color, opacity, border, lift}` shows a canvas over a terrain
    rectangle (world x/z); `copy_from`, `clear`, `destroy` manage it.
 3. A territory source can drive the same brushes (see the doc's "Territory source").
+   Where rocks or buildings are painted into the ground's picture, `stencil` (with `stencilBounds`, `landOnly=false`) keeps
+   the layer behind their drawn outline instead of the steps of the cells.
 4. Respect the limits: 16 live canvas / layer objects per VM, 8 million requested texels, bounded queued strokes.
 5. Check with `view_screenshot` on GL and Metal; nothing in `--verify-restore` output may change.
 

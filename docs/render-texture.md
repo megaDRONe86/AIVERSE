@@ -50,6 +50,15 @@ draws (default white at 0.55). The image is decoded from the content folder once
 `render::decodeImage`, so it also works from packed content), uploaded with mipmaps and a linear repeat sampler, and
 released with the layer. Categorical layers (`cells`) take none of these options.
 
+Things that are painted into the ground and stand in front of a layer (2026-12-27, Astra Craft's creep at the foot of statues and trees):
+`stencil="textures/x.png"` (the same rules for its path) is laid once over `stencilBounds={x,z,width,height}` (world units; default: the
+layer's own `bounds`), its last texels go on outside. Its red says how much of the layer is seen there, 0 behind such a thing. The half level
+is the outline, thresholded with derivative antialiasing at any zoom, so a coarse picture of a distance field (0.5 at the outline, a few texels of ramp to
+either side) draws a sharp one; its green multiplies the layer's colour, for the shade the things throw on the ground. With
+`landOnly=false` the layer then reaches right up to the drawn outline instead of the cells nobody can walk on: such a layer lies on the
+ground as it is drawn there too (rock cells raised, water lowered). One texture a path, shared by all
+layers that name it, released when the last of them has gone. A stencil that does not load is reported once and leaves the layer whole.
+
 Brushes accumulate a white alpha mask with alpha-over blending; tint is supplied by each surface. An eraser is the same brush in
 black, so the mask is the smaller of red and alpha (a territory uploads both).
 The surface shader thresholds the mask at 0.5 with derivative antialiasing and optional inner outline: a soft eraser leaves the

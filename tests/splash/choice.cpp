@@ -56,6 +56,24 @@ int main(){
         // The project's own screen is taken as written; background only is an object without layers.
         auto own=pick(R"({"background":"#000000","progress":{"show":false}})");
         CHECK(!own.off&&own.block.getStr("background")=="#000000");spec=splash::parseSpec(own.block);CHECK(spec.layers.empty()&&!spec.progress.show);
+        // A picture that covers the screen (its pixels opaque) hides the background: SplashScreen then leaves the colour out of the fade.
+        const auto covering=[](const char* logo,int w,int h,float W,float H,float t){
+            const auto s=splash::parseSpec(Json::parse(std::string(R"({"background":"#7cc35a","logos":[)")+logo+"]}"));
+            const auto items=splash::evaluate(s,{{w,h}},t,W,H);
+            return !items.empty()&&splash::covers(items.front(),W,H);};
+        for(auto size:{splash::ImageSize{1920,1080},{390,844},{1080,2340},{2560,720}}){
+            const float W=float(size.w),H=float(size.h);
+            CHECK(covering(R"({"image":"a.jpg","fit":"cover","scale":1})",1080,1920,W,H,1));
+            CHECK(covering(R"({"image":"a.jpg","fit":"stretch","scale":1})",16,16,W,H,1));
+            CHECK(!covering(R"({"image":"a.jpg","fit":"contain","scale":0.5})",1080,1920,W,H,1));
+            CHECK(!covering(R"({"image":"a.jpg","fit":"cover","scale":1,"animation":{"fadeIn":1}})",1080,1920,W,H,0.5f));   // still coming in
+            CHECK(covering(R"({"image":"a.jpg","fit":"cover","scale":1,"animation":{"fadeIn":1}})",1080,1920,W,H,1.5f));
+        }
+        splash::DrawItem whole;whole.cx=195;whole.cy=422;whole.w=390;whole.h=844;
+        CHECK(splash::covers(whole,390,844));
+        auto aside=whole;aside.cx+=3;CHECK(!splash::covers(aside,390,844));
+        auto turned=whole;turned.rotation=0.1f;CHECK(!splash::covers(turned,390,844));
+        auto pale=whole;pale.opacity=0.9f;CHECK(!splash::covers(pale,390,844));
         // Map loading: the same screen by default, or its own choice.
         auto base=Json::parse(R"({"background":"#111111","mapLoading":false})");
         CHECK(!splash::resolveBlock(base).off&&!splash::resolveBlock(base).block.has("mapLoading"));

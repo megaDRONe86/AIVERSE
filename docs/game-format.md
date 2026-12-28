@@ -2170,7 +2170,9 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
 - **Timing**: the splash leaves when loading is done and `minSeconds` have passed (default: the
   end of the last layer with a duration, so a studio logo → game logo sequence plays once);
   `maxSeconds` caps that minimum (never the loading). `loop`: repeat the sequence while loading
-  takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu.
+  takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu;
+  the background colour fades with the pictures, unless an opaque one covers the screen: then it is left out, so a first page that shows
+  the same picture takes over without a flash of that colour.
 - **music**: the name of a `music` entry of the sound bank (`audio.json`) that plays from the first frame on, at the player's own
   levels. Loading does not interrupt it, and it goes on in the first menu until a screen or a script asks for another
   (`sound.music`); without it the client starts the bank's `menu` once the sounds are loaded. Web: a page can start it earlier

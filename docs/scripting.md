@@ -664,7 +664,7 @@ rules JSON, so the simulation needs no file access. Lua 5.4.7 is vendored in `th
 ### Render textures and paint layers (view scripts)
 
 `view.render_texture{width,height}` creates a persistent mask canvas; `view.paint_layer{bounds,
-texture?,color?,...}` displays a canvas over terrain (or creates its own). `:stroke(x0,z0,x1,z1,
+texture?,color?,image?,stencil?,...}` displays a canvas over terrain (or creates its own). `:stroke(x0,z0,x1,z1,
 {radius,softness})`, `:erase(...)` with the same arguments, `:clear()` and `:destroy()` operate on manual canvases. An optional
 `source="territory",owner=N` derives the mask from visible ownership. These APIs are presentation-only;
 see [render-texture.md](render-texture.md) for examples, limits, lifetime and backend conventions.

@@ -46,7 +46,7 @@ public:
     float shownProgress() const { return shown_; }
 
 private:
-    struct LayerTex { std::vector<gfx::TextureHandle> frames; gfx::TextureHandle sheet; int w = 0, h = 0, sheetW = 0, sheetH = 0; };
+    struct LayerTex { std::vector<gfx::TextureHandle> frames; gfx::TextureHandle sheet; int w = 0, h = 0, sheetW = 0, sheetH = 0; bool opaque = false; };   // opaque: one still picture without a transparent pixel
     void loadImage(int index);
     void quad(float cx, float cy, float w, float h, float rot, const float uv[4], uint32_t color);
 

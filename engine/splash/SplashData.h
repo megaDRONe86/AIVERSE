@@ -136,6 +136,8 @@ struct ImageSize { int w = 0, h = 0; };   // of ONE frame of each layer (0 = not
 // Timeline at time t (seconds on the splash timeline) on a W x H pixel target. `pixelScale`
 // converts image pixels for fit "center" (pass the dpi scale).
 std::vector<DrawItem> evaluate(const Spec& s, const std::vector<ImageSize>& sizes, float t, float W, float H, float pixelScale = 1);
+// Whether the item lies over the whole W x H target at full strength, upright: an opaque picture drawn there hides all that is under it.
+bool covers(const DrawItem& d, float W, float H);
 // Advances the timeline by dt; with "loop" it wraps to the start of the logo sequence while
 // loading is still running (the real elapsed time is what readyToLeave looks at).
 float advanceTimeline(const Spec& s, float timeline, float dt, bool stillLoading);
