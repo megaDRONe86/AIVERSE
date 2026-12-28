@@ -30,4 +30,9 @@ send modifier draws the origin -> cursor arrow. A node-capture game's layout as 
                          "lb+a": "upgrade", "lb+x": "convert:house", "a+a": "upgrade", "lt+y": "event:emotion4" } }
 ```
 
-UI Lua: `game.sendPercent(p?)`, `game.useAbility(i)`. Tests: `aiverse_tests gamepad_` (tests/tests_clientkit.inc).
+`press` clicks the main button of the front UI document on any screen: the first visible element with the attribute
+`pad-default`. `"cursor": false` removes the cursor for games whose screens need nothing more. While the player steers a
+hero (`directControl`) there is no cursor either: the left stick and the d-pad fly the hero (InputFlow action
+`DirectControlPadMove`, context `Units.DirectControl`), a button's `"gamepad": <PadButton index>` triggers its ability.
+
+UI Lua: `game.gamepad()` (true while a pad was the last device used), `game.sendPercent(p?)`, `game.useAbility(i)`. Tests: `aiverse_tests gamepad_` (tests/tests_clientkit.inc).

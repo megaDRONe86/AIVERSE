@@ -483,6 +483,22 @@ bool UiLayer::pointerOverUi() const {
     return hover&&hover->GetOwnerDocument();
 }
 
+bool UiLayer::pressDefault() {
+    if (!context()) return false;
+    for (int i = context()->GetNumDocuments() - 1; i >= 0; --i) {
+        Rml::ElementDocument* document = context()->GetDocument(i);
+        if (!document->IsVisible()) continue;
+        Rml::ElementList marked;
+        document->QuerySelectorAll(marked, "[pad-default]");
+        for (Rml::Element* el : marked)
+            if (el->IsVisible(true) && el->GetComputedValues().pointer_events() != Rml::Style::PointerEvents::None) {
+                el->Click();
+                return true;
+            }
+    }
+    return false;
+}
+
 bool UiLayer::pointerHasAttribute(const char* name) const {
     for (Rml::Element* el = context() ? context()->GetHoverElement() : nullptr; el; el = el->GetParentNode())
         if (el->HasAttribute(name)) return true;

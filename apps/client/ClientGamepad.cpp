@@ -16,7 +16,7 @@ ClientGamepad::Binding ClientGamepad::parseBinding(const std::string& s) {
     else if (s == "rightClick") b.kind = Binding::RightClick;
     else if (s == "middleClick") b.kind = Binding::MiddleClick;
     else if (s == "pan") b.kind = Binding::Pan;
-    else if (s == "upgrade" || s == "cancel" || s.rfind("send:", 0) == 0 || s.rfind("ability:", 0) == 0 ||
+    else if (s == "upgrade" || s == "cancel" || s == "press" || s.rfind("send:", 0) == 0 || s.rfind("ability:", 0) == 0 ||
              s.rfind("convert:", 0) == 0 || s.rfind("event:", 0) == 0) {
         b.kind = Binding::Action;
         b.action = s;
@@ -38,6 +38,7 @@ int ClientGamepad::slotFromName(const std::string& s) {
 void ClientGamepad::configure(const Json& manifest) {
     const Json& g = manifest["gamepad"];
     enabled_ = g.getBool("enabled", true);
+    cursor_ = g.getBool("cursor", true);
     deadZone_ = std::clamp(float(g["deadZone"].toDouble(0.2)), 0.f, 0.9f);
     speed_ = float(g["cursorSpeed"].toDouble(900));
     panSpeed_ = float(g["panSpeed"].toDouble(1));
@@ -73,7 +74,7 @@ void ClientGamepad::configure(const Json& manifest) {
     for (const auto& c : chords_) if (c.mod != c.button) isMod_[c.mod] = true;
 }
 
-ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, float dt, float w, float h, const std::vector<Target>& targets) {
+ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, float dt, float w, float h, const std::vector<Target>& targets, bool steering) {
     Frame f;
     if (!enabled_ || !pad.connected) return f;
     if (x_ < 0 || y_ < 0) { x_ = w * 0.5f; y_ = h * 0.5f; }
@@ -88,6 +89,9 @@ ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, fl
     if (any) active_ = true;
     if (!active_) return f;
 
+    steering_ = steering;
+    const bool pointer = cursor_ && !steering;
+    if (!pointer) lx = ly = rx = ry = lt = rt = 0;   // the sticks and triggers belong to the game
     const float ox = x_, oy = y_;
     float mag = std::sqrt(lx * lx + ly * ly);
     bool snapping = snapTargets_ != "none" && !targets.empty();
@@ -137,7 +141,7 @@ ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, fl
     };
     if (std::fabs(x_ - ox) > 0.01f || std::fabs(y_ - oy) > 0.01f) f.events.push_back(ev(platform::EventType::MouseMove));
 
-    const bool trig[2] = {lt > 0.5f, rt > 0.5f};
+    const bool trig[2] = {pad.axis(PadAxis::LT) > 0.5f, pad.axis(PadAxis::RT) > 0.5f};
     auto isDown = [&](int i) { return i < kLT ? pad.buttons[i] : trig[i - kLT]; };
     auto wasDown = [&](int i) { return i < kLT ? pad.prev[i] : trigPrev_[i - kLT]; };
     auto act = [&](const Binding& b) { f.actions.push_back({b.action, x_, y_, originX_, originY_}); };
@@ -173,7 +177,7 @@ ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, fl
         }
         if (swallowed_[i] || i >= kLT) continue;
         if (b.kind == Binding::Pan) {
-            if (!down) continue;
+            if (!down || !pointer) continue;
             PadButton pb = PadButton(i);
             if (pb == PadButton::Left) f.panX -= 1;
             if (pb == PadButton::Right) f.panX += 1;
@@ -188,7 +192,7 @@ ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, fl
             platform::Event e = ev(down ? platform::EventType::KeyDown : platform::EventType::KeyUp);
             e.key = b.key;
             f.events.push_back(e);
-        } else {
+        } else if (pointer) {
             platform::Event e = ev(down ? platform::EventType::MouseDown : platform::EventType::MouseUp);
             e.button = b.kind == Binding::Click ? 0 : b.kind == Binding::RightClick ? 1 : 2;
             f.events.push_back(e);

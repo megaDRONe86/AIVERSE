@@ -49,6 +49,9 @@ public:
     bool handleEvent(const platform::Event& e);
     std::string pointerCursor() const;
     bool pointerOverUi() const; // Current hover only; ignores a press captured by the UI.
+    // Presses the main button of the front document, for a pad or a remote: the first visible element that takes the
+    // pointer and carries the attribute pad-default. False: there is none.
+    bool pressDefault();
     bool pointerHasAttribute(const char* name) const;   // the hovered element or an ancestor carries the attribute
     void update();   // layout + data bindings; call once per frame before render()
     void render();   // inside an active render pass, after the scene

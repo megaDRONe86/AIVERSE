@@ -21,6 +21,12 @@ void GameClient::openPadLua(lua_State* L) {
     }, 1);
     lua_setfield(L, -2, "sendPercent");
     lua_pushlightuserdata(L, this);
+    lua_pushcclosure(L, [](lua_State* S) -> int {   // game.gamepad() -> true while a pad was the last device used
+        lua_pushboolean(S, static_cast<GameClient*>(lua_touserdata(S, lua_upvalueindex(1)))->gamepad_.active());
+        return 1;
+    }, 1);
+    lua_setfield(L, -2, "gamepad");
+    lua_pushlightuserdata(L, this);
     lua_pushcclosure(L, [](lua_State* S) -> int {
         auto* c = static_cast<GameClient*>(lua_touserdata(S, lua_upvalueindex(1)));
         const int i = int(luaL_checkinteger(S, 1));

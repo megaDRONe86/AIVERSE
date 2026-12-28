@@ -2,6 +2,7 @@
 // gameplay time scale.
 // Appended to tests/tests.cpp (static registration, no GPU).
 #include "engine/spine/SpineSkeleton.h"
+#include "apps/client/ClientInputRouting.h"
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -416,6 +417,38 @@ TEST(gamepad_cursor_clicks_flicks_and_bindings) {
     p.buttons[int(PadButton::Y)] = true;   // any input wakes the pad cursor
     for (int i = 0; i < 60; i++) { f = g.update(p, 0.016f, 800, 600, targets); std::memcpy(p.prev, p.buttons, sizeof p.buttons); }
     CHECK(ckit::near(g.cursorX(), tx, 0.5f) && ckit::near(g.cursorY(), ty, 0.5f));
+}
+
+// a hero under direct control: the pad's sticks and A belong to the game, no cursor events come out; "press" works anywhere
+TEST(gamepad_steering_a_hero_leaves_the_cursor_alone) {
+    using platform::PadAxis;
+    using platform::PadButton;
+    client::ClientGamepad g;
+    g.configure(Json::parse(R"({"gamepad": {"buttons": {"b": "press"}}})"));
+    platform::GamepadState p;
+    p.connected = true;
+    p.axes[int(PadAxis::LX)] = 1;
+    p.buttons[int(PadButton::A)] = p.buttons[int(PadButton::B)] = true;
+    std::vector<client::ClientGamepad::Target> none;
+    auto f = g.update(p, 0.1f, 800, 600, none, true);
+    CHECK(g.active() && !g.cursorShown() && f.events.empty() && f.panX == 0);
+    CHECK(f.actions.size() == 1 && f.actions[0].what == "press");
+    f = g.update(p, 0.1f, 800, 600, none);
+    CHECK(g.cursorShown() && !f.events.empty());
+
+    // the same pad through InputFlow: the stick keeps its strength, down is +y, a pull-out lets everything go
+    client::ClientInputRouting input;
+    input.setDirectControlEnabled(true);
+    p.axes[int(PadAxis::LX)] = 0.5f;
+    p.axes[int(PadAxis::LY)] = 0.25f;
+    input.readGamepad(p);
+    input.advance(0.016f);
+    const auto* move = input.system().state("DirectControlPadMove");
+    CHECK(move && ckit::near(move->value.x, 0.5f, 0.01f) && ckit::near(move->value.y, 0.25f, 0.01f));
+    p.connected = false;
+    input.readGamepad(p);
+    input.advance(0.016f);
+    CHECK(ckit::near(move->value.x, 0, 0.01f) && ckit::near(move->value.y, 0, 0.01f));
 }
 
 // chords from game.json: modifier + face = send percent from the origin to the cursor / upgrade / convert, a double

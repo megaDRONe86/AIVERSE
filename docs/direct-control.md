@@ -175,6 +175,9 @@ The map can change these per map (map `rules`, docs/game-format.md § Per-map ru
 }
 ```
 
+`"gamepad"` of a button is a `PadButton` index (0 A / cross, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 Back, 7 Start, ...); the pad's left
+stick and d-pad move the hero ([gamepad.md](gamepad.md)).
+
 `"follow": false` on a floating stick keeps its base where the finger landed. By default the base moves after a finger that
 runs farther than one and a half radii away, so the thumb can end up in the middle of the screen.
 

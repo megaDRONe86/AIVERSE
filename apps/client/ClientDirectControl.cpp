@@ -58,6 +58,9 @@ void GameClient::directControlConfigure() {
             if(button.key>0 && button.key<int(Key::Count))
                 abilityBindings.bind(name,{ei::Device::Keyboard,button.key},{},
                                      {ei::Trigger::pressed()},false);
+            if(button.padButton>=0 && button.padButton<int(platform::PadButton::Count))
+                abilityBindings.bind(name,{ei::Device::GamepadButton,button.padButton},{},
+                                     {ei::Trigger::pressed()},false);
         }
         std::uint64_t next=1;
         for(auto& mapping:abilityBindings.mappings)mapping.id=next++;
@@ -204,6 +207,7 @@ void GameClient::directControlFrame(double dt) {
             in.right=move->value.x>0.01f;
             in.left=move->value.x< -0.01f;
         }
+        if(const auto* pad=input.state("DirectControlPadMove")) { in.padMoveX=pad->value.x; in.padMoveY=pad->value.y; }
         if(const auto* fire=input.state("TopDownFire"))in.fireKey=fire->active;
     }
     if (directControl_.actionHeld("TopDownFire")) in.fireKey = true;   // a touch "action" button held for fire / run

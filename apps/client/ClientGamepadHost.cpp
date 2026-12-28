@@ -18,7 +18,8 @@ void GameClient::updateGamepad(float dt) {
     int n = platform::pollGamepads();
     if (n == 0) return;
     int idx = 0;
-    while (idx < platform::kMaxGamepads && !platform::gamepad(idx).connected) idx++;
+    while (idx < platform::kMaxGamepads - 1 && !platform::gamepad(idx).connected) idx++;
+    padIndex_ = idx;
     std::vector<ClientGamepad::Target> targets;
     const std::string& want = gamepad_.snapTargets();
     if (sim_ && screen_ == Screen::Playing && want != "none")
@@ -29,17 +30,23 @@ void GameClient::updateGamepad(float dt) {
             float2 sp;
             if (objectScreen(o, 0.5f, sp)) targets.push_back({sp.x, sp.y});
         }
-    auto f = gamepad_.update(platform::gamepad(idx), dt, float(platform::windowWidth()), float(platform::windowHeight()), targets);
+    auto f = gamepad_.update(platform::gamepad(idx), dt, float(platform::windowWidth()), float(platform::windowHeight()), targets,
+                             screen_ == Screen::Playing && directControlActive());
     padInjecting_ = true;
     for (const auto& e : f.events) event(e);
     padInjecting_ = false;
-    if (sim_ && screen_ == Screen::Playing)
-        for (const auto& a : f.actions) runPadAction(a);
+    for (const auto& a : f.actions)
+        if (a.what == "press") ui_.pressDefault();
+        else if (sim_ && screen_ == Screen::Playing) runPadAction(a);
     padAiming_ = f.aiming;
     padOriginX_ = f.originX;
     padOriginY_ = f.originY;
     padPanX_ = f.panX;
     padPanY_ = f.panY;
+}
+
+void GameClient::feedGamepad() {
+    if (directControlActive()) inputShortcuts_.readGamepad(platform::gamepad(padIndex_));
 }
 
 // Game actions of the pad layout (ClientGamepad.h): a game's "buttons" / "chords".
@@ -104,7 +111,7 @@ void GameClient::runPadAction(const ClientGamepad::Action& a) {
 }
 
 void GameClient::drawGamepadCursor() {
-    if (!gamepad_.active()) return;
+    if (!gamepad_.cursorShown()) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImVec2 c(gamepad_.cursorX(), gamepad_.cursorY());
     dl->AddCircle(c, 14.f, IM_COL32(0, 0, 0, 160), 24, 5.f);

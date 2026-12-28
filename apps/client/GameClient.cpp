@@ -1641,6 +1641,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         // Clear overlay key highlights together with InputFlow cancellation.
         std::fill_n(keys_,int(platform::Key::Count),false);
     } else {
+        feedGamepad();   // InputFlow bindings of the pad (ClientGamepadHost.cpp)
         const auto timed=inputShortcuts_.advance(float(dt));
         if(directControlActive())directControlTimedActions(timed);
         else if(!regionSwipe_->enabled && !planet())applyRtsActions(timed);
