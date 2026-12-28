@@ -63,7 +63,9 @@ struct SpriteLook {
     // places in the frame, 0..1 from the top left (may lie outside): where shots leave it (per screen direction, from
     // east clockwise: 1, 4, 8, ... sides, each with one or more barrels that shoot in turn), and where hits land
     bool hasMuzzle = false, hasBody = false;
-    std::vector<std::vector<render::float2>> muzzle;
+    struct Barrel { render::float2 at{0.5f, 0.5f}; float way = 0; bool aimed = false; };   // `way`: where the barrel points in the drawing (radians on the screen: 0 = right, then down), if `aimed`
+    std::vector<std::vector<Barrel>> muzzle;
+    render::float2 pivot{0.5f, 0.5f};       // the middle of all muzzles: what a picture that turns is seen to turn round
     render::float2 body;
     float turn = 0;                         // degrees a second the picture turns towards the facing or what it shoots at (0: at once); a shot ends the turn
     float bodySpread = 0;                   // hits of different shooters land up to this far apart (part of the frame)
@@ -189,7 +191,8 @@ public:
     // next shot leaves (for whoever hears of a shot before the frame that draws it).
     // `target` (when drawn): the side is the one towards it, as the shot goes, also while the picture still turns.
     static constexpr int kNextBarrel = -2;
-    bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0) const;
+    // `along`: the way that barrel points on the screen, zero where the drawing does not say it
+    bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0, render::float3* along = nullptr) const;
     // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
     bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
     // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload).

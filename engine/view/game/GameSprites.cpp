@@ -300,21 +300,37 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
         at = {f(j[0], 0.5f), f(j[1], 0.5f)};
         return true;
     };
-    auto barrels = [&place](const Json& j, std::vector<float2>& at) {   // one point or a list of them
+    using Barrel = SpriteLook::Barrel;
+    auto barrel = [](const Json& j, Barrel& b) {   // [x, y] or [x, y, degrees]
+        if (!j.isArray() || (j.size() != 2 && j.size() != 3)) return false;
+        for (size_t i = 0; i < j.size(); ++i) if (!j[i].isNumber()) return false;
+        b.at = {f(j[0], 0.5f), f(j[1], 0.5f)};
+        b.aimed = j.size() == 3;
+        b.way = b.aimed ? f(j[2], 0) * (kPi / 180.0f) : 0;
+        return true;
+    };
+    auto barrels = [&barrel](const Json& j, std::vector<Barrel>& at) {   // one point or a list of them
         at.clear();
-        float2 p;
-        if (place(j, p)) { at.push_back(p); return true; }
-        for (size_t i = 0; j.isArray() && i < j.size(); ++i) { if (!place(j[i], p)) return false; at.push_back(p); }
+        Barrel b;
+        if (barrel(j, b)) { at.push_back(b); return true; }
+        for (size_t i = 0; j.isArray() && i < j.size(); ++i) { if (!barrel(j[i], b)) return false; at.push_back(b); }
         return !at.empty();
     };
     L.muzzle.clear();
     const Json& mz = s["muzzle"];
-    if (float2 p; place(mz, p)) L.muzzle = {{p}};   // the same whichever way it faces
+    if (Barrel b; barrel(mz, b)) L.muzzle = {{b}};   // the same whichever way it faces
     else if (mz.isArray() && (mz.size() == 1 || (mz.size() > 0 && mz.size() % 4 == 0))) {   // one entry a side
         L.muzzle.resize(mz.size());
         for (size_t i = 0; i < mz.size(); ++i) if (!barrels(mz[i], L.muzzle[i])) { L.muzzle.clear(); break; }
     }
     L.hasMuzzle = !L.muzzle.empty();
+    L.pivot = {0.5f, 0.5f};
+    if (L.hasMuzzle) {
+        float2 sum{0, 0};
+        float n = 0;
+        for (const auto& side : L.muzzle) for (const Barrel& b : side) { sum.x += b.at.x; sum.y += b.at.y; ++n; }
+        L.pivot = {sum.x / n, sum.y / n};
+    }
     L.turn = std::max(0.0f, f(s["turn"], 0));
     L.hasBody = place(s["body"], L.body);
     L.bodySpread = f(s["bodySpread"], 0);
@@ -750,15 +766,16 @@ float3 Rts2DView::turnedFacing(const SpriteLook& L, uint64_t entity, const Sprit
     return {std::cos(t.angle), s.facing.y, std::sin(t.angle)};
 }
 
-// The way a shot of `s` at `target` is seen to go, as a direction on the ground. From a head (a gun on a roof) it is the way on
-// the screen from the head to the body it hits, however high the one stands above the other.
+// The way a shot of `s` at `target` is seen to go, as a direction on the ground. From a head, and from a gun that turns and is a
+// picture of its own (drawn on a roof), it is the way on the screen from it to the body it hits, however high the one stands above the other.
 bool Rts2DView::wayTo(const SpriteHistory::Sample& s, uint64_t target, float3& way) const {
     const SpriteHistory::Sample* to = target ? seen_.find(target) : nullptr;
     if (!to || !to->visible) return false;
     way = {to->pos.x - s.pos.x, 0, to->pos.z - s.pos.z};
     const SpriteLook& L = looks_[s.type];
-    if (float3 body; L.head && bodyPointAt(to->type, to->pos, 0, body)) {
-        const float3 d = body - framePoint(L, s.pos, L.headAt);
+    const bool gun = L.turn > 0 && L.hasMuzzle;
+    if (float3 body; (L.head || gun) && bodyPointAt(to->type, to->pos, 0, body)) {
+        const float3 d = body - framePoint(L, s.pos, L.head ? L.headAt : L.pivot);
         way = groundRight_ * dot(d, camRight_) - groundFront_ * dot(d, camUp_);
     }
     return length(way) > 1e-3f;
@@ -800,7 +817,7 @@ float3 Rts2DView::framePoint(const SpriteLook& L, float3 ground, float2 at) cons
     return c[0] + (c[1] - c[0]) * at.x + (c[3] - c[0]) * at.y - camFwd_ * 0.3f;
 }
 
-bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int barrel, uint64_t target) const {
+bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int barrel, uint64_t target, float3* along) const {
     const SpriteHistory::Sample* s = seen_.find(entity);
     if (!s || !s->visible || !hasSprite(s->type)) return false;
     const SpriteLook& body = looks_[s->type];
@@ -814,7 +831,9 @@ bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int ba
     const auto& from = L.muzzle[size_t(((int(std::lround(a / (2 * kPi / float(sides)))) % sides) + sides) % sides)];
     size_t n = size_t(std::max(barrel, 0));
     if (barrel < 0) if (const auto it = shots_.find(entity); it != shots_.end()) n = it->second.count + (barrel == kNextBarrel ? 1 : 0);
-    pos = framePoint(L, onHead ? framePoint(body, s->pos, body.headAt) : s->pos, from[n % from.size()]);
+    const SpriteLook::Barrel& b = from[n % from.size()];
+    pos = framePoint(L, onHead ? framePoint(body, s->pos, body.headAt) : s->pos, b.at);
+    if (along) *along = b.aimed ? camRight_ * std::cos(b.way) - camUp_ * std::sin(b.way) : float3{0, 0, 0};
     return true;
 }
 

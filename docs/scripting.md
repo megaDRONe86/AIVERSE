@@ -755,7 +755,7 @@ if help > 0 then view.preload{ sprites = everything_else } end
 which way it goes: `x, z, y, dx, dy, dz` in the order of `view.effect`, so a flash at the barrel is one line. The point is the
 sprite's `muzzle` (of its `head`, if that has one) or the model's muzzle node. With a `target` the side of the picture that faces it
 is taken and the direction runs from the barrel to the target's `body` point as it is seen on the screen; without one it is the
-facing. `barrel` counts from 1 and picks one of several (without it they take turns). `view.body(e [, attacker])` returns `x, z, y` of the
+facing. A barrel whose drawing says where it points (the third number of `muzzle`, [game-format.md](game-format.md)) always gives that way. `barrel` counts from 1 and picks one of several (without it they take turns). `view.body(e [, attacker])` returns `x, z, y` of the
 point where a hit lands (`body`, scattered by `bodySpread` for this attacker), also for a second after `e` is gone. Both return `nil` for
 what is not drawn, is hidden or has no such point: fall back to `view.visual_position` or the event's position.
 
