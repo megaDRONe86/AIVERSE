@@ -63,6 +63,8 @@ public class AiverseActivity extends NativeActivity {
     protected void onCreate(Bundle state) {
         readPluginManifest(); // before super.onCreate: the game thread may ask about plugins right away
         super.onCreate(state);
+        // a thumb resting on the stick sends no new touches: without this the screen went dark in the middle of a match
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         sink = new TextSink(this);
         addContentView(sink, new ViewGroup.LayoutParams(1, 1));
         if (Build.VERSION.SDK_INT >= 28) {
