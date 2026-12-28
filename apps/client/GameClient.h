@@ -779,6 +779,7 @@ private:
     void runPadAction(const ClientGamepad::Action& a);   // ClientGamepadHost.cpp
     void openPadLua(lua_State* L);                       // game.sendPercent (ClientGamepadHost.cpp)
     int padIndex_ = 0;   // the first connected pad
+    bool padPressTaken_ = false;   // the held button pressed a button of the screen
     bool padAiming_ = false; float padOriginX_ = 0, padOriginY_ = 0;
     void drawGamepadCursor();             // social / push / links Lua tables (ClientServices.cpp)                   // Spine skeletons in UI documents (ClientSpine.cpp, agent-bw-client)
     Indirect<ClientFx> fx_;                   // particle effects (ClientFx.cpp)

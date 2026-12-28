@@ -34,5 +34,7 @@ send modifier draws the origin -> cursor arrow. A node-capture game's layout as 
 `pad-default`. `"cursor": false` removes the cursor for games whose screens need nothing more. While the player steers a
 hero (`directControl`) there is no cursor either: the left stick and the d-pad fly the hero (InputFlow action
 `DirectControlPadMove`, context `Units.DirectControl`), a button's `"gamepad": <PadButton index>` triggers its ability.
+A press taken by a screen button does not reach the bindings of the match until the pad is let go. `event:<name>` actions
+also work while the match is paused, so a game can use a button to go on.
 
 UI Lua: `game.gamepad()` (true while a pad was the last device used), `game.sendPercent(p?)`, `game.useAbility(i)`. Tests: `aiverse_tests gamepad_` (tests/tests_clientkit.inc).
