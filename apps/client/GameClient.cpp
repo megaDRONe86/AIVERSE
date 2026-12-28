@@ -1710,7 +1710,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     // Results keep drawing the same 3D world after simulation ticks stop.
     // Sample that frame cost too, without advancing gameplay or sampling paused menus.
     if (sim_ && (screen_ == Screen::Playing || screen_ == Screen::Over)) {
-        if (qualityBetweenMatches_) {
+        // The first seconds say nothing about the device: the driver still finishes programs at their first draw.
+        if (qualityBetweenMatches_ && (matchShown_ += dt) < 4.0) {
+        } else if (qualityBetweenMatches_) {
             // New tiers rebuild the model programs, and draws are skipped until the driver has them: the scene would blink
             // in the middle of the match. The first step is kept for the next loading screen, nothing is given back.
             // Only frames below the minimum rate count; a busy scene on a fast display is no reason.

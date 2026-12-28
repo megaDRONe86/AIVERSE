@@ -1412,6 +1412,17 @@ public:
         if(needsSlicedLoadingShaderWarmup())loadingLinkBudget_.begin(maxBlockingLinks);
     }
     void endLoadingShaderWarmup() override { loadingLinkBudget_.end(); }
+    bool warmShaders(const std::vector<std::string>& labels) override {
+        activateWindow();
+        bool ready = true;
+        shaders_.each([&](uint32_t, GLShader& s) {
+            if (s.state == GLShaderState::Ready || s.state == GLShaderState::Failed ||
+                std::find(labels.begin(), labels.end(), s.label) == labels.end()) return;
+            if (buildPending(s) || !loadingLinkBudget_.admit(true, s.requireLinked)) ready = false;
+            else finishBuild(s);
+        });
+        return ready;
+    }
     bool passRequiresLinked_ = false; // open pass has requireLinkedPrograms: its binds wait for their programs
     static bool shaderContextAvailable() {
 #if defined(__EMSCRIPTEN__)

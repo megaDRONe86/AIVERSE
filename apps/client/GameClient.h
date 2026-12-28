@@ -460,6 +460,7 @@ private:
     void framePostLoadWarm(gfx::Device& dev);
     size_t loadingCursor_ = 0;
     std::chrono::steady_clock::time_point loadingStarted_;
+    std::chrono::steady_clock::time_point modelsReadyAt_;   // the last model of the loading screen is there: loading.shaderWait counts from here
     void clearMatchView();
     void startMatchView(const Json& rules, const Json& map, uint8_t slot);
     void fitCamera();
@@ -695,6 +696,8 @@ private:
     render::QualityGovernor quality_;   // adaptive shadow/light/material tiers by frame time (lighting agent)
     bool qualityBetweenMatches_ = false;   // game.json "adaptiveQuality": "between-matches": a step waits for the next match
     bool qualityStepWaits_ = false;
+    double matchShown_ = 0;                     // seconds of the match on the screen: the first ones are not measured
+    int slowMatches_ = 0;                       // matches in a row that ended with fewer pixels
     render::QualityGovernor matchResolution_;   // between-matches: the size of the picture is all that may change during a match
     bool audioOpened_ = false;
     std::string splashMusic_;            // game.json "splash": {"music"}

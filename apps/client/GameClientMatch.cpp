@@ -359,8 +359,11 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         // On by default; AIVERSE_RESOLUTION_GOVERNOR=0 turns it off. Galaxy A05s (09-terrain-gles-a05s, NEREID wet ocean):
         // the governor settles at 2/3 (800x360), wet 38.7 / 38.0 fps GLES and 37.2 fps Vulkan, dry stays 1200x540 at 60 fps.
         static const bool resolutionRung = [] { const char* e = std::getenv("AIVERSE_RESOLUTION_GOVERNOR"); return !(e && *e == '0'); }();
-        // between-matches: a device that needed fewer pixels in the last match keeps them
-        const bool keepResolution = qualityBetweenMatches_ && matchResolution_.resolutionLevel() > 0;
+        // between-matches: a device that needed fewer pixels in two matches in a row keeps them. After the first one the
+        // full size gets another chance: a hitch of a few seconds must not blur every later match.
+        matchShown_ = 0;
+        slowMatches_ = qualityBetweenMatches_ && matchResolution_.resolutionLevel() > 0 ? slowMatches_ + 1 : 0;
+        const bool keepResolution = slowMatches_ >= 2;
         const int resolutionSteps = resolutionRung && platform::setRenderScaleFactor(keepResolution ? matchResolution_.resolutionScale() : 1.0f) ?
                                     render::QualityGovernor::kResolutionLevels - 1 : 0;
         quality_.setResolutionSteps(qualityBetweenMatches_ ? 0 : resolutionSteps);

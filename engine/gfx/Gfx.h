@@ -1053,6 +1053,9 @@ public:
     virtual bool needsSlicedLoadingShaderWarmup() const { return false; }
     virtual void beginLoadingShaderWarmup(unsigned maxBlockingLinks) { (void)maxBlockingLinks; }
     virtual void endLoadingShaderWarmup() {}
+    // Builds the deferred shaders with these labels before their first draw. True when none of them is still building
+    // (always so on a backend that compiles in createShader). Device thread, once per loading frame.
+    virtual bool warmShaders(const std::vector<std::string>& labels) { (void)labels; return true; }
     virtual ShaderHandle createShader(const ShaderDesc& d) = 0;   // returns invalid handle on failure (see lastError())
     // Start on the device thread, then poll on that same thread. Jobs must not outlive
     // the device. Dropping a job cancels publication; backend callbacks own their data.

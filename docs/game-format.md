@@ -45,7 +45,9 @@ driver; `--gfx` and `AIVERSE_GFX` override it (docs/vulkan.md). macOS / iOS use 
 
 Optional `"adaptiveQuality"`: `"live"` (default) lets the quality governor change shadow, light and material tiers while a
 match runs; `"between-matches"` keeps every tier for the whole match, because a new tier rebuilds the model programs and the
-scene can blink. The governor then only watches for frames below the minimum rate and lowers the tiers once, on the next
+scene can blink. The first four seconds of a
+match are not measured. A lower render resolution is
+given up after one match and kept only when two matches in a row needed it. The governor then only watches for frames below the minimum rate and lowers the tiers once, on the next
 loading screen; the render resolution (Android, web) still follows the load during the match, down to 2/3, it rebuilds nothing. `AIVERSE_ADAPTIVE=off` switches it off in both modes.
 
 Optional `"window"` block: how the game window opens on desktops (macOS, Windows, Linux; phones and
