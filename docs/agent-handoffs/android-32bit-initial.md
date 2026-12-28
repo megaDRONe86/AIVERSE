@@ -19,3 +19,6 @@ Compatibility: the APK grows by the second native library. `["arm64-v8a"]` resto
 
 Upstream commit ab0ee56a38 without its Android compile fixes: `drawCustomOpaqueAo` is out of line here already, and `TerraWeaveGrownTreeModel.h` does not
 exist on this base. The entries of `docs/devlog/systems.json` and `docs/agents/feature-policy.json` stay upstream's.
+
+Checked: `aiverse_headless` built with NDK 28.2 for armeabi-v7a and run under qemu-arm plays three whole matches of the game (all three race pairs, 190 to
+255 s) with the same checksum in every second as the x86-64 build. No phone was at hand.
