@@ -233,6 +233,11 @@ size_t TextureCache::preload(const std::vector<std::string>& paths, bool nearest
     return WorkerPool::recommendedWorkers(kPrefetchWorkers);
 }
 
+void TextureCache::touch(const std::vector<std::string>& paths, bool nearest, const std::string& base) {
+    for (const auto& path : paths)
+        if (auto it = cache_.find(base + path + (nearest ? "#n" : "#l")); it != cache_.end()) again(it->second);
+}
+
 void TextureCache::dropPrefetched() {
     for (auto& [unused, image] : prefetched_) wipePlain(image.rgba);
     prefetched_.clear();

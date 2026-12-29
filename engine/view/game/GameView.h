@@ -993,8 +993,8 @@ public:
     // killed it).
     bool bodyOf(Entity e, Entity attacker, render::float3& pos) const;
     // view.preload: `sprites` = sheets and pictures of view.draw_ground{at}, `pictures` = those of view.draw, ready
-    // before the next draw. Returns how many threads decode next to the caller. Render thread only.
-    size_t preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures);
+    // before the next draw; `keep`: Rts2DView::preload. Returns how many threads decode next to the caller. Render thread only.
+    size_t preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures, const std::vector<std::string>* keep = nullptr);
     // Current fitted projectile point in particle space, sampled after the view draw.
     bool projectileDrawPoint(Entity projectile, render::float3& point) const;
     bool projectileImpactPathPoint(Entity projectile, render::float3& point) const;

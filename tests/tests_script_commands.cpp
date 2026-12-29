@@ -684,23 +684,28 @@ view.on_frame(function()
   helped = view.preload{ sprites = { "sprites/a.png", "sprites/b.png" }, pictures = { "ui/c.png" } }
   assert(helped == 3)
  elseif frame == 2 then assert(view.preload{ pictures = { "ui/d.png" } } == 0)     -- no host: nothing is loaded
- elseif frame == 3 then view.preload{ sprites = { "sprites/a.png", {} } } end
+ elseif frame == 3 then view.preload{ sprites = { "sprites/a.png" }, keep = { "sprites/b.png" } }
+ elseif frame == 4 then view.preload{ sprites = { "sprites/a.png", {} } } end
 end)
 )LUA"));
     rules.set("$scriptSources", sources);
     Json map = Json::parse(flatMap(8,8,""));
     Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
     game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
-    std::vector<std::string> sprites, pictures; int calls = 0;
-    view.setPreloader([&](const std::vector<std::string>& a, const std::vector<std::string>& b) {
-        sprites = a; pictures = b; ++calls; return size_t(3); });
+    std::vector<std::string> sprites, pictures, stay; int calls = 0; bool complete = false;
+    const auto host = [&](const std::vector<std::string>& a, const std::vector<std::string>& b, const std::vector<std::string>* keep) {
+        sprites = a; pictures = b; complete = keep; if (keep) stay = *keep; ++calls; return size_t(3); };
+    view.setPreloader(host);
     view.update(sim, 1.f / 60);
-    CHECK(calls == 1 && sprites == std::vector<std::string>({"sprites/a.png", "sprites/b.png"}) && pictures == std::vector<std::string>{"ui/c.png"});
+    CHECK(calls == 1 && !complete && sprites == std::vector<std::string>({"sprites/a.png", "sprites/b.png"}) && pictures == std::vector<std::string>{"ui/c.png"});
     view.setPreloader({});
     view.update(sim, 1.f / 60);
     CHECK(calls == 1 && view.log().empty());
+    view.setPreloader(host);
     view.update(sim, 1.f / 60);
-    CHECK(view.log().size() == 1 && view.log()[0].error && view.log()[0].text.find("view.preload: sprites") != std::string::npos);
+    CHECK(calls == 2 && complete && stay == std::vector<std::string>{"sprites/b.png"} && view.log().empty());
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 2 && view.log().size() == 1 && view.log()[0].error && view.log()[0].text.find("view.preload: sprites") != std::string::npos);
 }
 TEST(view_visual_position_follows_presented_unit) {
     Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/follow.lua"]})");
@@ -1972,9 +1977,15 @@ TEST(sprite_sheets_of_a_match_before_the_last_are_given_back) {
     CHECK(view.hasSprite(house) && view.look(walker).tex.tex.id == kept);
     frame({walker, house});                  // and here is one again: body and head
     CHECK(drawn(house) && dev.destroyedTextures == 2);
+    view.forgetObjects();                    // a script that knows all this match needs: what it does not name goes at once, what it does stays
+    const std::vector<std::string> keep{"house.png"};
+    view.preload({"roof.png"}, &keep);
+    CHECK(dev.destroyedTextures == 3 && !view.look(walker).tex.valid() && drawn(house));
+    frame({walker, house});
+    CHECK(drawn(walker) && drawn(house) && dev.destroyedTextures == 3);
     view.forgetObjects(); frame({});
     view.forgetObjects(); frame({});         // two matches later both are gone, and the view can be shut down
-    CHECK(dev.destroyedTextures == 5 && view.hasSprite(walker));
+    CHECK(dev.destroyedTextures == 6 && view.hasSprite(walker));
     view.shutdown(dev);
     renderer.shutdown();
 }

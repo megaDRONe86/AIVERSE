@@ -100,6 +100,7 @@ public:
     static constexpr uint32_t kAlways = 0xffffffffu;   // a period no forget() reaches: for what is loaded once and kept
     void setPeriod(uint32_t period) { period_ = period; }
     size_t forget(uint32_t since, const std::vector<gfx::TextureHandle>& held = {});
+    void touch(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");   // marks those that are loaded, reads none
     bool holds(gfx::TextureHandle texture) const;
     // Owned sprite/atlas textures, not their borrowed AtlasFrame aliases.
     // Render-thread only; GPU retirement owns quarantined old textures.

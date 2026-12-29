@@ -203,8 +203,9 @@ public:
     bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0, render::float3* along = nullptr) const;
     // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
     bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
-    // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload).
-    size_t preload(const std::vector<std::string>& images) { return textures_.preload(images, false, base_); }
+    // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload). `keep`: with these they are all
+    // this match needs, so what earlier ones have left and neither list names goes first, before more is read.
+    size_t preload(const std::vector<std::string>& images, const std::vector<std::string>* keep = nullptr);
     bool bodyPointAt(uint16_t type, render::float3 ground, uint64_t attacker, render::float3& pos) const;
     render::float3 screenUp() const { return camUp_; }
     // screen-space hit test against the drawn sprite quad
@@ -296,7 +297,7 @@ private:
     uint32_t match_ = 1, swept_ = 1;       // the match on this view (forgetObjects), the one whose beginning has given pictures back
     std::vector<uint32_t> usedIn_;         // by type: the last match that drew it
     void use(uint16_t type);               // marks it, and wakes a look whose sheet has been given back
-    void sweepPictures();
+    void sweepPictures(uint32_t since);    // gives back what no match from this one on has asked for
     const Rules* rules_ = nullptr;
     // Borrowed GPU device identity, retained through failed init for later recovery.
     gfx::Device* resourceDevice_ = nullptr;
