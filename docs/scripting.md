@@ -742,7 +742,8 @@ thousand pixels on a phone. `sprites` are the sheets of unit and structure sprit
 `pictures` those of `view.draw`; both at most 512, paths from the content folder. They are decoded on several cores, a dozen at a
 time, and the call returns when all are uploaded: ask in the first frame of a match, before anything moves. The result is the number
 of threads that helped, 0 in a browser without threads: there a script keeps the list short. An image that is loaded already costs
-nothing. What the simulation and a match without a view do is not affected.
+nothing. What the simulation and a match without a view do is not affected. When the next match begins, the sheets and images all of the
+last one neither drew nor asked for are given back: a session holds the pictures of two matches, not of every match it has seen.
 
 ```lua
 local help = view.preload{ sprites = { "sprites/tank_sheet.png" }, pictures = { "ui/blast.png" } }

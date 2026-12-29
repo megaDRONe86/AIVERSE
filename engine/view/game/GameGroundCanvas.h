@@ -17,6 +17,8 @@ public:
     // Queues the batches for this frame (a Renderer3D custom draw); base = content path prefix for images.
     void draw(render::Renderer3D& r, gfx::Device& dev, const std::vector<ViewGroundBatch>& batches, const std::string& base);
     void shutdown();
+    // A new match: the pictures all of the last one did not draw go with the next draw().
+    void nextMatch() { textures_.setPeriod(++match_); }
     size_t lastTriangles() const { return triangles_; }
     render::GpuOwnedMemoryStats ownedGpuMemoryStats() const {
         if (!dev_) return {};
@@ -31,6 +33,7 @@ private:
     gfx::Device* dev_ = nullptr;
     render::SpriteBatch batch_;
     render::TextureCache textures_;
+    uint32_t match_ = 1, swept_ = 1;   // the match, the one whose beginning has given pictures back
     render::TextureRef white_;
     std::vector<std::string> warned_;
     size_t triangles_ = 0;

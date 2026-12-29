@@ -83,6 +83,12 @@ sRGB-encoded layer and one full-screen pass composites it over the scene in line
 nothing). GPUs without sRGB render targets silently keep the default. Code: `engine/ui/UiColor.h` (curves, key),
 `UiLinear.*` (layer + composite, GLSL and MSL), RHI `PixelFormat::RGBA8_sRGB`, `Device::copyColor`.
 
+`"ui": {"pictureMemory": 128}` limits what the pictures the interface has read from files take together, in megabytes of GPU memory
+(`0`, the default: no limit). Over the limit those go that have not been drawn for the longest time, never one that was drawn in the last
+ten seconds; a page that is opened again reads its own once more. Without a limit a session keeps every picture of every page it has
+shown, which for a game with many illustrated pages is more than its battles take. Code: `UiLayer::setPictureMemory`,
+`UiRenderer::trimPictures`.
+
 Optional `"accessibility"` block: `{"screenReader": false, "screenReaderHover": true, "screenReaderVoice": "system"}`
 sets the default of the screen reader that reads the UI aloud (`"engine"` = always the VOCE voice) (VOCE, [docs/speech.md](speech.md#screen-reader)); the player's own choice (Ctrl+Alt+R,
 Lua `game.screenReader(on)`) is saved and wins.

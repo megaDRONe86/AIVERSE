@@ -1100,7 +1100,8 @@ public:
     // The map's "tiles" block (null = none); takes effect at the next buildTerrain().
     void setTiles(const Json& tiles);
     bool hasTiles() const;
-    // The host starts another match on this view: sprites of the last one leave no bodies in it.
+    // The host starts another match on this view: sprites of the last one leave no bodies in it, and the pictures all of the last
+    // one did not draw (sheets of types, images of view.draw and view.draw_ground) are given back, read again when asked for.
     void forgetSprites();
     // Screen-space hit test for sprite objects (they are drawn above their ground point).
     // drawn as a 2D sprite (grounded by Rts2DView's own projected blobs / sun-shadow casters)

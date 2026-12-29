@@ -18,9 +18,11 @@ void GameGroundCanvas::draw(Renderer3D& r, gfx::Device& dev, const std::vector<V
     if (!dev_) {
         dev_ = &dev;
         textures_.init(dev);
+        textures_.setPeriod(match_);
         if (!batch_.init(dev)) { std::fprintf(stderr, "[ground canvas] pipeline: %s\n", dev.lastError().c_str()); failed_ = true; return; }
         white_ = textures_.addGenerated("builtin:white", 4, 4, std::vector<uint32_t>(16, 0xffffffffu), true);
     }
+    if (swept_ != match_) { swept_ = match_; textures_.forget(match_ - 1); }
     std::vector<size_t> order(batches.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return batches[a].layer < batches[b].layer; });

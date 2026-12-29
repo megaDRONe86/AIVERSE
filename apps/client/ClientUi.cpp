@@ -88,6 +88,7 @@ void GameClient::initUi() {
         if (ui::parseUiBlend(manifest_, &err) == ui::UiBlend::Linear) ui_.setLinearBlending(true);
         if (!err.empty()) std::fprintf(stderr, "[ui] %s\n", err.c_str());
     }
+    ui_.setPictureMemory(size_t(std::clamp<int64_t>(manifest_["ui"].getInt("pictureMemory", 0), 0, 4096)) << 20);
     const auto& portrait = manifest_["ui"]["portrait"];
     showPortrait_ = portrait.isObject() ? portrait.getBool("enabled",true) : manifest_["ui"].getBool("portrait");
     portraitSize_ = int(std::clamp<int64_t>(portrait.getInt("size",192),16,1024));

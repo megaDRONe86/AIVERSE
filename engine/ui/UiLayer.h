@@ -64,6 +64,11 @@ public:
     // false, keeping the default path, when the GPU lacks sRGB render targets.
     bool setLinearBlending(bool on);
     bool linearBlending() const;
+    // How much the pictures read from files may take together, in bytes of GPU memory (game.json "ui": {"pictureMemory": MB}; 0: no
+    // limit, the default). Over it, those not drawn for the longest time go, but none that was drawn in the last seconds; a page that
+    // is opened again reads its own once more. Without it a session keeps every picture of every page it has shown.
+    void setPictureMemory(size_t bytes);
+    size_t pictureBytes() const;
     // The pass render() draws in (linear blending reopens it): invalid handles = the screen.
     void setTarget(gfx::TextureHandle color, gfx::TextureHandle depth);
 

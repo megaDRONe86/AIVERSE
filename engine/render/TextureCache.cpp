@@ -151,7 +151,7 @@ bool TextureCache::resolveAtlased(const std::string& path, bool nearest, const s
 
 TextureRef TextureCache::resolveSprite(const std::string& path, bool nearest, const std::string& base, int frameW, int frameH) {
     const std::string key = base + path + (nearest ? "#n" : "#l") + "#sprite" + std::to_string(frameW) + "x" + std::to_string(frameH);
-    if (auto it = cache_.find(key); it != cache_.end()) return it->second;
+    if (auto it = cache_.find(key); it != cache_.end()) return again(it->second);
     TextureRef r;
     if (dev_) {
         useAtlas(base);
@@ -182,13 +182,10 @@ TextureRef TextureCache::resolveSprite(const std::string& path, bool nearest, co
             r.width = W; r.height = H;
             r.sprite = sprite.get();
             sprites_[key] = std::move(sprite);
-            cache_[key] = r;
-            return r;
+            return keep(key, r);
         }
     }
-    r = resolve(path, nearest, base);
-    cache_[key] = r;
-    return r;
+    return keep(key, resolve(path, nearest, base));
 }
 
 void TextureCache::prefetch(const std::vector<std::string>& paths, bool nearest, const std::string& base) {
@@ -243,7 +240,7 @@ void TextureCache::dropPrefetched() {
 
 TextureRef TextureCache::resolve(const std::string& path, bool nearest, const std::string& base, bool tiling) {
     std::string key = base + path + (nearest ? "#n" : "#l") + (tiling ? "#t" : "");
-    if (auto it = cache_.find(key); it != cache_.end()) return it->second;
+    if (auto it = cache_.find(key); it != cache_.end()) return again(it->second);
     TextureRef r;
     std::string bytes;
     std::vector<uint8_t> rgba;
@@ -286,8 +283,7 @@ TextureRef TextureCache::resolve(const std::string& path, bool nearest, const st
     }
     wipePlain(bytes);
     wipePlain(rgba);
-    cache_[key] = r; // failures are cached too: one message, no retry every frame
-    return r;
+    return keep(key, r); // failures are cached too: one message, no retry every frame
 }
 
 TextureRef TextureCache::addGenerated(const std::string& name, int w, int h, const std::vector<uint32_t>& px, bool nearest) {
@@ -301,8 +297,30 @@ TextureRef TextureCache::addGenerated(const std::string& name, int w, int h, con
     td.label = name.c_str();
     r.tex = dev_->createTexture(td);
     r.width = w; r.height = h;
-    cache_[name] = r;
+    keep(name, r);
+    cache_[name].period = kAlways;
     return r;
+}
+
+bool TextureCache::holds(gfx::TextureHandle texture) const {
+    return std::any_of(cache_.begin(), cache_.end(), [&](const auto& e) { return e.second.tex == texture; });
+}
+
+size_t TextureCache::forget(uint32_t since, const std::vector<gfx::TextureHandle>& held) {
+    std::set<uint32_t> stay, gone;   // one texture can stand under several keys (resolve, resolveSprite): the youngest counts
+    for (const gfx::TextureHandle h : held) stay.insert(h.id);
+    for (const auto& [unused, page] : atlasPages_) stay.insert(page.id);
+    for (const auto& [unused, e] : cache_) if (e.period >= since || !e.tex.valid()) stay.insert(e.tex.id);
+    for (auto it = cache_.begin(); it != cache_.end();) {
+        gfx::TextureHandle texture = it->second.tex;
+        if (stay.count(texture.id)) { ++it; continue; }
+        if (gone.insert(texture.id).second) {
+            if (gpuRetirement_) gpuRetirement_->retire(*dev_, texture);
+            else dev_->destroyTexture(texture);
+        }
+        it = cache_.erase(it);
+    }
+    return gone.size();
 }
 
 } // namespace aiverse::render
