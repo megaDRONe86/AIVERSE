@@ -931,6 +931,61 @@ TEST(direct_control_stick_double_tap) {
     CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);         // nothing to press
 }
 
+TEST(direct_control_double_tap_on_stick) {   // "on": "stick", "rest": "stay", a button that is never drawn
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "center": [0.5, 0.8], "follow": false, "rest": "stay",
+                     "doubleTap": {"ability": "missile", "on": "stick", "ring": true}},
+        "buttons": [{"ability": "missile", "id": "m", "anchor": [0, 0], "offset": [100, 100], "radius": 40, "drawn": false}]}})"), r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1;
+    auto wait = [&](float seconds) { t += seconds; in.time = t; tc.compose(in, 0); };
+    auto tap = [&](float x, float y) {
+        tc.pointerDown(1, x, y, 1000, 600, true);
+        const size_t taps = tc.takeButtonEvents().size();
+        wait(0.08f);
+        tc.pointerUp(1, x, y);
+        wait(0.1f);
+        return taps;
+    };
+    auto steer = [&](float x, float y, float dx, float dy) {
+        tc.pointerDown(1, x, y, 1000, 600, true);
+        wait(0.3f);
+        tc.pointerMove(1, x + dx, y + dy);
+        wait(0.3f);
+        tc.pointerUp(1, x + dx, y + dy);
+        wait(1);
+    };
+    wait(0.1f);
+    CHECK(tc.buttonAt(100, 100, 1000, 600) == -1);
+    CHECK(tap(500, 480) == 0 && tap(510, 490) == 1);      // the stick rests at its centre
+    wait(1);
+    CHECK(tap(200, 200) == 0 && tap(200, 200) == 0);      // elsewhere: nothing ...
+    wait(1);
+    CHECK(tap(200, 200) == 0 && tap(200, 200) == 1);      // ... but the stick has moved there and stays
+    wait(1);
+    steer(300, 300, 45, 0);
+    CHECK(tap(280, 300) == 0 && tap(300, 320) == 1);      // on the stick he has let go
+    wait(1);
+    steer(300, 300, 120, 0);
+    CHECK(tap(420, 300) == 0 && tap(425, 305) == 1);      // where the thumb was lifted
+    wait(1);
+    steer(300, 300, 45, 0);
+    CHECK(tap(300, 420) == 0 && tap(300, 420) == 0);      // beside it
+    const size_t ringed = tc.draw(1000, 600, {0.5f})[0].verts.size();
+    tc.setShown("m", false);
+    CHECK(tc.draw(1000, 600, {0.5f})[0].verts.size() < ringed);   // no ring and no ability while the button is hidden
+    wait(1);
+    CHECK(tap(300, 420) == 0 && tap(300, 420) == 0);
+}
+
 TEST(direct_control_stick_flick) {
     std::vector<std::string> ids = {"drone"};
     game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);

@@ -187,6 +187,11 @@ runs farther than one and a half radii away, so the thumb can end up in the midd
 **Double tap** (`joystick.doubleTap`, absent = off): `{"ability": "order", "press": 0.2, "time": 0.3, "slack": 0.35}`. Two short taps
 anywhere in the stick's area, the second within `time` seconds after the first, tap the button of that ability while it is shown. A touch
 longer than `press` seconds or drifting more than `slack` radii is the stick, not a tap. The second touch goes on as the stick.
+`"on": "stick"` (default `"area"`) wants both taps on the stick itself: where it is drawn at rest, or where the finger last left it.
+Pair it with `"rest": "stay"` of the joystick (default `"center"`): a floating stick that was let go stays where it was, so the player
+taps it without looking. `"ring": true` draws the charge of the ability around the stick, in the `color` of its button. With
+`"drawn": false` the button has no picture and takes no touches, but keeps its `key`, `gamepad` and gesture; `view.control_button(id, shown)`
+still says when the gesture and the ring are there. Test: `direct_control_double_tap_on_stick`.
 
 **Flick** (`joystick.flick`, absent = off): `{"ability": "dash", "travel": 0.5, "time": 0.12, "cone": 45}`. While the stick
 is held, a quick jab the way it already points (past the edge, back and forth, or lifted and pushed again) taps the button

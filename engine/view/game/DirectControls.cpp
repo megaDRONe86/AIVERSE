@@ -31,6 +31,7 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
     c.enabled = j.getBool("enabled", c.enabled);
     c.floating = j.getStr("mode", c.floating ? "floating" : "fixed") != "fixed";
     c.follow = j.getBool("follow", c.follow);
+    c.restInPlace = j.getStr("rest", c.restInPlace ? "stay" : "center") == "stay";
     c.radius = std::max(8.0f, float(j["radius"].toDouble(c.radius)));
     c.deadzone = std::clamp(float(j["deadzone"].toDouble(c.deadzone)), 0.0f, 0.9f);
     if (j["area"].isArray() && j["area"].items().size() == 4)
@@ -48,6 +49,8 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
         c.doubleTapAbility = d.getStr("ability", c.doubleTapAbility);
         c.doubleTapPress = std::clamp(float(d["press"].toDouble(c.doubleTapPress)), 0.05f, 0.5f);
         c.doubleTapTime = std::clamp(float(d["time"].toDouble(c.doubleTapTime)), 0.05f, 0.8f);
+        c.doubleTapOnStick = d.getStr("on", c.doubleTapOnStick ? "stick" : "area") == "stick";
+        c.doubleTapRing = d.getBool("ring", c.doubleTapRing);
         c.doubleTapSlack = std::clamp(float(d["slack"].toDouble(c.doubleTapSlack)), 0.05f, 2.0f);
     }
     return c;
@@ -146,6 +149,7 @@ DirectControlControlConfig parseDirectControls(const Json& g, const std::vector<
         b.id = bj.getStr("id", b.action);
         b.icon = bj.getStr("icon");
         b.shown = bj.getBool("shown", true);
+        b.drawn = bj.getBool("drawn", true);
         if (const Json& cj = bj["color"]; cj.isArray() && cj.items().size() >= 3)
             for (int k = 0; k < 3; ++k) b.color[k] = std::clamp(float(cj[size_t(k)].toDouble(b.color[k])), 0.0f, 1.0f);
         if (!b.action.empty()) b.abilityIndex = -1;   // an action button is never an ability
@@ -176,6 +180,7 @@ void DirectControls::configure(const Json& gameJson, const DirectControlRules& r
     haveSent_ = false;
     follow_.reset(); stickLook_ = true;
     tapPending_ = false; tapUntil_ = 0; lockId_ = tapId_ = 0;
+    tapDownAt_ = tapUpAt_ = -1; lifted_ = false;
 }
 
 // ================================================================= sticks
@@ -189,7 +194,7 @@ bool VirtualStick::begin(int64_t id, float x, float y, float W, float H) {
         ox_ = cfg_.center[0] * W; oy_ = cfg_.center[1] * H;
         if (std::hypot(x - ox_, y - oy_) > cfg_.radius * 1.6f) return false;
     }
-    active_ = true;
+    active_ = rested_ = true;
     pointer_ = id;
     vx_ = x - ox_; vy_ = y - oy_;
     return true;
@@ -273,7 +278,7 @@ void VirtualStick::value(float& x, float& y) const {
 }
 
 void VirtualStick::geometry(float W, float H, float& bx, float& by, float& kx, float& ky) const {
-    if (active_) { bx = ox_; by = oy_; }
+    if (active_ || (cfg_.floating && cfg_.restInPlace && rested_)) { bx = std::clamp(ox_, 0.0f, W); by = std::clamp(oy_, 0.0f, H); }
     else { bx = cfg_.center[0] * W; by = cfg_.center[1] * H; }
     float dx = active_ ? vx_ : 0, dy = active_ ? vy_ : 0;
     const float len = std::hypot(dx, dy);
@@ -291,7 +296,7 @@ void DirectControls::buttonCenter(size_t i, float W, float H, float& x, float& y
 
 int DirectControls::buttonAt(float x, float y, float W, float H) const {
     for (size_t i = 0; i < cfg_.buttons.size(); ++i) {
-        if (!shown(i)) continue;
+        if (!shown(i) || !cfg_.buttons[i].drawn) continue;
         float bx, by;
         buttonCenter(i, W, H, bx, by);
         if (std::hypot(x - bx, y - by) <= cfg_.buttons[i].radius) return int(i);
@@ -308,11 +313,13 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
         buttonDown(b);
         return true;
     }
+    const bool here = !cfg_.move.doubleTapOnStick || onStick(x, y, W, H);   // asked before the stick moves to the finger
     if (move_.begin(id, x, y, W, H)) {
         if (const auto& c = cfg_.move; !c.doubleTapAbility.empty()) {
-            const bool second = tapUpAt_ >= 0 && clock_ - tapUpAt_ <= c.doubleTapTime && std::hypot(x - tapX_, y - tapY_) <= c.radius * c.doubleTapSlack * 2;
+            const float reach = c.radius * (c.doubleTapOnStick ? 1.0f : c.doubleTapSlack * 2);
+            const bool second = here && tapUpAt_ >= 0 && clock_ - tapUpAt_ <= c.doubleTapTime && std::hypot(x - tapX_, y - tapY_) <= reach;
             tapUpAt_ = -1;
-            tapDownAt_ = second ? -1 : clock_;   // the second tap is not the first one of another pair
+            tapDownAt_ = second || !here ? -1 : clock_;   // the second tap is not the first one of another pair
             tapX_ = x; tapY_ = y; tapDrift_ = 0;
             if (second) tapAbility(c.doubleTapAbility);
         }
@@ -339,6 +346,7 @@ bool DirectControls::pointerMove(int64_t id, float x, float y) {
 bool DirectControls::pointerUp(int64_t id, float x, float y) {
     if (!active()) return false;
     bool used = move_.end(id);
+    if (used) { liftX_ = x; liftY_ = y; lifted_ = true; }
     if (used && tapDownAt_ >= 0) {
         const auto& c = cfg_.move;
         tapUpAt_ = clock_ - tapDownAt_ <= c.doubleTapPress && std::max(tapDrift_, std::hypot(x - tapX_, y - tapY_)) <= c.radius * c.doubleTapSlack ? clock_ : -1;
@@ -379,6 +387,13 @@ void DirectControls::stickFlick() {
             events_.push_back({int(i), direct_control::Phase::Tap, true, x, y});
             return;
         }
+}
+
+bool DirectControls::onStick(float x, float y, float W, float H) const {
+    float bx, by, kx, ky;
+    move_.geometry(W, H, bx, by, kx, ky);
+    const float r = cfg_.move.radius * 1.3f;   // a thumb is wider than the picture
+    return std::hypot(x - bx, y - by) <= r || (lifted_ && std::hypot(x - liftX_, y - liftY_) <= r);
 }
 
 void DirectControls::tapAbility(const std::string& ability) {
@@ -596,6 +611,24 @@ float DirectControls::fogScale() const { return render::cameraFogScale(cfg_.came
 
 // ================================================================= drawing
 
+void DirectControls::drawCharge(ViewDrawBatch& b, float x, float y, float r, const std::vector<float>& ready) const {
+    for (size_t i = 0; i < cfg_.buttons.size(); ++i) {
+        const auto& bc = cfg_.buttons[i];
+        if (bc.ability != cfg_.move.doubleTapAbility || !shown(i)) continue;
+        const float charge = i < ready.size() ? std::clamp(ready[i], 0.0f, 1.0f) : 1.0f;
+        auto tone = [&](int a) { return rgba(int(bc.color[0] * 255 + .5f), int(bc.color[1] * 255 + .5f), int(bc.color[2] * 255 + .5f), a); };
+        const float out = r * 1.2f + 6;
+        if (charge < 1) {
+            ring(b, x, y, out, 6, rgba(235, 240, 255, 50));
+            ring(b, x, y, out, 6, tone(215), charge);
+        } else {   // ready: the whole ring beats softly
+            const float beat = 0.5f + 0.5f * std::sin(clock_ * 5);
+            ring(b, x, y, out + 2 * beat, 8 + 2 * beat, tone(235));
+        }
+        return;
+    }
+}
+
 std::vector<ViewDrawBatch> DirectControls::draw(float W, float H, const std::vector<float>& ready) const {
     std::vector<ViewDrawBatch> out(1);
     ViewDrawBatch& b = out[0];
@@ -619,6 +652,7 @@ std::vector<ViewDrawBatch> DirectControls::draw(float W, float H, const std::vec
                 if (len > 1) { const float k = 1 + 0.28f * pull; kx = bx + (kx - bx) * k; ky = by + (ky - by) * k; }
             }
         }
+        if (&s == &move_ && s.config().doubleTapRing) drawCharge(b, bx, by, r, ready);
         disc(b, bx, by, r, rgba(16, 20, 28, s.active() ? 110 : 60));
         ring(b, bx, by, r, 3, rgba(235, 240, 255, s.active() ? 200 : 110));
         disc(b, kx, ky, r * 0.42f, rgba(235, 240, 255, s.active() ? 230 : 140));
@@ -626,7 +660,7 @@ std::vector<ViewDrawBatch> DirectControls::draw(float W, float H, const std::vec
     if (moveDrawn_) stick(move_);
     if (aimDrawn_) stick(aim_);
     for (size_t i = 0; i < cfg_.buttons.size(); ++i) {
-        if (!shown(i)) continue;
+        if (!shown(i) || !cfg_.buttons[i].drawn) continue;
         float x, y;
         buttonCenter(i, W, H, x, y);
         const float r = cfg_.buttons[i].radius;
@@ -658,7 +692,7 @@ std::vector<ViewDrawBatch> DirectControls::draw(float W, float H, const std::vec
     std::vector<ViewDrawBatch> icons;   // pushed after the escape fill below (`b` refers into `out`)
     for (size_t i = 0; i < cfg_.buttons.size(); ++i) {   // icons: one textured quad per button, over the discs
         const auto& bc = cfg_.buttons[i];
-        if (!shown(i) || bc.icon.empty()) continue;
+        if (!shown(i) || !bc.drawn || bc.icon.empty()) continue;
         float x, y;
         buttonCenter(i, W, H, x, y);
         const float s = bc.radius * 0.62f;

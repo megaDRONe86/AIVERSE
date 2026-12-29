@@ -24,6 +24,7 @@ struct DirectControlStickConfig {
     bool enabled = true;
     bool floating = true;            // floating: appears where the finger lands inside `area`; fixed: at `center`
     bool follow = true;              // a floating base moves after a finger that runs away; false: it stays where it appeared
+    bool restInPlace = false;        // "rest": "stay": a floating stick let go stays drawn where it was; "center" (default): back at `center`
     float radius = 64;               // logical points: full deflection
     float deadzone = 0.12f;          // fraction of the radius
     float area[4] = {0, 0.3f, 0.5f, 1};   // normalized screen rect x0 y0 x1 y1 that captures the finger
@@ -40,6 +41,9 @@ struct DirectControlStickConfig {
     std::string doubleTapAbility;         // empty: off
     float doubleTapPress = 0.2f;          // the first touch is a tap when it is not longer than this (seconds)
     float doubleTapTime = 0.3f;           // ... and the second one comes within this many seconds after it
+    // "on": "stick": both taps must land on the stick itself: where it is drawn, or where the finger last left it
+    bool doubleTapOnStick = false;
+    bool doubleTapRing = false;           // "ring": the charge of the ability is drawn as a ring around the stick while its button is shown
     float doubleTapSlack = 0.35f;         // how far a tap may drift, and the second may be away: fraction of the radius, the second gets twice that
 };
 
@@ -63,6 +67,7 @@ struct DirectControlButtonConfig {
     std::string id;                  // name for view.control_button(id, shown) (view scripts show / hide the button)
     std::string icon;                // content image drawn inside the button ("" = none)
     bool shown = true;               // "shown": false starts hidden until a view script shows it
+    bool drawn = true;               // "drawn": false: never drawn nor touchable, the ability is used by a gesture of the stick, a key or the pad
     float color[3] = {120 / 255.0f, 200 / 255.0f, 1.0f};   // "color": [r, g, b] 0..1 of the inner disc
 };
 
@@ -108,7 +113,7 @@ DirectControlControlConfig parseDirectControls(const Json& gameJson, const std::
 
 class VirtualStick {
 public:
-    void configure(const DirectControlStickConfig& c) { cfg_ = c; cancel(); }
+    void configure(const DirectControlStickConfig& c) { cfg_ = c; cancel(); rested_ = false; }
     // A pointer press: captured when inside the area (or the fixed ring); returns true when taken.
     bool begin(int64_t id, float x, float y, float screenW, float screenH);
     bool move(int64_t id, float x, float y);
@@ -130,6 +135,7 @@ private:
     bool active_ = false;
     int64_t pointer_ = -1;
     float ox_ = 0, oy_ = 0, vx_ = 0, vy_ = 0;   // origin, raw offset (points)
+    bool rested_ = false;                       // restInPlace: the stick has been used, ox_ / oy_ is where it stays
     // flick: the finger's last positions, and the direction the stick was held in (armed)
     struct TrailPoint { float t, x, y; };
     static constexpr int kTrail = 32;
@@ -237,6 +243,10 @@ public:
 
 private:
     void stickFlick();                      // the move stick's flick gesture -> a tap of its ability button
+    bool onStick(float x, float y, float screenW, float screenH) const;   // on the resting move stick, or where the finger left it
+    void drawCharge(ViewDrawBatch& b, float x, float y, float r, const std::vector<float>& ready) const;   // doubleTapRing
+    float liftX_ = 0, liftY_ = 0;           // where the finger last left the move stick
+    bool lifted_ = false;
     void tapAbility(const std::string& ability);   // a tap of the first shown button with this ability
     // "doubleTap" of the move stick: where and when it was touched, and when a short tap ended (-1: none)
     float tapDownAt_ = -1, tapUpAt_ = -1, tapX_ = 0, tapY_ = 0, tapDrift_ = 0;
