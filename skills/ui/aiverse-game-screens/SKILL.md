@@ -12,6 +12,7 @@ description: Build the game's own AIVERSE screens (main menu, levels, shop, prof
 5. `ui_preview {screen, device}` on several profiles: `device_list` (iPhone, iPad, Pixel, Galaxy, Redmi, desktop) -> `device_set {device, orientation, safeArea: true}`; check cut-outs and safe areas.
 6. HUD in a match: `play_start` + `view_screenshot {window: game}`.
 7. Screen list: `ui_screen_list`, `ui_screens_config`; remove with `ui_screen_delete`.
+8. A page that is only watched (a film, a story) calls `game.keepScreenOn(true)` when it opens and `false` when it closes: a phone goes dark after half a minute without a touch. In a match the engine does it. A match without a pause that has missed time while the app was away catches up with `game.speed(n)`.
 
 Runtime library: none. Workflow over the engine MCP UI tools.
 

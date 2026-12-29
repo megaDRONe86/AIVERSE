@@ -1,6 +1,7 @@
 #include "engine/splash/SplashScreen.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #ifdef __EMSCRIPTEN__
@@ -15,6 +16,9 @@ namespace aiverse::splash {
 
 namespace {
 constexpr int kMaxTexture = 2048;   // splash images are downscaled to this on load (weak GPUs, memory)
+constexpr double kDecodeBudget = 0.008;   // seconds of a frame for decoding images once the screen has opened
+constexpr double kOpenBudget = 0.03;      // before that nothing moves yet, a longer frame is not seen
+constexpr double kOpenWait = 0.5;         // seconds after the first image: then the screen opens with what is there
 
 // Halves the image until it fits kMaxTexture (box filter, straight alpha weighted by alpha).
 void fitTexture(atlas::Image& img) {
@@ -46,7 +50,9 @@ SplashScreen::~SplashScreen() { shutdown(); }
 
 bool SplashScreen::init(gfx::Device& dev, const Json& block, ReadFn read) {
     shutdown();
-    nextImage_ = 0;
+    nextImage_ = firstImages_ = 0;
+    openWait_ = 0;
+    opened_ = false;
     elapsed_ = timeline_ = progress_ = shown_ = 0;
     skipped_ = false;
     warnings_.clear();
@@ -78,8 +84,13 @@ bool SplashScreen::init(gfx::Device& dev, const Json& block, ReadFn read) {
     for (size_t i = 0; i < spec_.layers.size(); ++i) {
         const Layer& l = spec_.layers[i];
         if (!l.sheet.empty()) pending_.push_back({int(i), -1});
-        for (size_t f = 0; f < l.images.size(); ++f) pending_.push_back({int(i), int(f)});
+        else if (!l.images.empty()) pending_.push_back({int(i), 0});
         tex_[i].frames.assign(l.images.size(), {});
+    }
+    firstImages_ = int(pending_.size());
+    for (size_t i = 0; i < spec_.layers.size(); ++i) {
+        const Layer& l = spec_.layers[i];
+        for (size_t f = l.sheet.empty() ? 1 : 0; f < l.images.size(); ++f) pending_.push_back({int(i), int(f)});
     }
     images_ = std::make_unique<atlas::ImageSource>(read_, [](const std::string& b, atlas::Image& o) { return atlas::decodeImageFile(b, o); });
 
@@ -177,10 +188,18 @@ void SplashScreen::loadImage(int index) {
 }
 
 void SplashScreen::update(double dt, bool stillLoading) {
-    if (nextImage_ < int(pending_.size())) loadImage(nextImage_++);
-    // the clocks start once the first images are on screen, so a slow decode doesn't eat the fade-in
-    const bool firstReady = pending_.empty() || nextImage_ >= std::min<int>(int(pending_.size()), 2);
-    if (!firstReady) return;
+    // the base picture has a frame of its own: it is the largest, and it is seen while the others are decoded
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    const bool first = nextImage_ == 0;
+    if (!first) openWait_ += dt;
+    while (nextImage_ < int(pending_.size())) {
+        loadImage(nextImage_++);
+        if (first || std::chrono::duration<double>(Clock::now() - started).count() >= (opened_ ? kDecodeBudget : kOpenBudget)) break;
+    }
+    // the clocks start once every layer has something to show, so a slow decode doesn't eat the fade-in
+    opened_ = opened_ || nextImage_ >= firstImages_ || openWait_ >= kOpenWait;
+    if (!opened_) return;
     elapsed_ += float(dt);
     timeline_ = advanceTimeline(spec_, timeline_, float(dt), stillLoading);
     // displayed progress eases towards the real one and never goes backwards; with "ahead" it goes on by itself during a long

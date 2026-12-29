@@ -302,7 +302,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         matchSetup_ = std::move(setup); matchContentHash_ = content.value();
         mapCamera_ = map["camera"];
         startPlayers_ = startDeck_ = Json(); startRuleSets_.clear();
-        hostPaused_ = false; pendingHostSteps_ = 0;
+        hostPaused_ = false; pendingHostSteps_ = 0; scriptSpeed_ = 1;
         if (!file && !city_) for (const auto& seat : sim_->players()) {
             const auto& authored = map["players"][size_t(seat.slot - 1)];
             const auto controller = authored.has("controller") ? seat.controller :

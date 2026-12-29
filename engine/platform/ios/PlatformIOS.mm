@@ -320,6 +320,7 @@ bool openUrl(const std::string& url) {
     [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];
     return true;
 }
+void keepScreenOn(bool on) { UIApplication.sharedApplication.idleTimerDisabled = on; }
 
 int run(const AppConfig& cfg, AppCallbacks cb) {
     auto& S = state();

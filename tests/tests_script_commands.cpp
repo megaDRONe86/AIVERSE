@@ -1252,8 +1252,11 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
       "tower":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"size":[4,4],"anchor":[0.5,1],
         "head":{"sheet":"gun.png","frame":[10,10],"facings":8,"size":[2,2],"anchor":[0.5,0.5],"at":[0.5,0.25],"turn":90,
           "muzzle":[[1,0.5],[0.9,0.9],[0.5,1],[0.1,0.9],[0,0.5],[0.1,0.1],[0.5,0],[0.9,0.1]]}}},
+      "roofgun":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"facings":8,"size":[2,2],"anchor":[0.5,2],"turn":90,
+        "muzzle":[[1,0.5,0],[0.9,0.9,45],[0.5,1,90],[0.1,0.9,135],[0,0.5,170],[0.1,0.1,225],[0.5,0,270],[0.9,0.1,315]]}},
       "plain":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"size":[1,1],"body":[0.5,0.5]}},
-      "wrong":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[[0,0],[1,1],[1,0]]}}}})"));
+      "wrong":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[[0,0],[1,1],[1,0]]}},
+      "wronger":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[0.5,0.5,"up"]}}}})"));
     fogfaulttest::Device dev;
     render::Renderer3D renderer; CHECK(renderer.init(dev));
     game::Rts2DView view; CHECK(view.init(dev, R, ""));
@@ -1261,6 +1264,7 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
     CHECK(view.look(type("tower")).head && view.look(type("tower")).head->muzzle.size() == 8 && !view.look(type("soldier")).head);
     CHECK(view.look(type("soldier")).muzzle.size() == 4 && view.look(type("soldier")).muzzle[0].size() == 2 && view.look(type("soldier")).muzzle[1].size() == 1);
     CHECK(!view.look(type("wrong")).hasMuzzle && !view.look(type("plain")).hasMuzzle);   // three sides are no sides
+    CHECK(!view.look(type("wronger")).hasMuzzle && view.look(type("roofgun")).muzzle[3][0].aimed && !view.look(type("soldier")).muzzle[0][0].aimed);
     render::Camera camera; camera.target = {8, 0, 8}; camera.distance = 40; camera.pitch = 1.3f; camera.yaw = 0;
     renderer.beginScene(camera, 320, 240);
     game::MapGrid grid; grid.init(16, 16);
@@ -1345,6 +1349,29 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
     frame(14); CHECK(seen(tower, 0, 4));                 // two seconds after the last shot it lets go
     tower.facing = {1, 0, 0};
     frame(15); CHECK(seen(tower, 1, 3));                 // the simulation turns it elsewhere
+    {   // a gun that is a picture of its own and stands high on the screen: it aims as a head does, and its barrels say where they point ([x, y, degrees])
+        game::SceneObject gun = object("roofgun", 4, 8, 10, {1, 0, 0});
+        const uint64_t G = gun.entity.packed();
+        const auto draw = [&](double time, bool shot) {
+            view.beginFrame(camera, time, renderer, nullptr, 0);
+            if (shot) view.onShot(G, P);
+            for (const auto* o : {&target, &soldier, &gun}) view.addObject(*o, 0);
+            view.endFrame(grid);
+        };
+        const auto points = [&](const game::SceneObject& o, float right, float up) {
+            render::float3 at{}, to{}, along{9, 9, 9};
+            if (!view.muzzlePoint(o.entity.packed(), at, to, -1, P, &along)) return false;
+            return std::fabs(along.x - right) < 1e-3f && std::fabs(dot(along, view.screenUp()) - up) < 1e-3f;
+        };
+        view.forgetObjects();
+        target.pos = {14, 0, 7.4f};
+        draw(20, false); CHECK(seen(gun, 1, 3, -1, P) && points(gun, 1, 0));             // level with it on the screen, behind it on the ground
+        target.pos = {2, 0, 7.4f};
+        draw(20.05, true); CHECK(seen(gun, -1, 3, -1, P) && points(gun, -std::cos(10 * 3.14159265f / 180), -std::sin(10 * 3.14159265f / 180)));   // as drawn, ten degrees down
+        target.pos = {8, 0, 14};
+        draw(20.1, true); CHECK(seen(gun, 0, 2, -1, P) && points(gun, 0, -1));
+        CHECK(points(soldier, 0, 0));                                                    // nothing said: the caller takes the way to the target
+    }
     platform::testContent().clear();
     view.shutdown(dev);
     renderer.shutdown();

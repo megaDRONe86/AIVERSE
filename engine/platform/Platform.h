@@ -224,6 +224,10 @@ inline bool setClipboardPng(const std::vector<uint8_t>&) { return false; }
 // Other schemes are refused (false). Web: a new tab (call it from a click handler or the popup blocker may stop it).
 bool openUrl(const std::string& url);
 namespace detail { bool urlAllowed(const std::string& url); }
+// true: a phone's screen neither dims nor locks while nobody touches it (a battle that is watched, a film); false: the
+// phone's own setting again. Android, iOS and the web (Screen Wake Lock, where the browser and the page's frame allow
+// it; asked for again when the page comes back). A desktop takes no notice.
+void keepScreenOn(bool on);
 
 // --- hosted view ---
 // A game view hosted inside another app's window (the editor's Game window runs the game client in

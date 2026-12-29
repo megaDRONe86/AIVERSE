@@ -346,6 +346,9 @@ public:
     bool hostCheckpoint(bool restore);
 private:
     double hostSpeed_=0;
+    double scriptSpeed_=1;       // game.speed: this match only, 1 again with the next one
+    bool scriptScreenOn_=false;  // game.keepScreenOn: a page that is watched, not touched
+    void keepScreenOn();         // the phone's screen stays on in a match, or while a page asks for it
     std::string hostCheckpoint_;
 public:
     bool requestHostStep();
