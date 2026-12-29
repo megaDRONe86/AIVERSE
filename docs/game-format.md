@@ -2791,8 +2791,8 @@ fall straight behind them, and a sun behind the scene leaves camera-facing cliff
 sprite games usually want it from the side and a little in front (km2d: `[-1.0, 1.2, 0.45]`,
 shadows to the right). `"shadowSoftness"` (world units, default 0.22) is the maximum penumbra radius.
 `"environment": {"file": "textures/sky.hdr", "intensity": 1, "rotation": 0}` (game.json) is what glossy and
-metal surfaces of models reflect on the medium and high material tiers: a small 2:1 lat-long Radiance picture
-(128 x 64 is enough), prefiltered on load. Without it they reflect the sky and ground colours.
+metal surfaces of models reflect, and the ambient light of all models, on every material tier (low takes one
+prefiltered band instead of two): a small 2:1 lat-long Radiance picture (128 x 64 is enough), prefiltered on load. Without it they reflect the sky and ground colours.
 Medium/high sun shadows harden at contact and widen with caster/receiver separation (PCSS);
 pixel-art games look cleaner with a tight one (km2d 0.07): kernels of a few shadow-map texels are
 filtered without the per-pixel noise rotation, so they stay smooth on every tier.

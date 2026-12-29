@@ -648,7 +648,16 @@ void main() {
     float a2 = rough * rough * rough * rough;
     float e = clamp(2.0 / a2 - 2.0, 1.0, 512.0);
     vec3 spec = F0 * pow(ndh, e) * (e + 8.0) * 0.125 * ndl;
+#if defined(AIVERSE_MODEL_ENVIRONMENT)
+    // One prefiltered band (Medium blends two), and none on rough surfaces: the diffuse band stands in there.
+    vec4 er = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    vec2 eAB = vec2(-1.04, 1.04) * (min(er.x * er.x, exp2(-9.28 * ndv)) * er.x + er.y) + er.zw;
+    vec3 lowEnv = amb;
+    if (rough < 0.8) lowEnv = environmentBand(reflect(-V, n), floor(rough * 3.0 + 0.5)) * ambientVisibility;
+    vec3 ambSpec = lowEnv * (F0 * eAB.x + eAB.y) * min((1.0 - rough) * 4.0, 1.0);   // the wide sun lobe of this tier already lights rough surfaces
+#else
     vec3 ambSpec = F0 * amb * (1.0 - rough) * 0.5;
+#endif
 #else
     float a = rough * rough, a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -1708,7 +1717,16 @@ inline const char* kModelMSLPart2 =
     float a2 = rough * rough * rough * rough;
     float e = clamp(2.0 / a2 - 2.0, 1.0, 512.0);
     float3 spec = F0 * pow(ndh, e) * (e + 8.0) * 0.125 * ndl;
+#if defined(AIVERSE_MODEL_ENVIRONMENT)
+    // One prefiltered band (Medium blends two), and none on rough surfaces: the diffuse band stands in there.
+    float4 er = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    float2 eAB = float2(-1.04, 1.04) * (min(er.x * er.x, exp2(-9.28 * ndv)) * er.x + er.y) + er.zw;
+    float3 lowEnv = amb;
+    if (rough < 0.8) lowEnv = environmentBand(tex13,s13,environment,reflect(-V, n), floor(rough * 3.0 + 0.5)) * ambientVisibility;
+    float3 ambSpec = lowEnv * (F0 * eAB.x + eAB.y) * min((1.0 - rough) * 4.0, 1.0);   // the wide sun lobe of this tier already lights rough surfaces
+#else
     float3 ambSpec = F0 * amb * (1.0 - rough) * 0.5;
+#endif
 #else
     float a = rough * rough, a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;

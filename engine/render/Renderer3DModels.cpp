@@ -518,8 +518,8 @@ gfx::PipelineHandle Renderer3D::modelPipeline(const ModelItem& it, int phase, bo
     const uint8_t particleOwnerMode=!particleSide||!it.particleTraceEligible?0:
         particleSide==2?particleOwnerMode_:(macroAppearance==2||macroAppearance==4?macroAppearance:0);
     const bool aoPreviousDeformation=gbufferMrt==5&&(skinned||baked||morph)&&!normalMap&&!graph&&!vtSampling&&!dynamicGi&&!environment&&!lightmap&&!probes&&!subsurface&&!materialPalette;
-    if(environment&&(candidateGraph||availableVirtual||dynamicGi||lightmap||probes||materialCapture||matQuality_==MaterialQuality::Low||dev_->maxFragmentTextureSlots()<14)){
-        modelError_="model HDR environment conflicts with graph/VT/GI or material tier";return {};
+    if(environment&&(candidateGraph||availableVirtual||dynamicGi||lightmap||probes||materialCapture||dev_->maxFragmentTextureSlots()<14)){
+        modelError_="model HDR environment conflicts with graph/VT/GI";return {};
     }
     const int virtualAtlasSlot=sampling.atlasSlot,virtualTableSlot=sampling.tableSlot;
     const bool vtTrilinear=vtSampling&&vtBinding.indexedMipTable;

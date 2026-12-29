@@ -35,9 +35,10 @@ public:
         }
         std::fprintf(stderr, "[lighting] environment '%s': %s\n", file.c_str(), atlas_.valid() ? "ready" : error.c_str());
     }
-    // Every frame before the models are queued. The low material tier has no reflections to feed.
+    // Every frame before the models are queued, on every material tier: the picture is also the ambient light of the
+    // models, so a tier without it is visibly darker (Redmi 14C, Mali-G52: asphalt 171,114,96 against 196,135,111).
     void apply(render::Renderer3D& r) {
-        const bool on = atlas_.valid() && r.materialQuality() != render::MaterialQuality::Low;
+        const bool on = atlas_.valid();
         const auto known = std::find(users_.begin(), users_.end(), &r);
         if (!on && known == users_.end()) return;
         r.setModelEnvironment(on ? atlas_ : gfx::TextureHandle{}, rotation_, intensity_);

@@ -10,6 +10,7 @@
 #include "engine/ui/RaceHud.h"
 #include "engine/platform/WindowSettings.h"
 #include "engine/platform/Haptics.h"
+#include "engine/gfx/GpuTier.h"
 #include "engine/render/PrismaVolumeData.h"
 #include "engine/render/PrismaDlss.h"
 #include "engine/view/VisibilityVolume.h"
@@ -283,7 +284,9 @@ void GameClient::initStep(gfx::Device& dev, int step) {
             // Chrome on Mali-G77 gets slower (8.2 against 11.2 fps in skirmish).
             const bool hw = e && *e == '1';
 #else
-            const bool hw = !(e && *e == '0');
+            // Weak GPUs only (their Low shadows are one tap anyway): from Medium up the soft edge needs the raw
+            // depth, and with a compare sampler the picture differed from the web build of the same game.
+            const bool hw = e ? *e != '0' : gfx::isWeakMobileGpu(dev.info().name);
 #endif
             if (hw) { glslPrelude += "#define AIVERSE_HW_SHADOW 1\n"; r3d_->setHardwareShadowCompare(true); }
         }
