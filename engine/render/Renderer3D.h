@@ -491,7 +491,7 @@ struct ModelDraw {
     const BakedSample* baked = nullptr;            // skin from Model::baked instead of nodeWorld
     float dissolve = 0;                            // 0..1: burn away (spawn, death, construction)
     float4 outline{0, 0, 0, 0};                    // rgb (linear) + width in world units; a = 0: none
-    // Silhouette where something stands well in front of the model (kSeeThroughDepth): rgb (linear) + width of its
+    // Silhouette where something stands in front of the model (seeThroughDepth): rgb (linear) + width of its
     // bright edge in world units; a = 0: none. Two flat draws with the outline program and a "farther" depth test.
     float4 behind{0, 0, 0, 0};
     // Appended to preserve existing positional aggregate ModelDraw callers.
@@ -3152,7 +3152,9 @@ private:
     bool depthPrepass_ = false;
     bool sceneSelectionOutline_ = false, selectionMaskPass_ = false;
     uint8_t seeThrough_ = 0;   // renderModels(3) as the silhouettes behind obstacles: 1 bright edge, 2 dark body
-    static constexpr float kSeeThroughDepth = 2.4f;   // world units: what is closer to the model than this does not hide it (its own parts, the ground)
+    uint8_t modelLayer_ = 0;   // renderModels(1) split round the silhouettes: 1 the scenery, 2 whatever moves or has a silhouette
+    // World units: what is closer to the model than this does not hide it (the ground; without the split its own parts too).
+    float seeThroughDepth() const { return modelLayer_ ? 0.8f : 2.4f; }
 
     std::shared_ptr<SunShadowReceiverFeedback> sunVsmReceiverFeedback_;
     std::shared_ptr<const SunVsmSecondaryDemand> sunVsmSecondaryDemand_;

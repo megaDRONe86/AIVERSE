@@ -328,6 +328,12 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
         macroSurfaceRayWidth_,macroSurfaceRayHeight_,macroSurfaceRayMainPass_&&macroSurfaceRayAdaptive_):
         macro::fixedSurfaceRayLimits(rayCeiling);
     macroSurfaceRayBudget_.begin(rayCeiling,rayLimits);
+    const bool seeThroughItems=!studioDebugMode_&&std::any_of(modelItems_.begin(),modelItems_.end(),[](const ModelItem& i){return i.inView&&i.behind.w>0;});
+    const auto drawSeeThrough=[&]{
+        for(uint8_t part:{1,2}){seeThrough_=part;renderModels(3);}   // the dark body goes over the bright edge
+        seeThrough_=0;
+    };
+    bool seeThroughDone=false;
     const bool hiZPass=hiZPrepared&&!gbufferPass&&!surfaceGBufferStatus_.requested;
     if(hiZPass){
         gpuHiZEarly_=gpuHiZ_.early();
@@ -342,13 +348,22 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
         if(surfaceLights.valid()&&!gbufferPass&&
            !surfaceGBufferStatus_.requested&&!hiZPass)
             localVsmSurfaceModelPacket_=&surfaceLights;
+        if(seeThroughItems&&!gbufferPass&&!surfaceGBufferStatus_.requested&&!hiZPass&&!checkedModelMacroPlan_.valid())modelLayer_=1;
         const char* prepassEnv=std::getenv("AIVERSE_DEPTH_PREPASS");
         const bool prepass=prepassEnv&&(prepassEnv[0]=='0'||prepassEnv[0]=='1')?prepassEnv[0]=='1':depthPrepassEnabled_;
         if(prepass&&geometryMainView_&&!auxiliaryModelPass_){
             depthPrepass_=true;renderModels(1);depthPrepass_=false;
             currentPipe_={};lastItem_=nullptr;
         }
+        if(modelLayer_==1){   // silhouettes over the scenery alone, then whatever moves over them: it never hides its own kind
+            renderModels(1);
+            currentPipe_={};lastItem_=nullptr;
+            drawSeeThrough();seeThroughDone=true;
+            modelLayer_=2;
+            currentPipe_={};lastItem_=nullptr;
+        }
         renderModels(1);
+        modelLayer_=0;
     }
     gpuHiZEarly_={};
     if(hiZPass){
@@ -446,10 +461,7 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
             macroSelectedCommands_.block(macro::SelectedOpaqueBlocker::Outline);
         renderModels(3); // legacy game outline; editor uses a depth-tested mask
     }
-    if (!studioDebugMode_ && std::any_of(modelItems_.begin(), modelItems_.end(), [](const ModelItem& i) { return i.inView && i.behind.w > 0; })) {
-        for (uint8_t part : {1, 2}) { seeThrough_ = part; renderModels(3); }   // the dark body goes over the bright edge
-        seeThrough_ = 0;
-    }
+    if (seeThroughItems && !seeThroughDone) drawSeeThrough();   // a route that cannot split the pass: only what stands far in front hides
     if (capture) {
         section("main.captureReplay");
         endSceneCapture(mainPass, sw, sh,captureOptimization&&!captureTransferDisabled_); dev_->setViewport({0, 0, sw, sh});

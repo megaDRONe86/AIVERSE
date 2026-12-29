@@ -18,3 +18,11 @@ Checked: `direct_control_stick_double_tap`, `direct_control_stick_flick`, `i18n_
 from the test sources, not the whole suite); WebGL 2 in Chromium with software rendering: silhouettes of robots behind a building in the
 game Minidrones. GfxCpu.cpp compiles. Not run: Metal, Direct3D, WebGPU, the Mac quick gate; Vulkan is built with the Android version.
 Next: look at the silhouettes on a phone with Vulkan.
+
+## Second stage: whole silhouettes close behind a wall
+
+The 2.4 units left holes when a model stood right behind a building. The opaque pass is now split while a visible model has a silhouette:
+scenery, the two silhouette draws (0.8 units), then everything that moves (`kDrawNoSnowCoat`) or has a silhouette. A model cannot be hidden
+by its own parts or by another unit any more. Hi-Z, surface G-buffer and checked macro frames keep the old order with 2.4 units.
+Checked in Chromium (WebGL 2): robots right behind a workshop are drawn whole, no traces in a crowd of about 40 units. A silhouette costs
+the model twice more, so the game asks for it only near tall scenery. Not run: the other backends, the Mac quick gate.

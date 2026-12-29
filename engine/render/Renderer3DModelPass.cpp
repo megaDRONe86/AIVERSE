@@ -175,6 +175,7 @@ void Renderer3D::renderModels(int phase) {
             if (phase == 1 || phase == 2) ++geometryStats_.occluded;
             take = false;
         }
+        if(take&&phase==1&&modelLayer_)take=(modelLayer_==2)==(it.behind.w>0||(it.flags&kDrawNoSnowCoat)!=0);
         if(take&&depthPrepass_)take=phase==1&&it.mat->alpha==AlphaMode::Opaque&&!blended&&!it.particleSide&&
             (it.mat->doubleSided||subsurfaceShaderActive(*it.mat));
         if(it.particleSide==1)particleOwnerMode_=0;

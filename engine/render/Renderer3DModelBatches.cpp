@@ -69,7 +69,7 @@ void Renderer3D::packModelInstance(const ModelItem& x, int phase,
     d[24] = (x.mat->receiveShadow && !(x.flags & kDrawNoReceiveShadow)) ? 1.0f : 0.0f;
     d[25] = x.dissolve;
     d[26] = phase == 3 && (selectionMaskPass_ || seeThrough_ == 2) ? 0.0f : phase == 3 && seeThrough_ ? x.behind.w : x.outline.w;
-    d[27] = phase == 3 ? (seeThrough_ ? kSeeThroughDepth : 0.0f) : x.teamGlow;
+    d[27] = phase == 3 ? (seeThrough_ ? seeThroughDepth() : 0.0f) : x.teamGlow;
     d[28] = x.anim.x; d[29] = x.anim.y;
     d[30] = x.anim.z; d[31] = x.anim.w;
     d[32] = x.lodThreshold;
