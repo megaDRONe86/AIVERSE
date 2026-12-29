@@ -707,6 +707,8 @@ std::unique_ptr<pack::Source> openAssetPack(const std::string& path) {
     AAsset* a = AAssetManager_open(g_app->activity->assetManager, path.c_str(), AASSET_MODE_BUFFER);
     return a ? std::make_unique<AssetSource>(a) : nullptr;
 }
+// For worker-thread readers (ContentReader.cpp): AAssetManager is thread-safe, each call opens its own asset.
+std::unique_ptr<pack::Source> openPackagedContent(const std::string& path) { return openAssetPack("content/" + path); }
 } // namespace
 
 bool mountPack(const std::string& path) {
@@ -935,6 +937,7 @@ std::string systemProperty(const char* name) {
 
 void android_main(android_app* app) {
     aiverse::platform::g_app = app;
+    aiverse::pack::setPackagedSourceOpener(aiverse::platform::openPackagedContent);
     redirectStdioToLogcat();
     // Testing over adb without a rebuild (only the device's shell can set debug.* properties):
     //   adb shell setprop debug.aiverse.args "--map 0 --spectate --gfx vulkan"

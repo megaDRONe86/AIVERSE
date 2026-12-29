@@ -31,7 +31,7 @@ public:
         else if (file.empty() || !read(base + file, bytes)) error = "file missing";
         else if (render::parseRadianceHdr(bytes, picture, error, 1024 * 1024)) {
             if (picture.width != picture.height * 2) error = "the picture must be twice as wide as high";
-            else atlas_ = render::uploadRadianceHdr(dev, render::environment_ibl::convolveWithBrdf(picture), error);
+            else atlas_ = render::uploadRadianceHdr(dev, filtered(bytes, picture), error);
         }
         std::fprintf(stderr, "[lighting] environment '%s': %s\n", file.c_str(), atlas_.valid() ? "ready" : error.c_str());
     }
@@ -51,6 +51,13 @@ public:
         atlas_ = {};
     }
 private:
+    // The next match has the same sky as a rule: the filtered picture (0.5 MB) waits for it.
+    static const render::RadianceImage& filtered(const std::string& bytes, const render::RadianceImage& picture) {
+        static std::string key;
+        static render::RadianceImage atlas;
+        if (key != bytes) { atlas = render::environment_ibl::convolveWithBrdf(picture); key = bytes; }
+        return atlas;
+    }
     static double number(const Json& e, const char* key, double otherwise) { return e[key].isNumber() ? e[key].fx().toDouble() : otherwise; }
     gfx::TextureHandle atlas_{};
     float rotation_ = 0, intensity_ = 1;
