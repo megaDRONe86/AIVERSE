@@ -3154,7 +3154,7 @@ private:
     uint8_t seeThrough_ = 0;   // renderModels(3) as the silhouettes behind obstacles: 1 bright edge, 2 dark body
     uint8_t modelLayer_ = 0;   // renderModels(1) split round the silhouettes: 1 the scenery, 2 whatever moves or has a silhouette
     // World units: what is closer to the model than this does not hide it (the ground; without the split its own parts too).
-    float seeThroughDepth() const { return modelLayer_ ? 0.8f : 2.4f; }
+    float seeThroughDepth() const { return modelLayer_ ? 0.25f : 2.4f; }
 
     std::shared_ptr<SunShadowReceiverFeedback> sunVsmReceiverFeedback_;
     std::shared_ptr<const SunVsmSecondaryDemand> sunVsmSecondaryDemand_;

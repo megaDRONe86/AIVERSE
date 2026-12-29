@@ -101,8 +101,11 @@ Sample: `templates/topdown_arena` ("Scrapyard Arena").
   to the correction smoother (`engine/view/game/DirectControlPrediction.h`, `net::CorrectionSmoother`); large jumps
   (respawn, escape) snap.
 - **Local visual prediction** (render only). Input reaches the sim after the input delay plus the interpolation lag;
-  the client draws the local hero where the input already in flight takes it (sim position + integral of the
-  stick's velocity over that lead), clamped by walls, eased. Nothing feeds the sim, so peers never diverge.
+  the client draws the local hero as if he answered at once. Every frame his offset grows by what the stick asks now and
+  shrinks by what the sim, with `move.accel` / `move.decel`, does with the older stick it is executing, so ticks, the late
+  start and the speeding up of the sim do not show; blows and slowdowns do. The offset slides along walls (the body's
+  radius in front) and drifts slowly to the usual one. Nothing feeds the sim, so peers never diverge.
+  Frame times are evened out to the beat of the display (`platform::detail::FrameSmoother`), no time is lost.
   game.json `directControl.prediction`: `false` or `{"enabled", "maxLead": 0.3, "maxOffset": 3, "easeHalfLifeMs": 35,
   "correctionHalfLifeMs": 50}`.
 

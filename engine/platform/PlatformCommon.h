@@ -3,6 +3,8 @@
 #include "Platform.h"
 #include "engine/pack/Chunks.h"
 #include "engine/pack/Pack.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -76,6 +78,34 @@ void requestOpenFile(const std::string& path);
 // Per-platform fullscreen switch (no-op on mobile, where the app is always fullscreen).
 void applyFullscreen(bool on);
 
+// Evens out the measured frame times. Frames appear on the display's beat, but the time taken when a frame starts is a
+// little early or late, and browsers round it to a millisecond: motion advanced by it trembles. A time close to a
+// whole number of beats becomes that number of beats; what is left over is returned bit by bit, so no time is lost.
+class FrameSmoother {
+public:
+    double tick(double dt) {
+        if (dt <= 0 || dt > 0.1) { reset(); return dt; }
+        if (beat_ <= 0) { beat_ = dt; return dt; }
+        const double n = std::max(1.0, std::floor(dt / beat_ + 0.5));
+        if (n > 4 || std::abs(dt - n * beat_) > 0.25 * beat_) {   // no beat: as measured; for good: another display rate
+            if (++misses_ >= 6) { beat_ = dt; misses_ = 0; }
+            const double out = std::max(0.0, dt + left_);
+            left_ += dt - out;
+            return out;
+        }
+        misses_ = 0;
+        beat_ += (dt / n - beat_) * 0.05;
+        left_ += dt - n * beat_;
+        const double back = left_ * 0.05;
+        left_ -= back;
+        return n * beat_ + back;
+    }
+    void reset() { beat_ = left_ = 0; misses_ = 0; }
+private:
+    double beat_ = 0, left_ = 0;
+    int misses_ = 0;
+};
+
 // Frame timing shared by all backends. Clamps dt so a frame after a long stall (app in background,
 // tab hidden, window dragged, debugger break) doesn't teleport the camera or flood the sim with
 // catch-up ticks. In capture mode (AIVERSE_EXIT_AFTER_FRAMES) frames advance by exactly 1/60 s so CI
@@ -90,10 +120,11 @@ public:
         double dt = started_ ? nowSeconds - last_ : 1.0 / 60.0;
         last_ = nowSeconds; started_ = true;
         if (fixed_) return 1.0 / 60.0;
-        return dt < 0 ? 0 : dt > kMaxDt ? kMaxDt : dt;
+        return smoother_.tick(dt < 0 ? 0 : dt > kMaxDt ? kMaxDt : dt);
     }
-    void reset() { started_ = false; } // call when rendering resumes after a pause
+    void reset() { started_ = false; smoother_.reset(); } // call when rendering resumes after a pause
 private:
+    FrameSmoother smoother_;
     double last_ = 0;
     bool started_ = false, fixed_ = false;
 };

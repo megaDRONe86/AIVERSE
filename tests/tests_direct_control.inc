@@ -3,6 +3,7 @@
 #include "engine/game/DirectControl.h"
 #include "engine/view/game/DirectControls.h"
 #include "engine/view/game/DirectControlPrediction.h"
+#include "engine/platform/PlatformCommon.h"
 
 namespace {
 const char* kDirectControlRules = R"J({
@@ -677,25 +678,69 @@ TEST(direct_control_outcome_freezes_once_decided) {
     CHECK(mod(*sim).outcomeBlob(*sim) == blob && mod(*sim).outcome(*sim)->tick == at && sim->result() == 1);
 }
 
-TEST(direct_control_client_prediction_and_correction_smoothing) {
-    game::DirectControlPrediction p;
-    auto open = [](float, float) { return true; };
-    // moving east at 6 u/s with 0.1 s of input in flight: drawn about 0.6 ahead of the sim position
-    for (int i = 0; i < 60; ++i) p.frame(1.0f / 60, 6, 0, 0.1f, true, 0, 0, open);
+namespace {
+// a hero on open ground as the sim moves him (20 ticks a second, input 2 ticks late), drawn 60 times a second
+struct DrawnFlight {
+    game::DirectControlPrediction p{{true, 0.3f, 3, 30}};
+    std::vector<std::pair<uint32_t, float>> sent;
+    std::function<bool(float, float)> passable;
+    float pos = 0, prev = 0, vel = 0, cur = 0, shown = 0, simSpeed = 1;
+    uint32_t tick = 5;
+    int frames = 0;
+    float frame(float wish) {   // the drawn speed
+        const uint32_t at = tick;
+        sent.push_back({tick + 2, wish});
+        if (++frames % 3 == 0) {
+            for (auto& c : sent) if (c.first <= tick) cur = c.second;
+            const float dv = cur - vel, r = (cur * cur >= vel * vel && cur * vel >= 0 ? 60 : 50) * 0.05f;
+            vel = std::abs(dv) <= r ? cur : vel + (dv > 0 ? r : -r);
+            prev = pos; pos += vel * simSpeed * 0.05f; ++tick;
+            if (passable && !passable(pos + 0.4f, 0)) { pos = prev; vel = 0; }
+        }
+        game::DirectControlPrediction::Frame f;
+        f.dt = 1.0f / 60; f.wishX = wish; f.sentTick = at; f.drawnTick = tick; f.alpha = float(frames % 3) / 3;
+        f.delayTicks = 2; f.accel = 60; f.decel = 50; f.haveHero = true; f.radius = 0.4f;
+        f.heroX = prev + (pos - prev) * f.alpha;
+        p.frame(f, passable);
+        float dx, dz;
+        p.offset(1, true, dx, dz);
+        const float last = shown;
+        shown = f.heroX + dx;
+        return (shown - last) * 60;
+    }
+};
+} // namespace
+
+TEST(direct_control_prediction_flies_evenly_from_the_first_frame) {
+    for (int wait = 6; wait < 9; ++wait) {   // the stick may come at any moment of a tick
+        DrawnFlight h;
+        for (int i = 0; i < wait; ++i) CHECK(h.frame(0) == 0);
+        CHECK(h.frame(6) > 1);               // at once
+        float last = 0;
+        for (int i = 0; i < 60; ++i) {       // no stop, no leap when the sim sets off behind him
+            const float v = h.frame(6);
+            CHECK(v > last - 0.1f && v < 6.3f && (i < 10 || v > 5.6f));
+            last = v;
+        }
+        for (int i = 0; i < 60; ++i) { const float v = h.frame(0); CHECK(v > -0.8f && v < last + 0.3f); last = std::max(v, 0.0f); }
+        CHECK(std::abs(h.shown - h.pos) < 0.05f);
+    }
+    DrawnFlight slow;                        // something slows the hero: he is seen slow, not torn away from the sim
+    slow.simSpeed = 0.5f;
+    float v = 0;
+    for (int i = 0; i < 240; ++i) v = slow.frame(6);
+    CHECK(std::abs(v - 3) < 0.2f && std::abs(slow.shown - slow.pos) < 1.2f);
+}
+
+TEST(direct_control_prediction_stops_at_walls_and_blends_corrections) {
+    DrawnFlight h;
+    h.passable = [](float x, float) { return x < 3; };
+    for (int i = 0; i < 120; ++i) { const float v = h.frame(6); CHECK(v > -0.4f && h.shown <= 2.61f); }
+    CHECK(h.shown > 2.4f);
+    auto& p = h.p;
     float dx, dz;
-    p.offset(1, true, dx, dz);
-    CHECK(std::abs(dx - 0.6f) < 0.05f && std::abs(dz) < 1e-4f);
     p.offset(2, false, dx, dz);
     CHECK(dx == 0 && dz == 0);   // other objects: no prediction
-    // the stick is released: the offset runs out within the lead (the sim catches up)
-    for (int i = 0; i < 30; ++i) p.frame(1.0f / 60, 0, 0, 0.1f, true, 0, 0, open);
-    p.offset(1, true, dx, dz);
-    CHECK(std::abs(dx) < 0.02f);
-    // a wall right in front: never drawn inside it
-    auto wall = [](float x, float) { return x < 0.2f; };
-    for (int i = 0; i < 60; ++i) p.frame(1.0f / 60, 6, 0, 0.1f, true, 0, 0, wall);
-    p.predicted(dx, dz);
-    CHECK(dx < 0.2f);
     // rollback corrections blend in (and snap when large)
     p.beforeRollback({{7, {1.0f, 0.0f}}, {8, {0.0f, 0.0f}}});
     p.afterRollback({{7, {0.5f, 0.0f}}, {8, {9.0f, 0.0f}}});
@@ -703,9 +748,27 @@ TEST(direct_control_client_prediction_and_correction_smoothing) {
     CHECK(std::abs(dx - 0.5f) < 1e-4f);
     p.offset(8, false, dx, dz);
     CHECK(dx == 0);
-    for (int i = 0; i < 30; ++i) p.frame(1.0f / 60, 0, 0, 0.1f, false, 0, 0, open);
+    game::DirectControlPrediction::Frame none;
+    none.dt = 1.0f / 60;
+    for (int i = 0; i < 30; ++i) p.frame(none, {});
     p.offset(7, false, dx, dz);
     CHECK(std::abs(dx) < 0.01f);
+}
+
+TEST(frame_times_follow_the_beat_of_the_display) {
+    platform::detail::FrameSmoother s;
+    double real = 0, given = 0, last = 0;
+    for (int i = 1; i < 600; ++i) {   // 60 Hz, the clock rounded to a millisecond, every 50th frame missed
+        const double now = std::round((i + i / 50) * 1000.0 / 60) / 1000, out = s.tick(now - real);
+        real = now; given += out;
+        if (i > 60 && i % 50) CHECK(std::abs(out - 1.0 / 60) < 2e-4);
+        if (i > 60 && i % 50 == 0) CHECK(std::abs(out - 2.0 / 60) < 3e-4);
+        CHECK(std::abs(given - real) < 4e-3);
+        last = out;
+    }
+    CHECK(last > 0);
+    for (int i = 0; i < 200; ++i) { real += 1.0 / 144; last = s.tick(1.0 / 144); given += last; }   // another display
+    CHECK(std::abs(last - 1.0 / 144) < 1e-4 && std::abs(given - real) < 4e-3);
 }
 
 TEST(direct_control_controls_aim_buttons_and_escape_preview) {

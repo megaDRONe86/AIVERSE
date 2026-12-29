@@ -235,6 +235,7 @@ void GameClient::directControlFrame(double dt) {
         }
     }
     tdInput_ = q;
+    tdSentTick_ = uint32_t(sim_->tick());
     if (directControl_.changed(q)) {
         Command c; c.type = kCmdDirectControl; c.param = direct_control::pack(q);
         issue(c);
@@ -332,9 +333,16 @@ void GameClient::directControlPresent(double dt, float alpha) {
         const Vec2 d = direct_control::directionXZ(tdInput_.moveAngle);
         wx = float(d.x.toDouble()) * speed; wz = float(d.y.toDouble()) * speed;
     }
-    // input issued now executes inputDelay ticks later; the drawn state lags the newest tick by (1 - alpha) ticks
-    const float lead = (float(sim_->config().inputDelayTicks) + 1.0f - alpha) / float(std::max<uint32_t>(1, sim_->tickRate()));
-    tdPredict_.frame(float(dt), wx, wz, lead, have && !directControlPaused(), hx, hz, [&](float x, float z) { return directControlPassable(hero, x, z); });
+    DirectControlPrediction::Frame f;
+    f.dt = float(dt); f.alpha = alpha;
+    f.wishX = wx; f.wishZ = wz; f.heroX = hx; f.heroZ = hz;
+    f.sentTick = tdSentTick_; f.drawnTick = uint32_t(sim_->tick());
+    f.delayTicks = sim_->config().inputDelayTicks; f.tickRate = sim_->tickRate();
+    f.held = !mod().gameplayRan();
+    if (const DirectControlRules* td = directControlRules(w)) { f.accel = float(td->accel.toDouble()); f.decel = float(td->decel.toDouble()); }
+    f.haveHero = have && !directControlPaused();
+    if (have) f.radius = float(rules_.types[w.get<Unit>(hero).type].radius.toDouble());
+    tdPredict_.frame(f, [&](float x, float z) { return directControlPassable(hero, x, z); });
     for (auto& o : scene_->objects) {
         if (!o.entity.valid() || !w.alive(o.entity)) continue;
         const bool local = o.entity == hero;

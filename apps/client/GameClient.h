@@ -606,6 +606,7 @@ private:
     game::DirectControls directControl_;
     game::DirectControlPrediction tdPredict_;
     direct_control::Input tdInput_;         // the input composed this frame (prediction)
+    uint32_t tdSentTick_ = 0;               // sim tick at that moment
     net::RollbackSession* tdHooked_ = nullptr;
     std::vector<bool> tdAbilityKeysHeld_;
     bool tdAutoAbilityContext_=false; // authored project context is never overwritten
