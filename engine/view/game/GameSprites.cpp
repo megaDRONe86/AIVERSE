@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include "Game2DView.h"
 #include "GameView.h"
 #include "GameTerrainSurface.h"
@@ -84,6 +85,7 @@ bool Rts2DView::init(gfx::Device& dev, const Rules& rules, const std::string& ba
         base_ = base;
         defaults_ = defaults;
         textures_.init(dev);
+        textures_.setPeriod(match_);
         if (!batch_.init(dev)) {
             std::fprintf(stderr, "[sprites] pipeline: %s\n", dev.lastError().c_str());
             if (!shutdownAfterGpuIdle(dev))
@@ -108,6 +110,7 @@ bool Rts2DView::init(gfx::Device& dev, const Rules& rules, const std::string& ba
         shadowTex_ = textures_.addGenerated("builtin:shadow", S, S, px, false);
         looks_.assign(rules.types.size(), {});
         loadedTypes_.assign(rules.types.size(), false);
+        usedIn_.assign(rules.types.size(), 0);
         if (!deferTypes)
             for (size_t i = 0; i < rules.types.size(); ++i) loadType(uint16_t(i));
         ready_ = true;
@@ -245,7 +248,8 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
     if (L.sheet.empty()) return;
     L.nearest = s.getStr("filter", "nearest") != "linear";
     // atlased sprites are drawn from their pages (trimmed / rotated / meshed frames: spriteShape)
-    L.tex = textures_.resolveSprite(L.sheet, L.nearest, base_, int(s["frame"][0].integer(0)), int(s["frame"][1].integer(0)));
+    L.askedW = int(s["frame"][0].integer(0)); L.askedH = int(s["frame"][1].integer(0));
+    L.tex = textures_.resolveSprite(L.sheet, L.nearest, base_, L.askedW, L.askedH);
     if (!L.tex.valid()) return;
     L.frameW = int(s["frame"][0].integer(L.tex.width));
     L.frameH = int(s["frame"][1].integer(L.frameW));
@@ -383,6 +387,51 @@ void Rts2DView::beginFrame(const Camera& cam, double time, const Renderer3D& r, 
     secondaryGeometryValid_ = false;
     emittingBatch_ = &batch_;
     replayingPrepared_ = false;
+    if (swept_ != match_) sweepPictures(match_ - 1);   // the match before this one keeps its own
+}
+
+// SIMD: exempt — a walk over a few hundred names once a match. GPU-TWIN: exempt — it only decides which textures live.
+void Rts2DView::sweepPictures(uint32_t since) {
+    swept_ = match_;
+    std::vector<gfx::TextureHandle> held{shadowTex_.tex, whiteTex_.tex, atlas_.tex};
+    for (size_t t = 0; t < looks_.size(); ++t)
+        for (const SpriteLook* l = usedIn_[t] >= since ? &looks_[t] : nullptr; l; l = l->head.get()) held.push_back(l->tex.tex);
+    if (!textures_.forget(since, held)) return;
+    for (SpriteLook& look : looks_)
+        for (SpriteLook* l = &look; l; l = l->head.get())
+            if (l->tex.valid() && !l->tex.sprite && !textures_.holds(l->tex.tex)) { l->tex = {}; l->asleep = true; }
+}
+
+size_t Rts2DView::preload(const std::vector<std::string>& images, const std::vector<std::string>* keep) {
+    if (!rules_) return 0;
+    std::set<std::string> sharp;   // the store holds a sheet under its filter: one without smoothing is another texture
+    for (const UnitType& t : rules_->types)
+        for (const Json* s = &t.view["sprite"]; s->isObject(); s = &(*s)["head"])
+            if (s->getStr("filter", "nearest") != "linear") sharp.insert(s->getStr("sheet"));
+    const auto split = [&](const std::vector<std::string>& paths, const auto& f) {
+        std::vector<std::string> part[2];
+        for (const std::string& path : paths) part[sharp.count(path)].push_back(path);
+        f(part[0], false); f(part[1], true);
+    };
+    if (keep) {
+        const auto touch = [&](const std::vector<std::string>& paths, bool nearest) { textures_.touch(paths, nearest, base_); };
+        split(images, touch); split(*keep, touch);
+        sweepPictures(match_);
+    }
+    size_t helped = 0;
+    split(images, [&](const std::vector<std::string>& paths, bool nearest) { helped = textures_.preload(paths, nearest, base_); });
+    return helped;
+}
+
+void Rts2DView::use(uint16_t type) {
+    usedIn_[type] = match_;
+    for (SpriteLook* l = &looks_[type]; l; l = l->head.get()) {
+        if (!l->asleep) continue;
+        l->tex = textures_.resolveSprite(l->sheet, l->nearest, base_, l->askedW, l->askedH);
+        l->asleep = false;
+        l->valid = l->tex.valid();
+    }
+    if (looks_[type].head && !looks_[type].head->valid) looks_[type].head.reset();
 }
 
 void Rts2DView::corners(const SpriteLook& L, float3 ground, float3 (&c)[4], float& key) const {
@@ -640,6 +689,8 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     const float haze = fx ? std::clamp(fx->v[EntityFxValues::kHaze], 0.0f, 1.0f) : 0.0f;
     const bool airOnly = !o.visible && o.cloaked && haze > 0;   // a cloaked enemy nobody detects: only the air that bends round it
     if (!o.visible && !airOnly) return;
+    use(o.modelType());
+    if (!L.valid) return;
     float4 tc = GameView::playerColor(o.colorOwner());
     uint32_t team = L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0;
     uint32_t tint = rgba(255, 255, 255);

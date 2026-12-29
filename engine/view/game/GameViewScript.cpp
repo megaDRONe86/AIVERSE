@@ -553,13 +553,14 @@ int vBody(lua_State* L, Vm& vm) {
     lua_pushnumber(L, p.x); lua_pushnumber(L, p.z); lua_pushnumber(L, p.y);
     return 3;
 }
-// view.preload{ sprites = { image, ... }, pictures = { image, ... } } -> how many threads helped (0: none, e.g. a browser)
+// view.preload{ sprites = { image, ... }, pictures = { image, ... }, keep = { image, ... } } -> how many threads helped (0: none, e.g. a browser)
 int vPreload(lua_State* L, Vm& vm) {
     constexpr size_t kMost = 512;
     if (!lua_istable(L, 1)) return fail(vm, "view.preload({sprites = {image, ...}, pictures = {image, ...}})");
-    std::vector<std::string> lists[2];
-    const char* names[2] = {"sprites", "pictures"};
-    for (int k = 0; k < 2; ++k) {
+    std::vector<std::string> lists[3];
+    const char* names[3] = {"sprites", "pictures", "keep"};
+    bool complete = false;
+    for (int k = 0; k < 3; ++k) {
         lua_getfield(L, 1, names[k]);
         const bool given = !lua_isnil(L, -1), list = lua_istable(L, -1);
         const size_t n = list ? size_t(lua_rawlen(L, -1)) : 0;
@@ -572,9 +573,10 @@ int vPreload(lua_State* L, Vm& vm) {
         }
         lua_pop(L, 1);
         if (given && !images) return fail(vm, std::string("view.preload: ") + names[k] + " is not a list of at most 512 image paths");
+        complete = given;   // keep, the last one
     }
     const auto& preloader = viewOf(vm).preloader;
-    lua_pushinteger(L, preloader ? lua_Integer(preloader(lists[0], lists[1])) : 0);
+    lua_pushinteger(L, preloader ? lua_Integer(preloader(lists[0], lists[1], complete ? &lists[2] : nullptr)) : 0);
     return 1;
 }
 int vToScreen(lua_State* L, Vm& vm) {

@@ -49,6 +49,8 @@ struct SpriteLook {
     bool valid = false;
     std::string sheet;
     render::TextureRef tex;
+    int askedW = 0, askedH = 0;             // the frame grid `tex` was asked for with
+    bool asleep = false;                    // its sheet has been given back (Rts2DView::forgetObjects): read again when it is drawn
     int frameW = 32, frameH = 32, facings = 1;
     bool mirror = false, team = true, nearest = true;
     Mode mode = Billboard;
@@ -173,7 +175,13 @@ public:
     };
     // A new match on this view: the objects of the last one are gone, but they did not die. Without this their bodies lay
     // in the first seconds of the new match, and an entity number given out again went on with the old one's shots.
-    void forgetObjects() { seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); turns_.clear(); }
+    // The pictures nobody asked for in all of the last match (no object of the kind drawn, no preload, no view.draw_ground{at}) go
+    // with the next frame, so a long session holds what two matches need and not every sheet it has ever shown. A kind that comes
+    // back reads its sheet again.
+    void forgetObjects() {
+        seen_.clear(); corpses_.clear(); shots_.clear(); gone_.clear(); turns_.clear();
+        textures_.setPeriod(++match_);
+    }
     // queues tiles + sprites into the renderer's main pass (`grid` must outlive the frame)
     void submit(render::Renderer3D& r, const MapGrid& grid, float levelHeight);
     // Secondary camera: resubmit the already evaluated sprite queue and
@@ -195,8 +203,9 @@ public:
     bool muzzlePoint(uint64_t entity, render::float3& pos, render::float3& facing, int barrel = -1, uint64_t target = 0, render::float3* along = nullptr) const;
     // `attacker`: spreads the points of several attackers over the body ("bodySpread"), always the same for one of them.
     bool bodyPoint(uint64_t entity, uint64_t attacker, render::float3& pos) const;
-    // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload).
-    size_t preload(const std::vector<std::string>& images) { return textures_.preload(images, false, base_); }
+    // Sheets of sprites and pictures of view.draw_ground{at} that are needed soon (TextureCache::preload). `keep`: with these they are all
+    // this match needs, so what earlier ones have left and neither list names goes first, before more is read.
+    size_t preload(const std::vector<std::string>& images, const std::vector<std::string>* keep = nullptr);
     bool bodyPointAt(uint16_t type, render::float3 ground, uint64_t attacker, render::float3& pos) const;
     render::float3 screenUp() const { return camUp_; }
     // screen-space hit test against the drawn sprite quad
@@ -285,6 +294,10 @@ private:
     render::TextureRef shadowTex_, whiteTex_;
     std::vector<SpriteLook> looks_;
     std::vector<bool> loadedTypes_;
+    uint32_t match_ = 1, swept_ = 1;       // the match on this view (forgetObjects), the one whose beginning has given pictures back
+    std::vector<uint32_t> usedIn_;         // by type: the last match that drew it
+    void use(uint16_t type);               // marks it, and wakes a look whose sheet has been given back
+    void sweepPictures(uint32_t since);    // gives back what no match from this one on has asked for
     const Rules* rules_ = nullptr;
     // Borrowed GPU device identity, retained through failed init for later recovery.
     gfx::Device* resourceDevice_ = nullptr;

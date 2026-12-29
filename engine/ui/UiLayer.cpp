@@ -711,6 +711,10 @@ bool UiLayer::setLinearBlending(bool on) {
 
 bool UiLayer::linearBlending() const { return impl_ && impl_->renderer.linear(); }
 
+void UiLayer::setPictureMemory(size_t bytes) { if (impl_) impl_->renderer.setPictureMemory(bytes); }
+
+size_t UiLayer::pictureBytes() const { return impl_ ? impl_->renderer.pictureBytes() : 0; }
+
 void UiLayer::setTarget(gfx::TextureHandle color, gfx::TextureHandle depth) {
     if (impl_) { impl_->targetColor = color; impl_->targetDepth = depth; }
 }
@@ -742,6 +746,7 @@ void UiLayer::render() {
         if (layer) {
             m.renderer.beginFrame(dims.x, dims.y);
             m.context->Render();
+            m.renderer.trimPictures();
             m.dev->setScissor({});
             m.dev->endPass();
         }
@@ -756,6 +761,7 @@ void UiLayer::render() {
     }
     m.renderer.beginFrame(dims.x, dims.y);
     m.context->Render();
+    m.renderer.trimPictures();
     m.dev->setScissor({});
 }
 

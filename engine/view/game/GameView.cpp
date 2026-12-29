@@ -77,7 +77,10 @@ size_t GameView::terrainTopologyPreparationBytes() const noexcept { return terra
 void GameView::drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox, float oy, void* drawList) { overlays_->drawCanvas(batches, ox, oy, drawList); }
 void GameView::setTiles(const Json& tiles) { if (twoD_) twoD_->setTiles(tiles); }
 bool GameView::hasTiles() const { return twoD_ && twoD_->hasTiles(); }
-void GameView::forgetSprites() { if (twoD_) twoD_->forgetObjects(); }
+void GameView::forgetSprites() {
+    if (twoD_) twoD_->forgetObjects();
+    overlays_->nextMatch(); groundCanvas_->nextMatch(); groundUnderCanvas_->nextMatch();
+}
 bool GameView::isSprite(uint16_t type) const { return twoD_ && twoD_->hasSprite(type); }
 const FogLook& GameView::fogLook() const { return fog_->look(); }
 bool GameView::planetMode() const { return planets_->active(); }

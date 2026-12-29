@@ -123,8 +123,9 @@ public:
     using BodyReader = std::function<bool(Entity e, Entity attacker, render::float3& pos)>;
     void setShotReaders(MuzzleReader muzzle, BodyReader body);
     // view.preload's host (GameView::preload): decodes and uploads the pictures now and returns how many threads helped;
-    // empty = nothing is loaded and the function returns 0.
-    using Preloader = std::function<size_t(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures)>;
+    // keep = null: the script did not say that its lists are complete. Empty = nothing is loaded and the function returns 0.
+    using Preloader = std::function<size_t(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures,
+                                           const std::vector<std::string>* keep)>;
     void setPreloader(Preloader preloader);
     // Host screen state for view.screen(): "playing" (default), "paused", "over".
     void setScreen(const std::string& screen);

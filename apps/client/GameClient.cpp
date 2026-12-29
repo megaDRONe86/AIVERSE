@@ -1178,8 +1178,8 @@ void GameClient::runViewScripts(float dt) {
     viewScripts_.setShotReaders([this](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
                                     return view_->muzzleOf(e, p, d, target, barrel); },
                                 [this](Entity e, Entity shooter, render::float3& p) { return view_->bodyOf(e, shooter, p); });
-    viewScripts_.setPreloader([this](const std::vector<std::string>& sprites, const std::vector<std::string>& pictures) {
-        return view_->preload(sprites, pictures); });
+    viewScripts_.setPreloader([this](const std::vector<std::string>& sprites, const std::vector<std::string>& pictures, const std::vector<std::string>* keep) {
+        return view_->preload(sprites, pictures, keep); });
     viewScripts_.update(*sim_, dt);
     viewScripts_.setVisualPositionReader({});
     viewScripts_.setShotReaders({}, {});

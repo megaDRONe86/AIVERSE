@@ -62,6 +62,9 @@ public:
     class PreparedFrame;
     // Pictures of view.draw that are needed soon (TextureCache::preload).
     size_t preload(const std::vector<std::string>& images) { return dev_ ? textures_.preload(images, false, base_) : 0; }
+    // A new match: the pictures of view.draw that all of the last one did not ask for go with the next drawCanvas(); the
+    // overlays' own stay.
+    void nextMatch() { textures_.setPeriod(++match_); }
     // Capture before drawWorld; discard pending renderer queues before rollback.
     // Candidate CPU state and a replacement VB publish only at commit.
     std::shared_ptr<PreparedFrame> beginFramePreparation();
@@ -205,6 +208,7 @@ private:
     gfx::Device* dev_ = nullptr;
     std::string base_;
     render::TextureCache textures_;
+    uint32_t match_ = 1, swept_ = 1;   // the match, the one whose beginning has given pictures back
     std::vector<render::TextureRef> images_;   // per def
     OverlaySet set_;
     bool outlineSelected_ = true, outlineHovered_ = true;

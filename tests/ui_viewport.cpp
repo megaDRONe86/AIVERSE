@@ -216,6 +216,40 @@ int main() {
         ui.update();
         check(Rml::Debugger::IsVisible(), "owner debugger visible");
     }
+    {   // the pictures of pages: over the limit those go that nobody has seen for the longest time, and a page opened again has its own
+        std::vector<std::string> readNow;
+        ui.setImageSource([&](const std::string& path, int& w, int& h, std::vector<unsigned char>& rgba) {
+            if (path.rfind("ui/page", 0) != 0) return false;
+            readNow.push_back(path); w = h = 256; rgba.assign(size_t(w) * size_t(h) * 4, 200);
+            return true;
+        });
+        const size_t one = 256 * 256 * 4, before = ui.pictureBytes();
+        std::vector<Rml::ElementDocument*> pages;
+        for (const char* n : {"1", "2", "3"}) {
+            files["ui/page" + std::string(n) + ".rml"] = "<rml><head><style>body { width: 300px; height: 300px; } img { display: block; width: 256px; height: 256px; }"
+                "</style></head><body><img src=\"page" + std::string(n) + ".pic\"/></body></rml>";
+            pages.push_back(ui.loadDocument("page" + std::string(n) + ".rml"));
+            check(pages.back(), "page with a picture"); if (!pages.back()) return 1;
+        }
+        const auto show = [&](int page, int frames) {
+            for (int i = 0; i < 3; ++i) { if (i == page) pages[size_t(i)]->Show(); else pages[size_t(i)]->Hide(); }
+            for (int i = 0; i < frames; ++i) { ui.update(); ui.render(); }
+        };
+        show(0, 700); show(1, 700); show(2, 700);
+        check(ui.pictureBytes() == before + 3 * one && readNow.size() == 3, "without a limit every picture stays");
+        ui.setPictureMemory(before + 2 * one);
+        show(2, 60);
+        check(ui.pictureBytes() == before + 2 * one, "over the limit one goes");
+        readNow.clear(); show(1, 5);
+        check(readNow.empty(), "it was not the one seen later");
+        show(0, 5);
+        check(readNow.size() == 1 && readNow[0].find("page1.pic") != std::string::npos, "the longest unseen has gone and is read again");
+        ui.setPictureMemory(1); show(0, 700);
+        check(ui.pictureBytes() == one, "what is on the screen stays whatever the limit");
+        ui.setPictureMemory(0); ui.setImageSource({});
+        for (auto* p : pages) p->Close();
+        ui.update();
+    }
     // X6c: further layers (several in-world panels): own context, size, documents and input on the first layer's RmlUi.
     {
         aiverse::ui::UiLayer panel;

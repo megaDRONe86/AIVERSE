@@ -993,8 +993,8 @@ public:
     // killed it).
     bool bodyOf(Entity e, Entity attacker, render::float3& pos) const;
     // view.preload: `sprites` = sheets and pictures of view.draw_ground{at}, `pictures` = those of view.draw, ready
-    // before the next draw. Returns how many threads decode next to the caller. Render thread only.
-    size_t preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures);
+    // before the next draw; `keep`: Rts2DView::preload. Returns how many threads decode next to the caller. Render thread only.
+    size_t preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures, const std::vector<std::string>* keep = nullptr);
     // Current fitted projectile point in particle space, sampled after the view draw.
     bool projectileDrawPoint(Entity projectile, render::float3& point) const;
     bool projectileImpactPathPoint(Entity projectile, render::float3& point) const;
@@ -1100,7 +1100,8 @@ public:
     // The map's "tiles" block (null = none); takes effect at the next buildTerrain().
     void setTiles(const Json& tiles);
     bool hasTiles() const;
-    // The host starts another match on this view: sprites of the last one leave no bodies in it.
+    // The host starts another match on this view: sprites of the last one leave no bodies in it, and the pictures all of the last
+    // one did not draw (sheets of types, images of view.draw and view.draw_ground) are given back, read again when asked for.
     void forgetSprites();
     // Screen-space hit test for sprite objects (they are drawn above their ground point).
     // drawn as a 2D sprite (grounded by Rts2DView's own projected blobs / sun-shadow casters)

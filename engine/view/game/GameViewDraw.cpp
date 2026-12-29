@@ -61,8 +61,8 @@ bool GameView::muzzleWorld(Entity entity, float3 offset, float3& position) const
     return true;
 }
 
-size_t GameView::preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures) {
-    const size_t a = twoD_ ? twoD_->preload(sprites) : 0, b = overlays_->preload(pictures);
+size_t GameView::preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures, const std::vector<std::string>* keep) {
+    const size_t a = twoD_ ? twoD_->preload(sprites, keep) : 0, b = overlays_->preload(pictures);
     return std::max(a, b);
 }
 

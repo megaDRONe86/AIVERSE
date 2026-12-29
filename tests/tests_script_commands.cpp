@@ -684,23 +684,28 @@ view.on_frame(function()
   helped = view.preload{ sprites = { "sprites/a.png", "sprites/b.png" }, pictures = { "ui/c.png" } }
   assert(helped == 3)
  elseif frame == 2 then assert(view.preload{ pictures = { "ui/d.png" } } == 0)     -- no host: nothing is loaded
- elseif frame == 3 then view.preload{ sprites = { "sprites/a.png", {} } } end
+ elseif frame == 3 then view.preload{ sprites = { "sprites/a.png" }, keep = { "sprites/b.png" } }
+ elseif frame == 4 then view.preload{ sprites = { "sprites/a.png", {} } } end
 end)
 )LUA"));
     rules.set("$scriptSources", sources);
     Json map = Json::parse(flatMap(8,8,""));
     Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
     game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
-    std::vector<std::string> sprites, pictures; int calls = 0;
-    view.setPreloader([&](const std::vector<std::string>& a, const std::vector<std::string>& b) {
-        sprites = a; pictures = b; ++calls; return size_t(3); });
+    std::vector<std::string> sprites, pictures, stay; int calls = 0; bool complete = false;
+    const auto host = [&](const std::vector<std::string>& a, const std::vector<std::string>& b, const std::vector<std::string>* keep) {
+        sprites = a; pictures = b; complete = keep; if (keep) stay = *keep; ++calls; return size_t(3); };
+    view.setPreloader(host);
     view.update(sim, 1.f / 60);
-    CHECK(calls == 1 && sprites == std::vector<std::string>({"sprites/a.png", "sprites/b.png"}) && pictures == std::vector<std::string>{"ui/c.png"});
+    CHECK(calls == 1 && !complete && sprites == std::vector<std::string>({"sprites/a.png", "sprites/b.png"}) && pictures == std::vector<std::string>{"ui/c.png"});
     view.setPreloader({});
     view.update(sim, 1.f / 60);
     CHECK(calls == 1 && view.log().empty());
+    view.setPreloader(host);
     view.update(sim, 1.f / 60);
-    CHECK(view.log().size() == 1 && view.log()[0].error && view.log()[0].text.find("view.preload: sprites") != std::string::npos);
+    CHECK(calls == 2 && complete && stay == std::vector<std::string>{"sprites/b.png"} && view.log().empty());
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 2 && view.log().size() == 1 && view.log()[0].error && view.log()[0].text.find("view.preload: sprites") != std::string::npos);
 }
 TEST(view_visual_position_follows_presented_unit) {
     Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/follow.lua"]})");
@@ -1913,6 +1918,76 @@ TEST(texture_cache_swap_transfers_gpu_owner_without_invalidating_handles) {
     first.shutdown();
     second.shutdown();
     CHECK(dev.destroyedTextures==2);
+}
+
+TEST(texture_cache_gives_back_what_no_period_asked_for) {
+    for (const char* f : {"one.png", "two.png", "three.png"}) platform::testContent()[f] = atlas::encodePng(atlasTestImage(8, 8, 0, 0, 8, 8, 3, true));
+    fogfaulttest::Device dev;
+    render::TextureCache cache; cache.init(dev);
+    cache.setPeriod(render::TextureCache::kAlways);
+    const auto always = cache.resolve("three.png", false, "");
+    cache.setPeriod(1);
+    const auto one = cache.resolve("one.png", false, ""), two = cache.resolve("two.png", false, ""), sprite = cache.resolveSprite("two.png", true, "", 4, 4);
+    const auto made = cache.addGenerated("made", 2, 2, std::vector<uint32_t>(4, 0xffffffffu), false);
+    CHECK(!cache.resolve("missing.png", false, "").valid());
+    CHECK(one.valid() && two.valid() && sprite.valid() && made.valid() && always.valid() && two.tex.id != sprite.tex.id);
+    cache.setPeriod(2);
+    CHECK(cache.resolve("one.png", false, "").tex.id == one.tex.id && cache.resolve("three.png", false, "").tex.id == always.tex.id);
+    CHECK(cache.forget(1) == 0 && dev.destroyedTextures == 0);   // everything was asked for in the first or the second
+    CHECK(cache.forget(2, {sprite.tex}) == 1 && dev.destroyedTextures == 1);
+    CHECK(cache.holds(one.tex) && !cache.holds(two.tex) && cache.holds(sprite.tex) && cache.holds(made.tex) && cache.holds(always.tex));
+    CHECK(cache.forget(2) == 1 && !cache.holds(sprite.tex));     // one entry of two names (the sheet itself, its frame grid): one texture
+    CHECK(cache.forget(3) == 1 && !cache.holds(one.tex) && cache.holds(made.tex) && cache.holds(always.tex));
+    const auto again = cache.resolve("two.png", false, "");
+    CHECK(again.valid() && cache.holds(again.tex) && dev.destroyedTextures == 3);
+    cache.shutdown();
+    CHECK(dev.destroyedTextures == 6);
+}
+
+TEST(sprite_sheets_of_a_match_before_the_last_are_given_back) {
+    for (const char* f : {"walker.png", "house.png", "roof.png"}) platform::testContent()[f] = atlas::encodePng(atlasTestImage(80, 80, 0, 0, 80, 80, 3, true));
+    game::Rules R = game::loadRules(Json::parse(R"({"types":{
+      "walker":{"health":{"max":10},"sprite":{"sheet":"walker.png","frame":[10,10],"size":[2,2]}},
+      "house":{"health":{"max":10},"sprite":{"sheet":"house.png","frame":[10,10],"size":[4,4],
+        "head":{"sheet":"roof.png","frame":[10,10],"facings":8,"size":[2,2],"at":[0.5,0.25],"turn":90}}}}})"));
+    fogfaulttest::Device dev;
+    render::Renderer3D renderer; CHECK(renderer.init(dev));
+    game::Rts2DView view; CHECK(view.init(dev, R, ""));
+    const uint16_t walker = uint16_t(R.findType("walker")), house = uint16_t(R.findType("house"));
+    render::Camera camera; camera.target = {8, 0, 8}; camera.distance = 40; camera.pitch = 1.3f; camera.yaw = 0;
+    renderer.beginScene(camera, 320, 240);
+    game::MapGrid grid; grid.init(16, 16);
+    double time = 0;
+    const auto frame = [&](std::initializer_list<uint16_t> types) {
+        view.beginFrame(camera, time += .1, renderer, nullptr, 0);
+        uint32_t index = 1;
+        for (const uint16_t t : types) {
+            game::SceneObject o; o.type = t; o.owner = 1; o.entity = Entity{index++, 1}; o.pos = {float(index) * 3, 0, 6}; o.facing = {1, 0, 0};
+            view.addObject(o, 0);
+        }
+        view.endFrame(grid);
+    };
+    const auto drawn = [&](uint16_t t) { return view.look(t).valid && view.look(t).tex.valid() && (!view.look(t).head || view.look(t).head->tex.valid()); };
+    frame({walker, house});
+    view.forgetObjects(); frame({walker});   // the second match: the first one drew both
+    CHECK(drawn(walker) && drawn(house) && dev.destroyedTextures == 0);
+    const uint32_t kept = view.look(walker).tex.tex.id;
+    view.forgetObjects(); frame({walker});   // the third: no house in the second one
+    CHECK(dev.destroyedTextures == 2 && !view.look(house).tex.valid() && !view.look(house).head->tex.valid());
+    CHECK(view.hasSprite(house) && view.look(walker).tex.tex.id == kept);
+    frame({walker, house});                  // and here is one again: body and head
+    CHECK(drawn(house) && dev.destroyedTextures == 2);
+    view.forgetObjects();                    // a script that knows all this match needs: what it does not name goes at once, what it does stays
+    const std::vector<std::string> keep{"house.png"};
+    view.preload({"roof.png"}, &keep);
+    CHECK(dev.destroyedTextures == 3 && !view.look(walker).tex.valid() && drawn(house));
+    frame({walker, house});
+    CHECK(drawn(walker) && drawn(house) && dev.destroyedTextures == 3);
+    view.forgetObjects(); frame({});
+    view.forgetObjects(); frame({});         // two matches later both are gone, and the view can be shut down
+    CHECK(dev.destroyedTextures == 6 && view.hasSprite(walker));
+    view.shutdown(dev);
+    renderer.shutdown();
 }
 
 TEST(road_view_staged_rebuild_preserves_old_gpu_and_wheel_surface_on_failure) {
