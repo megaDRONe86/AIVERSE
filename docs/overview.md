@@ -722,7 +722,8 @@ On-screen keyboard: `platform::startTextInput(area)` / `stopTextInput()` open an
 mobile browsers (on desktop they do nothing). Text arrives as `Char` events in any language, Backspace/Enter as
 `KeyDown`/`KeyUp`; `softKeyboardHeight()` and the `KeyboardChanged` event report how much of the screen is covered
 at the bottom, and `TextInputEnded` reports that the user closed the keyboard. The UI (`UiLayer`) calls this itself on
-focus in `<input type="text|password|search|email|number">` and `<textarea>`.
+focus in `<input type="text|password|search|email|number">` and `<textarea>`. A tap in the field brings back a keyboard
+that was put away; on Android the system is asked several times until it is there.
 
 Other mobile and browser features in `Platform.h`:
 - `safeAreaInsets()` — insets for the camera notch, rounded corners, the home indicator and system bars

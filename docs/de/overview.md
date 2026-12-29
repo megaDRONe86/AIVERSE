@@ -557,7 +557,8 @@ Bildschirmtastatur: `platform::startTextInput(area)` / `stopTextInput()` öffnen
 mobilen Browsern (auf dem Desktop tun sie nichts). Text kommt als `Char`-Ereignisse in jeder Sprache, Backspace/Enter als
 `KeyDown`/`KeyUp`; `softKeyboardHeight()` und das Ereignis `KeyboardChanged` melden, wie viel vom Bildschirm unten verdeckt
 ist, `TextInputEnded`, dass der Nutzer die Tastatur selbst geschlossen hat. Die UI (`UiLayer`) ruft das bei Fokus in
-`<input type="text|password|search|email|number">` und `<textarea>` selbst auf.
+`<input type="text|password|search|email|number">` und `<textarea>` selbst auf. Ein Tipp in das Feld holt eine geschlossene
+Tastatur zurück; unter Android wird das System mehrmals gefragt, bis sie da ist.
 
 Weitere Funktionen für Mobilgeräte und Browser in `Platform.h`:
 - `safeAreaInsets()` — Abstände für Kameraaussparung, abgerundete Ecken, Home-Indikator und Systemleisten (iOS, Android,

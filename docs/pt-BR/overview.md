@@ -553,7 +553,8 @@ Teclado na tela: `platform::startTextInput(area)` / `stopTextInput()` o abrem e 
 móveis (no desktop não fazem nada). O texto chega como eventos `Char` em qualquer idioma, Backspace/Enter como
 `KeyDown`/`KeyUp`; `softKeyboardHeight()` e o evento `KeyboardChanged` informam quanto da tela está coberto embaixo, e
 `TextInputEnded`, que o usuário fechou o teclado. A interface (`UiLayer`) chama isso sozinha ao focar
-`<input type="text|password|search|email|number">` e `<textarea>`.
+`<input type="text|password|search|email|number">` e `<textarea>`. Um toque no campo traz de volta um teclado fechado;
+no Android o sistema é solicitado várias vezes até que ele apareça.
 
 Outros recursos para mobile e navegador em `Platform.h`:
 - `safeAreaInsets()` — margens para o recorte da câmera, cantos arredondados, indicador de início e barras do sistema (iOS,

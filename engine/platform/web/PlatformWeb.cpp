@@ -45,7 +45,7 @@ EM_JS(void, aiverse_web_text_input, (int show, float x, float y, float w, float 
         };
         el.addEventListener('input', function (e) { if (!e.isComposing) flush(); });
         el.addEventListener('compositionend', flush);
-        el.addEventListener('blur', function () { if (R.active) { R.active = false; _aiverse_web_ended(); } });
+        el.addEventListener('blur', function () { if (R.active && !R.again) { R.active = false; _aiverse_web_ended(); } });
         var vv = window.visualViewport;
         var report = function () {
             var covered = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
@@ -62,7 +62,9 @@ EM_JS(void, aiverse_web_text_input, (int show, float x, float y, float w, float 
         s.left = (r.left + x) + 'px'; s.top = (r.top + y) + 'px';
         s.width = Math.max(1, w) + 'px'; s.height = Math.max(1, h) + 'px';
         R.active = true;
-        if (document.activeElement !== R.el) { R.el.focus({preventScroll: true}); R.sentinel(); }
+        // It has the focus already and is asked for again: Back on Android puts the keyboard away and leaves the focus, and only a new focus brings it back.
+        if (document.activeElement === R.el) { R.again = true; R.el.blur(); R.again = false; }
+        R.el.focus({preventScroll: true}); R.sentinel();
     } else if (!show && R.active) {
         R.active = false;
         R.el.blur();

@@ -488,7 +488,7 @@ Web 构建中的命令行参数通过 URL 传入：`index.html?map=0&spectate` =
 屏幕键盘：`platform::startTextInput(area)` / `stopTextInput()` 在 iOS、Android 和移动浏览器上打开和关闭键盘（在桌面上不做任何事）。
 文本以任意语言的 `Char` 事件到达，退格/回车以 `KeyDown`/`KeyUp` 到达；`softKeyboardHeight()` 和 `KeyboardChanged` 事件告知屏幕底部被
 遮挡了多少，`TextInputEnded` 表示用户自己关闭了键盘。界面（`UiLayer`）在 `<input type="text|password|search|email|number">` 和
-`<textarea>` 获得焦点时会自动调用这些接口。
+`<textarea>` 获得焦点时会自动调用这些接口。点按输入框会重新打开已关闭的键盘；在 Android 上会多次向系统请求，直到键盘出现。
 
 `Platform.h` 中面向移动端和浏览器的其他功能：
 - `safeAreaInsets()` —— 为摄像头刘海、圆角、主屏幕指示条和系统栏留出的边距（iOS、Android、移动版 Safari/Chrome；桌面为 0，在带刘海的

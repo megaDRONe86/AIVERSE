@@ -141,7 +141,7 @@ private:
     bool processEvent(const platform::Event& e);
     bool moveTouchScroll(float dx, float dy);
     void stepTouchScroll();
-    // Opens/closes the on-screen keyboard to follow the focused text field (platform::startTextInput).
+    // Opens/closes the on-screen keyboard to follow the focused text field (platform::startTextInput); a tap on that field asks for it again.
     void syncTextInput();
     std::unique_ptr<Impl> impl_;
 };

@@ -132,6 +132,8 @@ bool isFullscreen();
 // (web places its hidden input there, so the browser doesn't scroll or zoom).
 // Web: call it while handling the touch/mouse event that focused the field — mobile browsers open
 // the keyboard only inside a user gesture.
+// Called again for the same field (UiLayer does so when it is tapped and softKeyboardHeight() is 0) it
+// brings back a keyboard that was put away. Android asks the system several times until it is there.
 struct TextInputArea { float x = 0, y = 0, w = 0, h = 0; };
 void startTextInput(const TextInputArea& area = {});
 void stopTextInput();
