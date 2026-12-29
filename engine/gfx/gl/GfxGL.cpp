@@ -2860,9 +2860,9 @@ public:
             else { glEnable(GL_CULL_FACE); glCullFace(cull == 1 ? GL_BACK : GL_FRONT); glFrontFace(GL_CCW); }
             gl_.cull = cull;
         }
-        const int depthTest = d.depthTest ? 1 : 0;
+        const int depthTest = d.depthTest ? (d.depthFarther ? 2 : 1) : 0;
         if (!known || gl_.depthTest != depthTest) {
-            if (depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
+            if (depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(depthTest == 2 ? GL_GREATER : GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
             gl_.depthTest = depthTest;
         }
         const int depthWrite = d.depthWrite ? 1 : 0;

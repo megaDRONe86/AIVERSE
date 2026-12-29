@@ -117,7 +117,7 @@ inline bool equivalentStaticRenderPacketDraw(const ModelDraw& a,
         a.flags == b.flags && a.variant == b.variant &&
         a.flash == b.flash && a.flashColor == b.flashColor && a.teamGlow == b.teamGlow &&
         a.dissolve == b.dissolve && a.debugLodLevel == b.debugLodLevel &&
-        eq4(a.tint, b.tint) && eq4(a.outline, b.outline) &&
+        eq4(a.tint, b.tint) && eq4(a.outline, b.outline) && eq4(a.behind, b.behind) &&
         eq3(a.team, b.team) &&
         g.clusters == h.clusters && g.occlusion == h.occlusion &&
         g.occluder == h.occluder && g.shadowClusters == h.shadowClusters &&

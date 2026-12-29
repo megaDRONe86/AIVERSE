@@ -35,6 +35,12 @@ struct DirectControlStickConfig {
     float flickTime = 0.12f;              // ... within this many seconds
     float flickCone = 45;                 // degrees between the jab and where the stick pointed
     float flickPull = 0;                  // a strong pull this many radii away from the base counts as well (0: off)
+    // "doubleTap": two short taps in the stick's area, one right after the other, tap the button of this ability. The
+    // second touch goes on to be the stick, so nobody has to lift the finger again to fly on.
+    std::string doubleTapAbility;         // empty: off
+    float doubleTapPress = 0.2f;          // the first touch is a tap when it is not longer than this (seconds)
+    float doubleTapTime = 0.3f;           // ... and the second one comes within this many seconds after it
+    float doubleTapSlack = 0.35f;         // how far a tap may drift, and the second may be away: fraction of the radius, the second gets twice that
 };
 
 struct DirectControlButtonConfig {
@@ -231,6 +237,9 @@ public:
 
 private:
     void stickFlick();                      // the move stick's flick gesture -> a tap of its ability button
+    void tapAbility(const std::string& ability);   // a tap of the first shown button with this ability
+    // "doubleTap" of the move stick: where and when it was touched, and when a short tap ended (-1: none)
+    float tapDownAt_ = -1, tapUpAt_ = -1, tapX_ = 0, tapY_ = 0, tapDrift_ = 0;
     void buttonCenter(size_t i, float screenW, float screenH, float& x, float& y) const;
     DirectControlControlConfig cfg_;
     DirectControlRules rules_;

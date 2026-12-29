@@ -746,7 +746,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
             for (int i = 0; i < n; ++i) { lua_pushnumber(L, cur.v[at + i]); lua_rawseti(L, -2, i + 1); }
             lua_setfield(L, -2, k);
         };
-        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2); vec("outline", V::kOutline, 4);
+        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2); vec("outline", V::kOutline, 4); vec("behind", V::kBehind, 4);
         lua_pushnumber(L, cur.v[V::kOpacity]); lua_setfield(L, -2, "opacity");
         lua_pushnumber(L, cur.v[V::kHitFlash]); lua_setfield(L, -2, "hit_flash");
         lua_pushnumber(L, cur.v[V::kTeamGlow]); lua_setfield(L, -2, "team_glow");
@@ -801,6 +801,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
     field("roll", V::kRoll, 1, true, -360.0f, 360.0f);
     field("offset", V::kOffset, 2, false, -1000.0f, 1000.0f);
     field("outline", V::kOutline, 4, false, 0.0f, 64.0f);
+    field("behind", V::kBehind, 4, false, 0.0f, 64.0f);
     field("haze", V::kHaze, 1, true, 0.0f, 1.0f);
     {   // corpse_age = seconds since the death on the script's clock (false: the view's own clock again)
         lua_getfield(L, 2, "corpse_age");

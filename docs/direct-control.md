@@ -181,6 +181,10 @@ stick and d-pad move the hero ([gamepad.md](gamepad.md)).
 `"follow": false` on a floating stick keeps its base where the finger landed. By default the base moves after a finger that
 runs farther than one and a half radii away, so the thumb can end up in the middle of the screen.
 
+**Double tap** (`joystick.doubleTap`, absent = off): `{"ability": "order", "press": 0.2, "time": 0.3, "slack": 0.35}`. Two short taps
+anywhere in the stick's area, the second within `time` seconds after the first, tap the button of that ability while it is shown. A touch
+longer than `press` seconds or drifting more than `slack` radii is the stick, not a tap. The second touch goes on as the stick.
+
 **Flick** (`joystick.flick`, absent = off): `{"ability": "dash", "travel": 0.5, "time": 0.12, "cone": 45}`. While the stick
 is held, a quick jab the way it already points (past the edge, back and forth, or lifted and pushed again) taps the button
 of that ability: the finger covers `travel` of the radius within `time` seconds, at most `cone` degrees off. The first push

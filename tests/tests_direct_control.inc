@@ -822,6 +822,52 @@ TEST(direct_control_aim_assist_bends_touch_aim_and_taps_fire) {
     CHECK(!plain.config().assist.any());
 }
 
+TEST(direct_control_stick_double_tap) {
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "doubleTap": {"ability": "missile"}},
+        "buttons": [{"ability": "missile", "id": "m", "anchor": [1, 1], "offset": [-10, -10], "radius": 5}]}})"), r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1;
+    auto wait = [&](float seconds) { t += seconds; in.time = t; tc.compose(in, 0); };
+    auto touch = [&](float x, float y, float held, float drift = 0) {   // press, hold, lift; returns the taps the press made
+        tc.pointerDown(1, x, y, 1000, 600, true);
+        const size_t taps = tc.takeButtonEvents().size();
+        wait(held);
+        tc.pointerMove(1, x + drift, y);
+        tc.pointerUp(1, x + drift, y);
+        return taps;
+    };
+    wait(0.1f);
+    CHECK(touch(300, 300, 0.08f) == 0);
+    wait(0.1f);
+    CHECK(tc.pointerDown(1, 310, 305, 1000, 600, true) && tc.takeButtonEvents().size() == 1);   // the second touch
+    tc.pointerMove(1, 360, 305);
+    CHECK(tc.compose(in, 0).moveMag > 0);                                                          // ... is the stick at once
+    tc.pointerUp(1, 360, 305);
+    wait(1);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 1);
+    wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);         // the third tap begins a new pair
+    wait(1);
+    CHECK(touch(300, 300, 0.4f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);          // held: not a tap
+    wait(1);
+    CHECK(touch(300, 300, 0.08f, 40) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);     // a push of the stick
+    wait(1);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.6f); CHECK(touch(300, 300, 0.08f) == 0);         // too late
+    wait(1);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(500, 300, 0.08f) == 0);         // elsewhere
+    wait(1);
+    tc.setShown("m", false);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);         // nothing to press
+}
+
 TEST(direct_control_stick_flick) {
     std::vector<std::string> ids = {"drone"};
     game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);

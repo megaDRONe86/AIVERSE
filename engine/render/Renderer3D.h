@@ -491,6 +491,9 @@ struct ModelDraw {
     const BakedSample* baked = nullptr;            // skin from Model::baked instead of nodeWorld
     float dissolve = 0;                            // 0..1: burn away (spawn, death, construction)
     float4 outline{0, 0, 0, 0};                    // rgb (linear) + width in world units; a = 0: none
+    // Silhouette where something stands well in front of the model (kSeeThroughDepth): rgb (linear) + width of its
+    // bright edge in world units; a = 0: none. Two flat draws with the outline program and a "farther" depth test.
+    float4 behind{0, 0, 0, 0};
     // Appended to preserve existing positional aggregate ModelDraw callers.
     GpuIndexedSelectionPacket gpuIndexed{};
     // Stage16.4a: one independent packet per original material/primitive.
@@ -2848,7 +2851,7 @@ private:
         float dissolve, teamGlow;
         float lodThreshold=1; bool lodInvert=false;
         float lodTintLevel=0; // LOD-levels debug view colour (selected or incoming level)
-        float4 outline;
+        float4 outline, behind;
         int32_t morph;      // offset into morphData_ (sparse weights + channels + count), -1 = none
         int16_t lmPage = -1;  // baked lightmap page (anim = uv2 scale / offset), -1 = none
         uint8_t gi = 0;       // 0 realtime ambient, 1 lightmap, 2 light probes
@@ -3148,6 +3151,8 @@ private:
     bool depthPrepassEnabled_ = false;
     bool depthPrepass_ = false;
     bool sceneSelectionOutline_ = false, selectionMaskPass_ = false;
+    uint8_t seeThrough_ = 0;   // renderModels(3) as the silhouettes behind obstacles: 1 bright edge, 2 dark body
+    static constexpr float kSeeThroughDepth = 2.4f;   // world units: what is closer to the model than this does not hide it (its own parts, the ground)
 
     std::shared_ptr<SunShadowReceiverFeedback> sunVsmReceiverFeedback_;
     std::shared_ptr<const SunVsmSecondaryDemand> sunVsmSecondaryDemand_;

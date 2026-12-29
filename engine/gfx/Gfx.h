@@ -691,6 +691,9 @@ struct PipelineDesc {
     // Requires depthTest/depthWrite/depthOnly, excludes depthEqualOnly, and
     // is only available on backends admitting persistent depth atlases.
     bool depthAlwaysWrite=false;
+    // Draw only where the target is already closer (compare GREATER): silhouettes behind obstacles.
+    // Requires depthTest without depthWrite; every backend supports it.
+    bool depthFarther=false;
 };
 
 // Default: render to the screen. With targets: render into textures (both must match in size).

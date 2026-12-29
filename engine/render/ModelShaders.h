@@ -215,6 +215,12 @@ void main() {
     probeAt(wp.xyz, v_gia, v_gibx, v_giby, v_gibz);
 #endif
     gl_Position = u_viewProj * wp;
+#if defined(OUTLINE) && !defined(SELECTION_MASK)
+    if (I.draw.w > 0.0) {   // silhouette behind obstacles: its depth is taken this far closer to the camera
+        vec4 nearer = u_viewProj * vec4(wp.xyz + normalize(u_camPos.xyz - wp.xyz) * I.draw.w, 1.0);
+        gl_Position.z = nearer.z / max(nearer.w, 0.001) * gl_Position.w;
+    }
+#endif
 }
 )");
 
@@ -364,7 +370,14 @@ void main() {
     if (texture(tex1, v_uv).a * PALETTE_BASE.a < m_misc.x) discard;
 #endif
 #endif
-    o_color = vec4(rtsEncodeScene(v_team.rgb), v_tint.a);
+    vec3 flatColor = v_team.rgb;
+#if !defined(SELECTION_MASK)
+    if (v_draw.w > 0.0 && v_draw.z <= 0.0) {   // the body of a silhouette behind obstacles: turned-away surfaces shine, so its shape can be read
+        float turned = 1.0 - abs(dot(normalize(v_nrm), normalize(u_camPos.xyz - v_wpos)));
+        flatColor *= 0.7 + 3.0 * turned * turned;
+    }
+#endif
+    o_color = vec4(rtsEncodeScene(flatColor), v_tint.a);
 #else
     float edge = 0.0;
 #if !defined(AIVERSE_OPAQUE_UNLIT)
@@ -1102,6 +1115,12 @@ vertex VOut vs_main(VERTEX_ARGS) {
     probeAt(gi, tex8, wp.xyz, o.gia, o.gibx, o.giby, o.gibz);
 #endif
     o.pos = f.viewProj * wp;
+#if defined(OUTLINE) && !defined(SELECTION_MASK)
+    if (I.draw.w > 0.0) {   // silhouette behind obstacles: its depth is taken this far closer to the camera
+        const float4 nearer = f.viewProj * float4(wp.xyz + normalize(f.camPos.xyz - wp.xyz) * I.draw.w, 1.0);
+        o.pos.z = nearer.z / max(nearer.w, 0.001) * o.pos.w;
+    }
+#endif
     return o;
 }
 #if defined(AIVERSE_MESH_STAGE)
@@ -1429,7 +1448,14 @@ fragment float4 fs_main(
         discard_fragment();
 #endif
 #endif
-    return float4(rtsEncodeScene(in.team.rgb), in.tint.a);
+    float3 flatColor = in.team.rgb;
+#if !defined(SELECTION_MASK)
+    if (in.draw.w > 0.0 && in.draw.z <= 0.0) {   // the body of a silhouette behind obstacles: turned-away surfaces shine, so its shape can be read
+        float turned = 1.0 - abs(dot(normalize(in.nrm), normalize(f.camPos.xyz - in.wpos)));
+        flatColor *= 0.7 + 3.0 * turned * turned;
+    }
+#endif
+    return float4(rtsEncodeScene(flatColor), in.tint.a);
 #else
     float edge = 0.0;
 #if !defined(AIVERSE_OPAQUE_UNLIT)

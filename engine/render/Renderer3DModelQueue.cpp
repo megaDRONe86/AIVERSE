@@ -840,7 +840,7 @@ void Renderer3D::drawModelImpl(const ModelDraw& d,bool captureVsm) {
             it.mat = &mats[size_t(materialIndex)];
             it.vertexOverride = customVertexStream ? d.vertexOverride : gfx::BufferHandle{};
             it.tint = d.tint; it.team = d.team; it.flash = d.flash; it.flashColor = d.flashColor; it.flags = d.flags | (mats[size_t(std::clamp(mi, 0, int(mats.size()) - 1))].transparent ? uint32_t(kDrawTransparent) : 0u);
-            it.dissolve = d.dissolve; it.teamGlow = d.teamGlow; it.outline = d.outline;
+            it.dissolve = d.dissolve; it.teamGlow = d.teamGlow; it.outline = d.outline; it.behind = d.behind;
             it.rigid = rigid;
             it.sunVsmCertifiedVertexStream=certifiedVsmStream&&
                 ((node.skin<0&&p.jointPalette.empty())||

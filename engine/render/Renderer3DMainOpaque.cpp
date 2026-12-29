@@ -104,7 +104,7 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
                 item.motionPersistentId==first.motionPersistentId&&
                 item.motionNodeIndex==first.motionNodeIndex&&item.model==first.model&&
                 item.inView&&item.rigid&&!item.gpuIndexed.valid()&&
-                item.model&&!item.model->hasPortableImageAlias()&&item.outline.w==0.f&&
+                item.model&&!item.model->hasPortableImageAlias()&&item.outline.w==0.f&&item.behind.w==0.f&&
                 item.mat&&item.mat->alpha==AlphaMode::Opaque&&!item.mat->transparent&&
                 item.tint.w>=.99f&&!(item.flags&kDrawTransparent)&&
                 macro::sameTemporalTransform(item.world,first.world)&&
@@ -445,6 +445,10 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
                 [](const ModelItem& item){return item.inView&&item.outline.w>0.f;}))
             macroSelectedCommands_.block(macro::SelectedOpaqueBlocker::Outline);
         renderModels(3); // legacy game outline; editor uses a depth-tested mask
+    }
+    if (!studioDebugMode_ && std::any_of(modelItems_.begin(), modelItems_.end(), [](const ModelItem& i) { return i.inView && i.behind.w > 0; })) {
+        for (uint8_t part : {1, 2}) { seeThrough_ = part; renderModels(3); }   // the dark body goes over the bright edge
+        seeThrough_ = 0;
     }
     if (capture) {
         section("main.captureReplay");

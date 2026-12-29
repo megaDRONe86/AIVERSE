@@ -44,6 +44,12 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
         const float pull = float(f["pull"].toDouble(c.flickPull));
         c.flickPull = pull > 0 ? std::clamp(pull, 1.1f, 4.0f) : 0;
     }
+    if (const Json& d = j["doubleTap"]; d.isObject()) {
+        c.doubleTapAbility = d.getStr("ability", c.doubleTapAbility);
+        c.doubleTapPress = std::clamp(float(d["press"].toDouble(c.doubleTapPress)), 0.05f, 0.5f);
+        c.doubleTapTime = std::clamp(float(d["time"].toDouble(c.doubleTapTime)), 0.05f, 0.8f);
+        c.doubleTapSlack = std::clamp(float(d["slack"].toDouble(c.doubleTapSlack)), 0.05f, 2.0f);
+    }
     return c;
 }
 // Screen vector (x right, y down) -> world ground direction for a camera with this yaw (Camera: the camera
@@ -302,7 +308,17 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
         buttonDown(b);
         return true;
     }
-    if (move_.begin(id, x, y, W, H)) { stickFlick(); return true; }
+    if (move_.begin(id, x, y, W, H)) {
+        if (const auto& c = cfg_.move; !c.doubleTapAbility.empty()) {
+            const bool second = tapUpAt_ >= 0 && clock_ - tapUpAt_ <= c.doubleTapTime && std::hypot(x - tapX_, y - tapY_) <= c.radius * c.doubleTapSlack * 2;
+            tapUpAt_ = -1;
+            tapDownAt_ = second ? -1 : clock_;   // the second tap is not the first one of another pair
+            tapX_ = x; tapY_ = y; tapDrift_ = 0;
+            if (second) tapAbility(c.doubleTapAbility);
+        }
+        stickFlick();
+        return true;
+    }
     if (!aim_.begin(id, x, y, W, H)) return false;
     aimDownAt_ = clock_;
     aimMaxDefl_ = aim_.rawDeflection();
@@ -312,6 +328,7 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
 bool DirectControls::pointerMove(int64_t id, float x, float y) {
     if (!active()) return false;
     bool used = move_.move(id, x, y);
+    if (used) tapDrift_ = std::max(tapDrift_, std::hypot(x - tapX_, y - tapY_));
     if (used) stickFlick();
     if (!used && aim_.move(id, x, y)) { used = true; aimMaxDefl_ = std::max(aimMaxDefl_, aim_.rawDeflection()); }
     for (size_t i = 0; i < buttonPointers_.size(); ++i)
@@ -322,6 +339,11 @@ bool DirectControls::pointerMove(int64_t id, float x, float y) {
 bool DirectControls::pointerUp(int64_t id, float x, float y) {
     if (!active()) return false;
     bool used = move_.end(id);
+    if (used && tapDownAt_ >= 0) {
+        const auto& c = cfg_.move;
+        tapUpAt_ = clock_ - tapDownAt_ <= c.doubleTapPress && std::max(tapDrift_, std::hypot(x - tapX_, y - tapY_)) <= c.radius * c.doubleTapSlack ? clock_ : -1;
+        tapDownAt_ = -1;
+    }
     if (!used && aim_.end(id)) {
         used = true;
         // a short tap that barely moved the stick: shoot at the nearest target (aim assist)
@@ -338,7 +360,7 @@ bool DirectControls::pointerUp(int64_t id, float x, float y) {
 }
 
 void DirectControls::pointerLost(int64_t id) {
-    move_.end(id);
+    if (move_.end(id)) tapDownAt_ = tapUpAt_ = -1;
     aim_.end(id);
     for (size_t i = 0; i < buttonPointers_.size(); ++i) {
         if (buttonPointers_[i] != id) continue;
@@ -359,8 +381,17 @@ void DirectControls::stickFlick() {
         }
 }
 
+void DirectControls::tapAbility(const std::string& ability) {
+    for (size_t i = 0; i < cfg_.buttons.size(); ++i)
+        if (cfg_.buttons[i].ability == ability && shown(i)) {
+            events_.push_back({int(i), direct_control::Phase::Tap, false, 0, 0});
+            return;
+        }
+}
+
 void DirectControls::cancelAll() {
     move_.cancel();
+    tapDownAt_ = tapUpAt_ = -1;
     aim_.cancel();
     for (size_t i = 0; i < buttonPointers_.size(); ++i)   // held aim / hold buttons: nothing is cast
         if ((buttonPointers_[i] >= 0 || keyHeld_[i]) && cfg_.buttons[i].mode != DirectControlButtonConfig::Mode::Tap)

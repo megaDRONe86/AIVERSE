@@ -352,7 +352,7 @@ gfx::PipelineHandle Renderer3D::modelPipeline(const ModelItem& it, int phase, bo
        instancePalette||forcedMacroMode<0||forcedMacroMode>4))return {};
     const uint8_t particleSide=phase==1?it.particleSide:0;
     const bool shadow = phase == 0, outline = phase == 3, depthAfter = phase == 4;
-    const bool maskPass = outline && selectionMaskPass_;
+    const bool maskPass = outline && selectionMaskPass_, behind = outline && seeThrough_ && !maskPass;
     const bool skinned = it.joints >= 0, baked = it.baked, morph = it.morph >= 0;
     const bool materialPalette = phase == 1 && (it.paletteMaterials || instancePalette);
     const bool lodFade = it.lodThreshold<1 || it.lodInvert ||
@@ -361,7 +361,7 @@ gfx::PipelineHandle Renderer3D::modelPipeline(const ModelItem& it, int phase, bo
     // legacy inflated-hull pass intentionally remains a solid silhouette.
     const bool mask = (!outline || maskPass) && it.mat->alpha == AlphaMode::Mask;
     const bool normalMap = phase != 0 && !outline && it.mat->normalTex >= 0 && matQuality_ != MaterialQuality::Low;
-    const bool blend = (outline && !maskPass) || (!outline && !shadow && !depthAfter &&
+    const bool blend = (outline && !maskPass && !behind) || (!outline && !shadow && !depthAfter &&
         (alphaBlended(it.mat->alpha) || it.tint.w < 0.99f || transparentItem(it.flags)));
     const bool twoSided = !outline && it.mat->doubleSided;
     const bool giPhase = phase == 1 || phase == 2;
@@ -596,7 +596,7 @@ gfx::PipelineHandle Renderer3D::modelPipeline(const ModelItem& it, int phase, bo
                                (lightmap ? kKeyLightmap : 0u) | (probes ? kKeyProbes : 0u) | (lodFade ? kKeyLodFade : 0u) | (materialPalette ? kKeyMaterialPalette : 0u) | (dynamicGi ? kKeyDynamicGi : 0u);
     const bool fadeDepth = blend && !outline && !alphaBlended(it.mat->alpha) && (it.flags & kDrawFadeDepth) && !transparentItem(it.flags);
     const uint32_t pipeKey = shaderKey | (blend ? 16u : 0u) | (twoSided ? 32u : 0u) |
-        (fadeDepth ? 64u : 0u) | (depthAfter ? 1024u : 0u) | (maskPass ? (1u << 29) : 0u);
+        (fadeDepth ? 64u : 0u) | (depthAfter || behind ? 1024u : 0u) | (maskPass ? (1u << 29) : 0u);   // 1024 with the outline key: behind
 
     const uint8_t gbufferKey=gbufferMrt|uint8_t(aoReplayExecuting_&&phase==1?0x80u:0u)|uint8_t(depthPrepass_&&phase==1?0x40u:0u);
     const auto pattern=it.mat->macro.appearance.pattern;
@@ -968,13 +968,14 @@ gfx::PipelineHandle Renderer3D::modelPipeline(const ModelItem& it, int phase, bo
         pd.stride = sizeof(ModelVertex);
         pd.indexType = gfx::IndexType::UInt32;
         pd.cull = maskPass ? (it.mat->doubleSided ? gfx::CullMode::None : gfx::CullMode::Back) :
-                  outline ? gfx::CullMode::Front : twoSided ? gfx::CullMode::None : gfx::CullMode::Back;
+                  outline && !behind ? gfx::CullMode::Front : behind ? gfx::CullMode::Back : twoSided ? gfx::CullMode::None : gfx::CullMode::Back;
         if (maskPass) {
             pd.depthWrite=false;
             // A separately compiled mask VS can round coplanar depth by an
             // ulp. Bias only this read-only replay to avoid internal holes.
             pd.depthBiasConstant=-1.f;pd.depthBiasSlope=-1.f;
         }
+        if (behind) { pd.depthWrite = false; pd.depthFarther = true; }
         if (shadow) {
             pd.depthOnly = true;
             pd.depthBiasConstant = 2.0f; pd.depthBiasSlope = 2.5f;
@@ -991,7 +992,7 @@ gfx::PipelineHandle Renderer3D::modelPipeline(const ModelItem& it, int phase, bo
             pd.colorWrite = false;
             pd.depthBiasConstant = 2.0f; pd.depthBiasSlope = 1.0f;
         }
-        pd.label = shadow ? "model shadow" : outline ? "model outline" : depthAfter ? "model depth" : "model";
+        pd.label = shadow ? "model shadow" : behind ? "model behind" : outline ? "model outline" : depthAfter ? "model depth" : "model";
         if (gbufferMrt) {
             pd.colorFormat = gfx::PixelFormat::RGBA16F;
             pd.colorAttachmentCount = (gbufferMrt == 2 || gbufferMrt >= 4) ? 4 : gbufferMrt == 3 ? 3 : 2;
@@ -1111,7 +1112,7 @@ Renderer3D::warmModelPipelinesChecked(
                             item.flags=kDrawFadeDepth;warm(item,phase,instanced);
                             item.tint.w=1;item.flags=0;
                         }
-                        if(forms.outline)warm(item,3,instanced);
+                        if(forms.outline){warm(item,3,instanced);seeThrough_=1;warm(item,3,instanced);seeThrough_=0;}
                         warm(item,4,instanced);
                     }
                     if(phase==1 && palette){item.paletteMaterials=&mats;warm(item,phase,instanced);}

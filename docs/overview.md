@@ -451,7 +451,8 @@ Menu and HUD strings are in `engine/assets/lang/` (currently English and Russian
 ```
 
 The language is chosen as follows: the player's choice in the menu (remembered) → the system language → the game's
-source language. For testing: `--lang ru`, `AIVERSE_LANG=ru`, the pseudo-language `--lang qps` (all strings distorted
+source language. `"languageMatch": "first"` counts only the first system language: a player whose phone is in any other
+language gets the source language even when an offered one stands further down their list (default `"any"`). For testing: `--lang ru`, `AIVERSE_LANG=ru`, the pseudo-language `--lang qps` (all strings distorted
 and longer — untranslated text and overflow are obvious). Plural forms follow CLDR
 ("1 second / 2 seconds / 5 seconds"). More: `engine/i18n/README.md`.
 
