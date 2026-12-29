@@ -20,6 +20,15 @@ Evidence:
   at once, comes late, does not hear the first two askings, puts the keyboard away in the moment it came (early and late), does so every time, never brings one,
   is closed while it is still asked, is closed and opened in one moment.
 
+- Android 14 emulator (API 34, x86_64, everything in software), an external data project on `7cc6eb301`: after a cold start the window with the field opens, the
+  keyboard comes by itself and stays, the letters are in the field; the same for a second window with a field. Put away with Back it stays away (42 s watched), a tap
+  on the field brings it back; it goes with the window and comes when that is opened again. With the process of the input method stopped right before: there after 16
+  to 30 s. The log holds 11 calls of `showSoftInput` in the first 6 s, most of them in pairs: from the second asking on the `WindowInsetsController` makes one of its
+  own. No harm seen.
+- Web release build in Chromium with touch, 390x823: the hidden input has the focus within the tap that opens the window; a tap on the field that has it lets go and
+  takes it back within the same tap; typed letters are in the field before and after.
+- The project's own gate is green on this engine.
+
 GPU-TWIN and SIMD: exempt, a few calls of the system per tap.
-Not run: a real phone (the one that showed it is not here), the emulator with this change, the Mac quick gate, iOS.
-Next step: the emulator with an x86_64 build, a web build in a browser with touch, the game's own gate, then one squash into `main`.
+Not run: a real phone (the one that showed it is not here), Safari, the Mac quick gate, iOS.
+Next step: a real phone with the project's next version, then one squash into `main`.
