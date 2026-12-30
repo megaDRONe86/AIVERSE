@@ -110,7 +110,7 @@ void setConsent(const Consent& c) {
               .set("step_index", json::Value::number(int64_t(m.sequence)))
               .set("detail", json::Value::number(int64_t(m.detail)))
               .set("exit_reason", json::Value::number(int64_t(reason)));
-        analytics::event(previous ? "startup_previous" : "startup_stage", json::dump(fields));
+        analytics::diagnostic(previous ? "startup_previous" : "startup_stage", json::dump(fields));
         if (previous || m.stage == "screen_present" || m.stage == "screen_error" || m.stage == "egl_terminal")
             analytics::flush();
     };
