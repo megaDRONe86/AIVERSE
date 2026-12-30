@@ -15,13 +15,15 @@
 
 namespace aiverse::client {
 namespace {
-bool warmDuringLoad(float radius) {
+// `waits`: the project keeps the loading screen for its programs (game.json loading.shaderWait). Without either a native
+// build made every model program at its first draw: the first enemy, find or shot of a match froze the picture.
+bool warmDuringLoad(float radius, bool waits) {
 #if defined(__EMSCRIPTEN__)
     // A non-streaming Web build also needs to submit programs before the first map draw.
-    (void)radius;
+    (void)radius; (void)waits;
     return true;
 #else
-    return radius > 0;
+    return radius > 0 || waits;
 #endif
 }
 uint16_t appearanceType(const game::SceneObject& o,const game::Rules& rules) {
@@ -186,23 +188,32 @@ void GameClient::beginMapLoading() {
     backgroundTypes_.clear(); backgroundType_ = -1;
     view_->setStreamingTypes(initialAssetRadius_ > 0 && !planet());
     std::vector<bool> near(rules_.types.size(), false), present(rules_.types.size(), false);
+    // The camera is fixed throughout this synchronous scan. Project its four
+    // corners once, and only measure an object's distance if it can affect a queue.
+    const bool global = bool(planet());
+    const float visible = visibleRadius(cam_);
+    const float initial = std::max(initialAssetRadius_, visible + 12.0f);
     for (const auto& o : scene_->objects) {
         const auto type=appearanceType(o,rules_);
         if(type>=near.size())continue;
         present[type] = true;
-        if (initialAssetRadius_ <= 0 || planet() || assetDistance(o) <= assetRadius()) near[type] = true;
-        if (planet() || assetDistance(o) <= visibleRadius(cam_)) firstViewTypes_[type] = true;
+        if (global || initialAssetRadius_ <= 0) near[type] = true;
+        if (global) firstViewTypes_[type] = true;
+        if (near[type] && firstViewTypes_[type]) continue;
+        const float distance = assetDistance(o);
+        if (distance <= initial) near[type] = true;
+        if (distance <= visible) firstViewTypes_[type] = true;
     }
     sim_->world().each<Unit>([&](Entity, Unit& u) { if (u.type < present.size()) present[u.type] = firstViewTypes_[u.type] = true; });
     // Types from nearby dynamic spawners must be ready before their first simulation tick.
     for (const auto& id : manifest_["loading"]["warmTypes"].items()) for(size_t type=0;type<rules_.types.size();++type)
         if(rules_.types[type].id==id.str()) near[type]=present[type]=firstViewTypes_[type]=true;
     for (size_t type = 0; type < present.size(); ++type) if (present[type]) {
-        const bool required=initialAssetRadius_ <= 0 || planet() || near[type];
+        const bool required=initialAssetRadius_ <= 0 || global || near[type];
         if (!view_->typeLoaded(uint16_t(type))) {
             if (required) loadingTypes_.push_back(uint16_t(type));
             else backgroundTypes_.push_back(uint16_t(type));
-        } else if (required && warmDuringLoad(initialAssetRadius_)) {
+        } else if (required && warmDuringLoad(initialAssetRadius_, manifest_["loading"].getInt("shaderWait", 0) > 0)) {
             // A cancelled loading screen may leave models uploaded but compilation pending.
             queueLoadingWarm(uint16_t(type));
         }
@@ -212,7 +223,7 @@ void GameClient::beginMapLoading() {
     loadingStarted_ = modelsReadyAt_ = std::chrono::steady_clock::now();
     mapLoading_ = !loadingTypes_.empty() || !warmingTypes_.empty();
     loadingPrimed_ = false;
-    std::printf("[streaming] initial=%zu background=%zu radius=%.1f focus=%.1f,%.1f\n",loadingTypes_.size(),backgroundTypes_.size(),assetRadius(),cam_.target.x,cam_.target.z);
+    std::printf("[streaming] initial=%zu background=%zu radius=%.1f focus=%.1f,%.1f\n",loadingTypes_.size(),backgroundTypes_.size(),initial,cam_.target.x,cam_.target.z);
     if (!mapLoading_) return;
     loadingSplash_.shutdown();
     // The project decides (game.json "splash" / "splash.mapLoading", splash::resolveMapBlock): engine screen,
@@ -283,7 +294,7 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
             const auto started = std::chrono::steady_clock::now();
             ClientPulse::measureType(sample, pulse::ResourceKind::Load, type, [&] {
                 view_->loadType(type);
-                if (warmDuringLoad(initialAssetRadius_)) queueLoadingWarm(type);
+                if (warmDuringLoad(initialAssetRadius_, manifest_["loading"].getInt("shaderWait", 0) > 0)) queueLoadingWarm(type);
                 if (typeAssetLoader_) typeAssetLoader_(type);
             });
             if (std::getenv("AIVERSE_LOAD_TRACE")) {
@@ -305,7 +316,6 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
         for (const auto& label : loading["warmShaders"].items()) labels.push_back(label.str());
         effectsReady = dev.warmShaders(labels) || !waitShaders;
     }
-#if defined(__EMSCRIPTEN__)
     if (waitShaders && !sliced) {
         // Each type is asked again until its programs are linked; a few per frame, the driver builds them meanwhile.
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6);
@@ -314,7 +324,12 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
             warmingTypes_.erase(warmingTypes_.begin());
             if (!view_->warmPipelines(*r3d_, type)) warmingTypes_.push_back(type);
         }
-    } else if (initialAssetRadius_ <= 0 || sliced) {
+    } else
+#if !defined(__EMSCRIPTEN__)
+    if (shaderWait > 0 && initialAssetRadius_ <= 0) warmingTypes_.clear();   // time is up: the rest is made as the match draws it
+    else
+#else
+    if (initialAssetRadius_ <= 0 || sliced) {
         // Submit each type once within the loading budget. Normal draw owns completion
         // and fallback, so a rejected optional variant cannot pin the loading screen.
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(4);
@@ -340,6 +355,11 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
     const float p = .9f * std::min(1.0f,modelsProgress) + (shadersReady ? .1f : 0.0f);
     loadingSplash_.setProgress(p);
     loadingSplash_.update(dt, true);
+    const bool assetsReady = shadersReady && loadingCursor_ == loadingTypes_.size();
+#if defined(__EMSCRIPTEN__)
+    // Do not schedule more browser frames solely to ease the progress bar.
+    if (assetsReady && !mapSplashOff_) loadingSplash_.finishProgress();
+#endif
     if (platform::hostedView()) {
         gfx::PassDesc pass; pass.colorTarget = hostColor_; pass.depthTarget = hostDepth_;
         dev.beginPass(pass); dev.endPass();
@@ -349,12 +369,17 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
     const auto label = loadingCursor_ < loadingTypes_.size()
         ? tr("loading.resource", i18n::Args().str("name", (view_->preparingResource().empty() ? view_->typeResource(loadingTypes_[loadingCursor_]) : view_->preparingResource()))) : tr(shadersReady ? "loading.ready" : "loading.shaders");
     if (!mapSplashOff_ && mapStatusText_) drawLoadingStatus(dev, dt, loadingSplash_.shownProgress(), label);
-    if (shadersReady && loadingCursor_ == loadingTypes_.size() && (mapSplashOff_ || (loadingSplash_.imagesLoaded() && loadingSplash_.shownProgress() >= 0.98f))) {
+    if (assetsReady && (mapSplashOff_ || (loadingSplash_.imagesLoaded() && loadingSplash_.shownProgress() >= 0.98f))) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - loadingStarted_).count();
         std::printf("[loading] map assets ready in %.1f ms (%zu types)\n", ms, loadingTypes_.size());
         readout_.mapLoaded(ms);
         loadingSplash_.shutdown();
         mapLoading_ = false; mapJustLoaded_ = true;
+        // What the list above did not know of (Metal compiles from source): made in the background, its draw left out until
+        // then, instead of a frame that waits for it. Only for projects that have asked for prepared programs.
+        const bool background = shaderWait > 0 && dev.info().backend == gfx::Backend::Metal;
+        dev.setAsyncPipelineVariants(background);
+        r3d_->setAsyncPipelineCompiles(background);
     }
 }
 

@@ -23,8 +23,14 @@
 #include <cstdlib>
 #include <cstdio>
 #include <deque>
+#include <fstream>
+#if defined(__ANDROID__)
+#include <sys/stat.h>
+#endif
+#include <iterator>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #if !defined(AIVERSE_GL_LOADER) && !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
@@ -34,6 +40,10 @@
 #define APIENTRY
 #endif
 #include "GlesComputeRuntime.h"
+#if defined(__ANDROID__)
+#include "ProgramBuildPool.h"
+#include <thread>
+#endif
 
 #if defined(AIVERSE_GL_LOADER)
 #define AIVERSE_GL_DEFINE(ret, name, args) thread_local PFN_##name name = nullptr;
@@ -166,7 +176,7 @@ struct GLTexture {
 };
 struct GLTextureView { uint32_t parentId = 0; };
 struct GLSampler { GLuint native = 0; };
-struct GLFramebuffer { uint32_t color = 0, depth = 0; GLuint fbo = 0; };
+struct GLFramebuffer { uint32_t color = 0, depth = 0; GLuint fbo = 0; bool complete = true; };
 // Source: GLSL kept, nothing compiled yet (deferred build). Linking: compile + link submitted, status not
 // queried, so a driver with KHR_parallel_shader_compile works on it in the background.
 enum class GLShaderState : uint8_t { Source, Linking, Ready, Failed };
@@ -179,6 +189,12 @@ struct GLShader {
     GLShaderState state = GLShaderState::Source;
     std::chrono::steady_clock::time_point buildStart; // set by startBuild
     uint32_t skippedBinds = 0;                        // binds refused while the build was pending
+    uint64_t cacheKey = 0;                            // program binary cache (Android): 0 when off
+    bool fromCache = false;                           // linked from a cached binary, not compiled
+#if defined(__ANDROID__)
+    std::shared_ptr<detail::ProgramBuildJob> job;     // built on a worker thread (ProgramBuildPool.h)
+    bool fromWorker = false;                          // linked from a worker's binary
+#endif
 };
 // The program is looked up through desc.shader when the pipeline is bound: with deferred builds it may not exist yet.
 struct GLPipeline { PipelineDesc desc; PipelineHandle hdr; ShaderHandle hdrShader; bool hdrFailed = false; };
@@ -201,26 +217,6 @@ constexpr int kMaxUniformSlots = 8;
 constexpr bool kCheckFrameUploadErrors = false;
 #else
 constexpr bool kCheckFrameUploadErrors = true;
-#endif
-// In a browser glGetError is a question to the graphics process, which answers only after everything it was given
-// before is done. A page of an interface makes hundreds of small buffers and pictures, each asked about twice: 1100
-// questions held the first frame of a game up for 1.6 s on a slow machine. So what fails only when there is no memory
-// left at all is made there without asking: a buffer of up to 1 MiB, a plain 8-bit picture of up to 1024 x 1024 pixels.
-// An error it may leave behind is drained by the next checked section, and a lost context still shows, because it hands
-// out no names (id 0). Everything larger, render targets and formats a device may lack are asked about as before.
-#if defined(__EMSCRIPTEN__)
-constexpr size_t kUnaskedBufferBytes = size_t(1) << 20;
-constexpr int64_t kUnaskedPicturePixels = int64_t(1) << 20;
-#else
-constexpr size_t kUnaskedBufferBytes = 0;
-constexpr int64_t kUnaskedPicturePixels = 0;
-#endif
-// A copy of the screen is made in every frame that shows moving air. One that has worked is made again without asking, as long as it is between the same two
-// pictures of the same size; asking four times a frame kept the page waiting for the graphics process.
-#if defined(__EMSCRIPTEN__)
-constexpr bool kTrustProvenCopies = true;
-#else
-constexpr bool kTrustProvenCopies = false;
 #endif
 // Browsers answer these two parts of the unpack state in the graphics process as well. On the web only this file sets
 // them and each of its uploads puts them back, so between uploads they are 0.
@@ -248,6 +244,9 @@ public:
         if (const char* most = std::getenv("AIVERSE_GL_MAX_TEXTURE"); most && std::atoi(most) >= 64)   // a weaker device, for a test
             maxTextureSize_ = std::min<GLint>(maxTextureSize_, std::atoi(most));
         const char* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+#if defined(__ANDROID__)
+        initProgramCache(r);
+#endif
 #if defined(__EMSCRIPTEN__)
         // Browsers mask GL_RENDERER ("WebKit WebGL"). The name GpuTier.h matches needs this extension;
         // without it the masked name stays.
@@ -311,6 +310,13 @@ public:
         parallelCompile_ = parallelCompile_ && emscripten_webgl_enable_extension(ctx, "KHR_parallel_shader_compile");
 #endif
         blockingBinds_ = std::getenv("AIVERSE_BLOCKING_SHADERS") != nullptr;
+        khrParallel_ = parallelCompile_;
+#if defined(__ANDROID__)
+        // Without KHR_parallel_shader_compile, worker threads stand in for the driver's background
+        // compiler: deferred builds are then skipped at bind until their program is ready, as with KHR.
+        if (!khrParallel_) initBuildPool();
+        parallelCompile_ = khrParallel_ || buildPool_ != nullptr;
+#endif
         if (anisotropy_) {
             GLfloat maxAniso = 1.0f;
             glGetFloatv(kGL_MAX_ANISOTROPY, &maxAniso);
@@ -393,6 +399,9 @@ public:
         }
     }
     ~GLDevice() override {
+#if defined(__ANDROID__)
+        buildPool_.reset();   // joins the workers and releases their contexts
+#endif
 #if defined(_WIN32)
         if(window_ && !window_->activate()) return; // never delete names on a sibling context
 #endif
@@ -486,6 +495,39 @@ public:
             }
         }
     }
+    // Browser: glGetError and glCheckFramebufferStatus stop the page until the GPU process has caught up with
+    // everything sent so far. Asked a hundred times a frame they were most of the frame. What runs every frame therefore
+    // does not ask there: a kind of framebuffer is checked once, the error flag is read once in kErrorSweepFrames and
+    // still ends in the log and in lastError(). Allocations of kAskedAllocation bytes and more, where memory can run
+    // out, always ask. AIVERSE_GL_CHECKS brings every question back. Other platforms ask as before.
+#if defined(__EMSCRIPTEN__) && !defined(AIVERSE_GL_CHECKS)
+    static constexpr bool kAskEveryCall = false;
+#else
+    static constexpr bool kAskEveryCall = true;
+#endif
+    static constexpr uint64_t kErrorSweepFrames = 600;
+    static constexpr size_t kAskedAllocation = size_t(4) << 20;
+    GLenum frameError(bool ask = false) { return kAskEveryCall || ask ? glGetError() : GLenum(GL_NO_ERROR); }
+    void drainFrameErrors(bool ask = false) { if (kAskEveryCall || ask) drainPendingGlErrors(); }
+    void sweepGlErrors() {
+        if (kAskEveryCall) return;
+        const GLenum e = glGetError();
+        if (e == GL_NO_ERROR) return;
+        if (e == 0x0507) gpuTimelineFailed_ = true; // GL_CONTEXT_LOST
+        char text[96];
+        std::snprintf(text, sizeof text, "GL: error 0x%04X in one of the last %u frames", unsigned(e), unsigned(kErrorSweepFrames));
+        error_ = text;
+        std::fprintf(stderr, "%s (build with AIVERSE_GL_CHECKS to find the call)\n", text);
+        drainPendingGlErrors();
+    }
+    static uint64_t attachmentKind(uint64_t hash, uint64_t slot, const GLTexture& t, int mip) {
+        for (const uint64_t v : {slot, uint64_t(t.fmt), uint64_t(t.w), uint64_t(t.h), uint64_t(t.levels), uint64_t(mip),
+                                 uint64_t(t.samples), uint64_t(t.target), uint64_t(t.renderbuffer)})
+            hash = (hash ^ v) * 1099511628211ull;
+        return hash;
+    }
+    std::unordered_set<uint64_t> completeFramebuffers_; // kinds of attachments that have proved complete, browser only
+
     bool waitIdle() override {
         activateWindow();
         drainPendingGlErrors();
@@ -512,8 +554,8 @@ public:
     BufferHandle createBuffer(const BufferDesc& d) override {
         activateWindow();
         if(!d.size||d.size>size_t(std::numeric_limits<GLsizeiptr>::max()))return {};
-        const bool ask=d.size>kUnaskedBufferBytes;
-        if(ask)drainPendingGlErrors();
+        const bool ask=d.size>=kAskedAllocation;
+        drainFrameErrors(ask);
         GLBuffer b;
         b.target = d.type == BufferType::Index ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
         b.size = d.size; b.usage = d.usage;
@@ -545,7 +587,7 @@ public:
                      d.usage == Usage::Dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
         if(physical!=d.size&&d.data)glBufferSubData(b.target,0,GLsizeiptr(d.size),d.data);
         attribsDirty_ = true;
-        if(ask&&glGetError()!=GL_NO_ERROR){glDeleteBuffers(1,&b.id);gl_.elementKnown=false;error_="GL buffer allocation failed";return {};}
+        if(frameError(ask)!=GL_NO_ERROR){glDeleteBuffers(1,&b.id);gl_.elementKnown=false;error_="GL buffer allocation failed";return {};}
         return {buffers_.add(b)};
     }
     void updateBuffer(BufferHandle h, const void* data, size_t size, size_t offset) override {
@@ -933,8 +975,8 @@ public:
             error_ = "GL: requested compressed pixel format unsupported";
             return {};
         }
-        const bool ask=!canHalve(d)||int64_t(d.width)*d.height>kUnaskedPicturePixels;
-        if(ask)drainPendingGlErrors();
+        const bool ask = d.renderTarget || size_t(d.width) * size_t(d.height) * 4u >= kAskedAllocation;
+        drainFrameErrors(ask);
         // Legacy Texture2D and compressed uploads also consume CPU pointers.
         // Inherit no pixel-unpack/PBO state from previous render systems.
         struct Scoped2DUnpack {
@@ -1019,7 +1061,7 @@ public:
             GLint wrap = d.repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
-            if (glGetError()!=GL_NO_ERROR) {
+            if (frameError(ask)!=GL_NO_ERROR) {
                 glDeleteTextures(1,&t.id);
                 error_="GL: compressed 2D texture upload failed";
                 return {};
@@ -1074,7 +1116,7 @@ public:
         GLint wrap = d.repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
-        if(ask&&glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&t.id);error_="GL: uncompressed texture upload failed";return {};}
+        if(frameError(ask)!=GL_NO_ERROR){glDeleteTextures(1,&t.id);error_="GL: uncompressed texture upload failed";return {};}
         return {textures_.add(t)};
     }
     void updateTexture(TextureHandle h, int x, int y, int w, int hh, const void* pixels, int rowPitch) override {
@@ -1090,7 +1132,7 @@ public:
     }
     bool updateTextureRegion(TextureHandle h, const TextureUploadDesc& u) override {
         activateWindow();
-        return uploadRegion(h,u,true);
+        return uploadRegion(h,u,kCheckFrameUploadErrors||u.checkErrors);
     }
     bool uploadRegion(TextureHandle h, const TextureUploadDesc& u, bool checked) {
         invalidateTextureUnits(); // binds through the active unit
@@ -1141,7 +1183,7 @@ public:
         GLint previousUnpackAlignment = 4, previousRowLength = 0;
         GLint previousImageHeight = 0, previousSkipPixels = 0;
         GLint previousSkipRows = 0, previousSkipImages = 0;
-        if (checked) drainPendingGlErrors();
+        if (checked) drainFrameErrors();
         glGetIntegerv(bindingQuery, &previousBinding);
         glGetIntegerv(kUnpackBufferBinding, &previousUnpackBuffer);
         glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousUnpackAlignment);
@@ -1149,7 +1191,7 @@ public:
         glGetIntegerv(kSkipPixels,&previousSkipPixels);
         glGetIntegerv(kSkipRows,&previousSkipRows);
         glGetIntegerv(kSkipImages,&previousSkipImages);
-        if (checked && glGetError() != GL_NO_ERROR) {
+        if (checked && frameError() != GL_NO_ERROR) {
             error_ = "GL texture region: unable to inspect upload state";
             return false;
         }
@@ -1217,7 +1259,7 @@ public:
         glPixelStorei(kSkipImages,previousSkipImages);
         glBindTexture(t->target, static_cast<GLuint>(previousBinding));
         glBindBuffer(kUnpackBuffer, static_cast<GLuint>(previousUnpackBuffer));
-        const GLenum restoreError = checked ? glGetError() : GL_NO_ERROR;
+        const GLenum restoreError = checked ? frameError() : GLenum(GL_NO_ERROR);
         if (uploadError != GL_NO_ERROR || restoreError != GL_NO_ERROR) {
             const GLenum fault = uploadError != GL_NO_ERROR ? uploadError : restoreError;
             error_ = "GL texture region upload or state restore failed (GL error " +
@@ -1318,7 +1360,7 @@ public:
     }
     bool bindTextureView(int slot, TextureViewHandle viewHandle, SamplerHandle samplerHandle = {}) override {
         activateWindow();
-        if (slot < 0 || slot >= 16) return false;
+        if (slot < 0 || slot >= kTextureUnits) return false;
         const GLTextureView* v = views_.get(viewHandle.id);
         if (!v) return false;
         const GLTexture* t = textures_.get(v->parentId);
@@ -1329,12 +1371,12 @@ public:
             if (!s) return false;
             sampler = s->native;
         }
-        drainPendingGlErrors();
+        drainFrameErrors();
         activeUnit(slot);
         glBindTexture(t->target, t->id);
         glBindSampler(GLuint(slot), sampler);
-        if (slot >= 0 && slot < 16) gl_.unitKnown[slot] = false; // a view sampler, not the default
-        return glGetError() == GL_NO_ERROR;
+        gl_.unitKnown[slot] = false; // a view sampler, not the default
+        return frameError() == GL_NO_ERROR;
     }
     bool textureInfo(TextureHandle h, TextureInfo& out) const override {
         const auto* t = textures_.get(h.id);
@@ -1363,8 +1405,9 @@ public:
             else ++i;
         }
     }
-    GLuint framebufferFor(uint32_t color, uint32_t depth) {
-        for (auto& f : fbos_) if (f.color == color && f.depth == depth) return f.fbo;
+    GLuint framebufferFor(uint32_t color, uint32_t depth) { return framebufferEntry(color, depth).fbo; }
+    const GLFramebuffer& framebufferEntry(uint32_t color, uint32_t depth) {
+        for (auto& f : fbos_) if (f.color == color && f.depth == depth) return f;
         GLFramebuffer f; f.color = color; f.depth = depth;
         glGenFramebuffers(1, &f.fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, f.fbo);
@@ -1381,9 +1424,23 @@ public:
         GLenum none = GL_NONE, c0 = GL_COLOR_ATTACHMENT0;
         glDrawBuffers(1, textures_.get(color) ? &c0 : &none);
         glReadBuffer(textures_.get(color) ? GL_COLOR_ATTACHMENT0 : GL_NONE);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) error_ = "framebuffer incomplete";
+        f.complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (!f.complete) error_ = "framebuffer incomplete";
         fbos_.push_back(f);
-        return f.fbo;
+        return fbos_.back();
+    }
+    // Both ends of a copy, bound to GL_READ_FRAMEBUFFER and GL_DRAW_FRAMEBUFFER. Attachments keep their storage for life,
+    // so the browser is given the answer framebufferFor() got when it made the pair.
+    bool copyEndsComplete(GLuint read, GLuint draw) const {
+        if (kAskEveryCall)
+            return glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+                   glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        const auto known = [&](GLuint fbo) {
+            if (!fbo) return true; // the page's own framebuffer
+            for (const auto& f : fbos_) if (f.fbo == fbo) return f.complete;
+            return false;
+        };
+        return known(read) && known(draw);
     }
 
     // ---------- shaders ----------
@@ -1398,7 +1455,8 @@ public:
     bool deferredShaderBuild() const override { return deferredBuild_; }
     PipelineBuildStats buildStats_;   // programs built and the time the device thread waited for them
     bool deferredBuild_ = false;
-    bool parallelCompile_ = false;
+    bool parallelCompile_ = false; // the driver (KHR_parallel_shader_compile) or worker threads build in the background
+    bool khrParallel_ = false;     // KHR_parallel_shader_compile itself
     bool blockingBinds_ = false; // AIVERSE_BLOCKING_SHADERS: a bind waits for its program as before
     LoadingShaderLinkBudget loadingLinkBudget_;
     bool needsSlicedLoadingShaderWarmup() const override {
@@ -1475,7 +1533,229 @@ public:
         glCompileShader(sh);
         return sh;
     }
-    void startBuild(GLShader& s) {
+#if defined(__ANDROID__)
+    // Program binary cache (GLES 3 core, OES_get_program_binary): a linked program is stored under
+    // AIVERSE_GL_PROGRAM_CACHE (the platform points it at the app's files; "0" turns it off) by a hash of
+    // its full source and the driver, and later launches link it from that binary instead of compiling
+    // GLSL. On an Adreno 610 the first frame of genesis_wild medium compiled model programs for 32-46 s.
+    // A binary the driver rejects (driver update) is deleted and the program compiles from source.
+    struct ProgramCache {
+        std::string dir, driver;
+        uint32_t fromSource = 0, fromCache = 0, stored = 0, missing = 0, rejected = 0;
+        bool logEach = false;   // AIVERSE_GL_PROGRAM_LOG=1: one line per program
+        double sourceMs = 0, cacheMs = 0;
+        uint32_t loggedSource = 0, loggedCache = 0, loggedWorker = 0;
+    } programCache_;
+    static uint64_t fnv1a(uint64_t h, const std::string& s) {
+        for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
+        return h ^ 0xff;   // separates consecutive strings
+    }
+    void initProgramCache(const char* renderer) {
+        const char* d = std::getenv("AIVERSE_GL_PROGRAM_CACHE");
+        if (!d || !*d || std::strcmp(d, "0") == 0) return;
+        GLint formats = 0;
+        glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
+        if (formats <= 0) return;
+        const char* v = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        programCache_.dir = d;
+        ::mkdir(d, 0700);   // an explicit directory may not exist yet (the platform creates its default)
+        if (const char* l = std::getenv("AIVERSE_GL_PROGRAM_LOG")) programCache_.logEach = std::strcmp(l, "1") == 0;
+        programCache_.driver = std::string(renderer ? renderer : "") + "|" + (v ? v : "");
+    }
+    uint64_t programKey(const GLShader& s, const std::string& hdr) const {
+        uint64_t k = 1469598103934665603ull;
+        for (const std::string* part : std::initializer_list<const std::string*>{&programCache_.driver, &s.prelude, &hdr, &s.vs, &s.fs}) k = fnv1a(k, *part);
+        k = fnv1a(k, info_.backend == Backend::GL33 ? kGlCoreShaderPrelude : kGlesShaderPrelude);
+        return k ? k : 1;
+    }
+    // Worker threads that compile programs while the device thread renders (ProgramBuildPool.h). Each has its
+    // own GLES 3 context on a 1x1 pbuffer, not shared with the device's: it hands back the program binary.
+    // AIVERSE_GL_BUILD_THREADS sets their number (default 1, 0: off): on an Adreno 610 one
+    // thread was the fastest - with 3 each program took 3.2 s instead of 1.3 s and the device thread stalled
+    // for up to 10 s, the driver serialises them. Only for deferred builds
+    // (Device::setDeferredShaderBuild); a host that builds eagerly compiles on its own thread as before.
+    std::unique_ptr<detail::ProgramBuildPool> buildPool_;
+    struct WorkerStats { uint32_t programs = 0, shared = 0; double ms = 0; } workerStats_;
+    // Different pipelines often have the same program source (the renderer keys its model shaders by more
+    // than their defines): one worker job serves all of them.
+    std::map<uint64_t, std::weak_ptr<detail::ProgramBuildJob>> jobsBySource_;
+    std::shared_ptr<detail::ProgramBuildJob> submitBuild(const GLShader& s, const std::string& hdr) {
+        const uint64_t key = programKey(s, hdr);
+        if (auto it = jobsBySource_.find(key); it != jobsBySource_.end())
+            if (auto j = it->second.lock(); j && j->state.load() != detail::ProgramBuildJob::Claimed) { ++workerStats_.shared; return j; }
+        auto j = buildPool_->submit(s.prelude + hdr + s.vs, s.prelude + hdr + s.fs, key);
+        jobsBySource_[key] = j;
+        if (jobsBySource_.size() > 512)
+            for (auto it = jobsBySource_.begin(); it != jobsBySource_.end();) it = it->second.expired() ? jobsBySource_.erase(it) : std::next(it);
+        return j;
+    }
+    void initBuildPool() {
+        int threads = 1;
+        if (const char* t = std::getenv("AIVERSE_GL_BUILD_THREADS")) threads = std::atoi(t);
+        threads = std::max(0, std::min(threads, int(std::thread::hardware_concurrency()) - 1));
+        GLint formats = 0;
+        glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
+        const EGLDisplay dpy = eglGetCurrentDisplay();
+        if (threads <= 0 || formats <= 0 || dpy == EGL_NO_DISPLAY) return;
+        const EGLint cfgAttrs[] = {EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT_KHR */, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_NONE};
+        EGLConfig cfg = nullptr; EGLint n = 0;
+        if (!eglChooseConfig(dpy, cfgAttrs, &cfg, 1, &n) || n == 0) return;
+        auto pool = std::make_unique<detail::ProgramBuildPool>();
+        struct Worker { EGLContext ctx = EGL_NO_CONTEXT; EGLSurface surf = EGL_NO_SURFACE; };
+        static thread_local Worker worker;
+        const std::string prelude = info_.backend == Backend::GL33 ? kGlCoreShaderPrelude : kGlesShaderPrelude;
+        const int live = pool->start(threads,
+            [dpy, cfg] {
+                const EGLint ctxAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+                const EGLint surfAttrs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+                worker.ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctxAttrs);
+                if (worker.ctx == EGL_NO_CONTEXT) return false;
+                worker.surf = eglCreatePbufferSurface(dpy, cfg, surfAttrs);
+                if (worker.surf == EGL_NO_SURFACE || !eglMakeCurrent(dpy, worker.surf, worker.surf, worker.ctx)) {
+                    if (worker.surf != EGL_NO_SURFACE) eglDestroySurface(dpy, worker.surf);
+                    eglDestroyContext(dpy, worker.ctx);
+                    return false;
+                }
+                return true;
+            },
+            [prelude, dir = programCache_.dir](detail::ProgramBuildJob& j) {
+                const auto t0 = std::chrono::steady_clock::now();
+                auto compile = [&](GLenum type, const std::string& body) {
+                    const std::string src = prelude + body;
+                    const char* p = src.c_str();
+                    GLuint sh = glCreateShader(type);
+                    glShaderSource(sh, 1, &p, nullptr);
+                    glCompileShader(sh);
+                    return sh;
+                };
+                const GLuint vs = compile(GL_VERTEX_SHADER, j.vs), fs = compile(GL_FRAGMENT_SHADER, j.fs);
+                const GLuint prog = glCreateProgram();
+                glAttachShader(prog, vs); glAttachShader(prog, fs);
+                glProgramParameteri(prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+                glLinkProgram(prog);
+                GLint ok = 0, len = 0;
+                glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+                if (ok) glGetProgramiv(prog, GL_PROGRAM_BINARY_LENGTH, &len);
+                if (ok && len > 0) {
+                    j.binary.resize(size_t(len));
+                    GLsizei got = 0; GLenum format = 0;
+                    glGetProgramBinary(prog, len, &got, &format, j.binary.data());
+                    j.binary.resize(size_t(std::max<GLsizei>(got, 0)));
+                    j.format = format;
+                    j.ok = got > 0;
+                    // Stored here, not at adoption: this session may never draw with the program.
+                    if (j.ok) j.stored = writeProgramFile(dir, j.key, format, j.binary.data(), j.binary.size());
+                }
+                glDeleteShader(vs); glDeleteShader(fs); glDeleteProgram(prog);
+                glFinish();
+                j.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            },
+            [dpy] {
+                eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                eglDestroySurface(dpy, worker.surf);
+                eglDestroyContext(dpy, worker.ctx);
+            });
+        if (live > 0) {
+            buildPool_ = std::move(pool);
+            std::printf("[gfx] %d program build threads\n", live);
+        }
+    }
+    // Deferred builds start on a worker as soon as the shader exists, unless its binary is cached.
+    void prefetchBuild(GLShader& s) {
+        if (!buildPool_ || !deferredBuild_ || s.requireLinked || s.job || s.state != GLShaderState::Source) return;
+        const std::string hdr = colorShaderPrefix(false, s.linear);
+        if (!programCache_.dir.empty()) {
+            s.cacheKey = programKey(s, hdr);
+            if (std::ifstream(programCachePath(s.cacheKey), std::ios::binary)) return;
+        }
+        s.job = submitBuild(s, hdr);
+    }
+    // The program of a finished worker job, or false (failed or rejected: the caller compiles it itself).
+    bool adoptWorkerBuild(GLShader& s) {
+        auto j = std::move(s.job);
+        if (!j) return false;
+        if (!j->done()) {
+            if (detail::ProgramBuildPool::claim(*j)) return false;   // still queued: faster to build it here
+            if (j->state.load() == detail::ProgramBuildJob::Claimed) return false;   // another shader of the same source took it
+            buildPool_->wait(*j);
+        }
+        if (!j->counted) { j->counted = true; ++workerStats_.programs; workerStats_.ms += j->ms; programCache_.stored += j->stored; }
+        if (!j->ok) return false;
+        GLuint p = glCreateProgram();
+        if (!p) return false;
+        glProgramBinary(p, GLenum(j->format), j->binary.data(), GLsizei(j->binary.size()));
+        GLint ok = 0;
+        glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) { glDeleteProgram(p); return false; }
+        s.program = p;
+        s.fromWorker = true;
+        return true;
+    }
+    static std::string programCachePath(const std::string& dir, uint64_t key) {
+        char name[32];
+        std::snprintf(name, sizeof name, "%016llx.glp", static_cast<unsigned long long>(key));
+        return dir + "/" + name;
+    }
+    std::string programCachePath(uint64_t key) const { return programCachePath(programCache_.dir, key); }
+    bool loadCachedProgram(GLShader& s) {
+        std::ifstream f(programCachePath(s.cacheKey), std::ios::binary);
+        if (!f) { ++programCache_.missing; return false; }
+        uint32_t format = 0;
+        f.read(reinterpret_cast<char*>(&format), sizeof format);
+        std::vector<char> bin((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (bin.empty()) return false;
+        GLuint p = glCreateProgram();
+        if (!p) return false;
+        glProgramBinary(p, GLenum(format), bin.data(), GLsizei(bin.size()));
+        GLint ok = 0;
+        glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            ++programCache_.rejected;
+            glDeleteProgram(p);
+            std::remove(programCachePath(s.cacheKey).c_str());
+            return false;
+        }
+        s.program = p;
+        s.fromCache = true;
+        s.state = GLShaderState::Linking;   // finishBuild binds its blocks and samplers as for a fresh link
+        return true;
+    }
+    void storeCachedProgram(const GLShader& s) {
+        GLint len = 0;
+        glGetProgramiv(s.program, GL_PROGRAM_BINARY_LENGTH, &len);
+        if (len <= 0) return;
+        std::vector<char> bin(static_cast<size_t>(len));
+        GLsizei got = 0;
+        GLenum format = 0;
+        glGetProgramBinary(s.program, len, &got, &format, bin.data());
+        if (got <= 0) return;
+        writeCachedProgram(s.cacheKey, format, bin.data(), size_t(got));
+    }
+    void writeCachedProgram(uint64_t key, uint32_t format, const char* data, size_t size) {
+        programCache_.stored += writeProgramFile(programCache_.dir, key, format, data, size);
+    }
+    static bool writeProgramFile(const std::string& dir, uint64_t key, uint32_t format, const char* data, size_t size) {   // any thread
+        if (dir.empty() || !size) return false;
+        const std::string path = programCachePath(dir, key), tmp = path + ".tmp";
+        {
+            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+            if (!f) return false;   // no cache directory: stay silent, compile next time too
+            f.write(reinterpret_cast<const char*>(&format), sizeof format);
+            f.write(data, std::streamsize(size));
+            if (!f) { f.close(); std::remove(tmp.c_str()); return false; }
+        }
+        return std::rename(tmp.c_str(), path.c_str()) == 0;
+    }
+    // One line per frame that built programs: how many came from source and from the cache, and how long.
+    void logProgramBuilds() {
+        auto& c = programCache_;
+        if (c.fromSource == c.loggedSource && c.fromCache == c.loggedCache && workerStats_.programs == c.loggedWorker) return;
+        std::printf("[gfx] programs built: %u from source (%.0f ms), %u from the binary cache (%.0f ms), %u stored, %u not cached, %u rejected; %u on build threads (%.0f ms there, %u shaders shared a program)\n",
+                    c.fromSource, c.sourceMs, c.fromCache, c.cacheMs, c.stored, c.missing, c.rejected, workerStats_.programs, workerStats_.ms, workerStats_.shared);
+        c.loggedSource = c.fromSource; c.loggedCache = c.fromCache; c.loggedWorker = workerStats_.programs;
+    }
+#endif
+    void startBuild(GLShader& s, [[maybe_unused]] bool background = true) {
         auto fail = [&]() {
             releaseShaderObjects(s);
             if (s.program) deleteProgram(s.program);
@@ -1484,6 +1764,20 @@ public:
         };
         const std::string hdr = colorShaderPrefix(false, s.linear);
         s.buildStart = std::chrono::steady_clock::now();
+#if defined(__ANDROID__)
+        if (!programCache_.dir.empty() && shaderContextAvailable()) {
+            s.cacheKey = programKey(s, hdr);
+            if (!s.job && loadCachedProgram(s)) return;
+        }
+        // On a worker: the program stays 0 until finishBuild adopts the worker's binary.
+        if (background && buildPool_ && deferredBuild_ && !s.requireLinked && !passRequiresLinked_) {
+            if (!s.job) s.job = submitBuild(s, hdr);
+            buildPool_->want(s.job);
+            s.state = GLShaderState::Linking;
+            return;
+        }
+        s.job.reset();
+#endif
         s.vsObj = compileStart(GL_VERTEX_SHADER, s.prelude, hdr + s.vs);
         if (!s.vsObj) { fail(); return; }
         s.fsObj = compileStart(GL_FRAGMENT_SHADER, s.prelude, hdr + s.fs);
@@ -1495,6 +1789,9 @@ public:
         s.program = glCreateProgram();
         if (!s.program) { error_ = "GL: program allocation failed"; fail(); return; }
         glAttachShader(s.program, s.vsObj); glAttachShader(s.program, s.fsObj);
+#if defined(__ANDROID__)
+        if (s.cacheKey) glProgramParameteri(s.program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+#endif
         glLinkProgram(s.program);
         s.state = GLShaderState::Linking;
     }
@@ -1504,6 +1801,10 @@ public:
         if (!deferredBuild_ || !parallelCompile_) return false;
         if (s.state == GLShaderState::Source) startBuild(s);
         if (s.state != GLShaderState::Linking) return false;
+#if defined(__ANDROID__)
+        if (s.job) return !s.job->done();
+#endif
+        if (!khrParallel_) return false;
         GLint done = 0;
         glGetProgramiv(s.program, GL_COMPLETION_STATUS_KHR, &done);
         return !done;
@@ -1532,6 +1833,15 @@ public:
         if (s.state == GLShaderState::Source) startBuild(s);
         if (s.state == GLShaderState::Failed) { logBuildFailure(s); return false; }
         if (s.state != GLShaderState::Linking) return false;
+#if defined(__ANDROID__)
+        if (s.job && !adoptWorkerBuild(s)) {
+            // Failed on the worker, its binary was rejected or it was still queued: build it here, which
+            // also prints the info log of a program that does not compile.
+            s.state = GLShaderState::Source;
+            startBuild(s, false);
+            if (s.state == GLShaderState::Failed) { logBuildFailure(s); return false; }
+        }
+#endif
         GLint ok = 0;
         glGetProgramiv(s.program, GL_LINK_STATUS, &ok);
         if (!ok) {
@@ -1569,6 +1879,17 @@ public:
         s.state = GLShaderState::Ready;
         ++buildStats_.shaders;
         buildStats_.shaderMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitFrom).count();
+#if defined(__ANDROID__)
+        if (s.cacheKey) {
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s.buildStart).count();
+            if (s.fromCache) { ++programCache_.fromCache; programCache_.cacheMs += ms; }
+            else if (s.fromWorker) {}   // the worker stored the binary; workerStats_ counts it
+            else { ++programCache_.fromSource; programCache_.sourceMs += ms; storeCachedProgram(s); }
+            if (programCache_.logEach)
+                std::printf("[gfx] program '%s' %s in %.0f ms (vs %zu, fs %zu bytes)\n", s.label.empty() ? "?" : s.label.c_str(),
+                            s.fromCache ? "from the cache" : s.fromWorker ? "from a build thread" : "from source", ms, s.vs.size(), s.fs.size());
+        }
+#endif
         // One line per program that was slow or had its draws skipped: on the web these builds are the wait
         // before a level looks complete. Eager hosts stay silent.
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.buildStart).count();
@@ -1600,6 +1921,9 @@ public:
         s.textures = d.textureSlots; s.uniforms = d.uniformSlots; s.linear = d.linearTarget;
         s.requireLinked = d.requireLinkedProgram;
         if ((!deferredBuild_ || d.requireLinkedProgram) && !finishBuild(s)) return {};
+#if defined(__ANDROID__)
+        prefetchBuild(s);
+#endif
         return {shaders_.add(std::move(s))};
     }
     void destroyShader(ShaderHandle h) override {
@@ -1613,7 +1937,10 @@ public:
     }
 
     PipelineHandle createPipeline(const PipelineDesc& d) override {
-        if (d.depthAlwaysWrite) { error_ = "GL: depth atlas overwrite unsupported"; return {}; }
+        if (d.depthAlwaysWrite && (!d.depthOnly || !d.depthTest || !d.depthWrite || d.depthEqualOnly)) {
+            error_ = "GL: depthAlwaysWrite requires depth-only test/write and excludes equal replay";
+            return {};
+        }
         activateWindow();
         if (d.colorAttachmentCount < 1 || d.colorAttachmentCount > kMaxRenderTargetColors) {
             error_ = "GL: pipeline color output count must be 1..4";
@@ -1942,6 +2269,7 @@ public:
         // identity. The async readback's GLsync, not this counter, proves
         // GPU completion before the callback is delivered.
         if(++frameSerial_==0)++frameSerial_;
+        if(frameSerial_%kErrorSweepFrames==0)sweepGlErrors();
         deliverPixelReads();
         uboOffset_ = 0;
         for (auto& d : slotData_) d.clear();
@@ -1956,6 +2284,10 @@ public:
     void endFrame() override {
         activateWindow();
         completeFrame();
+#if defined(__ANDROID__)
+        if (buildPool_) buildPool_->frame();
+        logProgramBuilds();
+#endif
 #if defined(_WIN32)
         if(window_ && !window_->present())gpuTimelineFailed_=true;
 #endif
@@ -2134,9 +2466,35 @@ public:
         error_.clear();
         return true;
 #elif defined(__EMSCRIPTEN__)
-        (void)h; (void)request; (void)callback;
-        error_="WebGL2: native asynchronous texture readback is unsupported";
-        return false;
+        // The copy goes to a pixel pack buffer and is read after its fence (deliverTextureReads), so nothing waits.
+        // State is set, not asked, and errors are not queried: both would be round trips to the GPU process.
+        const GLTexture* t = textures_.get(h.id);
+        if (!callback || inPass_ || !t || !t->id || t->renderbuffer || t->compressed || t->samples != 1 ||
+            t->dimension != TextureDimension::Texture2D || !t->renderTarget ||
+            (t->fmt != PixelFormat::RGBA8 && t->fmt != PixelFormat::RGBA8_sRGB) ||
+            request.mipLevel != 0 || request.arrayLayer != 0 || !gpuHealthy() || textureReads_.size() >= 32) {
+            error_ = "WebGL2: asynchronous readback takes the first level of an RGBA8 2D render target";
+            return false;
+        }
+        const size_t bytes = size_t(t->w) * size_t(t->h) * 4u;
+        const GLFramebuffer source = framebufferEntry(h.id, 0);
+        if (bytes > (size_t(64) << 20) || !source.complete) { glBindFramebuffer(GL_FRAMEBUFFER, 0); return false; }
+        GLuint pbo = 0;
+        glGenBuffers(1, &pbo);
+        if (!pbo) return false;
+        glBindFramebuffer(GL_FRAMEBUFFER, source.fbo);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
+        glBufferData(GL_PIXEL_PACK_BUFFER, GLsizeiptr(bytes), nullptr, GL_STREAM_READ);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        const GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!fence) { glDeleteBuffers(1, &pbo); error_ = "WebGL2: readback fence failed"; return false; }
+        glFlush();
+        textureReads_.push_back({pbo, fence, t->w, t->h, t->fmt, std::move(callback), true});
+        return true;
 #else
         const GLTexture* t = textures_.get(h.id);
         if (!callback || inPass_ || !t || !t->id || t->compressed ||
@@ -2236,11 +2594,11 @@ public:
 #if defined(__EMSCRIPTEN__)
                 // WebGL2 has no buffer mapping; getBufferSubData copies the PBO
                 // after the fence, which is the browser's non-blocking path.
+                // No error query (a round trip): a copy that fails leaves zeros, and a lost context stops the fences.
                 std::vector<uint8_t> staging(bytes);
-                for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}   // clear stale flags: only this copy decides
                 glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, GLsizeiptr(bytes), staging.data());
-                const uint8_t* p = glGetError() == GL_NO_ERROR ? staging.data() : nullptr;
-                if (p) {
+                const uint8_t* p = staging.data();
+                {
                     result.width = read.width;
                     result.height = read.height;
                     result.pixels.resize(bytes);
@@ -2283,10 +2641,13 @@ public:
             error_ = "GL: invalid or nested render target pass";
             return false;
         }
-        GLint maxColors = 0, maxDraws = 0;
-        glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &maxColors);
-        glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxDraws);
-        if (desc.colorCount > maxColors || desc.colorCount > maxDraws) {
+        if (!maxColorOutputs_) {
+            GLint maxColors = 0, maxDraws = 0;
+            glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &maxColors);
+            glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxDraws);
+            maxColorOutputs_ = std::min(maxColors, maxDraws);
+        }
+        if (desc.colorCount > maxColorOutputs_) {
             error_ = "GL: MRT attachment count exceeds device limits";
             return false;
         }
@@ -2397,6 +2758,18 @@ public:
                                           a.mipLevel, a.arrayLayer);
             }
         };
+        // The first level of at most one colour and one depth texture: the framebuffer is kept, and its
+        // completeness was asked once. Asking every pass is a round trip to the GPU process on the web.
+        const auto plain = [](const GLTexture* t, const RenderTargetAttachment& a) {
+            return !t || (!t->renderbuffer && t->dimension == TextureDimension::Texture2D && !a.mipLevel && !a.arrayLayer);
+        };
+        const bool kept = desc.colorCount <= 1 && sampleCount == 1 && plain(colors[0], desc.colors[0]) &&
+                          plain(depth, desc.depth) && !resolves[0].dst;
+        if (kept) {
+            const GLFramebuffer entry = framebufferEntry(desc.colorCount ? desc.colors[0].texture.id : 0, desc.depth.texture.id);
+            if (!entry.complete) { glBindFramebuffer(GL_FRAMEBUFFER, 0); error_ = "GL: framebuffer incomplete"; return false; }
+            glBindFramebuffer(GL_FRAMEBUFFER, entry.fbo);
+        } else {
         GLint previousFbo = 0;
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFbo);
         GLuint framebuffer = 0;
@@ -2417,9 +2790,15 @@ public:
         glDrawBuffers(desc.colorCount > 0 ? desc.colorCount : 1,
                       desc.colorCount > 0 ? drawBuffers : &none);
         glReadBuffer(desc.colorCount > 0 ? GL_COLOR_ATTACHMENT0 : GL_NONE);
-        const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
-                                  GL_FRAMEBUFFER_COMPLETE &&
-                              glGetError() == GL_NO_ERROR;
+        uint64_t kind = 1469598103934665603ull;
+        for (int i = 0; i < desc.colorCount; ++i)
+            kind = attachmentKind(kind, uint64_t(i), *colors[size_t(i)], desc.colors[size_t(i)].mipLevel);
+        if (depth) kind = attachmentKind(kind, kMaxRenderTargetColors, *depth, desc.depth.mipLevel);
+        bool complete = !kAskEveryCall && completeFramebuffers_.count(kind) != 0;
+        if (!complete) {
+            complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE && frameError() == GL_NO_ERROR;
+            if (complete && !kAskEveryCall) completeFramebuffers_.insert(kind);
+        }
         if (!complete) {
             glBindFramebuffer(GL_FRAMEBUFFER, GLuint(previousFbo));
             glDeleteFramebuffers(1, &framebuffer);
@@ -2427,6 +2806,7 @@ public:
             return false;
         }
         scopedFbo_ = framebuffer;
+        }
         scopedResolves_ = resolves;
         inPass_ = true;
         passRequiresLinked_ = desc.requireLinkedPrograms;
@@ -2730,23 +3110,18 @@ public:
             sw = src->w; sh = src->h;
         }
         if (sw != dst->w || sh != dst->h) return false;
-        const bool ask = !kTrustProvenCopies || provenCopy_.from != from.id || provenCopy_.to != to.id || provenCopy_.w != sw || provenCopy_.h != sh;
-        provenCopy_ = {};
-        if (ask) drainPendingGlErrors();
-        if (!gpuHealthy()) return false;
+        drainFrameErrors();if(!gpuHealthy())return false;
         // a blit (not glCopyTexSubImage2D): converts RGB8 / multisampled default framebuffers too
         const GLuint readFbo = from.valid() ? framebufferFor(from.id, 0) : 0, drawFbo = framebufferFor(to.id, 0);  // may bind while creating
         glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFbo);
         glDisable(GL_SCISSOR_TEST);
-        const bool complete=!ask||(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
-                                   glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
+        const bool complete=copyEndsComplete(readFbo,drawFbo);
         if(complete)glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        const GLenum e=ask?glGetError():GLenum(GL_NO_ERROR);if(e==0x0507)gpuTimelineFailed_=true;
+        const auto e=frameError();if(e==0x0507)gpuTimelineFailed_=true;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         invalidateGlState();
         if(!complete||e!=GL_NO_ERROR){error_="GL color copy failed";return false;}
-        provenCopy_ = {from.id, to.id, sw, sh};
         return true;
     }
 
@@ -2779,20 +3154,19 @@ public:
            (sc->fmt!=PixelFormat::RGBA8&&sc->fmt!=PixelFormat::RGBA16F)||
            sc->fmt!=dc->fmt||sd->fmt!=PixelFormat::Depth||dd->fmt!=PixelFormat::Depth)
             return false;
-        drainPendingGlErrors();if(!gpuHealthy())return false;
+        drainFrameErrors();if(!gpuHealthy())return false;
         const GLuint readFbo=framebufferFor(srcColor.id,srcDepth.id);
         const GLuint drawFbo=framebufferFor(dstColor.id,dstDepth.id);
         glBindFramebuffer(GL_READ_FRAMEBUFFER,readFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER,drawFbo);
         glDisable(GL_SCISSOR_TEST);
         const bool complete=readFbo&&drawFbo&&
-            glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE&&
-            glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
-        const auto setupError=glGetError();
+            copyEndsComplete(readFbo,drawFbo);
+        const auto setupError=frameError();
         if(complete&&setupError==GL_NO_ERROR)
             glBlitFramebuffer(0,0,sc->w,sc->h,0,0,sc->w,sc->h,
                               GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
-        const auto copyError=glGetError();
+        const auto copyError=frameError();
         if(setupError==0x0507||copyError==0x0507)gpuTimelineFailed_=true;
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         invalidateGlState();
@@ -2860,9 +3234,9 @@ public:
             else { glEnable(GL_CULL_FACE); glCullFace(cull == 1 ? GL_BACK : GL_FRONT); glFrontFace(GL_CCW); }
             gl_.cull = cull;
         }
-        const int depthTest = d.depthTest ? (d.depthFarther ? 2 : 1) : 0;
+        const int depthTest = !d.depthTest ? 0 : d.depthAlwaysWrite ? 2 : d.depthFarther ? 3 : 1;
         if (!known || gl_.depthTest != depthTest) {
-            if (depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(depthTest == 2 ? GL_GREATER : GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
+            if (depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(depthTest == 2 ? GL_ALWAYS : depthTest == 3 ? GL_GREATER : GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
             gl_.depthTest = depthTest;
         }
         const int depthWrite = d.depthWrite ? 1 : 0;
@@ -2913,6 +3287,11 @@ public:
         gl_.raster = true;
         // The vertex layout is compared in applyAttribs(); no unconditional re-point.
     }
+    bool setPipelineChecked(PipelineHandle h) override {
+        if (!inPass_ || !gpuHealthy()) return false;
+        setPipeline(h);
+        return pipelineId_ != 0;   // zero: a refused format or a program still building
+    }
     void setVertexBuffer(BufferHandle b, size_t offset) override { vbId_ = b.id; vbOffset_ = offset; }
     void setIndexBuffer(BufferHandle b, size_t offset) override {
         ibId_ = b.id; ibOffset_ = offset;
@@ -2924,7 +3303,7 @@ public:
         }
     }
     void setTexture(int slot, TextureHandle h) override {
-        if (slot < 0 || slot >= 16) return;
+        if (slot < 0 || slot >= kTextureUnits) return;
         auto* t = textures_.get(h.id);
         // Known unit with this texture and the default sampler: nothing to issue.
         if (t && !t->renderbuffer && gl_.unitKnown[slot] &&
@@ -3105,6 +3484,20 @@ public:
         if (instances > 1) glDrawElementsInstanced(prim(), GLsizei(count), indexType, indices, GLsizei(instances));
         else glDrawElements(prim(), GLsizei(count), indexType, indices);
     }
+    // Persistent depth atlas (virtual shadow pages): depth textures keep their contents between passes. Both modes
+    // of the last argument draw the same: GL adds baseVertex to the fetched index. The queue itself is not asked
+    // for errors, on the web that is a round trip to the GPU process.
+    bool supportsPersistentDepthAtlas() const override { return gpuHealthy(); }
+    bool drawIndexedChecked(uint32_t count, uint32_t firstIndex, int32_t baseVertex, uint32_t instances, bool) override {
+        const auto* pl = pipelines_.get(pipelineId_);
+        const auto* ib = buffers_.get(ibId_);
+        if (!count || !instances || !inPass_ || !gpuHealthy() || !pl || !ib || !buffers_.get(vbId_) ||
+            pl->desc.indexType == IndexType::None) return false;
+        const size_t stride = pl->desc.indexType == IndexType::UInt32 ? 4u : 2u;
+        if (ibOffset_ > ib->size || (uint64_t(firstIndex) + count) * stride > ib->size - ibOffset_) return false;
+        drawIndexed(count, firstIndex, baseVertex, instances);
+        return true;
+    }
 
 private:
 #if defined(_WIN32)
@@ -3132,7 +3525,6 @@ private:
     GLint maxTextureSize_ = 0;
     std::string error_;
     bool loggedStaleGlError_ = false;
-    struct { uint32_t from = 0, to = 0; int w = 0, h = 0; } provenCopy_;   // kTrustProvenCopies: the last copyColor that is known to have worked
     GLuint vao_ = 0, ubo_ = 0, currentProgram_ = 0;
 #if defined(__EMSCRIPTEN__) || defined(__APPLE__)   // same guard as every use (Android: unused private field)
     GLuint slotUbos_[kMaxUniformSlots] = {};
@@ -3159,7 +3551,8 @@ private:
     std::vector<WebTextureRead> webTextureReads_;
 #endif
     struct GLResolve { uint32_t dst = 0; int mip = 0, layer = 0; };
-    GLuint scopedFbo_ = 0;
+    GLuint scopedFbo_ = 0;   // of a pass whose framebuffer is not kept
+    GLint maxColorOutputs_ = 0;
     std::array<GLResolve, kMaxRenderTargetColors> scopedResolves_{};
     bool inPass_ = false;
     int explicitPassSamples_ = 0;
@@ -3186,6 +3579,9 @@ private:
     bool attribsDirty_ = true;
     int32_t lastBaseVertex_ = 0;
 
+    // Units a slot may name, not samplers one shader may use (that limit can be 16): every
+    // GLES3, WebGL2 and GL 3.3 context has at least 32. The terrain shader reads slots 16..21.
+    static constexpr int kTextureUnits = 32;
     // Redundant-state filter, as in the GL backends of Unity, Unreal and Godot:
     // program, raster state, texture units, index buffer and the vertex layout
     // are issued only when they change. This device is the only GL state owner;
@@ -3197,9 +3593,9 @@ private:
         int cull = -1, depthTest = -1, depthWrite = -1, colorWrite = -1, polygonOffset = -1, blend = -1;
         float biasSlope = 0, biasConstant = 0;
         int activeUnit = -1;
-        bool unitKnown[16] = {};
-        GLenum unitTarget[16] = {};
-        GLuint unitTexture[16] = {};
+        bool unitKnown[kTextureUnits] = {};
+        GLenum unitTarget[kTextureUnits] = {};
+        GLuint unitTexture[kTextureUnits] = {};
         bool elementKnown = false;
         GLuint elementBuffer = 0;
         bool attribsKnown = false;

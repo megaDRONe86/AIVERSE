@@ -373,6 +373,9 @@ struct TextureUploadDesc {
     int width = 0, height = 1, depth = 1;
     int rowPitchBytes = 0, slicePitchBytes = 0;
     const void* data = nullptr;
+    // false: a small update of every frame, its arguments are checked but WebGL is not asked for errors
+    // afterwards (each question waits for the GPU process). Other backends ignore it.
+    bool checkErrors = true;
 };
 
 // Request a single 2D mip/face/layer from an existing sampled or render-target
@@ -1056,8 +1059,8 @@ public:
     virtual bool needsSlicedLoadingShaderWarmup() const { return false; }
     virtual void beginLoadingShaderWarmup(unsigned maxBlockingLinks) { (void)maxBlockingLinks; }
     virtual void endLoadingShaderWarmup() {}
-    // Builds the deferred shaders with these labels before their first draw. True when none of them is still building
-    // (always so on a backend that compiles in createShader). Device thread, once per loading frame.
+    // Builds the deferred shaders with these labels before their first draw; on Metal the HDR scene variants of their
+    // pipelines. True when none of them is still building. Device thread, once per loading frame.
     virtual bool warmShaders(const std::vector<std::string>& labels) { (void)labels; return true; }
     virtual ShaderHandle createShader(const ShaderDesc& d) = 0;   // returns invalid handle on failure (see lastError())
     // Start on the device thread, then poll on that same thread. Jobs must not outlive

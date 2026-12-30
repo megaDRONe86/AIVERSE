@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/site'))
-from web_demos import check_portable, portable_loader, copy_web_demos, unversioned_index, versioned_index
+from web_demos import demo_labels, check_portable, portable_loader, copy_web_demos, unversioned_index, versioned_index
 from render import catalog_nav, catalog_systems, core_html, system_entries, Ctx, SITE_LANGS, esc, roadmap_lines, sorted_roadmap
 
 
@@ -33,6 +33,15 @@ class MobileSky(unittest.TestCase):
 
 
 class WebDemoPublication(unittest.TestCase):
+    def test_prebuilt_demo_labels_leave_runtime_and_repo_alone(self):
+        page = (b'<title>AIVERSE ENGINE</title><b>AIVERSE</b>'
+                b'<a href="https://github.com/chromealex/AIVERSE">GitHub</a>'
+                b'<script>AIVERSE.play({});</script>')
+        expected = page.replace(b'AIVERSE ENGINE</title>', b'Nemi Engine</title>').replace(
+            b'<b>AIVERSE</b>', b'<b>Nemi Engine</b>')
+        self.assertEqual(demo_labels(page), expected)
+        self.assertEqual(demo_labels(expected), expected)
+
     def test_theme_before_styles_and_localized_header(self):
         from build import with_theme
         from render import fill_tokens
@@ -89,6 +98,18 @@ class WebDemoPublication(unittest.TestCase):
             copy_web_demos(manifest, out, None, repo)
             for name, data in files.items():
                 self.assertEqual((out / 'demos/range' / name).read_bytes(), data)
+            # A matching source page can ship on its own with the pinned Pages runtime.
+            page = b'<script src="index.js"></script>'
+            (repo / 'demos/range/index.html').write_bytes(page)
+            manifest['range']['index.html'] = hashlib.sha256(page).hexdigest()
+            (repo / 'demos/range/bin/game.wasm').unlink()
+            copy_web_demos(manifest, out, None, repo)
+            self.assertEqual((out / 'demos/range/index.html').read_bytes(), versioned_index(page, manifest['range']))
+            self.assertEqual((out / 'demos/range/bin/game.wasm').read_bytes(), files['bin/game.wasm'])
+            # Unbuilt templates must not replace matching published pages.
+            manifest['range']['index.html'] = hashlib.sha256(files['index.html']).hexdigest()
+            copy_web_demos(manifest, out, None, repo)
+            self.assertEqual((out / 'demos/range/index.html').read_bytes(), files['index.html'])
             (root / 'range/index.html').write_bytes(b'changed')
             with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
                 copy_web_demos(manifest, out, root, repo)
@@ -195,7 +216,7 @@ class RoadmapSummary(unittest.TestCase):
                 self.assertEqual(len(rows), len(systems))
                 for system, row in zip(systems, rows):
                     items = sorted_roadmap(system['roadmap'])
-                    self.assertIn(f'href="roadmap.html#{esc(system["id"])}"', row)
+                    self.assertIn(f'href="{ctx.root}roadmap#{esc(system["id"])}"', row)
                     self.assertIn(f'--intervals:{max(len(items) - 1, 1)}', row)
                     self.assertEqual(row.count('class="ln-st ln-'), len(items))
                     self.assertEqual(row.count('class="ln-st ln-done"'), sum(it['status'] == 'done' for it in items))

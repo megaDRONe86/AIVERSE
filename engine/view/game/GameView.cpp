@@ -1,10 +1,18 @@
+#include "engine/game/ObjectDeformation.h"
+#include "engine/game/DeformationMotion.h"
 #include "ModelLodOverride.h"
 #include "engine/physis/Physis.h"
 #include "engine/world/nereid/NereidMapWaterLevel.h"
 #include "engine/view/MaterialLibraryFiles.h"
+#include "engine/view/game/GameGround.h"
+#include "engine/view/game/GameHeat.h"
 #include "engine/view/game/GameLiquids.h"
+#include "engine/world/ground/GroundEcs.h"
+#include "engine/world/heat/HeatEcs.h"
 #include "engine/fluid/LiquaEcs.h"
 #include "GameViewParts.h"
+#include "ScenePoseLift.h"
+#include "ObjectDeformationCache.h"
 #include "GameSelectionPresentation.h"
 #include "engine/view/View.h"
 #include "engine/view/GeometryBounds.h"
@@ -15,6 +23,7 @@
 #include "../../roads/RoadView.h"
 #include "GameShoreView.h"
 #include "GameGroundCover.h"
+#include "GameTread.h"
 #include "engine/render/OwnerPrepareCommit.h"
 #include "engine/view/CameraModelSnapshot.h"
 #include "../../data/JsonCompose.h"
@@ -67,6 +76,7 @@ void GameView::setMapSurfaceEnabled(bool enabled){terrain_->setMapSurfaceEnabled
 void GameView::setTerrainDetail(const terrain::DetailSurface* d, const std::vector<uint8_t>* splat) {
     framePublication_.invalidate();
     terrain_->setDetail(d, splat);
+    groundCover_->invalidate();
 }
 bool GameView::surfacePresentationMapReady(const MapGrid& grid) const noexcept {
     return terrain_->mapMatches(grid.w,grid.h) &&
@@ -77,8 +87,8 @@ void GameView::setTerrainTopologyPreparationBudgetBytes(size_t bytes) { terrain_
 size_t GameView::terrainTopologyPreparationBytes() const noexcept { return terrain_->topologyPreparationBytes(); }
 void GameView::drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox, float oy, void* drawList) { overlays_->drawCanvas(batches, ox, oy, drawList); }
 void GameView::setTiles(const Json& tiles) { if (twoD_) twoD_->setTiles(tiles); }
-bool GameView::hasTiles() const { return twoD_ && twoD_->hasTiles(); }
 void GameView::forgetSprites() { if (twoD_) twoD_->forgetObjects(); }
+bool GameView::hasTiles() const { return twoD_ && twoD_->hasTiles(); }
 bool GameView::isSprite(uint16_t type) const { return twoD_ && twoD_->hasSprite(type); }
 const FogLook& GameView::fogLook() const { return fog_->look(); }
 bool GameView::planetMode() const { return planets_->active(); }
@@ -332,7 +342,7 @@ struct GameView::PreparedSurfaceLease final {
 };
 
 GameView::GameView() : roads_(std::make_unique<roads::RoadView>()), shores_(std::make_unique<GameShoreView>()),groundCover_(std::make_unique<GameGroundCover>()),
-    liquids_(std::make_unique<GameLiquidsView>()) {}
+    softGround_(std::make_unique<GameGroundView>()), heat_(std::make_unique<GameHeatView>()), liquids_(std::make_unique<GameLiquidsView>()) {deformationCache_=std::make_unique<ObjectDeformationCache>();}
 GameView::~GameView() { pendingSurfaceLease_.reset(); }
 void GameView::discardPendingSurfaceLease() noexcept {
     pendingSurfaceLease_.reset();
@@ -381,7 +391,7 @@ render::GpuOwnedMemoryStats GameView::ownedPresentationGpuMemoryStats(
 // generate a GPU retirement token from inside GameView::draw(): the editor
 // can draw the same View more than once inside one RHI frame.
 size_t GameView::pendingModelRetirements() const {
-    return resources_.pendingRetirements()+
+    return deformationCache_->pending()+resources_.pendingRetirements()+
            roads_->pendingGpuRetirements()+
            shores_->pendingGpuRetirements()+
            groundCover_->pendingGpuRetirements()+
@@ -395,6 +405,7 @@ size_t GameView::pendingModelRetirements() const {
 }
 bool GameView::collectRetiredModels() {
     if(!dev_ || nativeGraphCallbackActive_ || strictAppearanceReload_)return false;
+    const bool deformations=deformationCache_->collect(*dev_);
     const bool models=resources_.collectRetired(*dev_);
     const bool images=imageRollback_.collect(*dev_);
     // Always poll all three queues, even while a previous one is pending.
@@ -413,7 +424,7 @@ bool GameView::collectRetiredModels() {
     const bool ground=groundFx_->collectRetiredMeshBuffers(*dev_);
     const bool visibility=fog_->collectRetired(*dev_);
     const bool sprites=!twoD_ || twoD_->collectRetiredFrames(*dev_);
-    return models && images && roads && shores && geometry && overlays &&
+    return deformations && models && images && roads && shores && geometry && overlays &&
            terrain && ground && visibility && sprites;
 }
 void GameView::setRoadMap(const Json& map) {
@@ -445,6 +456,7 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
             throw std::runtime_error("GameView reload: staged sprite GPU recovery pending");
         pendingSpriteRecovery_.reset();
     }
+    deformationCache_->clear(dev);
     // Previous failed road/shore staging is still a GPU ownership lease.
     // Cleanup may fail again: keep each pointer intact until retry succeeds.
     if(pendingRoadRecovery_) {
@@ -712,9 +724,9 @@ bool GameView::init(gfx::Device& dev, const Rules& rules, FileReader reader) {
     {
         std::vector<std::string> coverWarnings;
         groundCover_->init(dev, parseGroundCover(terrain_->look().groundCover, &coverWarnings), read_);
-        std::vector<std::string> ids;
-        for (const auto& l : terrain_->look().layers) ids.push_back(l.id);
-        groundCover_->setLayers(ids);
+        std::vector<GamePictureStones::Layer> layers;
+        for (const auto& l : terrain_->look().layers) layers.push_back({l.id, l.scale, l.stochastic, l.tint});
+        groundCover_->setLayers(layers);
         for (auto& w : coverWarnings) warnings_.push_back(std::move(w));
         for (const auto& w : groundCover_->warnings()) warnings_.push_back(w);
     }
@@ -742,7 +754,7 @@ void GameView::applySeasonPresentation(const GameScene& s,const MapGrid& grid) {
     nereidLegacy_->setPresentationLift(terrain_->waterLift());
 }
 
-void GameView::drawNereidLegacyWater(Renderer3D& r,bool terrainReady) {
+void GameView::drawNereidLegacyWater(Renderer3D& r,const MapGrid& grid,double time,bool terrainReady) {
     auto manifest=terrainReady&&terrain_->look().render&&terrain_->mapSurfaceEnabled()
         ?terrain_->nereidWaterManifest():nullptr;
     const std::string signature=manifest?manifest->dump():std::string();
@@ -759,9 +771,18 @@ void GameView::drawNereidLegacyWater(Renderer3D& r,bool terrainReady) {
         const auto eye=r.camera().eye();
         const auto fixed=[](float v){return fromQ16(int64_t(std::llround(double(std::clamp(v,-1e6f,1e6f))*kQ16One)));};
         const Vec3 observer{fixed(eye.x),fixed(eye.y),fixed(eye.z)};
+        if(!nereidSea_->hasBed())nereidSea_->setBed([this](double x,double z,double) {
+            return nereidSeaGrid_?double(heightAt(*nereidSeaGrid_,float(x),float(z))):-1e4;
+        });
+        nereidSeaGrid_=&grid;
+        nereidSea_->setTime(time);
+        nereidLegacy_->setSpectralDrawn(nereidSea_->update(*dev_,*nereidLegacy_,nereidLegacy_->presentationLift()));
         nereidLegacy_->update(*dev_,&observer);
         nereidLegacy_->draw(r,{},1);
+        nereidSea_->draw(r,{},1);
+        nereidSeaGrid_=nullptr;
     } catch(const std::exception& e) {
+        nereidSeaGrid_=nullptr;
         if(r.wantsSunVsmCasterSources())r.rejectSunVsmCasterSource();
         std::fprintf(stderr,"[water] NEREID map water: %s\n",e.what());
     }
@@ -789,8 +810,12 @@ void GameView::shutdown(gfx::Device& dev) {
     if(!dev.waitForResourceIdle())
         throw std::runtime_error("GameView shutdown: GPU idle barrier failed");
     framePublication_.invalidate();
+    deformationCache_->shutdown(dev);
     nereidLegacy_->shutdown(dev);
+    nereidSea_->shutdown(dev);
     nereidLegacySignature_.clear();
+    softGround_->shutdown();
+    heat_->shutdown();
     liquids_->shutdown();
     if(liquidZones_)liquidZones_->clear();
     liquidZoneWater_.reset();
@@ -1738,7 +1763,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         size_t choice=state&&size_t(state->choice)<look.models.size()?size_t(state->choice):0;const ModelChoice* ch=&look.models[choice];
         const Stage* stage=nullptr;for(const auto& sg:look.stages){if(o.build<1&&look.construction==Construction::Stages&&sg.build>=0&&sg.build<=o.build&&(!stage||sg.build>stage->build))stage=&sg;if(o.build>=1&&sg.hp>=0&&o.hp<=sg.hp&&(!stage||sg.hp<stage->hp))stage=&sg;}if(stage)ch=&stage->choice;if(!ch->model)continue;
         EntityFxValues values;bool hasFx=fxFor(o,values);float lift=hasFx?values.v[EntityFxValues::kLift]:0;const float groundY=heightAt(grid,o.pos.x,o.pos.z);
-        if(o.posed&&o.poseHasY)lift+=state&&state->poseLiftSet?state->poseLift:o.poseY-groundY;
+        if(o.posed&&o.poseHasY)lift+=scenePoseLift(o,groundY,state&&state->poseLiftSet,state?state->poseLift:0.f);
         float3 position{o.pos.x,groundY+(look.air?look.flyHeight:0)+lift,o.pos.z};
         float yaw=state?state->yaw:std::atan2(-o.facing.z,o.facing.x);float k=look.scale,grow=look.construction==Construction::Grow?std::clamp(o.build,.15f,1.f):1;
         mat4 base;if(look.structure&&look.shape&&!stage)base=mat4::translate(position)*mat4::scale({look.sx*k,k*std::max(look.sx,look.sz)*.75f*grow,look.sz*k});else base=mat4::translate(position)*mat4::rotateY(yaw)*mat4::scale({k,k*(look.structure?grow:1),k});
@@ -1803,7 +1828,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             else terrain_->draw(r,grid,vision,groundFx_->drawsDig());
         }
         if(hasTerrain_ && tiles)terrain_->drawWater(r);
-        drawNereidLegacyWater(r,hasTerrain_);
+        drawNereidLegacyWater(r,grid,time,hasTerrain_);
         publication.mark(Epoch::Terrain);
     });
     layers.append("surface effects",LayerPhase::Effects,[&] {
@@ -1842,6 +1867,17 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             const auto& look=terrain_->look();
             const auto& material=terrain_->materialLayer();
             const render::float3 eye=r.cameraPos();
+            if(groundCover_->treads()) {
+                auto& bodies=groundCover_->bodies();   // scratch, empty
+                for(size_t i=0;i<s.objects.size();++i) {
+                    const SceneObject& o=s.objects[i];
+                    render::TreadBody body;
+                    if(o.type>=rules_->types.size()||!treadBody(o,rules_->types[o.type],heightAt(grid,o.pos.x,o.pos.z),i,body))continue;
+                    if(EntityFxValues fx;fxFor(o,fx)&&fx.v[EntityFxValues::kLift]>.25f*body.radius)continue;   // in a jump
+                    bodies.push_back(body);
+                }
+                groundCover_->tread(eye.x,eye.z,s.seconds);
+            }
             groundCover_->draw(r,eye.x,eye.z,
                 [&](int cx,int cz){
                     GameGroundCover::Cell c;
@@ -1855,7 +1891,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
                                      std::fabs(heightAt(grid,x,z+.5f)-heightAt(grid,x,z-.5f)));
                     return c;
                 },
-                [&](float x,float z){return heightAt(grid,x,z);});
+                [&](float x,float z){return heightAt(grid,x,z);},terrain_->drawnTier()>=2);
         });
     });
     surfaceProviders.collect(layers,{time,0.f,frame_});
@@ -1863,6 +1899,8 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         paintLayers_->draw(r,*dev_,s.paintLayers,grid,*this,vision,time,s.viewer,contentBase_);
         if(!groundUnder_.empty())groundUnderCanvas_->draw(r,*dev_,groundUnder_,contentBase_);
     });
+    if(s.softGround)layers.append("soft ground",LayerPhase::Geometry,[&] { softGround_->draw(r,*dev_,*s.softGround); });
+    if(s.heat)layers.append("heat",LayerPhase::Effects,[&] { heat_->draw(r,*dev_,*s.heat); });
     // LIQUA particle liquids (GameLiquids.h): offscreen surface passes now, composite in the main pass. Camera
     // zones (view-only particles around the camera's ground point) join the simulation's volumes here.
     const LiquidSceneFrame* liquidFrame=s.liquids.get();
@@ -1907,7 +1945,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
         if(geometryTerrainBenchmark_&&hasTerrain_&&!tiles&&!surfaceLease){
             layers.append("benchmark terrain",LayerPhase::Geometry,[&]{
                 terrain_->draw(r,grid,vision,groundFx_->drawsDig());
-                drawNereidLegacyWater(r,hasTerrain_);
+                drawNereidLegacyWater(r,grid,time,hasTerrain_);
             });
         }else if(geometryTerrainBenchmark_&&surfaceLease&&!tiles&&
                   (hasTerrain_||surfaceLease->topology)){
@@ -1927,6 +1965,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
     const float dt = lastTime_ < 0 ? 0.0f : float(std::clamp(time - lastTime_, 0.0, 0.1));
     lastTime_ = time;
     ++frame_;
+    deformationCache_->sweep(*dev_,frame_);
     viewProj_ = r.viewProj();
     camPos_ = r.cameraPos();
     events_.clear();
@@ -2073,7 +2112,8 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
             if(o.visible)r.rejectAutomaticOpaqueAoSource();
             float g = heightAt(grid, o.pos.x, o.pos.z);
             EntityFxValues sfx;
-            twoD_->addObject(o, g, fxFor(o, sfx) ? &sfx : nullptr);
+            twoD_->addObject(o, g, fxFor(o, sfx) ? &sfx : nullptr,
+                deformationCache_->sprite(*dev_,o.entity.packed(),frame_,o.deformation));
             bars_[i] = twoD_->barPoint(o, g);
             continue;   // selection rings: overlays
         }
@@ -2300,7 +2340,7 @@ void GameView::draw(Renderer3D& r, const GameScene& input, double time, const st
                 !sunVsmStaticViewEligible(input,vision,allowDeferredLens,production)))
                 r.rejectSunVsmCasterSource();
             terrain_->draw(r,grid,vision,groundFx_->drawsDig());
-            drawNereidLegacyWater(r,hasTerrain_);
+            drawNereidLegacyWater(r,grid,time,hasTerrain_);
         }
     }
     // Explicit benchmark only: all surface owners have committed. Draw
@@ -2639,7 +2679,15 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
         if (!out.liquids) out.liquids = std::make_shared<LiquidSceneFrame>();
         liquidsFromWorld(w, alpha, sim.tickRate(), *out.liquids);
     } else out.liquids.reset();
-    if (const Surface* surf = gs.surface.get()) { sceneFromSphere(sim, *m, *surf, out, alpha, viewer); return; }   // GamePlanetView.cpp
+    if (w.countExisting<heat::HeatVolume>() != 0) {
+        if (!out.heat) out.heat = std::make_shared<HeatSceneFrame>();
+        heatFromWorld(w, sim.tick(), *out.heat);
+    } else out.heat.reset();
+    if (w.countExisting<ground::GroundVolume>() != 0) {
+        if (!out.softGround) out.softGround = std::make_shared<GroundSceneFrame>();
+        groundFromWorld(w, *out.softGround);
+    } else out.softGround.reset();
+    if (const Surface* surf = gs.grid.surf.get()) { sceneFromSphere(sim, *m, *surf, out, alpha, viewer); return; }   // GamePlanetView.cpp
     out.planetForestMotion.clear();
     const DrivingData* drivingCars = drivingData(sim.world());
     // The view configuration is shared by every entity of a type. Avoid
@@ -2657,6 +2705,7 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
         if (u.flags & (kUnitInCargo | kUnitHidden)) return;   // inside a transport (agent-mech) / hidden by a game module
         SceneObject so;
         so.entity = e; so.type = u.type; so.owner = o.player;
+        if(const auto* controls=w.tryGetConst<ObjectDeformation>(e))so.deformation=controls->shape;
         if (arsenal) if (auto* hand = game::arsenalHand(sim, o.player))
             if (hand->hero == e && hand->current >= 0 && size_t(hand->current) < arsenal->weapons.size()) {
                 so.heldWeapon = arsenal->weapons[hand->current].weapon;
@@ -2666,6 +2715,14 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
             }
         float3 a = toF(t.prevPos), b = toF(t.pos);
         so.pos = lerp(a, b, alpha);
+        if(const auto* motion=w.tryGetConst<DeformationMotion>(e)){
+            const auto r=toF(motion->rotation);
+            const auto q=qnormalize(quat{r.x,r.y,r.z,float(motion->scalar.toDouble())});
+            // Reuse the resolved world frame path to bypass terrain alignment.
+            so.parented=true;
+            so.parentFrame=mat4::translate(so.pos)*mat4::rotate(q);
+            out.entityFrames[e.packed()]=so.parentFrame;
+        }
         so.facing = toF(u.facing);
         {   // interpolate the facing between the last two ticks (t.prevPos -> t.pos has the same alpha)
             const auto& ft = view::sampleScene(out.facingTracks, e, so.facing, sim.tick(),
@@ -2760,7 +2817,7 @@ void sceneFromSim(Simulation& sim, GameScene& out, float alpha, uint8_t viewer) 
     // bodies of native modules (kHookScene): drawn as unit types
     if (m->native().has(kHookScene)) {
         std::vector<NativeModule::Body> bodies;
-        m->native().sceneBodies(*m, sim, bodies);
+        m->native().sceneBodies(*m, sim, viewer, bodies);
         for (auto& b : bodies) {
             if (b.type >= R.types.size()) continue;
             SceneObject so;

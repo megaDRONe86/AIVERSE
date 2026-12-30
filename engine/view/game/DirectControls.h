@@ -43,6 +43,7 @@ struct DirectControlStickConfig {
     float doubleTapTime = 0.3f;           // ... and the second one comes within this many seconds after it
     // "on": "stick": both taps must land on the stick itself: where it is drawn, or where the finger last left it
     bool doubleTapOnStick = false;
+    int doubleTapTaps = 2;                // "taps": 1: a single short tap is enough, also with a second finger while the first one steers
     bool doubleTapRing = false;           // "ring": the charge of the ability is drawn as a ring around the stick while its button is shown
     float doubleTapSlack = 0.35f;         // how far a tap may drift, and the second may be away: fraction of the radius, the second gets twice that
 };
@@ -116,6 +117,9 @@ public:
     void configure(const DirectControlStickConfig& c) { cfg_ = c; cancel(); rested_ = false; }
     // A pointer press: captured when inside the area (or the fixed ring); returns true when taken.
     bool begin(int64_t id, float x, float y, float screenW, float screenH);
+    bool inArea(float x, float y, float W, float H) const {   // where a floating stick may be started
+        return cfg_.floating && x >= cfg_.area[0] * W && x <= cfg_.area[2] * W && y >= cfg_.area[1] * H && y <= cfg_.area[3] * H;
+    }
     bool move(int64_t id, float x, float y);
     bool end(int64_t id);                 // true when it was this stick's pointer
     void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; trailCount_ = 0; pulled_ = false; }
@@ -250,6 +254,8 @@ private:
     void tapAbility(const std::string& ability);   // a tap of the first shown button with this ability
     // "doubleTap" of the move stick: where and when it was touched, and when a short tap ended (-1: none)
     float tapDownAt_ = -1, tapUpAt_ = -1, tapX_ = 0, tapY_ = 0, tapDrift_ = 0;
+    int64_t tap2Id_ = -1;                 // "taps": 1: a second finger that taps while the first one steers
+    float tap2At_ = 0, tap2X_ = 0, tap2Y_ = 0, tap2Drift_ = 0;
     void buttonCenter(size_t i, float screenW, float screenH, float& x, float& y) const;
     DirectControlControlConfig cfg_;
     DirectControlRules rules_;

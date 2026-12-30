@@ -986,6 +986,45 @@ TEST(direct_control_double_tap_on_stick) {   // "on": "stick", "rest": "stay", a
     CHECK(tap(300, 420) == 0 && tap(300, 420) == 0);
 }
 
+TEST(direct_control_single_tap) {   // "taps": 1: one short tap, by the steering thumb or by the other one
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0.2, 1, 1], "rest": "stay", "doubleTap": {"ability": "missile", "taps": 1}},
+        "aimStick": {"enabled": false},
+        "buttons": [{"ability": "missile", "id": "m", "anchor": [0, 0], "offset": [100, 60], "radius": 40, "drawn": false}]}})"), r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1;
+    auto wait = [&](float seconds) { t += seconds; in.time = t; tc.compose(in, 0); };
+    auto touch = [&](int64_t id, float x, float y, float held, float dx) {
+        tc.pointerDown(id, x, y, 1000, 600, true);
+        wait(held);
+        tc.pointerMove(id, x + dx, y);
+        tc.pointerUp(id, x + dx, y);
+        return tc.takeButtonEvents().size();
+    };
+    wait(0.1f);
+    CHECK(touch(1, 300, 300, 0.08f, 0) == 1);
+    CHECK(touch(1, 300, 300, 0.5f, 0) == 0);       // held: the stick
+    CHECK(touch(1, 300, 300, 0.1f, 60) == 0);      // pushed: the stick
+    tc.pointerDown(1, 300, 300, 1000, 600, true);
+    tc.pointerMove(1, 340, 300);
+    wait(0.5f);
+    CHECK(touch(2, 800, 400, 0.08f, 0) == 1);      // the other thumb, while the first one steers
+    CHECK(touch(2, 800, 400, 0.5f, 0) == 0);
+    CHECK(!tc.pointerDown(2, 800, 50, 1000, 600, true));      // outside the area of the stick
+    tc.setShown("m", false);
+    CHECK(touch(2, 800, 400, 0.08f, 0) == 0);
+    tc.pointerUp(1, 340, 300);
+    CHECK(tc.takeButtonEvents().empty());
+}
+
 TEST(direct_control_stick_flick) {
     std::vector<std::string> ids = {"drone"};
     game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);

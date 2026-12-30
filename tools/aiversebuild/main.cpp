@@ -51,6 +51,7 @@
 #include "Notices.h"
 #include "BridgeNetwork.h"
 #include "engine/platform/EngineDir.h"
+#include "engine/platform/GpuSettings.h"
 #include "engine/core/ApiVersion.h"
 #include "tools/migrate/ProjectMigrate.h"
 #include <algorithm>
@@ -73,6 +74,7 @@
 #include <vector>
 
 #include "engine/data/Json.h"
+#include "engine/data/AssetLicenses.h"
 #include "engine/pack/FileCopy.h"
 #include "engine/pack/Pack.h"
 #include "engine/pack/PackWriter.h"
@@ -335,7 +337,7 @@ void copyDir(const fs::path& from, const fs::path& to) {
     fs::create_directories(to, ec);
     for (auto it = fs::directory_iterator(from, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         const std::string name = it->path().filename().string();
-        if (name == "Builds" || name == "dist" || name == "logs" || name == "Logs" || name == ".aiverse" || name == ".aiverse") continue;
+        if (name == "Builds" || name == "dist" || name == "logs" || name == "Logs" || name == ".aiverse" || name == "asset-licenses.json") continue;
         if (it->path().extension() == ".aiverse" || it->path().extension() == ".rtsproj") continue;   // editor project file (current / legacy)
         std::error_code e2;
         const bool ok = it->is_directory(e2) ? aiverse::pack::copyTree(it->path(), to / name, e2) : aiverse::pack::copyFileReplace(it->path(), to / name, e2);
@@ -592,6 +594,7 @@ fs::path contentPack(Options& o) {
     rules.add(aiverse::build::kWebGpuPackPath); // WGSL pack: web builds ship it next to index.html, fetched only on WebGPU (root only)
     rules.add("mods/*"); // player mods the author tests with (docs/mods.md): installed by players into their user data folder, never shipped
     for (const char* d : {"Builds/", "Logs/", "logs/", "dist/", ".aiverse/", ".aiverse/"}) rules.add(d);   // project outputs and editor state
+    rules.add("asset-licenses.json");
     rules.add("*.aiverse");   // the editor's project file (double-click target), not game content
     rules.add("*.rtsproj");   // its name before the AIVERSE rename
     std::vector<std::string> notes;
@@ -1054,7 +1057,9 @@ static std::string engineModuleSelection(const Options& o);
 // Simulation numeric mode of the whole build (docs/numeric-mode.md) plus the module selection. Always explicit, so a
 // reused CMake cache follows the project: --numeric-mode, else game.json simulation.numericMode, else float.
 std::string engineModuleVars(const Options& o) {
-    return " -DAIVERSE_NUMERIC_MODE=" + (o.numericMode.empty() ? std::string("float") : o.numericMode) + engineModuleSelection(o);
+    const bool meshPhysics=!sceneClient(o)&&projectTextContains(o,{"\"box3dMesh\""});
+    return " -DAIVERSE_NUMERIC_MODE=" + (o.numericMode.empty() ? std::string("float") : o.numericMode) +
+           engineModuleSelection(o) + (meshPhysics?" -DAIVERSE_ENABLE_PHYSICS=ON":" -DAIVERSE_ENABLE_PHYSICS=OFF");
 }
 
 static std::string engineModuleSelection(const Options& o) {
@@ -1175,7 +1180,7 @@ bool releaseSizeOn(const Options& o) {
 }
 std::string releaseSizeVar(const Options& o) { return std::string(" -DAIVERSE_RELEASE_SIZE=") + (releaseSizeOn(o) ? "ON" : "OFF"); }
 std::string androidAbiFilters(const Options& o) {
-    try { return aiverse::build::androidAbiFilters(o.gameJson, o.config); }
+    try { return aiverse::build::androidAbiFilters(o.gameJson); }
     catch (const std::exception& e) { die(e.what()); }
 }
 // ARCore Maven version for --ar on Android (google-ar/arcore-android-sdk hello_ar_c uses the same one).
@@ -1210,6 +1215,9 @@ std::string cmakeVars(const Game& g, const Options& o, const fs::path& content, 
     s += std::string(" -DAIVERSE_PORTABLE_PATHS=") + (o.portablePaths ? "ON" : "OFF");
     if (!gen.empty()) s += " -DAIVERSE_GEN_DIR=" + quote(gen);
     s += " -DAIVERSE_SPLASH_BACKGROUND=" + aiverse::build::splashBackgroundHex(o.gameJson);   // window colour before the first frame
+    // Always explicit, so a reused CMake cache follows game.json "gpu" (docs/gpu-choice.md).
+    for (const std::string& problem : aiverse::platform::gpuSettingsProblems(o.gameJson["gpu"])) die("game.json " + problem);
+    s += std::string(" -DAIVERSE_GPU_PREFERENCE=") + aiverse::gfx::gpuPreferenceName(aiverse::platform::gpuPreferenceFor(o.gameJson, o.profile));
     return s;
 }
 
@@ -1746,20 +1754,23 @@ void buildWeb(const Game& g, Options& o) {
 void buildWindows(const Game& g, Options& o) {
     fs::path out = o.out / "windows";
     if (std::string(kHost) == "windows") {
-        fs::path bdir = tempDir(o) / "build" / "windows";
+        // CMAKE_GENERATOR=Ninja... from a Visual C++ prompt: Ninja, which also takes ccache. Otherwise Visual Studio.
+        const char* wanted = std::getenv("CMAKE_GENERATOR");
+        const bool ninja = wanted && std::string(wanted).rfind("Ninja", 0) == 0;
+        fs::path bdir = tempDir(o) / "build" / (ninja ? "windows-ninja" : "windows");
         step("Windows: иконка");
         aiverse::build::brandWindows(branding(g, o), bdir / "gen", info);
-        step("Windows: конфигурация (Visual Studio)");
+        step(ninja ? "Windows: конфигурация (Ninja)" : "Windows: конфигурация (Visual Studio)");
         // MultiToolTask compiles the files of a project in parallel; without it MSBuild runs one cl.exe at a time.
-        mustRun("cmake -S " + quote(o.engine) + " -B " + quote(bdir) + " -A x64" + cmakeVars(g, o, gameContent(o), bdir / "gen") + packVar(o) + pluginsVar(o, "windows", bdir / "gen") +
-                " \"-DCMAKE_VS_GLOBALS=UseMultiToolTask=true;EnforceProcessCountAcrossBuilds=true\"");
+        mustRun("cmake -S " + quote(o.engine) + " -B " + quote(bdir) + (ninja ? " -G \"Ninja Multi-Config\"" : " -A x64") + cmakeVars(g, o, gameContent(o), bdir / "gen") + packVar(o) + pluginsVar(o, "windows", bdir / "gen") +
+                (ninja ? "" : " \"-DCMAKE_VS_GLOBALS=UseMultiToolTask=true;EnforceProcessCountAcrossBuilds=true\""));
         step("Windows: сборка");
         // -j leaves MSBuild worker nodes running after the build; "-- /nodeReuse:false" does not stop that, this variable does.
         aiverse::build::tc::setEnvVar("MSBUILDDISABLENODEREUSE", "1");
         // Debug (/Zi) starts the PDB server mspdbsrv.exe, which by default stays 10 minutes after the last compile.
         if (!std::getenv("_MSPDBSRV_")) aiverse::build::tc::setEnvVar("_MSPDBSRV_", "-shutdowntime 30");
-        mustRun("cmake --build " + quote(bdir) + " --target aiverse_client --config " + o.config + " -j " + std::to_string(o.jobs) +
-                " -- /p:CL_MPCount=" + std::to_string(msvcCompileJobs(o)));
+        mustRun("cmake --build " + quote(bdir) + " --target aiverse_client --config " + o.config + " -j " +
+                (ninja ? std::to_string(msvcCompileJobs(o)) : std::to_string(o.jobs) + " -- /p:CL_MPCount=" + std::to_string(msvcCompileJobs(o))));
         // Only what the game runs with, as in the MinGW and Linux paths: build/<Config> also holds every engine .lib
         // (about 260 MB) and the exes of earlier game names built in the same tree.
         fs::path dir = bdir / o.config;
@@ -2083,6 +2094,11 @@ int main(int argc, char** argv) {
         die(std::string("game.json: ") + e.what());
     }
     // Lockstep multiplayer needs the deterministic numeric mode, named explicitly (engine/net/lockstep/Lockstep.h).
+    if (o.config == "Release") {
+        const auto report = aiverse::licenses::audit(o.project, true);
+        if (report.getBool("blocked")) die("asset-licenses.json " + report["issues"].dump(-1));
+        if (!report.getBool("ok")) info("asset-licenses.json " + report["issues"].dump(-1));
+    }
     if (const auto mp = aiverse::net::lockstep::checkProjectMultiplayer(o.gameJson); !mp.ok()) die("game.json: " + mp.error);
     else if (o.numericMode.empty()) o.numericMode = aiverse::numericModeName(mp.numericMode);
     else if (mp.mode == aiverse::net::lockstep::MultiplayerMode::Lockstep && o.numericMode != "deterministic")

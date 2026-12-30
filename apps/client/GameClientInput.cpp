@@ -7,8 +7,10 @@
 #include <string>
 #include <vector>
 #include "GameClient.h"
+#include "ScriptCommandInput.h"
 #include "NoticeEvents.h"
 #include "engine/view/game/GameView.h"
+#include "engine/view/game/GroundPick.h"
 #include "engine/view/game/RegionSwipe.h"
 #include "engine/view/game/EntityActionControls.h"
 #include "engine/game/Localize.h"
@@ -67,41 +69,21 @@ bool GameClient::groundAt(float sx, float sy, float3& out) const {
         return true;
     }
     // Flat maps with relief (cliff levels, ramps, heightfields): the point is where the ray meets the drawn ground,
-    // not the plane y = 0, otherwise a tap on a plateau lands behind what was tapped (Astra Craft, 2026-12-14).
-    // Input picking, not a computational algorithm. GPU-TWIN: exempt — one ray per tap.
+    // not the plane y = 0, otherwise a tap on a plateau lands behind what was tapped.
     const float w = float(platform::windowWidth()), h = float(platform::windowHeight());
     if (!cam_.screenToGround(sx, sy, w, h, out)) return false;
     if (!sim_) return true;
     const auto* gs = sim_->world().resource<GameState>();
     if (!gs) return true;
     float3 o, d;
-    if (!cam_.screenRay(sx, sy, w, h, o, d) || d.y > -1e-4f) return true;
-    float top = 0;                                    // start the march where the ray drops below the highest ground
-    for (int i = 0; i < 64; ++i) {
-        const float k = float(i) / 63.0f;
-        top = std::max(top, view_->heightAt(gs->grid, o.x + (out.x - o.x) * k, o.z + (out.z - o.z) * k));
-    }
-    if (top <= 1e-3f) return true;
-    float t0 = std::max(0.0f, (top + 0.01f - o.y) / d.y), t1 = (0 - o.y) / d.y;
-    auto above = [&](float t) { const float3 p = o + d * t; return p.y > view_->heightAt(gs->grid, p.x, p.z); };
-    const float step = std::max(0.05f, (t1 - t0) / 2048.0f);   // a ray near the horizon: bounded work
-    float prev = t0;
-    for (float t = t0; t <= t1 + step; t += step) {
-        if (!above(t)) {                              // crossed the ground between prev and t: refine
-            float a = prev, b = t;
-            for (int i = 0; i < 16; ++i) { const float m = (a + b) * 0.5f; if (above(m)) a = m; else b = m; }
-            out = o + d * b;
-            return true;
-        }
-        prev = t;
-    }
+    if (cam_.screenRay(sx, sy, w, h, o, d))
+        out = pickGround(o, d, out, [&](float x, float z) { return view_->heightAt(gs->grid, x, z); });
     return true;
 }
 
-
 // Camera drags anchor on the plane at the height of the camera target, not on the drawn ground: a drag over a cliff
-// or a ramp would otherwise move the target up and down with the relief, and the view bobs as the player scrolls
-// (Astra Craft, 2026-12-16). Planets keep surface picking.
+// or a ramp would otherwise move the target up and down with the relief, and the view bobs as the player scrolls.
+// Planets keep surface picking.
 bool GameClient::panPointAt(float sx, float sy, float3& out) const {
     if (planet()) return groundAt(sx, sy, out);
     return cam_.screenToGround(sx, sy, float(platform::windowWidth()), float(platform::windowHeight()), out, cam_.target.y);
@@ -171,6 +153,14 @@ void GameClient::cleanSelection() {
         const auto* unit = w.tryGetConst<Unit>(e);
         return !unit || (unit->flags & kUnitInHand) || !rules_.types[unit->type].selectable;
     }), selection_.end());
+    // Selection may change through a view script without a pointer event.
+    // Cancel now so returning to the original unit cannot revive its request.
+    if (mode_ == Mode::ScriptCmd &&
+        (spectator_ || !cards::Selection{w, rules_, human_, selection_}.stillTargeting(scriptCmd_, scriptSelection_))) {
+        mode_ = Mode::Normal;
+        scriptCmd_ = -1;
+        scriptSelection_.clear();
+    }
 }
 
 bool GameClient::selectionHasGarrison() const {
@@ -253,7 +243,8 @@ GameClient::BuildPreview GameClient::buildPreview(float sx, float sy) {
 // ------------------------------------------------------------------ input
 
 void GameClient::event(const Event& incoming) {
-    if (incoming.type == EventType::FocusLost) { panning_ = false; touches_.clear(); }
+    const bool cancelCard = inputShortcuts_.cancelCard(incoming.type);
+    if (incoming.type == EventType::FocusLost) { panning_ = sendDrag_ = false; touches_.clear(); }
     // A finger that is lifted is gone whoever takes the event (the pause, a loading map, a video): one left in touches_
     // would make every later one-finger drag of the map a two-finger gesture, until the end of the session.
     struct Lifted {
@@ -270,6 +261,8 @@ void GameClient::event(const Event& incoming) {
         }
     } lifted{*this, incoming};
     const bool videoCaptured = cutscene_.onEvent(incoming);
+    if (mode_ == Mode::ScriptCmd && (cancelCard || videoCaptured || mapLoading_ || howtoOpen_ || ui_.textInputFocused()))
+        mode_ = Mode::Normal;
     if (videoCaptured || mapLoading_) debuggerInput_.route(incoming, false);
     if (videoCaptured) return;   // a full-screen video takes all input (Video.Skip)
     // UI/platform routing sees the physical device; only world-level gameplay
@@ -307,7 +300,9 @@ void GameClient::event(const Event& incoming) {
     inputShortcuts_.setDirectControlEnabled(screen_==Screen::Playing && directControlActive());
     inputShortcuts_.setPlanetEnabled(screen_==Screen::Playing && planet());
     inputShortcuts_.setPossessionEnabled(screen_==Screen::Playing && possessedUnit().valid());
-    const auto inputActions=inputShortcuts_.onEvent(e,screen_==Screen::Playing && !uiWants && !howtoOpen_ && sim_);
+    const bool gameplayAllowed = screen_ == Screen::Playing && !uiWants && !howtoOpen_ && sim_;
+    if (gameplayAllowed && e.type == EventType::KeyDown && !ui_.textInputFocused()) bindCommandCards();
+    const auto inputActions=inputShortcuts_.onEvent(e,gameplayAllowed);
     // camera orbit (InputFlow CameraOrbit while CameraOrbitHold) for the ECS view camera's rig: mouse deltas live until
     // the next InputFlow update, which onEvent runs per event, so they are taken here and not in the camera update
     if (e.type == EventType::MouseMove && screen_ == Screen::Playing && directControlActive())
@@ -448,6 +443,7 @@ void GameClient::event(const Event& incoming) {
                 if (!(e.mods & platform::kModShift)) mode_ = Mode::Normal;
                 return;
             }
+            if (mode_ == Mode::ScriptCmd && !inputShortcuts_.confirmCard(inputActions, e.type)) return;
             if (scriptCommandClick(e)) return;   // ClientScriptCmd.cpp
             if (mode_ == Mode::Ability || mode_ == Mode::Claim) {
                 float3 g;
@@ -560,13 +556,14 @@ void GameClient::event(const Event& incoming) {
             downX_ = mouseX_ = e.x; downY_ = mouseY_ = e.y; touchMoved_ = false;
             if (rectMode()) { rectDrag_ = true; rectX_ = e.x; rectY_ = e.y; sendDrag_ = false; break; }
             Entity t = pick(e.x, e.y);
-            sendDrag_ = t.valid() && w.has<Garrison>(t) && w.get<Owner>(t).player == human_;
+            sendDrag_ = mode_ != Mode::ScriptCmd && t.valid() && w.has<Garrison>(t) && w.get<Owner>(t).player == human_;
             if (sendDrag_) {
                 if (std::find(selection_.begin(), selection_.end(), t) == selection_.end()) selection_ = {t};
                 acknowledgeSelectionClick(t);
             }
         } else if (touches_.size() == 2) {
             sendDrag_ = false;
+            if (mode_ == Mode::ScriptCmd) touchMoved_ = true;
             auto it = touches_.begin(); auto a = it->second; auto b = (++it)->second;
             pinchDist_ = std::hypot(a.first - b.first, a.second - b.second);
             downX_ = (a.first + b.first) * 0.5f; downY_ = (a.second + b.second) * 0.5f;
@@ -633,7 +630,9 @@ void GameClient::event(const Event& incoming) {
             } else if (!touchMoved_ && !uiWants) {
                 Entity t = pick(e.x, e.y);
                 if (mapClickTap(e.x, e.y)) {   // rules "mapClick": a tap is the game's tap command, as a mouse click
-                } else if (mode_ == Mode::Move || mode_ == Mode::Place || mode_ == Mode::Ability || mode_ == Mode::Claim || mode_ == Mode::Skill || mode_ == Mode::Drop || mode_ == Mode::ScriptCmd) {
+                } else if (mode_ == Mode::ScriptCmd) {
+                    if (inputShortcuts_.confirmCard(inputActions, e.type)) scriptCommandClick(e);
+                } else if (mode_ == Mode::Move || mode_ == Mode::Place || mode_ == Mode::Ability || mode_ == Mode::Claim || mode_ == Mode::Skill || mode_ == Mode::Drop) {
                     Event fake = e; fake.type = EventType::MouseDown; fake.button = 0; fake.mods = 0;
                     event(fake);
                 } else if (t.valid() && w.get<Owner>(t).player == human_ && !selectionHasGarrison()) {
@@ -663,16 +662,19 @@ void GameClient::event(const Event& incoming) {
         }
         if (e.key == Key::Escape) { if (mode_ != Mode::Normal) { mode_ = Mode::Normal; rectDrag_ = false; } else setScreen(Screen::Paused); }
         if (possessedUnit().valid()) break;   // WASD steers the possessed creature
-        if(!ctrl && scriptCommandKey(e.key)) {
-            inputShortcuts_.suppressKey(e.key);
-            break; // authored script hotkeys still take precedence
-        }
-        if (!ctrl && selection_ == cardKeySelection_) {
-            const auto it = cardKeys_.find(e.key);
-            if (it != cardKeys_.end() && size_t(it->second) < actions_.size()) {
+        if (!ctrl && inputShortcuts_.focused() && !ui_.textInputFocused() && !howtoOpen_) {
+            if (scriptCommandKey(inputActions, e.repeat)) {
                 inputShortcuts_.suppressKey(e.key);
-                if (!e.repeat && actions_[size_t(it->second)]) actions_[size_t(it->second)]();
-                break;
+                break; // authored script shortcuts still take precedence
+            }
+            if (selection_ == cardKeySelection_) {
+                for (const auto& [key, id] : cardKeys_) {
+                    if (size_t(id) >= actions_.size() ||
+                        !ClientInputRouting::fired(inputActions, ClientInputRouting::cardSlot(key))) continue;
+                    inputShortcuts_.suppressKey(e.key);
+                    if (!e.repeat && actions_[size_t(id)]) actions_[size_t(id)]();
+                    return;
+                }
             }
         }
         if (e.key >= Key::Num1 && e.key <= Key::Num9) {

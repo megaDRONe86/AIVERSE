@@ -1,4 +1,7 @@
 // Setup, commands, shared queries and state hashing for the generic unit module.
+#include "DeformationCollision.h"
+#include "DeformationMotion.h"
+#include "engine/game/ObjectDeformation.h"
 #include "engine/game/MapZone.h"
 #include "TriggerArchive.h"
 #include "engine/physis/PhysisTornadoAccess.h"
@@ -7,6 +10,7 @@
 #include "PlaytestHost.h"
 #include "engine/gameplay/ConstructionGrid.h"
 #include "MatchChat.h"
+#include "TransmuteMap.h"
 #include "engine/mechanics/WeaponCadence.h"
 #include "../data/JsonCompose.h"
 #include "InitialVars.h"
@@ -18,6 +22,8 @@
 #include "engine/world/TerraWeaveCavernsPlanetRegionSet.h"
 #include "engine/video/VideoSourceDocument.h"
 #include "engine/render/splat/SplatSceneDocument.h"
+#include "engine/game/HeatMap.h"
+#include "engine/game/GroundMap.h"
 #include "engine/fluid/LiquaData.h"
 #include "engine/fluid/LiquaInstall.h"
 #include "engine/fluid/LiquaGpuStep.h"
@@ -96,10 +102,31 @@ void GameCore::setup(Simulation& sim, const Json& rulesIn, const Json& map) {
     const Json mapRules = applyMapRules(baseRules, map);
     const Json& rulesJson = mapRules.isObject() ? mapRules : baseRules;
     rules_ = std::make_shared<Rules>(loadRules(rulesJson));
+    bool deformable=rulesJson.getBool("objectDeformation");
+    for(const auto& type:rules_->types)
+        deformable|=type.view.has("deformation")||type.view["sprite"].has("deformation");
+    for(const auto& placed:map["entities"].items())
+        deformable|=placed["components"].has("Deformation");
+    if(deformable){
+        sim.registerPersistentComponent<ObjectDeformation>("game.deformation",1);
+        if(sim.canUseSingleAuthorityPhysics())for(const auto& type:rules_->types){
+            const auto& sprite=type.view["sprite"];
+            if(dynamicDeformationMesh((sprite.isObject()?sprite:type.view)["deformation"])){
+                sim.registerPersistentComponent<DeformationMotion>("game.deformation.motion",3);
+                sim.registerPersistentComponentMigration<DeformationMotion>(
+                    "game.deformation.motion",2,DeformationMotion::readV2);
+                sim.registerPersistentComponentMigration<DeformationMotion>(
+                    "game.deformation.motion",1,DeformationMotion::readV1);
+                break;
+            }
+        }
+        sim.world().setResource<DeformationContacts>(*rules_);
+    }
     liveRulesBase_ = std::make_shared<const Json>(rulesJson);   // LivePatch rules tuning folds over this (Stage 33)
     sim.world().setResource<GameState>();
     sim.world().setResource<SettlerRoads>();   // ECS-only E5: settler roads and lanes beside GameState
     sim.world().setResource<LaneNetwork>();
+    sim.world().setResource<PlanetSurfaceState>();
     sim.world().setResource<DungeonRooms>();
     sim.world().setResource<ResurfaceQueue>();
     sim.world().setResource<TriggerState>();
@@ -122,7 +149,7 @@ void GameCore::setup(Simulation& sim, const Json& rulesIn, const Json& map) {
     // The actual generated spherical Surface is already built by setupMap.
     // Planetary regions are opt-in native ECS state, not Studio preview data.
     terraweave::caverns::registerPlanetCaveMap(sim,
-        mapIn[terraweave::caverns::kPlanetCaveMapKey],state(sim).surface);
+        mapIn[terraweave::caverns::kPlanetCaveMapKey],state(sim).grid.surf);
     {
         auto ts = std::make_shared<TriggerSet>();
         loadTriggers(*rules_, rulesJson, mapIn, *ts);
@@ -151,6 +178,8 @@ void GameCore::setup(Simulation& sim, const Json& rulesIn, const Json& map) {
     setupArsenal(sim, *this, rulesJson);   // the hero's weapon slots, ammo, crates and money (rules "arsenal"); nothing without the block
     setupTraffic(sim, *this, rulesJson, mapIn);   // city traffic (rules "traffic"); nothing without the block
     setupLiquids(sim, mapIn);   // map "liqua": volumetric liquids (engine/fluid, docs/liqua.md); nothing without it
+    setupHeat(sim, *this, mapIn);   // map "heat": matter that melts and freezes (engine/world/heat, docs/heat.md); nothing without it
+    setupGround(sim, *this, mapIn); // map "ground": snow, mud and sand that keep tracks, soft bodies (engine/world/ground, docs/soft-ground.md)
     // Lua: the engine's standard library (rule-level mechanics, engine/game/lua) + the game's scripts
     script_ = std::make_unique<ScriptEngine>(*this);
     script_->load(sim, rulesJson, mapIn);
@@ -186,7 +215,7 @@ void GameCore::setup(Simulation& sim, const Json& rulesIn, const Json& map) {
         for (const auto& weapon : type.weapons) preciseWeapons |= weapon.preciseCooldown;
     if (preciseWeapons) sim.addSystem(coreSystemAccess("weapon.cadence"), sysWeaponCadence);
     sim.addSystem(coreSystemAccess("movement"), sysMovement);
-    if (state(sim).surface) sim.addSystem(coreSystemAccess("transit"), sysTransit);
+    if (state(sim).grid.surf) sim.addSystem(coreSystemAccess("transit"), sysTransit);
     sim.addSystem(coreSystemAccess("weapons"), sysWeapons);
     sim.addSystem(coreSystemAccess("projectiles"), sysProjectiles);
     if (encounterConfig(sim.world())) sim.addSystem(coreSystemAccess("encounters"), [](Simulation& s) { tickEncounters(s, hostOf(s)); });   // Encounters.cpp: bosses, mobs, telegraph strikes
@@ -253,6 +282,7 @@ void GameCore::setup(Simulation& sim, const Json& rulesIn, const Json& map) {
     // ECS-only E4.2b: the command phase is the declared system "commands" (player commands reach every GameCore
     // operation, rules commands and module command filters; GameCoreAccess.cpp)
     sim.setCommandAccess(coreSystemAccess("commands"));
+    setupTransmuteMap(sim, mapIn);
     // Typed modules extend the host declaration with their own command and state writes.
     native_.load(*this, sim, rulesJson, nativeDefinitions_);
     // rules commands handled in C++ ("native": module id) need that module in nativeModules
@@ -582,7 +612,7 @@ void GameCore::setupMap(Simulation& sim, const Json& map) {
         for (auto& st : rules_->factions[size_t(fi)].start) {
             for (int k = 0; k < st.count; ++k) {
                 Vec3 off{st.dx + Real::fromRatio(k % 4, 1) * Real::fromRatio(4, 5), Real{}, st.dz + Real::fromInt(k / 4) * Real::fromRatio(4, 5)};
-                Vec3 pos = planets ? gs.surface->project(start + gs.surface->fromPlane(start, off)) : start + off;
+                Vec3 pos = planets ? gs.grid.surf->project(start + gs.grid.surf->fromPlane(start, off)) : start + off;
                 const UnitType& t = rules_->types[st.type];
                 if (t.structure) pos = snapToFootprint(t, pos);
                 spawn(sim, st.type, uint8_t(p), pos);
@@ -670,6 +700,12 @@ void GameCore::setupMap(Simulation& sim, const Json& map) {
             const Real turns = (Real::fromInt(360) - mp.yaw) / 360;
             w.get<Unit>(e).facing = {fxSinTurns(turns), Real{}, -fxCosTurns(turns)};
             if (mp.posed) w.add<AuthoredPose>(e) = mp.pose;
+        }
+        if(ej["components"].has("Deformation")){
+            const auto& view=rules_->types[w.get<Unit>(e).type].view;
+            const bool sprite=view["sprite"].isObject();
+            if(!setObjectDeformation(w,e,readDeformation(ej["components"]["Deformation"],sprite),sprite))
+                throw std::invalid_argument("Invalid entity deformation");
         }
         if (anyVideo && ej["components"].has(video::kVideoSourceDocumentKey)) {
             try { w.add<video::VideoSource>(e) = video::readVideoSourceDocument(ej["components"][video::kVideoSourceDocumentKey]); }
@@ -834,7 +870,7 @@ Entity GameCore::spawn(Simulation& sim, uint16_t type, uint8_t owner, Vec3 pos, 
     GameState& gs = state(sim);
     const UnitType& t = rules_->types[type];
     Entity e = w.create();
-    const Surface* S = gs.surface.get();
+    const Surface* S = gs.grid.surf.get();
     if (t.structure) {
         pos = snapToFootprint(t, pos, S);
         int x0, y0;
@@ -1154,11 +1190,12 @@ bool GameCore::canClaim(Simulation& sim, uint8_t player, int region, std::vector
 }
 
 bool GameCore::isVisible(Simulation& sim, uint8_t player, Vec3 p) const {
-    auto* gs = sim.world().resource<GameState>();
-    if (player == 0 || player >= game::sideCount<game::SideVision>(sim.world())) return true;
+    const World& w = sim.world();   // const reads: also called from worker lanes (sysTargeting)
+    const auto* gs = w.resourceConst<GameState>();
+    if (player == 0 || player >= game::sideCount<game::SideVision>(w)) return true;
     int x, y; gs->grid.cellXY(p, x, y);
     if (!gs->grid.inside(x, y)) return false;
-    return game::sideOf<game::SideVision>(sim.world(), player).cells[size_t(gs->grid.index(x, y))] == 2;
+    return game::sideOf<game::SideVision>(w, player).cells[size_t(gs->grid.index(x, y))] == 2;
 }
 
 bool GameCore::canPlace(Simulation& sim, uint8_t player, uint16_t type, Vec3 centre, Entity ignore, std::string* why) {
@@ -1169,10 +1206,10 @@ bool GameCore::canPlace(Simulation& sim, uint8_t player, uint16_t type, Vec3 cen
     World& w = sim.world();
     GameState& gs = state(sim);
     MapGrid& g = gs.grid;
-    centre = snapToFootprint(t, centre, gs.surface.get());
+    centre = snapToFootprint(t, centre, gs.grid.surf.get());
     int x0, y0;
-    footprintAt(t, centre, x0, y0, gs.surface.get());
-    if (gs.surface && x0 < 0) return fail("crosses a face seam");
+    footprintAt(t, centre, x0, y0, gs.grid.surf.get());
+    if (gs.grid.surf && x0 < 0) return fail("crosses a face seam");
     if (t.placeOn != kNoType) {
         // must sit exactly on a free node of the required type
         Entity node;
@@ -1268,7 +1305,7 @@ Vec3 GameCore::freeSpotNear(Simulation& sim, Entity s, uint8_t layer, const Vec3
     World& w = sim.world();
     GameState& gs = state(sim);
     Vec3 c = w.get<Transform>(s).pos;
-    if (gs.surface) {   // planets: rings of cells around the structure, across face seams
+    if (gs.grid.surf) {   // planets: rings of cells around the structure, across face seams
         const int c0 = gs.grid.cellOf(c);
         int half = 1;
         if (auto* f = w.tryGet<Footprint>(s)) half = (std::max(f->w, f->h) + 1) / 2;
@@ -1876,14 +1913,14 @@ bool GameCore::findAutoSpot(Simulation& sim, uint8_t player, uint16_t type, Vec3
         Real d = dist2D(tr.pos, c);
         if (d < best) { best = d; enemy = tr.pos; }
     });
-    Vec2 away = state(sim).surface ? (bodyOf(sim, enemy) == bodyOf(sim, c) ? state(sim).surface->toPlane(c, c - enemy).xz() : Vec2{}) : (c - enemy).xz();
+    Vec2 away = state(sim).grid.surf ? (bodyOf(sim, enemy) == bodyOf(sim, c) ? state(sim).grid.surf->toPlane(c, c - enemy).xz() : Vec2{}) : (c - enemy).xz();
     Real al = away.length();
     if (al > Real{}) away = away / al;
     const int R = std::max(6, rules_->buildRadius > 0 ? rules_->buildRadius : 12);
     Real bestScore = Real::fromInt(1 << 20);
     bool found = false;
     int cx, cy; state(sim).grid.cellXY(c, cx, cy);
-    const Surface* S = state(sim).surface.get();
+    const Surface* S = state(sim).grid.surf.get();
     const int c0 = state(sim).grid.cellOf(c);
     for (int dy = -R; dy <= R; ++dy)
         for (int dx = -R; dx <= R; ++dx) {
@@ -2104,7 +2141,7 @@ void GameCore::hashArchivedState(Simulation& sim, Hasher& h, uint32_t layout) {
         for (size_t i = 0; i < gs.grid.corner.size(); i += 13) h.i32(gs.grid.corner[i]);
     }
     h.section("game.surface");
-    if (gs.surface) hashWorld(sim, h);   // planet maps only: flat games keep their checksums
+    if (gs.grid.surf) hashWorld(sim, h);   // planet maps only: flat games keep their checksums
     h.section("game.fieldAmounts");
     for (size_t i = 0; i < gs.grid.fieldAmt.size(); i += 7) h.fx(gs.grid.fieldAmt[i]);
     h.section("game.units");

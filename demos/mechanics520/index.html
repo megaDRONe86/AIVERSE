@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mechanics · Nemi Engine</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="stage.css">
+<style>aside h2{font-size:19px;font-weight:560;margin:0}#hint{margin:0;font-size:14px;color:#cfc7ba}
+#result{display:block;border-left:3px solid #65efc3;padding:4px 10px;font-weight:550;font-variant-numeric:tabular-nums;min-height:2.2em;overflow-wrap:anywhere}
+#primary{background:#e9c3a4;color:#141210}#actions button{white-space:normal}
+#menu{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}#menu button{font-size:11px;letter-spacing:.03em;padding:7px 2px;border-radius:9px}
+#menu button[aria-current=true]{background:#e9c3a4;color:#141210}
+@media(max-width:700px){#menu{display:flex;overflow-x:auto;padding:3px;scrollbar-width:none}#menu button{flex:none;padding:8px 10px;min-height:40px}#hint{font-size:13px}aside h2{font-size:16px}#license{display:none}}</style></head><body>
+<canvas id="canvas" tabindex="0"></canvas>
+<header><b>Nemi Engine</b><h1 id="page"></h1><a id="lang"></a></header>
+<aside>
+<nav id="menu"></nav>
+<h2 id="title"></h2>
+<p id="hint"></p>
+<output id="result" aria-live="polite"></output>
+<div class="seg" id="actions"><button id="primary" disabled></button><button id="secondary" disabled></button><button id="reset" disabled></button></div>
+<a id="license" href="THIRD_PARTY_NOTICES.txt"></a>
+</aside>
+<div id="busy" role="status"></div>
+<script src="stage.js"></script>
+<script>
+"use strict";
+// Buttons and text only. Every scene is an ECS world of the engine, drawn by its renderer.
+texts({page:["Мастерская механик","Mechanics workshop"],reset:["Сбросить","Reset"],license:["Лицензии","Licences"]});
+$("menu").ariaLabel=t("Механики","Mechanics");
+const names=[];
+Object.assign(Module,{russian:ru,
+  addScene(index,id){
+    const b=document.createElement("button");b.textContent=id.toUpperCase();b.dataset.scene=id;b.disabled=true;
+    $("menu").append(b);names[index]=b;return (address.searchParams.get("scene")||"").toLowerCase()===id;
+  },
+  describe(index,id,title,hint,primary,secondary){
+    names.forEach((b,i)=>b.setAttribute("aria-current",String(i===index)));
+    names[index].scrollIntoView({block:"nearest",inline:"nearest"});
+    for(const [key,text] of Object.entries({title,hint,primary,secondary,result:""}))$(key).textContent=text;
+    document.title=id.toUpperCase()+" · Nemi Engine";
+    const here=new URL(location.href);here.searchParams.set("scene",id);history.replaceState(null,"",here);
+    address.searchParams.set("scene",id);$("lang").href=address;
+  },
+  present(text){$("result").textContent=text}
+});
+engine(()=>{
+  ["primary","secondary","reset"].forEach((id,i)=>widget($(id),i,()=>0));
+  names.forEach((b,i)=>widget(b,3+i,()=>0));
+});
+</script>
+<script src="index.js"></script></body></html>

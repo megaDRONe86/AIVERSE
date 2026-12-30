@@ -1,4 +1,4 @@
-# Game data format (AIVERSE)
+# Game data format (Nemi Engine)
 
 A game is a folder `<project>/`:
 
@@ -49,6 +49,10 @@ scene can blink. The first four seconds of a
 match are not measured. A lower render resolution is
 given up after one match and kept only when two matches in a row needed it. The governor then only watches for frames below the minimum rate and lowers the tiers once, on the next
 loading screen; the render resolution (Android, web) still follows the load during the match, down to 2/3, it rebuilds nothing. `AIVERSE_ADAPTIVE=off` switches it off in both modes.
+
+Optional `"gpu"`: which GPU the game asks for on computers with two, such as laptops: `"high-performance"` (default),
+`"low-power"` or `"system"`, or per platform `{"macos": "low-power"}` (`windows`, `linux`, `macos`, `web`). `--gpu` and
+`AIVERSE_GPU` override it. See docs/gpu-choice.md.
 
 Optional `"window"` block: how the game window opens on desktops (macOS, Windows, Linux; phones and
 tablets are always fullscreen, the web build fills the page). Editor: **Сборка → Окно игры** (window «Сборка»).
@@ -504,6 +508,7 @@ values fail loading with `map players[i].ai...`. Only decisions change, never st
   "roads": [["base_a", "village_1"]],                                 // by entity id (Mushroom Wars)
   "roadsOnly": false,
   "areas": {"relic": [26, 4, 4, 4]},                                  // named rectangles [x, z, w, h] for triggers
+  "softlock": {"goals": ["relic"]},                                   // for the softlock check only: doors, keys, links and goals that live in scripts (docs/softlock-check.md)
   "waves": [{"time": 60, "player": 2, "at": [60, 24], "spread": 3, "spawn": [{"type": "zombie", "count": 10}],
              "every": 45, "growth": 1.3, "repeats": 10}],
   "victory": {"mode": "survive", "seconds": 900},                     // overrides rules.victory
@@ -511,6 +516,17 @@ values fail loading with `map players[i].ai...`. Only decisions change, never st
   "triggers": []
 }
 ```
+
+### Soft ground (map `ground`)
+
+Fields of snow, mud, sand or clay that keep the tracks of units, and soft bodies: `"ground": {"fields": [{"at": [4, 0, 4], "size": [16, 10], "is": "snow",
+"depth": 0.4}], "loads": {"tank": {"kind": "tracks", "mass": 40000}}}` ([soft-ground.md](soft-ground.md)).
+
+### Heat (map `heat`)
+
+Matter that melts, freezes, runs and boils, and what warms it: `"heat": {"volumes": [{"at": [10, 0, 14], "size": [6, 3, 1], "walls": true, "drains": true,
+"matter": [{"is": "ice", "size": [6, 3, 1], "temperature": -10}]}], "sources": [{"at": [13, 1, 15.5], "temperature": 900}]}`. A wall of
+ice stops walkers until it has melted ([heat.md](heat.md)).
 
 ### Per-map rules overrides (map `rules`)
 
@@ -609,7 +625,7 @@ a sound can override them and add `air` / `reverb` multipliers (below).
 
 | key | meaning |
 |---|---|
-| `file` / `files` / `synth` / `generate` | exactly one. Files: WAV, OGG Vorbis, MP3, FLAC, paths relative to the game folder; `files` = variations, a random one per play, never the same twice in a row |
+| `file` / `files` / `synth` / `generate` / `contact` | exactly one. Files: WAV, OGG Vorbis, MP3, FLAC, paths relative to the game folder; `files` = variations, a random one per play, never the same twice in a row |
 | `bus` | `sfx` (default), `ambient`, `voice`, `ui`, `music` |
 | `spatial` | attenuated and panned around the camera when the event has a position; default true for `sfx` / `ambient`, false otherwise (announcements are heard anywhere) |
 | `volume` | 0..4 (1) |
@@ -648,6 +664,15 @@ array of layers that are mixed:
 `generate` — a sound made from a description (see "Sound generation" below): `"generate": "heavy
 explosion, distant"` or an object `{"text", "variations", "seed", "duration", "provider"}`. Each take is
 a variation (like `files`). A looping sound or one on the `ambient` bus is generated as ambience.
+
+`contact` — the sound of an object that hits, scrapes or rolls, computed from its material, shape and speed
+([contact-sound.md](contact-sound.md)): `"contact": {"material": "glass", "shape": {"cylinder": [0.035, 0.1], "wall": 0.002},
+"speed": [0.5, 4], "variations": 4}`.
+
+### propagation
+
+Which objects are walls for sound: `"propagation": {"cell": 0.5, "structures": "stone", "types": {"fence": false}}`. Sounds then
+bend around corners, come through doors and get dull behind walls ([sound-propagation.md](sound-propagation.md)).
 
 ### groups
 
@@ -2135,7 +2160,7 @@ it is:
 
 | `"splash"` value | Loading screen |
 |---|---|
-| missing, `null`, `true`, `"default"` | the engine's screen (the AIVERSE mark assembling) |
+| missing, `null`, `true`, `"default"` | the engine's screen (the Nemi Engine mark assembling) |
 | `false`, `"none"`, `{"enabled": false}` | none: the game loads, then shows (no logo, no bar, no labels) |
 | `{"base": "engine", ...}` | the engine's screen with these keys replaced; objects merge, so `{"base": "engine", "progress": {"color": "#00c0ff"}}` only recolours the bar, `"logos": [...]` swaps the art, `"minSeconds": 0` leaves as soon as loading is done |
 | any other object | the project's own screen (format below); background only = `{"background": "#000000", "progress": false}` |
@@ -2207,7 +2232,7 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   in `platform/web/shell.html` with the `.data` download progress until the wasm starts; macOS and
   Windows: the window background colour.
 - Split builds always keep the splash images in the base pack.
-- Without a `splash` block, the three parts of the mark assemble beside AIVERSE with ENGINE below.
+- Without a `splash` block, the three parts of the mark assemble beside the Nemi Engine name.
   The default animation lasts 3.75 seconds before fade-out. Skip takes effect when loading finishes.
   The peach bar shows actual progress. The atlas is `engine/assets/branding/splash_engine.png`.
   Use `"splash": false` to disable the engine screen. Custom splash definitions and OS icons are independent.
@@ -2295,22 +2320,67 @@ cells steeper than a kind's `maxSlope` get none. Without the block nothing chang
     "radius": 30,                          // world units around the camera at High materials (x0.7 Medium, x0.45 Low as the QualityGovernor steps down)
     "chunk": 8,                            // cells per chunk side (placements of a chunk are built once, <= 6 chunks a frame)
     "seed": 909,
+    "tread": {"enabled": true, "recover": 45},   // plants bend under walking bodies and stand again after so many seconds; false = off
     "kinds": [
       {"id": "fern", "model": ["models/fern_0.glb", "models/fern_1.glb"],   // one picked per placement
        "perCell": {"moss": 0.25, "litter": 0.1},   // expected placements per cell on each terrain.layers id
        "scale": [0.8, 1.2], "maxSlope": 0.7,       // rise per cell unit
        "sink": 0.01,                               // world units below the ground (x scale)
-       "castShadow": false}                        // default: receives shadows, casts none
+       "castShadow": false,                        // default: receives shadows, casts none
+       "bend": 1}                                  // 0..1: how far it gives way to a body (default 1; 0 for stones and logs)
     ]
   }
 }
 ```
+
+Plants give way to bodies: whatever stands on the ground and can move there (a unit, an animal, the player, a vehicle,
+a moving body of a native module) presses the plants under it down and to the sides, along the way it goes, over its
+`radius`. They lie for a while and rise slowly within `tread.recover` seconds; a plant higher than the body is only
+pushed aside. Objects that fly, structures and objects the viewer does not see leave no trail. The trail is a picture:
+it is not part of the simulation, the checksum or a save, and it covers up to 64 world units around the camera. It
+needs nothing from the model: the loader finds the plants of a patch (parts that hang together; a leaf or a flower that
+touches no ground goes with the nearest part that does) and the shader turns each about its own root, so patches bend
+blade by blade. A patch whose texture coordinates go past 4 repeats, or a tilted part, bends vertex by vertex. A material with its own shader graph (a wind rig, an authored graph) keeps it and its plant leans as a whole.
+Code: `engine/render/GroundTread.h` (`TreadField`, `treadGraph`, no game types, any host can use it),
+`engine/view/game/GameTread.h` (which scene objects press); tests `tests/ground_tread_test.cpp`,
+`tests/ground_tread_glsl_test.cpp`. TerraWeave grass meadows (`GrassPatchRenderer`) do not read the field yet.
 
 A kind with many small plants is best authored as a patch model (a square metre or more of plants) with `perCell`
 below 1, so a frame draws hundreds of instances rather than thousands. Code: `engine/view/game/GameGroundCover.h`
 (`parseGroundCover`, `groundCoverCell`), drawn from `GameView` as the "ground cover" surface layer; test
 `tests/view/ground_cover.cpp`. Sample: the Bear demo (`taiga/game.json`, patches baked from its original three.js
 `forest.js`).
+
+#### Stones of the ground texture
+
+Gravel, soil and regolith textures show stones that turn flat when the camera comes down to them. A kind with `stones`
+instead of `perCell` stands a rock on every stone of a layer's texture: same place, size, direction and colour, partly
+underground. The texture stays as it is and carries on where the bodies end.
+
+```jsonc
+{"id": "gravel-stones",
+ "stones": "textures/gravel.stones.json",      // the list of stones, written by terrain_picture_stones
+ "layer": "gravel",                            // the terrain.layers id that shows the texture
+ "radius": 8,                                  // world units around the camera (x0.6 Medium, x0.3 Low), 1..64
+ "minSize": 0,                                 // world units, long axis: smaller stones stay picture
+ "bury": 0.35,                                 // share of a body below the ground, 0..0.9
+ "maxSlope": 0.7, "castShadow": false,
+ "model": ["models/rock.glb"]}                 // optional: own models, scaled to the stone; default built-in rocks
+```
+
+Get the list with the MCP tool `terrain_picture_stones {layer}` (Studio: Terrain). It reads the heights from a height
+map (`height`, `depth` = world units between black and white) or, without one, from the normal map of the layer, green
+up or down; it writes `<texture>.stones.json` and adds the kind. Swells, cracks and long thin shapes are not stones.
+Look at the result: a texture without stones gives a few wrong ones or none, use the tool on stony layers only.
+
+How it works: `engine/render/PictureStones.h` (`findPictureStones`, `placePictureStones`) repeats the lookup of the
+terrain shader, for plainly repeating layers and for `stochastic` ones on the High tier, so no shader changes. A stone
+is drawn up to 250 of its own sizes away, about 4 pixels of a 1080p picture, and goes down into the ground over the last
+quarter of that way. At most 6000 are drawn a frame: when more are near, stones of every size end nearer to the camera.
+`engine/view/game/GamePictureStones.h` streams them around the camera and follows edits of the ground. Limits: on the
+High tier a layer without `stochastic` mixes a second, turned copy of the texture at 35 %, whose stones get no body;
+planets and block worlds have no ground cover. Tests `picture_stones`, `view_ground_cover`,
+`terrain_picture_stones_mcp`; sample `examples/world/picture-stones`.
 
 ### Season cover
 
@@ -2760,6 +2830,55 @@ The editor uses the projection and angle for its Scene and Game views.
 Sprites are batched (one draw call per sheet), alpha-tested, depth-tested against the 3D scene and
 painter-sorted; textures are read with `platform::readContentFile`. Types without `sprite` keep
 their 3D `view`, so a map can mix both.
+
+### Sprite deformation
+
+See [runtime ECS and 3D deformation](object-deformation.md) for per-entity edits, model interiors and Lua.
+Each sprite point accepts optional `strength` in 0–1 (default 1) to scale the push.
+
+Set `types.<id>.sprite` to a sprite such as this one.
+
+```json
+{
+  "sheet": "sprites/plate.png",
+  "mode": "upright",
+  "deformation": {
+    "columns": 20,
+    "rows": 5,
+    "byHealth": true,
+    "points": [
+      {"x": 0.12, "y": 0, "radius": 0.45, "dx": 0, "dy": 1},
+      {"x": 0.81, "y": 0.68, "radius": 0.3, "dx": -0.7, "dy": 0.2}
+    ]
+  }
+}
+```
+
+In Studio open Rules → Types → Sprite deformation. Click within the original frame to add a point,
+drag a dot or edit its coordinates, and select overlapping points by number. The three damage presets
+move only the selected point. Hide Edit points and Show mesh to inspect the texture. Apply to sprite
+saves the entire list. Remove deformation restores the normal sprite. Explicit frame sheets preview
+as a mesh in Studio. Verify their texture and animation in Play.
+
+A nonempty list accepts any number of controls within normal document and memory limits.
+The single-point shorthand places the fields directly in `deformation`. Coordinates run from
+top left (0,0) to bottom right (1,1), default (0.5,0). Radius is 0.15–1 (default 0.45).
+Push components dx and dy are each −1 to 1 (default 0,1), right and down positive.
+Each push reaches up to 44% of its radius and fades smoothly. Contributions add in the original
+frame. Strong overlaps reduce the overall scale to prevent folded triangles. In Studio, Mesh detail → Columns and Rows set the grid resolution independently for each sprite type.
+Both fields accept integers from 2 to 48. Missing fields default to 12 columns and 8 rows.
+Reset grid restores these defaults while retaining the control points and health settings.
+Apply to sprite saves the resolution. Changing resolution resamples the same normalized controls.
+A very coarse grid can miss small or narrow dents. Increase the resolution along the affected axis.
+Each cell contributes two triangles before atlas clipping. A 20×5 grid uses 126 mesh nodes and 200 triangles.
+The maximum 48×48 grid uses 4,608 triangles per deformed sprite, so check frame time for repeated sprites. UVs stay attached to the original vertices.
+The shape applies to all instances of a type. By default it is static. With `byHealth` the displacement
+is multiplied by the fraction of health lost per instance. GameCore contacts and sprite picking follow deformation by default. Set `collision: false` inside the deformation recipe to opt out. See [runtime contacts](object-deformation.md#runtime-contacts). In offline physics builds, `box3dMesh: true` in the same recipe additionally enables [triangle replacement](object-deformation.md#exact-box3d-triangles-in-510).
+
+Billboard and upright modes support this effect. Standalone deformed images without frame or actions
+and with one facing use the full image height. Ground projections and invalid recipes keep the ordinary
+sprite. GPU-TWIN: exempt — preparation happens once per look on load, sampling the recipe at up to 2,401 nodes.
+Rendering uses the existing sprite batch and shadows.
 
 ### Sprite shadows and lighting (`sprites` block)
 

@@ -16,6 +16,8 @@
 #pragma once
 #include <cstdint>
 #include <algorithm>
+#include <map>
+#include <optional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -31,6 +33,7 @@
 #include "EntityFx.h"
 #include "ViewCanvas.h"
 
+namespace aiverse::render {struct SpriteDeformation;}
 namespace aiverse::game {
 
 struct SceneObject;
@@ -73,6 +76,8 @@ struct SpriteLook {
     std::shared_ptr<SpriteLook> head;
     render::float2 headAt{0.5f, 0.5f};
     bool structure = false;
+    std::shared_ptr<const render::SpriteDeformation> deformation;
+    std::optional<render::mat4> meshFrame;
     SpriteShadowSpec shadow;                // blob / cast shadow, lit (GameSpriteShadow.h)
     Anim anims[kActCount];
     // column and row in the sheet of the frame `k` of a clip, `row` being the side it is seen from
@@ -154,7 +159,7 @@ public:
     // `grid`: ground for projected decals (blob shadows, ground-mode sprites); `r`: sun + shadow tier
     void beginFrame(const render::Camera& cam, double time, const render::Renderer3D& r, const MapGrid* grid, float levelHeight);
     // fx: view.entity_fx (sprite width / height scale, lift, opacity, tint, action); null = none
-    void addObject(const SceneObject& o, float groundY, const EntityFxValues* fx = nullptr);
+    void addObject(const SceneObject& o, float groundY, const EntityFxValues* fx = nullptr, const std::shared_ptr<const render::SpriteDeformation>* overrideMesh = nullptr);
     // the clip `o` shows, a SpriteAction its look defines: what it does, or what view.entity_fx{action} tells it to (shots come on top)
     static int shownAction(const SpriteLook& L, const SceneObject& o, const EntityFxValues* fx);
     // view.draw_ground{at =}: pictures of a script that stand on the map, each drawn after the sprites farther up the screen than
@@ -229,6 +234,9 @@ private:
         float fade = 1;
         const SpriteLook* body = nullptr;       // a "head": the look it stands on, as wide, high and far up as drawn
         float bodyWidth = 1, bodyHeight = 1, bodyLift = 0;
+        float hp = 1;
+        std::shared_ptr<const render::SpriteDeformation> deformation;
+        std::optional<render::mat4> meshFrame;
     };
     struct Corpse { uint16_t type; uint8_t owner; render::float3 pos, facing; double start; };
     struct Shot { double time; float period; uint32_t count; uint64_t target; };   // last shot, the measured time between shots, shots so far, who was shot at
@@ -237,9 +245,9 @@ private:
     void loadLook(SpriteLook& L, const UnitType& t, const Json& s);
     render::float3 turnedFacing(const SpriteLook& L, uint64_t entity, const SpriteHistory::Sample& s);
     bool wayTo(const SpriteHistory::Sample& s, uint64_t target, render::float3& way) const;
-    void emit(const SpriteLook& L, render::float3 ground, render::float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool loopHold, float fade, const SpriteLook* sourceLook,
+    void emit(const SpriteLook& L, render::float3 ground, render::float3 facing, int act, double t0, uint32_t team, uint32_t tint, bool loopHold, float fade, const SpriteLook* sourceLook, float hp,
               const SpriteLook* body = nullptr, const SpriteLook* sourceBody = nullptr);
-    void emitHead(const SpriteLook& L, const SpriteLook& drawn, uint64_t entity, render::float3 ground, render::float3 facing, uint32_t team, uint32_t tint, float fade);
+    void emitHead(const SpriteLook& L, const SpriteLook& drawn, uint64_t entity, render::float3 ground, render::float3 facing, uint32_t team, uint32_t tint, float fade, float hp);
     void corners(const SpriteLook& L, render::float3 ground, render::float3 (&c)[4], float& sortKey) const;
     int facingIndex(const SpriteLook& L, render::float3 facing, bool& flip) const;
     // Frame of a shot-synced attack clip now; -1: between two shots (rest)

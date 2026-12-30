@@ -1,3 +1,4 @@
+#include "DeformationCollision.h"
 #include "ProjectileEvents.h"
 // Combat: target acquisition, weapons (height advantage, misses, squads), projectiles, damage,
 // abilities (autocast, auras, buffs, stuns, summons, blink), hero experience, death (bounty, score,
@@ -5,6 +6,7 @@
 #include "Damage.h"
 #include "CampaignFight.h"
 #include "Internal.h"
+#include "engine/core/WorkerPool.h"
 #include "engine/mechanics/EcsKinematicProjectileSystems.h"
 #include "engine/mechanics/EcsOrderedImpactSystems.h"
 #include "engine/mechanics/WeaponCadence.h"
@@ -41,6 +43,58 @@ void sysTargeting(Simulation& sim) {
     const bool sensorsOn = sensorRules(w) != nullptr;
     const bool radarAcq = radarTargeting(w);
     if (radarAcq) beginRadarTargeting(sim);
+    // The best target around one unit: reads only the world, so searches that do not depend on each other's choice run
+    // on the simulation's workers.
+    struct Seeker { Entity e; Combat* combat; uint16_t type; uint8_t owner; Vec3 pos; Real sight, ownSight; int level; };
+    const World& cw = w;
+    const auto search = [&](const Seeker& seeker) {
+        const Entity e = seeker.e;
+        const UnitType& t = rules.types[seeker.type];
+        const uint8_t owner = seeker.owner;
+        const Vec3 pos = seeker.pos;
+        const Real sight = seeker.sight, ownSight = seeker.ownSight;
+        const int myLevel = seeker.level;
+        const bool hf = gs.grid.hf;
+        Entity best;
+        Real bestD{};
+        std::tuple<bool, int, uint64_t> bestScanKey;
+        // elliptical range (weapon rangeAspect): the sight ellipse squashed along z
+        const Real aspect = t.weapons.empty() ? kOne : t.weapons[0].rangeAspect;
+        gs.hash.query(pos, sight, [&](Entity cand) {
+            if (cand == e || !core.campaignGuardCanTarget(cw, e, cand)) return;
+            auto* cu = cw.tryGetConst<Unit>(cand);
+            if (!cu || cu->hp <= Real{}) return;
+            const UnitType& ct = rules.types[cu->type];
+            if (ct.invulnerable || std::none_of(t.weapons.begin(), t.weapons.end(), [&](const WeaponDef& wd) { return weaponTargetMatches(wd, ct.layer, ct.tags); })) return;
+            if (sensorsOn && !anyWeaponHitsTarget(cw, seeker.type, cu->type)) return;   // underwater: torpedoes only
+            if (!core.hostile(sim, owner, cw.tryGetConst<Owner>(cand)->player)) return;
+            if (rules.advancedEffects) { uint32_t fl = core.statusFlags(sim, cand); if (fl & kStUntargetable) return; if ((fl & kStInvisible) && !(fl & kStRevealed) && !(rules.mech.detection && core.detected(sim, cand, owner))) return; }
+            Vec3 cp = cw.tryGetConst<Transform>(cand)->pos;
+            Real d = dist2D(cp, pos);
+            if (d > sight) return;
+            if (radarAcq && d > ownSight && !radarTracked(sim, core, cand, owner)) return;
+            if (aspect != kOne && !inRangeEllipse(pos, cp, sight, aspect)) return;
+            // high ground hides units from those below unless revealed (any ally vision of that cell)
+            // (heightfield: vision already follows line of sight, so the target must simply be in sight)
+            if (rules.heights.blockVision && !(ct.layer & kLayerAir) && (hf || core.levelAt(sim, cp) > myLevel) && !core.isVisible(sim, owner, cp) &&
+                !(radarAcq && radarTracked(sim, core, cand, owner))) return;
+            if (doomed(cand)) return;   // targeting.overkill: shots in flight already kill it
+            if (rules.acquisitionOrder == AcquisitionOrder::RowMajor) {
+                // Compare map cells, independent of spatial-hash bucket size and traversal.
+                const int cell = gs.grid.cellOf(cp);
+                const auto key = std::make_tuple(ct.weapons.empty(), cell < 0 ? std::numeric_limits<int>::max() : cell, cand.packed());
+                if (!best.valid() || key < bestScanKey) { best = cand; bestScanKey = key; }
+                return;
+            }
+            if (ct.weapons.empty()) d += Real::fromInt(4); // prefer things that can shoot back
+            if (!best.valid() || d < bestD) { best = cand; bestD = d; }
+        });
+        return best;
+    };
+    // Together only without rules that couple the choices (overkill: shots already spoken for) or that run mechanics
+    // and sensor code inside the search.
+    const bool together = sim.workers() && sim.workers()->lanes() > 1 && !rules.overkill && !sensorsOn && !radarAcq && !core.mechOn(sim) && !rules.mech.detection;
+    std::vector<Seeker> seekers;
     w.each<Combat, Unit, Owner, Transform>([&](Entity e, Combat& c, Unit& u, Owner& o, Transform& tr) {
         if (o.player == 0 || (u.flags & (kUnitUnderConstruction | kUnitDisabled | kUnitInHand | kUnitPossessed))) return;
         if (core.mechOn(sim) && !core.mechCanAcquire(sim, e)) { if (c.autoTarget && w.alive(c.target)) { c.target = kNullEntity; if (!w.has<Orders>(e) || w.get<Orders>(e).queue.empty()) core.stopMoving(sim, e); } return; }   // agent-mech
@@ -67,45 +121,18 @@ void sysTargeting(Simulation& sim) {
         const Real ownSight = sight;
         if (radarAcq) sight = fxMax(sight, maxWeaponRange(t) + core.stat(sim, e, Stat::Range));   // beyond sight: seen by allies or on radar
         int myLevel = core.levelAt(sim, tr.pos);
-        const bool hf = gs.grid.hf;
-        Entity best;
-        Real bestD{};
-        std::tuple<bool, int, uint64_t> bestScanKey;
-        // elliptical range (weapon rangeAspect): the sight ellipse squashed along z
-        const Real aspect = t.weapons.empty() ? kOne : t.weapons[0].rangeAspect;
-        gs.hash.query(tr.pos, sight, [&](Entity cand) {
-            if (cand == e || !core.campaignGuardCanTarget(w, e, cand)) return;
-            auto* cu = w.tryGet<Unit>(cand);
-            if (!cu || cu->hp <= Real{}) return;
-            const UnitType& ct = rules.types[cu->type];
-            if (ct.invulnerable || std::none_of(t.weapons.begin(), t.weapons.end(), [&](const WeaponDef& wd) { return weaponTargetMatches(wd, ct.layer, ct.tags); })) return;
-            if (sensorsOn && !anyWeaponHitsTarget(w, u.type, cu->type)) return;   // underwater: torpedoes only
-            if (!core.hostile(sim, o.player, w.get<Owner>(cand).player)) return;
-            if (rules.advancedEffects) { uint32_t fl = core.statusFlags(sim, cand); if (fl & kStUntargetable) return; if ((fl & kStInvisible) && !(fl & kStRevealed) && !(rules.mech.detection && core.detected(sim, cand, o.player))) return; }
-            Vec3 cp = w.get<Transform>(cand).pos;
-            Real d = dist2D(cp, tr.pos);
-            if (d > sight) return;
-            if (radarAcq && d > ownSight && !radarTracked(sim, core, cand, o.player)) return;
-            if (aspect != kOne && !inRangeEllipse(tr.pos, cp, sight, aspect)) return;
-            // high ground hides units from those below unless revealed (any ally vision of that cell)
-            // (heightfield: vision already follows line of sight, so the target must simply be in sight)
-            if (rules.heights.blockVision && !(ct.layer & kLayerAir) && (hf || core.levelAt(sim, cp) > myLevel) && !core.isVisible(sim, o.player, cp) &&
-                !(radarAcq && radarTracked(sim, core, cand, o.player))) return;
-            if (doomed(cand)) return;   // targeting.overkill: shots in flight already kill it
-            if (rules.acquisitionOrder == AcquisitionOrder::RowMajor) {
-                // Compare map cells, independent of spatial-hash bucket size and traversal.
-                const int cell = gs.grid.cellOf(cp);
-                const auto key = std::make_tuple(ct.weapons.empty(), cell < 0 ? std::numeric_limits<int>::max() : cell, cand.packed());
-                if (!best.valid() || key < bestScanKey) { best = cand; bestScanKey = key; }
-                return;
-            }
-            if (ct.weapons.empty()) d += Real::fromInt(4); // prefer things that can shoot back
-            if (!best.valid() || d < bestD) { best = cand; bestD = d; }
-        });
+        const Seeker seeker{e, &c, u.type, o.player, tr.pos, sight, ownSight, myLevel};
+        if (together) { seekers.push_back(seeker); return; }
+        const Entity best = search(seeker);
         c.target = best;
         c.autoTarget = true;
         if (rules.overkill && best.valid() && !t.weapons.empty()) incoming[best.index] += t.weapons[0].damage;   // later choosers this pass see it
     });
+    std::vector<Entity> found(seekers.size());
+    forRanges(seekers.size() >= 64 ? sim.workers() : nullptr, seekers.size(), 16, [&](size_t from, size_t to) {
+        for (size_t i = from; i < to; ++i) found[i] = search(seekers[i]);
+    });
+    for (size_t i = 0; i < seekers.size(); ++i) { seekers[i].combat->target = found[i]; seekers[i].combat->autoTarget = true; }
 }
 
 // ================================================================= damage
@@ -314,7 +341,7 @@ void sysWeapons(Simulation& sim) {
                     const auto& targetType = rules.types[cu->type];
                     if (targetType.invulnerable || !weaponTargetMatches(wd, targetType.layer, targetType.tags) ||
                         !targetTagsMatch(targetType.tags, wd.extraTargetTags, wd.extraIgnoreTags)) return;
-                    if (gs.surface && gs.surface->bodyAt(tr.pos) != gs.surface->bodyAt(ct->pos)) return;
+                    if (gs.grid.surf && gs.grid.surf->bodyAt(tr.pos) != gs.grid.surf->bodyAt(ct->pos)) return;
                     if (!weaponHitsTarget(w, u.type, i, cu->type)) return;
                     if (rules.advancedEffects) {
                         const uint32_t flags = core.statusFlags(sim, candidate);
@@ -466,10 +493,14 @@ void sysProjectiles(Simulation& sim) {
             Real step = pr.speed * dt;
             if (e.delivery.collide) {
                 Entity hit;
-                gs.hash.query(tr.pos, kOne, [&](Entity s) {
+                gs.hash.query(tr.pos, contactSpan(w,kOne,Real::fromRatio(1,4)), [&](Entity s) {
                     if (hit.valid() || s == pr.source || !w.has<Unit>(s)) return;
-                    Real r = rules.types[w.get<Unit>(s).type].radius + Real::fromRatio(1, 4);
-                    if (dist2D(w.get<Transform>(s).pos, tr.pos) <= r && core.filterOk(sim, e.filter, s, pr.owner, pr.source)) hit = s;
+                    const auto center=w.get<Transform>(s).pos;
+                    if(gs.grid.surf&&gs.grid.surf->bodyAt(tr.pos)!=gs.grid.surf->bodyAt(center))return;
+                    const auto contact=deformationContact(w,rules,s,gs.grid.surf.get());
+                    const auto toward=gs.grid.surf?gs.grid.surf->tangent(center,tr.pos-center):flat(tr.pos-center);
+                    Real r=contact.radius(toward,rules.types[w.get<Unit>(s).type].radius)+Real::fromRatio(1,4);
+                    if ((gs.grid.surf?(tr.pos-center).length():toward.length()) <= r && core.filterOk(sim, e.filter, s, pr.owner, pr.source)) hit = s;
                 });
                 if (hit.valid()) { pr.target = hit; impacts.push_back(p); return; }
             }

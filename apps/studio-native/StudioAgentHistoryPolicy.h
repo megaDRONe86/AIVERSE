@@ -9,7 +9,8 @@ inline bool studioSceneViewAgentOperation(const std::string& op){
 }
 inline const char* studioAgentHistoryPolicy(const std::string& op){
     static const std::set<std::string> reads={
-        "world_entity","world_entities","world_regions_status",
+        "mechanic_list","mechanic_get",
+        "transmute_get","world_entity","world_entities","world_regions_status",
         "geometry_stats","editor_windows","editor_ui_state","play_status","studio_runtime_entities","studio_runtime_inspect","studio_runtime_regions","studio_runtime_ai_dataset","studio_play_review_preview","studio_device_telemetry",
         "animation_editor","overlay_preview","overlay_plan_preview","overlay_placement_preview",
         "lightbake_status","lightbake_get","mcp_registry","simulation_budget_plan","game_info","rules_get","rules_list",
@@ -27,11 +28,12 @@ inline const char* studioAgentHistoryPolicy(const std::string& op){
         "graph_live_owner_snapshot","graph_live_owner_watch","graph_live_owner_profile","graph_gpu_owner_profile"
     };
     static const std::set<std::string> map={
-        "map_set","map_area","map_heightfield","map_resize","map_mirror","terrain_paint","terrain_level",
+        "mechanic_set",
+        "transmute_set","map_set","map_area","map_heightfield","map_resize","map_mirror","terrain_paint","terrain_level",
         "field_paint","region_name","region_paint","entity_place","entity_update","entity_delete",
         "road_toggle","player_set","player_remove","planet_forest_set","planet_forest_plant","planet_forest_move","planet_forest_remove"
     };
-    static const std::set<std::string> project={"rules_set","rules_merge","rules_delete","set_manifest","web_graphics"};
+    static const std::set<std::string> project={"rules_set","rules_merge","rules_delete","set_manifest","web_graphics","gpu_preference"};
     static const std::set<std::string> assets={"studio_asset_meta_patch","studio_asset_folder_create","studio_asset_move_commit","studio_asset_delete","ai_graph_set","ai_model_set"};
     if(op=="studio_preview_session")return "view";
     if(op=="studio_play_review_apply")return "map";

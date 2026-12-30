@@ -70,7 +70,7 @@ namespace aiverse::render { class CameraModelSnapshot; }
 // talks to GameView does not compile the terrain / planet / overlay / fog renderers (build memory).
 namespace aiverse::render { class GeometryScene; class SunVsmEnvelopeBuilder; }
 namespace aiverse::game::terrain { struct DetailSurface; }
-namespace aiverse::world { class NereidWaterScene; }
+namespace aiverse::world { class NereidWaterScene; class NereidSeaScene; }
 namespace aiverse::view { struct VisibilityLook; class VisibilityField; }
 namespace aiverse::game {
 class TerrainRenderer; class GameLights; class GameEnvironmentMap; class GamePaintLayers; class GameGroundCanvas; class GameGroundFx;
@@ -89,6 +89,8 @@ namespace aiverse::game {
 
 struct Lane;
 
+struct DeformationShape;
+class ObjectDeformationCache;
 struct SceneObject {
     Entity entity;               // simulation source only, invalid for native bodies and previews
     uint16_t type = 0;
@@ -151,6 +153,7 @@ struct SceneObject {
     float poseY = 0, poseRotX = 0, poseRotZ = 0;
     render::float3 poseScale{1, 1, 1};
     uint16_t upgradeType = kNoType; // optional visual replacement while upgrading
+    std::shared_ptr<const DeformationShape> deformation;
     uint16_t modelType() const { return upgradeType == kNoType ? type : upgradeType; }
 };
 
@@ -205,6 +208,10 @@ inline render::mat4 authoredPoseFrame(const SceneObject& o, float facingYaw, ren
 
 struct LiquidSceneFrame;
 class GameLiquidsView;
+class GameHeatView;
+struct HeatSceneFrame;
+class GameGroundView;
+struct GroundSceneFrame;
 class GameLiquidCameraZones;
 
 struct GameScene {
@@ -256,6 +263,8 @@ struct GameScene {
     bool gameplayOverlays=true; // authoring Scene opts out; native game hosts retain module HUD
     // LIQUA particle liquids of this frame (sceneFromSim; null = the world has no LiquaVolume). GameLiquids.h
     std::shared_ptr<LiquidSceneFrame> liquids;
+    std::shared_ptr<GroundSceneFrame> softGround; // map section "ground" (GameGround.h); null = none
+    std::shared_ptr<HeatSceneFrame> heat;     // map section "heat" (GameHeat.h); null = none
 };
 
 // Things the view noticed this frame, for sound and particles: clip events ("step", "hit"),
@@ -1097,8 +1106,7 @@ public:
     // The map's "tiles" block (null = none); takes effect at the next buildTerrain().
     void setTiles(const Json& tiles);
     bool hasTiles() const;
-    // The host starts another match on this view: sprites of the last one leave no bodies in it.
-    void forgetSprites();
+    void forgetSprites();   // a new match: no death clips or corpses of the last one
     // Screen-space hit test for sprite objects (they are drawn above their ground point).
     // drawn as a 2D sprite (grounded by Rts2DView's own projected blobs / sun-shadow casters)
     bool isSprite(uint16_t type) const;
@@ -1528,13 +1536,16 @@ private:
     render::Mesh projectile_;
     Indirect<TerrainRenderer> terrain_;    // chunked terrain + water (GameTerrainRender.cpp)
     Indirect<world::NereidWaterScene> nereidLegacy_;   // map water cells drawn by NEREID (GameWaterNereid.h)
+    Indirect<world::NereidSeaScene> nereidSea_;       // the body of that water with "waves": {"mode": "spectral"}
     std::string nereidLegacySignature_;
-    void drawNereidLegacyWater(render::Renderer3D& r,bool terrainReady);
+    const MapGrid* nereidSeaGrid_=nullptr;            // while the water draws: ground under the sea
+    void drawNereidLegacyWater(render::Renderer3D& r,const MapGrid& grid,double time,bool terrainReady);
     void applySeasonPresentation(const GameScene& s,const MapGrid& grid);
     bool hasTerrain_ = false;
     std::vector<ViewEvent> events_;
     std::vector<ViewEffect> effects_;
     bool outline_ = true, animLod_ = true;
+    std::unique_ptr<ObjectDeformationCache> deformationCache_;
     std::unique_ptr<Rts2DView> twoD_;
     // Failed staging may retain GPU allocations when device idle is refused.
     // Keep it owned until a host-confirmed idle/recovery, never let a local
@@ -1616,6 +1627,8 @@ private:
     std::unique_ptr<roads::RoadView> roads_;   // spline roads: map roadNetwork (engine/roads/RoadView.cpp)
     std::unique_ptr<GameShoreView> shores_; // water shores: map waterNetwork (GameShoreView.cpp, docs/water.md)
     std::unique_ptr<GameGroundCover> groundCover_; // terrain.groundCover plants around the camera (GameGroundCover.h)
+    std::unique_ptr<GameGroundView> softGround_; // snow, mud and sand with tracks (GameGround.cpp, docs/soft-ground.md)
+    std::unique_ptr<GameHeatView> heat_;       // melting and freezing matter (GameHeat.cpp, docs/heat.md)
     std::unique_ptr<GameLiquidsView> liquids_; // LIQUA particle liquids (GameLiquids.cpp, docs/liqua.md)
     // LIQUA "zone": {"follow": "camera"} volumes, view-only around the camera (GameLiquids.h); built lazily once the
     // map's water and ground are known (liquidZoneMap_ from setTerrainDetail, rebuilt when the water changes)

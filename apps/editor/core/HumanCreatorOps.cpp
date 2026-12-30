@@ -165,18 +165,22 @@ void registerHumanCreatorOps(Workspace& ws) {
             r.set("looks", names);
             return r;
         }});
-    ws.registerOp({"human_look_get", "One saved Character Creator look with every value (defaults filled in).",
-        Json::parse(R"({"properties": {"name": {"type": "string"}}, "required": ["name"]})"),
+    ws.registerOp({"human_look_get", "One saved Character Creator look with defaults filled in. "
+        "Pass sourceCm to include floor-relative measurements for the source height.",
+        Json::parse(R"({"properties": {"name": {"type": "string"}, "sourceCm":{"type":"number","maximum":1000}}, "required": ["name"]})"),
         [w](const Json& p) {
             Json r = readLook(projectDir(*w), p.getStr("name")).result(p.getStr("name"));
+            if (p.has("sourceCm")) r.set("measurements", vivid::humanLookMeasurements(r["look"],p["sourceCm"]));
             r.set("ok", Json::fromBool(true));
             return r;
         }});
     ws.registerOp({"human_look_save",
         "Write a Character Creator look (agent draft from a text description). 'values' {key: number} from human_look_schema "
-        "are merged onto 'base' (another saved look) or the defaults; 'materials' maps source material -> role. Fails if the "
+        "are merged before optional measurements {sourceCm,heightCm,kneeCm,hipCm} (floor-relative Y-up reference landmarks). "
+        "Start from 'base' (another saved look) or the defaults; 'materials' maps source material -> role. Fails if the "
         "look exists unless overwrite:true. Pair modelGuid and face (v1 meshes, values, landmarks) to bind sculpt data. The artist then applies it in Studio > Character Creator > Presets.",
         Json::parse(R"({"properties": {"name": {"type": "string"}, "base": {"type": "string"},
+            "measurements":{"type":"object","required":["sourceCm","heightCm","kneeCm","hipCm"],"properties":{"sourceCm":{"type":"number"},"heightCm":{"type":"number"},"kneeCm":{"type":"number"},"hipCm":{"type":"number"}},"additionalProperties":false},
             "values": {"type": "object"}, "materials": {"type": "object"}, "hairstyle": {"type":"string","pattern":"^[a-fA-F0-9]{32}$"}, "modelGuid":{"type":"string","pattern":"^[a-fA-F0-9]{32}$"}, "face":{"type":"object"}, "overwrite": {"type": "boolean"}}, "required": ["name"]})"),
         [w](const Json& p) {
             const auto dir = projectDir(*w);
@@ -207,7 +211,10 @@ void registerHumanCreatorOps(Workspace& ws) {
                 for (const auto& [k, v] : p["materials"].members()) look.member("materials").set(k, v);
             }
             if (p.has("hairstyle")) look.set("hairstyle", p["hairstyle"]);
-            look = vivid::HumanAppearance::fromJson(look).toJson();
+            auto appearance = vivid::HumanAppearance::fromJson(look);
+            if (p.has("measurements"))
+                vivid::fitHumanBody(appearance, vivid::HumanBodyMeasurements::fromJson(p["measurements"]));
+            look = appearance.toJson();
             const auto checked = vivid::HumanLookPreset::read(preset.document());
             const auto bytes = checked.document().dump(2) + "\n";
             if (bytes.size() > vivid::HumanLookPreset::maxBytes)

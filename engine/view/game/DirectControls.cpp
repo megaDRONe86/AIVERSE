@@ -50,6 +50,7 @@ DirectControlStickConfig readStick(const Json& j, DirectControlStickConfig c) {
         c.doubleTapPress = std::clamp(float(d["press"].toDouble(c.doubleTapPress)), 0.05f, 0.5f);
         c.doubleTapTime = std::clamp(float(d["time"].toDouble(c.doubleTapTime)), 0.05f, 0.8f);
         c.doubleTapOnStick = d.getStr("on", c.doubleTapOnStick ? "stick" : "area") == "stick";
+        c.doubleTapTaps = std::clamp(int(d.getInt("taps", c.doubleTapTaps)), 1, 2);
         c.doubleTapRing = d.getBool("ring", c.doubleTapRing);
         c.doubleTapSlack = std::clamp(float(d["slack"].toDouble(c.doubleTapSlack)), 0.05f, 2.0f);
     }
@@ -180,7 +181,7 @@ void DirectControls::configure(const Json& gameJson, const DirectControlRules& r
     haveSent_ = false;
     follow_.reset(); stickLook_ = true;
     tapPending_ = false; tapUntil_ = 0; lockId_ = tapId_ = 0;
-    tapDownAt_ = tapUpAt_ = -1; lifted_ = false;
+    tapDownAt_ = tapUpAt_ = -1; tap2Id_ = -1; lifted_ = false;
 }
 
 // ================================================================= sticks
@@ -188,7 +189,7 @@ void DirectControls::configure(const Json& gameJson, const DirectControlRules& r
 bool VirtualStick::begin(int64_t id, float x, float y, float W, float H) {
     if (!cfg_.enabled || active_ || W <= 0 || H <= 0) return false;
     if (cfg_.floating) {
-        if (x < cfg_.area[0] * W || x > cfg_.area[2] * W || y < cfg_.area[1] * H || y > cfg_.area[3] * H) return false;
+        if (!inArea(x, y, W, H)) return false;
         ox_ = x; oy_ = y;
     } else {
         ox_ = cfg_.center[0] * W; oy_ = cfg_.center[1] * H;
@@ -317,7 +318,7 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
     if (move_.begin(id, x, y, W, H)) {
         if (const auto& c = cfg_.move; !c.doubleTapAbility.empty()) {
             const float reach = c.radius * (c.doubleTapOnStick ? 1.0f : c.doubleTapSlack * 2);
-            const bool second = here && tapUpAt_ >= 0 && clock_ - tapUpAt_ <= c.doubleTapTime && std::hypot(x - tapX_, y - tapY_) <= reach;
+            const bool second = c.doubleTapTaps > 1 && here && tapUpAt_ >= 0 && clock_ - tapUpAt_ <= c.doubleTapTime && std::hypot(x - tapX_, y - tapY_) <= reach;
             tapUpAt_ = -1;
             tapDownAt_ = second || !here ? -1 : clock_;   // the second tap is not the first one of another pair
             tapX_ = x; tapY_ = y; tapDrift_ = 0;
@@ -326,7 +327,12 @@ bool DirectControls::pointerDown(int64_t id, float x, float y, float W, float H,
         stickFlick();
         return true;
     }
-    if (!aim_.begin(id, x, y, W, H)) return false;
+    if (!aim_.begin(id, x, y, W, H)) {
+        // "taps": 1: the other thumb may tap while the first one steers
+        if (cfg_.move.doubleTapAbility.empty() || cfg_.move.doubleTapTaps > 1 || !here || tap2Id_ >= 0 || !move_.inArea(x, y, W, H)) return false;
+        tap2Id_ = id; tap2At_ = clock_; tap2X_ = x; tap2Y_ = y; tap2Drift_ = 0;
+        return true;
+    }
     aimDownAt_ = clock_;
     aimMaxDefl_ = aim_.rawDeflection();
     return true;
@@ -337,6 +343,7 @@ bool DirectControls::pointerMove(int64_t id, float x, float y) {
     bool used = move_.move(id, x, y);
     if (used) tapDrift_ = std::max(tapDrift_, std::hypot(x - tapX_, y - tapY_));
     if (used) stickFlick();
+    if (!used && id == tap2Id_) { used = true; tap2Drift_ = std::max(tap2Drift_, std::hypot(x - tap2X_, y - tap2Y_)); }
     if (!used && aim_.move(id, x, y)) { used = true; aimMaxDefl_ = std::max(aimMaxDefl_, aim_.rawDeflection()); }
     for (size_t i = 0; i < buttonPointers_.size(); ++i)
         if (buttonPointers_[i] == id) { dragX_[i] = x; dragY_[i] = y; used = true; }
@@ -349,8 +356,16 @@ bool DirectControls::pointerUp(int64_t id, float x, float y) {
     if (used) { liftX_ = x; liftY_ = y; lifted_ = true; }
     if (used && tapDownAt_ >= 0) {
         const auto& c = cfg_.move;
-        tapUpAt_ = clock_ - tapDownAt_ <= c.doubleTapPress && std::max(tapDrift_, std::hypot(x - tapX_, y - tapY_)) <= c.radius * c.doubleTapSlack ? clock_ : -1;
+        const bool tap = clock_ - tapDownAt_ <= c.doubleTapPress && std::max(tapDrift_, std::hypot(x - tapX_, y - tapY_)) <= c.radius * c.doubleTapSlack;
+        tapUpAt_ = tap ? clock_ : -1;
         tapDownAt_ = -1;
+        if (tap && c.doubleTapTaps == 1) { tapUpAt_ = -1; tapAbility(c.doubleTapAbility); }
+    }
+    if (!used && id == tap2Id_) {
+        const auto& c = cfg_.move;
+        used = true;
+        tap2Id_ = -1;
+        if (clock_ - tap2At_ <= c.doubleTapPress && std::max(tap2Drift_, std::hypot(x - tap2X_, y - tap2Y_)) <= c.radius * c.doubleTapSlack) tapAbility(c.doubleTapAbility);
     }
     if (!used && aim_.end(id)) {
         used = true;
@@ -370,6 +385,7 @@ bool DirectControls::pointerUp(int64_t id, float x, float y) {
 void DirectControls::pointerLost(int64_t id) {
     if (move_.end(id)) tapDownAt_ = tapUpAt_ = -1;
     aim_.end(id);
+    if (id == tap2Id_) tap2Id_ = -1;
     for (size_t i = 0; i < buttonPointers_.size(); ++i) {
         if (buttonPointers_[i] != id) continue;
         if (cfg_.buttons[i].mode != DirectControlButtonConfig::Mode::Tap)
@@ -406,7 +422,7 @@ void DirectControls::tapAbility(const std::string& ability) {
 
 void DirectControls::cancelAll() {
     move_.cancel();
-    tapDownAt_ = tapUpAt_ = -1;
+    tapDownAt_ = tapUpAt_ = -1; tap2Id_ = -1;
     aim_.cancel();
     for (size_t i = 0; i < buttonPointers_.size(); ++i)   // held aim / hold buttons: nothing is cast
         if ((buttonPointers_[i] >= 0 || keyHeld_[i]) && cfg_.buttons[i].mode != DirectControlButtonConfig::Mode::Tap)
