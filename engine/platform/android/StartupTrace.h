@@ -28,6 +28,7 @@ struct Trace {
     Sink sink = nullptr;
     int (*exitReason)(int) = nullptr;
     bool enabled = false, denied = false, awaitingRender = false, awaitingPresent = false, first = true;
+    bool returning = false; // an earlier launch left its checkpoint
     std::vector<Mark> pending;
 
     static bool token(const std::string& s) {
@@ -57,6 +58,7 @@ struct Trace {
         denied = false;
         sink = next;
         if (auto* f = file.empty() ? nullptr : std::fopen(file.c_str(), "r")) {
+            returning = true;
             int pid, ms, seq, detail;
             long long run;
             char a[41], b[41];

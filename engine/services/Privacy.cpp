@@ -102,6 +102,7 @@ void setConsent(const Consent& c) {
     // Only the explicit consent path enables diagnostic delivery. Never start an
     // SDK at boot or infer permission from the default analytics setting.
     platform::startup::Sink report = [](const platform::startup::Mark& m, bool previous, int reason) {
+        if (!previous && !analytics::startupStages(!platform::startup::trace().returning)) return;
         auto fields = json::Value::object();
         fields.set("stage", json::Value::string(m.stage))
               .set("screen", json::Value::string(m.screen))

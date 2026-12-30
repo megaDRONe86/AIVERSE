@@ -15,7 +15,7 @@ namespace json = plugins::json;
 struct State {
     bool loaded = false;
     std::vector<std::string> providers, diagnostics;
-    bool consent = true;
+    bool consent = true, stagesOnce = false;
 };
 State& S() { static State s; return s; }
 
@@ -36,6 +36,7 @@ void load() {
         std::erase_if(s.diagnostics, [&](const std::string& p) {
             return asked.isArray() ? std::none_of(asked.arr.begin(), asked.arr.end(), [&](auto& v) { return v.str() == p; }) : asked.str() != p;
         });
+    s.stagesOnce = cfg["startupStages"].str() == "first";
     s.consent = !cfg["consentRequired"].boolean(false);
     privacy::attach(); // an ATT answer that arrived on its own (prompt at launch) reaches the providers
 }
@@ -93,6 +94,8 @@ void diagnostic(const std::string& name, const std::string& fieldsJson) {
     a.set("name", json::Value::string(name));
     send("event", a, true, &S().diagnostics);
 }
+
+bool startupStages(bool firstLaunch) { load(); return firstLaunch || !S().stagesOnce; }
 
 void design(const std::string& id, const std::string& fieldsJson, std::optional<double> value) {
     if (id.empty()) return;

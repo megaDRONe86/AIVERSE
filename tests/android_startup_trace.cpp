@@ -26,14 +26,14 @@ int main() {
     a.renderEnd(true);
     a.presented();
     a.presented();
-    AIVERSE_TEST_CHECK(reports == 5 && previous == 0);
+    AIVERSE_TEST_CHECK(reports == 5 && previous == 0 && !a.returning);
     Trace b;
     b.file = a.file;
     b.enabled = true;
     b.exitReason = [](int pid){return pid==getpid() ? 6 : 0;};
     b.consent(capture);
     b.consent(capture);
-    AIVERSE_TEST_CHECK(previous == 1);
+    AIVERSE_TEST_CHECK(previous == 1 && b.returning);
     b.consent(nullptr);
     b.mark("private");
     AIVERSE_TEST_CHECK(access(b.file.c_str(),F_OK) != 0 && reports == 5);

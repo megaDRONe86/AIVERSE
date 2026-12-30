@@ -95,6 +95,12 @@ TEST(analytics_fans_out_to_every_provider) {
     plugins::pump();
     CHECK(fb->take("event").size() == 2);
 
+    // "startupStages": every launch tells its stages, or only the first one
+    CHECK(analytics::startupStages(true) && analytics::startupStages(false));
+    plugins::configureGame(R"({ "plugins": { "facebook": {} }, "analytics": { "startupStages": "first" } })");
+    analytics::reset();
+    CHECK(analytics::startupStages(true) && !analytics::startupStages(false));
+
     plugins::unregisterPlugin("gameanalytics");
     plugins::unregisterPlugin("facebook");
     analytics::reset();

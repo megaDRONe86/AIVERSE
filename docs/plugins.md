@@ -100,7 +100,8 @@ they register only when listed or with `AIVERSE_MOCK_PLUGINS=1`). CI checks this
 "ads": { "providers": { "android": ["yandex-ads", "admob"], "ios": ["admob"], "web": ["yandex-games"] } },
 "analytics": { "providers": { "ios": ["gameanalytics", "facebook", "appmetrica"] },   // optional: all built ones
                "consentRequired": false,                                           // true: nothing before consent
-               "diagnostics": ["appmetrica"] },                                    // optional: who gets the engine's own events (docs/android-startup.md); all without it
+               "diagnostics": ["appmetrica"],                                      // optional: who gets the engine's own events (docs/android-startup.md); all without it
+               "startupStages": "first" },                                         // optional: startup_stage from a player's first launch only; from every launch without it
 "privacy": { "providers": ["att"] }                                                // optional
 ```
 

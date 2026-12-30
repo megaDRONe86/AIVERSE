@@ -34,6 +34,9 @@ void event(const std::string& name, const std::string& fieldsJson = "{}");
 // An event the engine tells by itself (startup_stage, startup_previous: docs/android-startup.md). It goes to the providers named
 // in "analytics.diagnostics" of game.json; without that setting to all of them.
 void diagnostic(const std::string& name, const std::string& fieldsJson = "{}");
+// Whether a launch sends its startup_stage events: with "analytics.startupStages": "first" in game.json only the one that finds
+// no checkpoint of an earlier launch, without that setting every one. startup_previous comes either way.
+bool startupStages(bool firstLaunch);
 // GameAnalytics design event ("segment:segment:..." up to 5 parts), optionally with a value.
 void design(const std::string& id, const std::string& fieldsJson = "{}", std::optional<double> value = std::nullopt);
 // Level progression: path "world:level:phase" (1..3 parts), optional score.
