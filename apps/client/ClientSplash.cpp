@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#ifdef __ANDROID__
+#include "engine/platform/android/StartupTrace.h"
+#endif
 
 namespace aiverse::client {
 
@@ -31,6 +34,9 @@ void ClientBoot::init(gfx::Device& dev, GameClient& client, Mode mode, std::func
         if (!finished) return false;
         std::printf("[loading] step %s in %.1f ms (longest stop %.1f)\n", names[i], spent, longest);
         client.readout().step(names[i], spent);
+#ifdef __ANDROID__
+        platform::startup::trace().mark(names[i], int(spent));
+#endif
         spent = longest = 0;
         return true;
     };

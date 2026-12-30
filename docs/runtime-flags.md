@@ -124,7 +124,7 @@ Studio option or a command-line switch over a new environment variable, and give
 | `AIVERSE_HAPTICS_PROBE` | apps/client | `apps/client/GameClient.cpp` |  |
 | `AIVERSE_HDR` | engine/render | `engine/render/Prisma.cpp` |  |
 | `AIVERSE_HOSTED_MAP` | apps/client | `apps/client/HostedClient.cpp` |  |
-| `AIVERSE_HW_SHADOW` | apps/client | `apps/client/GameClient.cpp` |  |
+| `AIVERSE_HW_SHADOW` | apps/client | `apps/client/HostShaderDefines.h` |  |
 | `AIVERSE_ICB_PROFILE` | engine/gfx | `engine/gfx/metal/GfxMetal.mm`, `engine/render/Renderer3DModelBatches.cpp` |  |
 | `AIVERSE_ICB_PROFILE_REPORT_EVERY` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
 | `AIVERSE_ICB_SLOW_TRACE` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
@@ -137,7 +137,7 @@ Studio option or a command-line switch over a new environment variable, and give
 | `AIVERSE_LENS_LOG` | apps/client | `apps/client/GameClient.cpp` |  |
 | `AIVERSE_LIGHTS` | engine/render | `engine/render/Lights.cpp` | testing override: off\|low\|medium\|high |
 | `AIVERSE_LIGHT_CACHE` | apps/renderbench | `apps/renderbench/Bench.h` |  |
-| `AIVERSE_LIGHT_GRID` | apps/client | `apps/client/GameClient.cpp` |  |
+| `AIVERSE_LIGHT_GRID` | apps/client | `apps/client/HostShaderDefines.h` |  |
 | `AIVERSE_LIQUA_MESH` | engine/view | `engine/view/game/GameLiquids.cpp` | Override mesh rendering for LIQUA volumes with 1 or 0. Other values keep the normal selection. |
 | `AIVERSE_LIVEPATCH_MODULES` | apps/client | `engine/game/NativeHotReload.cpp` |  |
 | `AIVERSE_LIVEPATCH_PARITY_TICKS` | apps/client | `apps/client/GameClientLivePatch.cpp` |  |
@@ -195,7 +195,7 @@ Studio option or a command-line switch over a new environment variable, and give
 | `AIVERSE_METAL_GPU_WAIT_SECONDS` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
 | `AIVERSE_METAL_ICB_DIRTY_UPDATES` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
 | `AIVERSE_METAL_LABELS` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
-| `AIVERSE_METAL_LATE_DRAWABLE` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
+| `AIVERSE_METAL_LATE_DRAWABLE` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` | 1 takes the screen drawable at the first screen pass, 0 at the start of the frame. Default: 1 on iOS, 0 on the Mac. |
 | `AIVERSE_METAL_LIBRARIES` | engine/gfx | `apps/renderbench/main.cpp`, `engine/gfx/metal/MetalShaderAssets.h` |  |
 | `AIVERSE_METAL_MDI_MIN_COMMANDS` | engine/render | `engine/render/Renderer3DModelDetails.h` |  |
 | `AIVERSE_METAL_MESH` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
@@ -285,7 +285,7 @@ Studio option or a command-line switch over a new environment variable, and give
 | `AIVERSE_RENDER_SAFE` | engine/render | `engine/render/GlobalGeometryPool.cpp`, `engine/render/Renderer3DModelPass.cpp` |  |
 | `AIVERSE_RENDER_SCALE` | engine/platform | `apps/renderbench/main.cpp`, `engine/platform/android/PlatformAndroid.cpp`, `engine/platform/ios/PlatformIOS.mm` (+1) | absolute render scale (0.25..1); overrides the adaptive scale |
 | `AIVERSE_RENDER_SLOW_MS` | engine/render | `engine/render/Renderer3DDevice.cpp` |  |
-| `AIVERSE_RESOLUTION_GOVERNOR` | apps/client | `apps/client/GameClientMatch.cpp` |  |
+| `AIVERSE_RESOLUTION_GOVERNOR` | apps/client | `apps/client/GameClientMatch.cpp`, `apps/client/HostQuality.h` |  |
 | `AIVERSE_RTS_GROUND_CACHE` | engine/view | `engine/view/game/GameView.cpp` |  |
 | `AIVERSE_RTS_PLACEMENT_CACHE` | engine/view | `engine/view/game/GameViewDraw.cpp` |  |
 | `AIVERSE_RTS_ROAD_CHUNK_MERGE` | engine/roads | `engine/roads/RoadView.cpp` |  |
@@ -353,7 +353,7 @@ Studio option or a command-line switch over a new environment variable, and give
 | `AIVERSE_TERRAIN_STATS` | engine/view | `engine/view/game/GamePlanetRender.cpp`, `engine/view/game/GameTerrainDetailMesh.cpp`, `engine/view/game/GameTerrainRender.cpp` |  |
 | `AIVERSE_TEXTURE_GRAPH_REQUIRE_GPU_TIMINGS` | engine/gfx | `engine/gfx/metal/GfxMetal.mm` |  |
 | `AIVERSE_TIME_OF_DAY` | engine/view | `engine/view/game/GameLightsData.cpp` |  |
-| `AIVERSE_TOUCH_CONTROLS` | apps/client | `apps/client/ClientDirectControl.cpp` | testing: desktop screenshots |
+| `AIVERSE_TOUCH_CONTROLS` | apps/client | `apps/client/ClientDirectControl.cpp`, `engine/ui/TouchControls.h` | testing: desktop screenshots |
 | `AIVERSE_TOUCH_EMULATE` | engine/platform | `engine/platform/linux/PlatformLinux.cpp` |  |
 | `AIVERSE_TRACE` | engine/render | `engine/render/Renderer3DTrace.cpp` |  |
 | `AIVERSE_UI_SAFE_AREA` | apps/client | `apps/client/ClientScript.cpp`, `apps/editor/core/UiOps.cpp` |  |

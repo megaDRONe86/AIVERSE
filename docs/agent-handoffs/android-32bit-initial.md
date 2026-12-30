@@ -29,3 +29,8 @@ NOT RUN: a phone whose Android is 32-bit only, an install from the AAB, frame ra
 Release checks on 0332c2fa52: package dry run 52378636482 passed on every platform. CI 52378641413 passed except Plugins (Android SDKs),
 FAILED twice on missing RuStore SDK files. Gradle remembers a missing file for 24 hours and CI restores that memory; main 5f577fb218 asks
 the server again and is taken into 5.2.1. The job has to pass on 5.2.1 with that fix before the tag.
+
+Release run 52531685852 of v5.2.1 (6bd3c8d27f): the owner decided on 2026-12-29 to publish without the macOS and iOS packages, because the
+build disk of the own Mac hardly answered. Both jobs were cancelled; Windows, Linux, Android and web were published.
+CI 52493447115 on 6bd3c8d27f: every hosted job passed, Plugins (Android SDKs) included; its Mac jobs were cancelled (they passed on
+0332c2fa52, and only documents and a CI script changed since).

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "engine/gfx/Gfx.h"
+#include "engine/gfx/StartupImage.h"
 #include "engine/ui/UiSpareBuffers.h"
 #include "engine/ui/UiLayer.h"
 
@@ -66,7 +67,7 @@ private:
     // linear: RGBA8_sRGB premultiplied in linear light (no decode in the shader)
     // source, bytes: only of a picture read from a file; drawn: the last frame that drew it
     struct Texture { gfx::TextureHandle tex; bool owned = false; bool linear = false; std::string dynamicName; bool flipY = false;
-                     std::string source; size_t bytes = 0; uint32_t drawn = 0; };
+                     std::string source; size_t bytes = 0; uint32_t drawn = 0; std::shared_ptr<gfx::StartupImage> splash; };
     Rml::TextureHandle readPicture(Rml::Vector2i& dims, const Rml::String& source);
     size_t pictureMemory_ = 0, pictureBytes_ = 0;
     Rml::TextureHandle createLinearImage(unsigned char* rgba, Rml::Vector2i dims);
