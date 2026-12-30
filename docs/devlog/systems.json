@@ -3888,6 +3888,15 @@
           "titleEn": "Verification — Smooth motion and camera tracking in network matches",
           "text": "Измерить плавность движения камеры при откате на разных платформах и показать сетевой пример.",
           "textEn": "Measure camera smoothness during rollback across platforms and publish a network example."
+        },
+        {
+          "id": "voice-fledge-opus",
+          "status": "planned",
+          "target": "6.1.0",
+          "title": "Сжатие голоса на Fledge вместо библиотеки Opus",
+          "titleEn": "Voice compression in Fledge instead of the Opus library",
+          "text": "Переписать на языке Fledge сжатие и распаковку голоса для голосового чата. Формат остаётся Opus. В 6.0.0 движок ещё использует исходную библиотеку на C.",
+          "textEn": "Rewrite voice compression and decompression for voice chat in the Fledge language. The format stays Opus. The engine still uses the original C library in 6.0.0."
         }
       ],
       "name": "Сеть и сервер",
@@ -5774,6 +5783,27 @@
       "id": "inputflow",
       "roadmap": [
         {
+          "id": "mobile-web-project-hosts",
+          "status": "done",
+          "date": "2026-12-25",
+          "target": "6.0.0",
+          "title": "Гонки, шутеры и воксельные игры на телефоне и в браузере",
+          "titleEn": "Racing, first person and voxel games on phones and in the browser",
+          "text": "Сборка такой игры для Android, iOS и браузера запускает саму игру, а на сенсорном экране появляются стик и кнопки.",
+          "textEn": "An Android, iOS or browser export of such a game starts the game itself, and a touch screen gets a stick and buttons."
+        },
+        {
+          "id": "accept-mobile-web-project-hosts",
+          "acceptanceOf": "mobile-web-project-hosts",
+          "status": "done",
+          "date": "2026-12-29",
+          "target": "6.0.0",
+          "title": "Приёмка — Гонки, шутеры и воксельные игры на телефоне и в браузере",
+          "titleEn": "Verification — Racing, first person and voxel games on phones and in the browser",
+          "text": "Все три игры прошли на iPhone 15 Pro, в симуляторе iPhone и на телефоне с Android. На iPhone около 60 кадров в секунду, в шутере её мерили в основном после гибели игрока.",
+          "textEn": "All three games passed on an iPhone 15 Pro, in the iPhone simulator and on an Android phone. About 60 frames per second on the iPhone; in the shooter it was measured mostly after the player died."
+        },
+        {
           "id": "inputflow-voice",
           "status": "done",
           "title": "Голосовые команды в InputFlow",
@@ -6448,6 +6478,15 @@
           "titleEn": "Long-note accuracy on the GPU",
           "text": "При синтезе музыки движок точнее рассчитывает фазу длинных нот. На устройствах с OpenGL ES снова слышны гармоники, которые могли пропадать целиком.",
           "textEn": "Music synthesis now tracks the phase of long notes more accurately. OpenGL ES devices reproduce harmonics that could previously disappear."
+        },
+        {
+          "id": "audio-fledge-miniaudio",
+          "status": "planned",
+          "target": "6.1.0",
+          "title": "Звук на Fledge вместо miniaudio",
+          "titleEn": "Sound in Fledge instead of miniaudio",
+          "text": "Переписать на языке Fledge то, что сейчас делает библиотека miniaudio: вывод звука на устройства и чтение аудиофайлов. В 6.0.0 движок ещё использует miniaudio.",
+          "textEn": "Rewrite in the Fledge language what the miniaudio library does today: output to audio devices and reading of audio files. The engine still uses miniaudio in 6.0.0."
         }
       ],
       "group": "interaction"
@@ -10887,6 +10926,16 @@
           "text": "Отражения на полах и стенах залов стали спокойнее, пробы отражений нормализованы, ночное освещение и крыша с лужами доработаны; кадры до и после сняты на Mac с Metal.",
           "textEn": "Floor and wall reflections in the halls are calmer, reflection probes are normalized, and night lighting and the roof with puddles were reworked; before and after frames were taken on Mac with Metal.",
           "date": "2026-12-06"
+        },
+        {
+          "id": "android-startup-recovery",
+          "status": "done",
+          "date": "2026-12-30",
+          "target": "5.2.2",
+          "title": "Восстановление запуска и диагностика Android",
+          "titleEn": "Android startup recovery and diagnostics",
+          "text": "Повтор открытия экрана, защита ввода, восстановление поверхности, повторное использование ресурсов и диагностика этапов запуска.",
+          "textEn": "Recover screen and surface transitions, service stalled input, reuse graphics resources and trace startup stages."
         },
         {
           "id": "android-gpu-exit",

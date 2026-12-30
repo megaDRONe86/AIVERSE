@@ -58,6 +58,8 @@ magazine/reserve, reload state and a hit marker. Flash and hit markers follow ac
 server shot/hit counters (they may be delayed by network latency). They are not a
 complete animated weapon asset. Extended mode adds synthesized audio. Damage and ammo are server-owned.
 
+On a touch screen the client shows a stick and buttons (`docs/enhanced-input.md`, "On-screen controls").
+
 ## Runtime and verification
 
 Build `aiverse_client` (AiverseGame), `aiverse_actor_server`, `aiverse_actor_tests`, `aiverse_headless` with CMake.
@@ -482,3 +484,18 @@ royale-zone wall preserves the previous wall/crate ordering.
 Only generic geometry enters View; game-specific rules stay
 in the FPS host. `ScenePacketBatch` does not replace
 Renderer3D's existing material/mesh batching logic.
+
+## Picture quality on phones
+
+On a phone or tablet the actor and voxel hosts start with the shadow, light and material tiers of the GPU and hand them to
+`render::QualityGovernor` (`apps/client/HostQuality.h`), as the game client does; on Android the render resolution is its last step. Steps are
+logged as `[quality]`. `AIVERSE_ADAPTIVE=off` keeps the starting tiers, `AIVERSE_RESOLUTION_GOVERNOR=0` keeps the resolution. Desktop is unchanged.
+
+The hosts also take the shader defines of the game client (`apps/client/HostShaderDefines.h`): on mobile GPUs without the static light grid, and
+on phones with the hardware filter of the sun shadow map (not in the browser). `AIVERSE_LIGHT_GRID=1` and `AIVERSE_HW_SHADOW=0` turn them off.
+
+## Movement between snapshots
+
+Snapshots come slower than frames, so the host never draws the newest one as it is. `apps/actor/SnapshotView.h` keeps the last three and one
+presentation moment a little behind them; the camera, vehicles, other characters and projectiles all take their place from that moment. New
+moving objects must use it too: something drawn at the newest snapshot next to an interpolated camera jumps at the snapshot rate.
