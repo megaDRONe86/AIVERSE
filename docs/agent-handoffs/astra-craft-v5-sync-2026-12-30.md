@@ -78,10 +78,22 @@ startup trace):
 - the game's web build (Emscripten 6.0.13), opened in Chromium with a mouse and with a finger: opening, lesson, pause, menu, second visit; no error in
   the console. The program is 13.6 MB, 5 % more than on 5.0.0.
 
-NOT RUN: an APK or AAB, an emulator, a phone; the Mac quick gate; Metal, Vulkan, D3D, iOS. Upstream says of 5.2.2 itself that neither an APK
-nor a device has been run on that revision: the recovery of a lost surface is known only from its unit tests.
+Later the same day, an x86_64 build of the game on an Android 14 emulator: the start, the opening skipped, the first battle, the game put away
+while it loads and brought back, `startup_stage` at the first launch only, `startup_previous` at the next one: in order.
+
+NOT RUN: an arm64 build, a real phone; the Mac quick gate; Metal, Vulkan, D3D, iOS. Upstream says of 5.2.2 itself that neither an APK nor a
+device has been run on that revision: the recovery of a lost surface is known only from its unit tests.
+
+## In the fork's `main` since 2026-12-31
+
+The fork's owner wants 5.2.2 with these additions in `main`, because a second project uses the fork too. The commit there is a merge of the
+tag `v5.2.2`, its files are this branch's, so the next release can be merged on top of it as usual. A build on 5.0.0 is made from c505f01d2,
+the commit before it.
+
+The second project's own additions are not in `main`: they lie in `claude/project-thread-vxjuuo` and `claude/project-thread-whei8d`
+(c9e800697, on 5.2.1). That branch merges `main` first and settles the conflicts with its own game next to it, then goes into `main` as one
+squash.
 
 ## Next step
 
-The game's next version is built from this branch when its owner says so: first its private web page, then an APK on the emulator (the start,
-a lost surface, `startup_stage` in the log) and a real phone, then a squash into the fork's `main`.
+Before a build of either game for people: an arm64 build on a real phone (the start, a lost surface, `startup_stage` in the log).
