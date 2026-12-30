@@ -4,6 +4,7 @@
 // first frame never waits for them and a title made of many pictures is soon complete; everything is a
 // handful of textured quads (one pipeline, no render targets), fine for the weakest GPUs.
 #pragma once
+#include "engine/gfx/StartupImage.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -34,6 +35,8 @@ public:
     // heavy load steps wait for it: between steps of a second each a title of many pictures would come in bits.
     bool opened() const { return opened_; }
     void setProgress(float p);             // 0..1, real loading progress (shown smoothed, never backwards)
+    // Complete the bar only. Boot timing, fades and pending image work stay intact.
+    void finishProgress() { if (imagesLoaded()) shown_ = progress_ = 1.0f; }
     void skip() { if (spec_.skippable) skipped_ = true; }
     bool readyToLeave(bool loaded) const { return splash::readyToLeave(spec_, elapsed_, loaded && imagesLoaded(), skipped_); }
     bool imagesLoaded() const { return nextImage_ >= int(pending_.size()); }
@@ -50,7 +53,8 @@ public:
     float shownProgress() const { return shown_; }
 
 private:
-    struct LayerTex { std::vector<gfx::TextureHandle> frames; gfx::TextureHandle sheet; int w = 0, h = 0, sheetW = 0, sheetH = 0; bool opaque = false; };   // opaque: one still picture without a transparent pixel
+    struct LayerTex { std::vector<gfx::TextureHandle> frames; gfx::TextureHandle sheet; int w = 0, h = 0, sheetW = 0, sheetH = 0; bool opaque = false;   // opaque: one still picture without a transparent pixel
+                      std::shared_ptr<gfx::StartupImage> shared; };
     void loadImage(int index);
     void quad(float cx, float cy, float w, float h, float rot, const float uv[4], uint32_t color);
 

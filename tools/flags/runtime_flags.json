@@ -381,9 +381,21 @@
    "area": "engine/gfx",
    "summary": ""
   },
+  "AIVERSE_GL_BUILD_THREADS": {
+   "area": "engine/gfx",
+   "summary": "Android GLES background compiler threads. Defaults to one, zero disables the pool."
+  },
   "AIVERSE_GL_NATIVE_BASE_VERTEX": {
    "area": "engine/gfx",
    "summary": ""
+  },
+  "AIVERSE_GL_PROGRAM_CACHE": {
+   "area": "engine/gfx",
+   "summary": "Android GLES program binary cache directory. Set to 0 to disable."
+  },
+  "AIVERSE_GL_PROGRAM_LOG": {
+   "area": "engine/gfx",
+   "summary": "Set to 1 to log per-program Android GLES build and cache results."
   },
   "AIVERSE_GL_UBO": {
    "area": "engine/gfx",
@@ -392,6 +404,10 @@
   "AIVERSE_GL_UNIFORM_MAP": {
    "area": "engine/gfx",
    "summary": ""
+  },
+  "AIVERSE_GPU": {
+   "area": "engine/gfx",
+   "summary": "high-performance | low-power | system: which GPU of a two-GPU machine; wins over --gpu and game.json (docs/gpu-choice.md)"
   },
   "AIVERSE_GPU_AUTHORED_DRAWS": {
    "area": "engine/render",
@@ -735,7 +751,7 @@
   },
   "AIVERSE_METAL_LATE_DRAWABLE": {
    "area": "engine/gfx",
-   "summary": ""
+   "summary": "1 takes the screen drawable at the first screen pass, 0 at the start of the frame. Default: 1 on iOS, 0 on the Mac."
   },
   "AIVERSE_METAL_LIBRARIES": {
    "area": "engine/gfx",

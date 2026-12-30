@@ -1,6 +1,9 @@
 # Scripting (Lua)
 
-> **Rule (2026-12-05): gameplay logic is C++; Lua is for UI logic only.** Write match rules, victory
+> **New code is Fledge, not C++ or Lua** (owner rule, 2026-12-28, [details](agents/contracts/architecture-common.md#new-code-is-fledge-not-c-or-lua-owner-rule-2026-12-28)).
+> This page describes the Lua that exists.
+>
+> **Rule before that (2026-12-05): gameplay logic is C++; Lua is for UI logic only.** Write match rules, victory
 > conditions, event reactions, player command handlers and AI as a project C++ module (`native/`,
 > [native-modules.md](native-modules.md)); rules commands name their module with `"native"`. Use Lua for
 > UI scripts (`ui/`), view scripts that present events, and LivePatch previews that are never persisted
@@ -313,6 +316,7 @@ Actions (simulation scripts only):
 | `game.player_abilities(p)` | the player's skill cards (rules `playerAbilities`, read-only): `{id, index (0-based), owned, automatic (passive / timer), level, charges, cooldown, ready_in (seconds), usable, cost = {resource = n}}` per ability |
 | `game.modes()` | read-only snapshot of the match modes (docs/game-format.md § Match modes), nil without a `modes` block: `real_time`, `speed`, `time_left` (time limit), `sudden_death` (0 before, 1 preview, 2 on, 3 decided) + `sudden_death_at` + `sd_counter`, `koh[team]` scores, `points` (`{unit, kind = "domination" \| "koh", hold}`), `levels[resource][slot]` (resource `levels`: morale stars), `outcome[slot]` (0 playing, 1 won, 2 lost, 3 draw) |
 | `game.set_stat_base(h, stat, value \| nil)` | replaces the type's base value of a stat (`maxHp speed armor sight range ...`) for this unit; techs, levels, buffs apply on top; `maxHp` keeps the hp fraction; nil restores |
+| `game.set_deformation(h, fields \| nil)` | Patch persistent ECS points, grid or health response on one entity. Nil restores its type. See [runtime deformation](object-deformation.md). |
 | `game.set_speed_modifier(h, add, mul \| nil)` | Speed of this unit after the built-in modifiers: `(speed + add) * mul`; nil clears (component `SpeedModifier`) |
 | `game.set_send_gate(h, refuse_in, refuse_out)` | this structure refuses garrison sends to it / from it (commands, effects, bots); both false clears (`SendGate`) |
 | `game.set_damage_taken(h, mul \| nil)` | damage this unit takes is multiplied before mitigation; 0: it is not hit at all; nil clears (`DamageTaken`) |

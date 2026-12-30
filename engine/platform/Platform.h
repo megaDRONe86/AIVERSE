@@ -69,6 +69,8 @@ struct AppConfig {
     bool allowFullscreen = true;    // F11, Alt+Enter (Windows) and the green button (macOS) switch fullscreen
     // RHI backend on Windows, Linux, Android: "" / "gl" or "vulkan" (GraphicsSettings.h; AIVERSE_GFX wins).
     std::string graphics;
+    // GPU on machines with two: "" / "high-performance", "low-power" or "system" (GpuSettings.h; AIVERSE_GPU wins).
+    std::string gpu;
 };
 
 struct AppCallbacks {
@@ -132,6 +134,8 @@ bool isFullscreen();
 // (web places its hidden input there, so the browser doesn't scroll or zoom).
 // Web: call it while handling the touch/mouse event that focused the field — mobile browsers open
 // the keyboard only inside a user gesture.
+// Called again for the same field (UiLayer does so when it is tapped and softKeyboardHeight() is 0) it
+// brings back a keyboard that was put away. Android asks the system several times until it is there.
 struct TextInputArea { float x = 0, y = 0, w = 0, h = 0; };
 void startTextInput(const TextInputArea& area = {});
 void stopTextInput();
@@ -144,6 +148,9 @@ float softKeyboardHeight();
 // Content (rules, maps, textures) shipped with the app: bundle Resources on Apple, APK assets on
 // Android, preloaded virtual FS on web, folder next to the executable elsewhere.
 std::string contentRoot();
+// Sets the content root (desktop: AIVERSE_CONTENT, content/ of the app, ./content; phones and web: the app's own).
+// run() does this too; a client that reads game.json to choose its host needs it earlier.
+void resolveContentRoot();
 bool readContentFile(const std::string& relativePath, std::string& out);
 // Folder with the engine's assets (the repository's engine/assets or a package's content/engine). Content
 // paths "engine/x" that the content root does not hold resolve to <dir>/x, so the engine's own art (the

@@ -1,4 +1,3 @@
-#include "engine/platform/TemplatesDir.h"
 #include <aiverselib/net/Admission.h>
 #include "engine/game/GameCore.h"
 #include "engine/net/authority/Session.h"
@@ -6,13 +5,17 @@
 #include "engine/render/CameraBehavior.h"
 #include "engine/render/CameraShoulder.h"
 #include "LastStandingHud.h"
+#include "SnapshotView.h"
 #include "HostedActorClient.h"
 #include "engine/ui/RaceHud.h"
+#include "engine/ui/TouchControls.h"
 #include "engine/roads/RoadView.h"
 #include "engine/net/Udp.h"
 #include "engine/net/WebSocket.h"
 #include "engine/platform/Platform.h"
 #include "apps/client/HostBoot.h"
+#include "apps/client/HostQuality.h"
+#include "apps/client/HostShaderDefines.h"
 #include "engine/platform/InputFlow.h"
 #include "engine/world/ChunkScene.h"
 #include "engine/world/WorldScene.h"
@@ -89,6 +92,17 @@ struct App {
         fxRules.emplace(key,rule);
         return rule;
     }
+    // Where a vehicle is drawn (yaw in turns). Its newest place when a snapshot around the drawn moment lacks it
+    // or it was put somewhere else: farther than any car drives between two snapshots.
+    struct VehiclePlace{render::float3 at;float yaw;};
+    VehiclePlace vehiclePlace(const actor::Vehicle& newest,world::Cell origin)const {
+        const auto place=[&](const actor::Vehicle& v){return VehiclePlace{visual(world::relativeTo(v.pos,origin,32)),float(v.yaw.toDouble())};};
+        const auto [from,to]=snapshotView.around(&net::authority::Snapshot::vehicles,[&](const actor::Vehicle& v){return v.id==newest.id;});
+        if(!from||!to)return place(newest);
+        const auto a=place(*from),b=place(*to);const float t=snapshotView.blend();
+        if(render::length(b.at-a.at)>20)return b;
+        return {a.at+(b.at-a.at)*t,render::lerpTurns(a.yaw,b.yaw,t)};
+    }
     // Presents characters, vehicles and projectiles of the snapshot to the
     // shared SpectraFxEntityEffects; game code declares nothing here.
     void presentEntityEffects(float dt,const actor::CharacterSnapshot& local,world::Cell origin) {
@@ -118,7 +132,7 @@ struct App {
             counters={c.life,c.shots,c.health};
         }
         for(const auto& v:snap.vehicles)
-            fxe.entity((uint64_t(2)<<40)|v.id,fxRule({"*","vehicle"}),{at(v.pos),heading(v.yaw)},
+            fxe.entity((uint64_t(2)<<40)|v.id,fxRule({"*","vehicle"}),{vehiclePlace(v,origin).at,heading(v.yaw)},
                        v.health>0,std::clamp(float(v.health)/500.0f,0.0f,1.0f));
         for(const auto& p:snap.projectiles) {
             const auto velocity=visual(p.velocity);
@@ -201,6 +215,8 @@ struct App {
     i18n::Localization lang;
     ein::InputFlow actions;
     platform::InputFlowAdapter inputAdapter{actions};
+    client::HostQuality quality;   // picture quality by frame time on phones and tablets
+    ui::TouchControls touch;   // phones, tablets, touch browsers (game.json "touchControls")
     platform::inputflow_config::UserProfiles userProfiles;
     ein::InputFlow projectActions;
     bool settingsOpen=false;
@@ -217,7 +233,7 @@ struct App {
     render::CameraLook look;render::CameraChaseSettings chase;
     render::CameraShoulder shoulder;
     uint32_t shoulderLife=0;
-    net::authority::Snapshot previousSnapshot,received;uint32_t lastSnapshotTick=0;double snapshotAge=0;
+    client::SnapshotView snapshotView;   // the drawn moment between two snapshots
 
     // Data-driven semantic mapping: games may replace this context with their own JSON assets.
     // These defaults reproduce the reference FPS controls; the network command layout is unchanged.
@@ -286,6 +302,44 @@ struct App {
         }
         for(const auto& e:events)hp::system().trigger(e.event,e.magnitude);
         hp::system().update(float(dt));
+    }
+    // What the thumbs can do now: the rules decide (capabilities of the character), not the kind of game.
+    void updateTouchControls(float dt) {
+        if(!touch.active())return;
+        const auto& me=client->predicted();const auto& snap=client->snapshot();
+        const auto label=[&](const char* key){return lang.tr(std::string("touch.")+key);};
+        std::vector<ui::TouchControlButton> b;
+        if(me.vehicle) {
+            b.push_back({.action="",.label=label("throttle"),.x=-62,.y=-150,.radius=42,.throttle=1});
+            b.push_back({.action="",.label=label("brake"),.x=-150,.y=-72,.radius=38,.throttle=-1});
+            b.push_back({.action="Jump",.label=label("handbrake"),.x=-238,.y=-52,.radius=30});
+            if(!snap.race.enabled)b.push_back({.action="Interact",.label=label("interact"),.x=-160,.y=-190,.radius=26});
+        } else if(!snap.race.enabled) {
+            b.push_back({.action="Fire",.label=label("fire"),.x=-150,.y=-95,.radius=42,.look=true});
+            b.push_back({.action="Jump",.label=label("jump"),.x=-52,.y=-58,.radius=30});
+            b.push_back({.action="Crouch",.label=label("crouch"),.x=-50,.y=-126,.toggle=true});
+            b.push_back({.action="Aim",.label=label("aim"),.x=-112,.y=-178,.radius=28,.toggle=true});
+            b.push_back({.action="Reload",.label=label("reload"),.x=-226,.y=-46});
+            b.push_back({.action="Sprint",.label=label("sprint"),.anchorX=0,.x=52,.y=-214,.toggle=true});
+            const size_t weapons=std::min<size_t>(config.weapons.size(),4);
+            static const char* const slots[]={"Weapon1","Weapon2","Weapon3","Weapon4"};
+            if(weapons>1)for(size_t i=0;i<weapons;++i)
+                b.push_back({.action=slots[i],.label=std::to_string(i+1),.anchorX=0.5f,.anchorY=0,.x=(float(i)-float(weapons-1)/2)*52,.y=34,.radius=22});
+            float cell=0;   // the rest in two rows at the top right, beside the minimap when there is one (LastStandingHud.h)
+            const float corner=config.lastStanding?-(std::min(220.f,platform::windowHeight()*0.3f)+16)/touch.scale():0.f;
+            const auto extra=[&](const char* action,const char* key,bool toggle=false){
+                b.push_back({.action=action,.label=label(key),.anchorY=0,.x=corner-34-52*std::floor(cell/2),.y=std::fmod(cell,2.f)==0?34.f:86.f,.radius=23,.toggle=toggle});
+                ++cell;};
+            if(config.systems.enabled) {
+                extra("Interact","interact");extra("Heal","heal");extra("Frag","frag");extra("Smoke","smoke");
+                extra("Flash","flash");extra("Vault","vault");
+                if(config.mode=="bomb"){extra("Buy","buy");extra("Plant","plant");}
+            }
+            if(config.melee.enabled){extra("Melee","melee");extra("Block","block");extra("LockOn","lockOn");}
+            if(config.locomotion){extra("Dash","dash");extra("Grapple","grapple");}
+        }
+        touch.setButtons(std::move(b),me.vehicle!=0,inputAdapter);
+        touch.apply(actions,inputAdapter,dt);
     }
     void drawHapticSettings() {
         namespace hp=platform::haptics;
@@ -392,7 +446,8 @@ struct App {
         look.settings=render::cameraLookFrom(cameraBlock("firstPerson"));
         chase=render::cameraChaseFrom(cameraBlock("chase"));
         shoulder=render::CameraShoulder::from(cameraBlock("shoulder"));
-        renderer.init(device);renderer.setShadowQuality(render::ShadowQuality::Low);
+        client::applyHostShaderDefines(renderer,device);
+        renderer.init(device);renderer.setShadowQuality(render::ShadowQuality::Low);quality.start(renderer,device);
         if(!fxScene.init(device,
              [this](const std::string& p,std::string& out) {
                  return platform::readContentFile(projectRoot+"/"+p,out);
@@ -415,10 +470,10 @@ struct App {
             roads.init(device,rules["roadTypes"],[this](const std::string& path,std::string& text){return platform::readContentFile(projectRoot+"/"+path,text);});
             roads.setMap(map);hasRoads=true;
         }
-        gui.init(device,"engine/assets/fonts/ui.ttf",17);
+        gui.init(device,"engine/fonts/ui.ttf",17);
         render::MeshBuilder builder;builder.color(render::rgba(255,255,255)).box({0,0.5f,0},{1,1,1});cube=builder.upload(device);
         loadAnimatedCharacter(device);
-        lang.load([](const auto& path,auto& out){return platform::readContentFile(path,out);},"en",{"engine/assets/lang"});
+        lang.load([](const auto& path,auto& out){return platform::readContentFile(path,out);},"en",{"engine/lang"});
         Simulation sim({1,config.tickRate,0},std::make_unique<game::GameCore>());sim.setup(rules,map);
         geometry=actor::host(sim).collision();
         rotatedBoxes.clear();
@@ -429,7 +484,7 @@ struct App {
         if(const char* mode=std::getenv("AIVERSE_AUDIO")){ac.openDevice=std::string(mode)!="off";ac.nullBackend=std::string(mode)=="null";}
         if(const char* wav=std::getenv("AIVERSE_AUDIO_CAPTURE"))ac.capturePath=wav;
         audio.init(ac);std::string bank,error;
-        if(platform::readContentFile(projectRoot+"/audio.json",bank)||platform::readContentFile("engine/assets/actor_audio.json",bank))if(!audio.loadBank(Json::parse(bank),[](const auto& file,auto& out){return platform::readContentFile(file,out);},&error))std::fprintf(stderr,"FPS audio: %s\n",error.c_str());
+        if(platform::readContentFile(projectRoot+"/audio.json",bank)||platform::readContentFile("engine/actor_audio.json",bank))if(!audio.loadBank(Json::parse(bank),[](const auto& file,auto& out){return platform::readContentFile(file,out);},&error))std::fprintf(stderr,"FPS audio: %s\n",error.c_str());
     }
 
     // Source-owned resource publication; MotionWeave and the presentation
@@ -449,7 +504,7 @@ struct App {
             request.sources.push_back(characterGraphFile.string());
             request.graphReader=[](const std::string& path,std::string& out) {
                 std::ifstream stream(path,std::ios::binary);
-                if(!stream)return false;
+                if(!stream)return platform::readContentFile(path,out)&&out.size()<=256u*1024u;   // an exported game: in its pack
                 // Bounded read: a failed oversized edit must keep last-good.
                 std::string bytes(256u*1024u+1u,'\0');
                 stream.read(bytes.data(),std::streamsize(bytes.size()));
@@ -882,11 +937,14 @@ struct App {
             if(e.type!=E::FocusLost)return;
         }
         if(e.type==E::FocusLost){
-            platform::setPointerLock(false);inputAdapter.focusLost();
+            platform::setPointerLock(false);touch.cancel(inputAdapter);inputAdapter.focusLost();
             input.buttons=0;input.action=actor::Action::None;
             fireHeld=fireQueued=jumpQueued=aimHeld=false;
+            if(platform::isTouchDevice())audio.setPaused(true);   // the app went to the background
             return;
         }
+        if(e.type==E::FocusGained&&platform::isTouchDevice())audio.setPaused(false);
+        if(touch.event(e))return;
         if(e.type==E::KeyDown&&e.key==K::Escape){
             platform::setPointerLock(false);inputAdapter.focusLost();
             input.buttons=0;input.action=actor::Action::None;
@@ -896,7 +954,7 @@ struct App {
         if(e.type==E::MouseDown&&e.button==0&&!platform::pointerLocked())
             platform::setPointerLock(true);
         // Gameplay context is only fed while the viewport owns the pointer lock.
-        if(platform::pointerLocked()||e.type==E::KeyUp||e.type==E::MouseUp)
+        if(platform::pointerLocked()||touch.active()||e.type==E::KeyUp||e.type==E::MouseUp)
             inputAdapter.onEvent(e);
     }
     void frame(gfx::Device& device,double dt, std::optional<unsigned> fixedSteps = {}) {
@@ -917,7 +975,8 @@ struct App {
         }
 #endif
         client->updateStreaming();client->poll(now);if(server)server->poll(now);
-        const bool playing=platform::pointerLocked() && !settingsOpen;
+        if(client->ready())quality.update(renderer,dt);
+        const bool playing=(platform::pointerLocked() || touch.active()) && !settingsOpen;
         if(settingsOpen) {
             platform::pollGamepads();
             if(rebindMapping){
@@ -936,6 +995,7 @@ struct App {
             }
         }
         if(playing){
+            updateTouchControls(float(std::min(dt,0.25)));
             inputAdapter.pollGamepads();
             const auto events=actions.update(float(std::min(dt,0.25)));
             for(const auto& e:events){
@@ -977,6 +1037,11 @@ struct App {
             fireHeld=fireQueued=jumpQueued=aimHeld=false;
         }
         auto held=[&](const char* name){const auto* state=actions.state(name);return state&&state->active;};
+        if(client->reconnecting()){
+            fireQueued=jumpQueued=false;
+            input.action=actor::Action::None;
+            input.buttons=0;
+        }
         if (fixedSteps) accumulated=double(*fixedSteps)/config.tickRate;
         else accumulated+=std::min(dt,0.25);
         int budget=8;
@@ -1062,10 +1127,8 @@ struct App {
         }
         shownLife=actor.life;shownShots=actor.shots;shownHits=actor.hits;
         const auto& weapon=config.weapons[std::min(size_t(actor.weaponIndex),config.weapons.size()-1)];
-        snapshotAge+=dt;
-
-        if(client->snapshot().tick!=lastSnapshotTick){previousSnapshot=received;received=client->snapshot();lastSnapshotTick=received.tick;snapshotAge=0;}
-        float interpolation=float(std::min(1.0,snapshotAge*config.snapshotRate));
+        snapshotView.update(client->snapshot(),config.tickRate,config.snapshotRate,dt);
+        const float interpolation=snapshotView.blend();
         world::Cell origin=geometry.cell(actor.pos);
         bool fxOriginReady=true;
         if(fxOriginValid && origin!=fxOrigin) {
@@ -1114,17 +1177,10 @@ struct App {
                                   visual(actor.velocity),float(dt));
             localTraversal.applyCamera(cam);
         }
-        // Race: chase camera behind the driven car, interpolated between the last two snapshots.
-        const actor::Vehicle* ride=nullptr;const actor::Vehicle* rideBefore=nullptr;
-        if(actor.vehicle&&client->snapshot().race.enabled){
-            for(const auto& v:received.vehicles)if(v.id==actor.vehicle)ride=&v;
-            for(const auto& v:previousSnapshot.vehicles)if(v.id==actor.vehicle)rideBefore=&v;
-        }
-        if(ride){
-            auto at=visual(world::relativeTo(ride->pos,origin,32));float yaw=float(ride->yaw.toDouble());
-            if(rideBefore){auto from=visual(world::relativeTo(rideBefore->pos,origin,32));at=from+(at-from)*interpolation;yaw=render::lerpTurns(float(rideBefore->yaw.toDouble()),yaw,interpolation);}
-            cam=render::chaseCamera(at,yaw,chase);localEye=cam.eye();
-        }
+        // Race: chase camera behind the driven car, at the place where the car itself is drawn.
+        if(actor.vehicle&&client->snapshot().race.enabled)
+            for(const auto& v:client->snapshot().vehicles)if(v.id==actor.vehicle){
+                const auto shown=vehiclePlace(v,origin);cam=render::chaseCamera(shown.at,shown.yaw,chase);localEye=cam.eye();}
         if(aimHeld)cam.fovY=(weapon.range>=700_fx||(actor.attachments[actor.weaponIndex]&1))?0.28f:0.65f;
         audio::ListenerPose listener;auto globalEye=visual(eye);listener.pos[0]=globalEye.x;listener.pos[1]=globalEye.y;listener.pos[2]=globalEye.z;auto forward=render::normalize(cam.target-cam.eye());listener.forward[0]=forward.x;listener.forward[1]=forward.y;listener.forward[2]=forward.z;audio.setListener(listener);
         if(fxOriginReady && fxScene.enabled()) {
@@ -1183,8 +1239,11 @@ struct App {
             if((remote.slot!=actor.slot || (showLocalBody && remote.life==actor.life)) &&
                (remote.health>0 || showRemoteDeathMontage(remote))) {
             auto position=visual(world::relativeTo(remote.pos,origin,32));
-            for(const auto& old:previousSnapshot.characters)if(old.slot==remote.slot&&old.life==remote.life&&old.health>0) {
-                auto before=visual(world::relativeTo(old.pos,origin,32));position=before+(position-before)*interpolation;break;
+            const auto [old,next]=snapshotView.around(&net::authority::Snapshot::characters,
+                [&](const actor::CharacterSnapshot& c){return c.slot==remote.slot&&c.life==remote.life&&c.health>0;});
+            if(old&&next) {
+                auto before=visual(world::relativeTo(old->pos,origin,32)),after=visual(world::relativeTo(next->pos,origin,32));
+                position=before+(after-before)*interpolation;
             }
             if(remote.slot==actor.slot)position=visual(world::relativeTo(actor.pos,origin,32));
             bool animated=false;
@@ -1300,8 +1359,8 @@ struct App {
             if(client->snapshot().race.enabled){static const render::float4 palette[8]={{0.85f,0.2f,0.2f,1},{0.2f,0.45f,0.9f,1},{0.25f,0.75f,0.35f,1},{0.9f,0.55f,0.15f,1},{0.65f,0.3f,0.85f,1},{0.2f,0.75f,0.8f,1},{0.85f,0.85f,0.85f,1},{0.35f,0.35f,0.4f,1}};
                 color=v.driver==client->snapshot().localSlot?render::float4{0.95f,0.78f,0.2f,1}:palette[(v.driver+7)%8];}
             ::aiverse::view::MeshObject item;item.mesh=&cube;
-            const render::float3 ground=visual(world::relativeTo(v.pos,origin,32));
-            const float yawRad=float(v.yaw.toDouble())*6.28318530718f;
+            const auto shown=vehiclePlace(v,origin);const render::float3 ground=shown.at;
+            const float yawRad=shown.yaw*6.28318530718f;
             const render::float3 forward{std::sin(yawRad),0,std::cos(yawRad)};
             // V1 suspension (VehicleBodyPresentation.h): with a local authoritative server the typed vehicle's body
             // pitches, rolls and drops, and each wheel follows its spring (kerbs included via the step telemetry).
@@ -1331,7 +1390,11 @@ struct App {
                 worldPackets.add(wheel);
             }
         }
-        for(const auto& projectile:client->snapshot().projectiles){
+        for(const auto& newest:client->snapshot().projectiles){
+            auto projectile=newest;
+            const auto [old,next]=snapshotView.around(&net::authority::Snapshot::projectiles,[&](const actor::Projectile& p){return p.id==newest.id;});
+            if(!next)continue;   // fired after the drawn moment
+            projectile.pos=old?old->pos+(next->pos-old->pos)*Real::fromRatio(int(interpolation*1000),1000):next->pos;
             if(projectile.kind==4){auto r=float(config.systems.smokeRadius.toDouble());box(projectile.pos-Vec3{{},config.systems.smokeRadius,{}},{r*2,r*2,r*2},{0.65f,0.68f,0.7f,1});}
             else box(projectile.pos,{0.15f,0.15f,0.15f},projectile.kind?render::float4{0.2f,0.3f,0.15f,1}:render::float4{1,0.8f,0.2f,1});
         }
@@ -1345,23 +1408,33 @@ struct App {
         genericSceneView.submitPackets(renderer,worldPackets);
         gfx::PassDesc pass;pass.clearColor[0]=0.2f;pass.clearColor[1]=0.28f;pass.clearColor[2]=0.36f;renderer.render(pass);
         if(fxOriginReady) fxScene.render(renderer.lighting,renderer.viewProj(),cam,&renderer);
-        ImGui::SetNextWindowPos({16,16});ImGui::SetNextWindowBgAlpha(0.65f);
-        ImGui::Begin("##fps",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs);
+        const auto safe=platform::safeAreaInsets();
+        const bool emptyStatus=touch.active()&&client->ready()&&client->connected()&&client->snapshot().race.enabled&&!client->snapshot().winner;   // buttons instead of the key list
+        ImGui::SetNextWindowPos({16+safe.left,16+safe.top});ImGui::SetNextWindowBgAlpha(0.65f);
+        ImGui::Begin("##fps",nullptr,(emptyStatus?ImGuiWindowFlags_NoBackground:0)|ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs);
         auto text=lang.tr("actor.status",i18n::Args().num("health",actor.health).num("ammo",actor.ammo).num("reserve",actor.reserve).num("tick",client->snapshot().tick));
+        if(touch.active()){   // room for the weapon buttons: the widest line ends before the first one
+            ImGui::SetWindowFontScale(1);   // it persists between frames; measure unscaled
+            const float room=touch.topRowLeft()-8-(16+safe.left)-2*ImGui::GetStyle().WindowPadding.x;
+            ImGui::SetWindowFontScale(std::clamp(room/std::max(1.f,ImGui::CalcTextSize(text.c_str()).x),0.45f,0.7f));
+        }
         if(!client->snapshot().race.enabled)ImGui::TextUnformatted(text.c_str());   // a race shows its own HUD (engine/ui/RaceHud.h), no weapons
         if((streamedScene&&!streamedScene->status().complete())||(server&&server->module().streamingStatus()&&!server->module().streamingStatus()->complete()))ImGui::TextUnformatted(lang.tr("actor.worldLoading").c_str());
+        // Short notes share a line on a touch screen, so the panel does not grow down to the buttons on the left.
+        const auto beside=[&]{if(touch.active()&&!client->snapshot().race.enabled)ImGui::SameLine();};
         if(!client->snapshot().race.enabled){
         ImGui::TextUnformatted(lang.tr(weapon.nameKey).c_str());
+        if(actor.reloadUntil||actor.ammo==0)beside();
         if(actor.reloadUntil)ImGui::TextUnformatted(lang.tr("actor.reloading").c_str());
         else if(actor.ammo==0)ImGui::TextUnformatted(lang.tr("actor.empty").c_str());
-        for(size_t i=0;i<config.weapons.size();++i) {
+        if(!touch.active())for(size_t i=0;i<config.weapons.size();++i) {   // on a touch screen: buttons
             auto label=lang.tr("actor.weaponSlot",i18n::Args().num("slot",int(i+1)).str("weapon",lang.tr(config.weapons[i].nameKey)));
             ImGui::TextColored(i==actor.weaponIndex?ImVec4(1,0.8f,0.3f,1):ImVec4(0.6f,0.65f,0.7f,1),"%s",label.c_str());
         }
         }   // !client->snapshot().race.enabled
-        ImGui::PushTextWrapPos(580);ImGui::TextUnformatted(lang.tr(!client->ready()?"actor.connecting":client->snapshot().race.enabled?"race.controls":"actor.controls").c_str());ImGui::PopTextWrapPos();
+        if(!client->ready()||!touch.active()){ImGui::PushTextWrapPos(580);ImGui::TextUnformatted(lang.tr(!client->ready()?"actor.connecting":client->snapshot().race.enabled?"race.controls":"actor.controls").c_str());ImGui::PopTextWrapPos();}
         if(!client->connected())ImGui::TextUnformatted(lang.tr("actor.disconnected").c_str());
-        if(client->snapshot().winner)ImGui::TextUnformatted(lang.tr("actor.finished").c_str());
+        if(client->snapshot().winner)beside(),ImGui::TextUnformatted(lang.tr("actor.finished").c_str());
         if(characterModel && characterAnimationStatsEnabled) {
             ImGui::Text("MotionWeave: %s (%zu visible)",
                 characterBakedCrowd?"GPU baked":"CPU graph",
@@ -1377,17 +1450,17 @@ struct App {
         }
         if(config.systems.enabled&&!client->snapshot().race.enabled){
             auto stats=lang.tr("actor.systems.status",i18n::Args().num("armor",actor.armor).num("money",actor.money));ImGui::TextUnformatted(stats.c_str());
-            if(actor.downed)ImGui::TextUnformatted(lang.tr("actor.downed").c_str());
-            if(actor.health<=0)ImGui::TextUnformatted(lang.tr("actor.dead").c_str());
+            if(actor.downed)beside(),ImGui::TextUnformatted(lang.tr("actor.downed").c_str());
+            if(actor.health<=0)beside(),ImGui::TextUnformatted(lang.tr("actor.dead").c_str());
             if(actor.activeAction!=actor::Action::None){auto remaining=std::max(0,int(actor.actionUntil)-int(client->snapshot().tick));ImGui::TextUnformatted(lang.tr("actor.action",i18n::Args().num("seconds",(remaining+int(config.tickRate)-1)/int(config.tickRate))).c_str());}
-            ImGui::PushTextWrapPos(580);ImGui::TextUnformatted(lang.tr("actor.systems.controls").c_str());ImGui::PopTextWrapPos();
+            if(!touch.active()){ImGui::PushTextWrapPos(580);ImGui::TextUnformatted(lang.tr("actor.systems.controls").c_str());ImGui::PopTextWrapPos();}
             if(held("ShowInventory"))for(auto item:actor.bag)ImGui::TextUnformatted(lang.tr("actor.item",i18n::Args().str("name",lang.tr("actor.item."+std::to_string(item.type))).num("count",item.count)).c_str());
             if(config.mode=="bomb")ImGui::TextUnformatted(lang.tr("actor.round",i18n::Args().num("round",client->snapshot().round).num("a",client->snapshot().match.scoreA).num("b",client->snapshot().match.scoreB).num("bomb",client->snapshot().match.planted?std::max(0,int(client->snapshot().match.bombExplodes)-int(client->snapshot().tick))/int(config.tickRate):0)).c_str());
         }
         ImGui::End();
         drawInputSettings();
         auto* draw=ImGui::GetForegroundDrawList();float x=platform::windowWidth()/2,y=platform::windowHeight()/2;
-        if(!ride){   // no crosshair and no weapon while racing at the wheel
+        if(!(actor.vehicle&&client->snapshot().race.enabled)){   // no crosshair and no weapon while racing at the wheel
         draw->AddLine({x-5,y},{x+5,y},IM_COL32_WHITE,1.5f);draw->AddLine({x,y-5},{x,y+5},IM_COL32_WHITE,1.5f);
         if(hitFlash>0) {
             for(float sign:{-1.f,1.f}){draw->AddLine({x+sign*8,y+8},{x+sign*14,y+14},IM_COL32(255,100,60,255),2);draw->AddLine({x+sign*8,y-8},{x+sign*14,y-14},IM_COL32(255,100,60,255),2);}
@@ -1409,7 +1482,8 @@ struct App {
         if(actor.blindUntil>client->snapshot().tick){auto remain=actor.blindUntil-client->snapshot().tick;auto alpha=int(std::min(1.0,double(remain)/std::max(1u,config.systems.flashTicks))*255);draw->AddRectFilled({0,0},{w,h},IM_COL32(255,255,255,alpha));}
         }   // !ride
         actor::view::drawLastStandingHud(lang,client->snapshot(),actor,config);
-        ui::drawRaceHud(lang,client->snapshot().race,client->snapshot().tick,config.tickRate);
+        ui::drawRaceHud(lang,client->snapshot().race,client->snapshot().tick,config.tickRate,safe,touch.active()?touch.stickTop()-6:0.f);
+        if(!settingsOpen)touch.draw();
         gui.render();device.endPass();device.endFrame();
         horizonFrameTiming.finish(streamedScene.get(),frameStarted);
     }
@@ -1419,6 +1493,8 @@ struct App {
         horizonFrameTiming.detach(device);
         fxScene.shutdown();
         characterScheduler.reset();
+        characterPresentation=World{};   // its components point at the model released below
+        fxRules.clear();fxCounters.clear();fxOriginValid=false;
         characterEntities.clear();
         characterLives.clear();
         characterActions.clear();
@@ -1432,7 +1508,7 @@ struct App {
         }
         if(streamedScene)streamedScene->shutdown(device);
         localTraversal={};traversalLife=0;
-        server.reset();client.reset();
+        // The match (server, client) stays: after a lost GPU device init() runs again and it goes on.
         staticGeometry.shutdown(device);
         if(hasRoads)roads.shutdown(device);
         platform::setPointerLock(false);
@@ -1447,7 +1523,16 @@ struct App {
 };
 void configureProject(App& app,const std::string& project,const actor::Project& data) {
     app.projectRoot=project;
+#if defined(__ANDROID__)
+    // The project is inside the APK, where plain files and packs cannot be opened by path.
+    app.contentReader=[project](const std::string& name,std::string& out) {
+        if(name.empty()||name.front()=='/'||name.find("..")!=std::string::npos||name.find('\\')!=std::string::npos||name.find(':')!=std::string::npos)return false;
+        return platform::readContentFile(project+"/"+name,out);
+    };
+#else
     app.contentReader=platform::makeContentReader(project);
+#endif
+    app.touch.configure(data.manifest["touchControls"]);
     app.rules=data.rules;
     app.map=data.map;
     app.config=actor::readConfig(app.rules);
@@ -1532,12 +1617,21 @@ std::unique_ptr<client::HostedActorClient> client::HostedActorClient::open(gfx::
 // Actor projects (game.json "module": "actor") in the one game client (apps/client/main.cpp dispatches here).
 int actorClientMain(int argc,char** argv) {
     try {
-        App app;auto engineRoot=platform::resolveEngineDir(AIVERSE_SOURCE_DIR,argv[0]);
+        auto owner=std::make_unique<App>();App& app=*owner;
         size_t mapIndex=0;
-        std::string sessionTokenFile;std::string project=aiverse::platform::templatesDir(engineRoot)+"/fps_training",connect;
-        for(int i=1;i<argc;++i){std::string arg=argv[i];if(arg=="--project"&&i+1<argc)project=argv[++i];else if(arg=="--connect"&&i+1<argc)connect=argv[++i];else if(arg=="--map-index"&&i+1<argc){const std::string index=argv[++i];if(index.empty()||index.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("Invalid map index");mapIndex=std::stoull(index);}else if(arg=="--session-token-file"&&i+1<argc)sessionTokenFile=argv[++i];else if(arg=="--listen")app.listen=true;else throw std::runtime_error("usage: AiverseGame --project DIR [--map-index N] [--connect udp://host:27100 | --listen] [--session-token-file FILE]");}
-        project=std::filesystem::absolute(project).string();
-        std::filesystem::current_path(engineRoot);
+        std::string sessionTokenFile,standby,worldId;
+        uint32_t silenceMs=3000;
+        std::string project=platform::contentRoot(),connect;   // an exported game; --project otherwise
+        for(int i=1;i<argc;++i){std::string arg=argv[i];if(arg=="--project"&&i+1<argc)project=std::filesystem::absolute(argv[++i]).string();else if(arg=="--connect"&&i+1<argc)connect=argv[++i];else if(arg=="--standby"&&i+1<argc)standby=argv[++i];
+            else if(arg=="--world-id"&&i+1<argc)worldId=argv[++i];
+            else if(arg=="--failover-ms"&&i+1<argc){
+                std::string n=argv[++i];
+                if(n.empty()||n.size()>5||n.find_first_not_of("0123456789")!=std::string::npos)
+                    throw std::runtime_error("invalid failover timeout");
+                silenceMs=uint32_t(std::stoul(n));
+            }else if(arg=="--map-index"&&i+1<argc){const std::string index=argv[++i];if(index.empty()||index.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("Invalid map index");mapIndex=std::stoull(index);}else if(arg=="--session-token-file"&&i+1<argc)sessionTokenFile=argv[++i];else if(arg=="--listen")app.listen=true;else if(client::kStrictArguments)throw std::runtime_error("usage: AiverseGame --project DIR [--map-index N] [--connect udp://host:27100 | --listen] [--session-token-file FILE] [--standby ADDRESS --world-id UUID [--failover-ms 500..60000]]");}
+        if(standby.empty()!=worldId.empty()||(!standby.empty()&&(connect.empty()||connect==standby))||
+           (standby.empty()&&silenceMs!=3000))throw std::runtime_error("failover requires distinct --connect and --standby with --world-id");
         if(!sessionTokenFile.empty()&&(app.listen||connect.empty()))throw std::runtime_error("session token requires --connect");
         if(app.listen&&!connect.empty())throw std::runtime_error("choose --listen or --connect");
         auto data=actor::readProject([&](const auto& file,auto& text){return platform::readContentFile(project+"/"+file,text);},mapIndex);
@@ -1547,11 +1641,27 @@ int actorClientMain(int argc,char** argv) {
 #ifndef __EMSCRIPTEN__
             if(app.listen&&(!app.udp.open(27100)||!app.ws.open(27101)))throw std::runtime_error("cannot open listen server");
 #endif
-        } else {auto conn=net::connectTo(connect);if(!conn)throw std::runtime_error("invalid server address");if(!sessionTokenFile.empty()){std::ifstream tokenFile(sessionTokenFile);std::string token;std::getline(tokenFile,token);if(!tokenFile||!aiverse::lib::session::detail::tokenValid(token))throw std::runtime_error("invalid session token file");conn=std::make_unique<aiverse::lib::session::ClientAdmission>(std::move(conn),std::move(token));}app.client=std::make_unique<net::authority::Client>(app.rules,app.map,std::move(conn),app.contentReader);}
+        } else {
+            auto dial=[sessionTokenFile](const std::string& address)->std::unique_ptr<net::Conn>{
+                auto conn=net::connectTo(address);
+                if(!conn||sessionTokenFile.empty())return conn;
+                std::ifstream tokenFile(sessionTokenFile);std::string token;
+                std::getline(tokenFile,token);
+                if(!tokenFile||!aiverse::lib::session::detail::tokenValid(token))return {};
+                return std::make_unique<aiverse::lib::session::ClientAdmission>(std::move(conn),std::move(token));
+            };
+            auto conn=dial(connect);
+            if(!conn&&!standby.empty()){std::swap(connect,standby);conn=dial(connect);}
+            if(!conn)throw std::runtime_error("invalid server address or session token file");
+            app.client=std::make_unique<net::authority::Client>(app.rules,app.map,std::move(conn),app.contentReader);
+            if(!standby.empty()&&!app.client->enableFailover(worldId,silenceMs,
+                [dial,standby,connect]()mutable{
+                    auto next=dial(standby);
+                    std::swap(standby,connect);return next;
+                }))throw std::runtime_error("invalid world ID or failover timeout");
+        }
         platform::AppConfig cfg;cfg.title="AIVERSE FPS";cfg.width=1280;cfg.height=720;
         // The shared loading screen (game.json "splash"; apps/client/HostBoot.h) shows while the app loads.
-        client::useEngineAssets(engineRoot);
-        platform::AppCallbacks cb;client::HostBoot boot;boot.install(cb,app,data.manifest["splash"],project);
-        return platform::run(cfg,cb);
+        return client::runHost(cfg,std::move(owner),data.manifest,project,argv[0]);
     }catch(const std::exception& e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

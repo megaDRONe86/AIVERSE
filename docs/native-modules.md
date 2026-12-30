@@ -1,6 +1,9 @@
 # C++ game modules
 
-**Gameplay logic is C++** (owner rule, 2026-12-05): a project's match rules, victory conditions, player commands,
+**New code is Fledge, not C++ or Lua** (owner rule, 2026-12-28, [details](agents/contracts/architecture-common.md#new-code-is-fledge-not-c-or-lua-owner-rule-2026-12-28)).
+A C++ module is then only the bridge that registers it. The text below describes the modules that exist.
+
+The rule before that (2026-12-05): a project's match rules, victory conditions, player commands,
 event reactions and AI live in its `native/` modules. Lua is allowed only for UI logic (`ui/`, HUD documents, view
 scripts that present events), for LivePatch previews that are never persisted (docs/livepatch.md, Stage 30) and,
 since 2026-12-12, for a module's Debug-only **Lua twin** (`native/<module>/<id>.twin.lua`, [Lua twins](#lua-twins-livepatch-debug-builds)):
@@ -356,6 +359,14 @@ same data with `game.set_speed_modifier`, `set_send_gate`, `set_damage_taken`, `
 `set_garrison_growth`, `set_upgrade_modifier` ([scripting](scripting.md)). A Lua twin that still defines a retired
 hook function (`unit_speed`, `allow_send`, `damage`, `unit_died`, `assault`, `allow_defeat`, `garrison_growth`,
 `upgrade_order`) is refused with the component to write instead.
+
+A typed `NativeSystem::installer` can expose the same scene hook with
+`static void viewerBodies(const game::GameCore&, const World&, uint8_t viewer, std::vector<game::NativeModule::Body>& out)`.
+The client supplies the current player's seat. No records are requested for an absent seat or spectator.
+Only append visible, authorized presentation from ECS. Avoid private information and stop at a bounded
+number of records. The scene builder also checks the viewer's cell visibility. Use this hook for a flat
+map. Keep gameplay, targeting and save data on the original entities. The typed callback and the
+legacy function share one descriptor slot. A typed module needs no NativeStore.
 
 Two hooks remain: `kHookScene` (`sceneBodies(game, sim, state, out)`, presentation: extra bodies drawn as unit types —
 `type`, `pos`, `facing`, `moving`; with `posed`: absolute height `pos.y` when `hasY`, tilt `rotX` / `rotZ` in degrees,

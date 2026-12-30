@@ -1,6 +1,7 @@
 // Metal backend (macOS, iOS). Compiled as Objective-C++ with ARC (-fobjc-arc).
 #include "../../pulse/PlatformTiming.h"
 #include "../Gfx.h"
+#include "../GpuPreference.h"
 #include "MetalIndirectInstances.h"
 #include "../ColorSpace.h"
 #include "MetalIndirectSlots.h"
@@ -154,10 +155,32 @@ MTLVertexFormat toMTL(VertexFormat f) {
 
 #include "MetalRayTracing.h"   // BLAS/TLAS, compaction, refit (uses Pool above)
 
+// The GPU of a new device (GpuPreference.h). Intel Macs with two GPUs: Metal's default is the discrete one. For
+// low-power MTLCopyAllDevices comes first, because asking for the default already wakes the discrete GPU.
+static id<MTLDevice> preferredMetalDevice() {
+#if TARGET_OS_OSX
+    auto find = [](bool lowPower) -> id<MTLDevice> {
+        id<MTLDevice> best = nil;
+        for (id<MTLDevice> d in MTLCopyAllDevices())
+            if (d.lowPower == lowPower && !d.headless && !d.removable &&
+                (!best || d.recommendedMaxWorkingSetSize > best.recommendedMaxWorkingSetSize)) best = d;
+        return best;
+    };
+    if (gpuPreference() == GpuPreference::LowPower)
+        if (id<MTLDevice> d = find(true)) return d;
+    id<MTLDevice> standard = MTLCreateSystemDefaultDevice();
+    if (gpuPreference() == GpuPreference::HighPerformance && standard.lowPower)
+        if (id<MTLDevice> d = find(false)) return d;
+    return standard;
+#else
+    return MTLCreateSystemDefaultDevice();
+#endif
+}
+
 class MetalDevice final : public Device, public MetalIndirectEncoder, public MetalOrderedRuns {
 public:
     explicit MetalDevice(CAMetalLayer* layer) : layer_(layer) {
-        device_ = layer.device ? layer.device : MTLCreateSystemDefaultDevice();
+        device_ = layer.device ? layer.device : preferredMetalDevice();
         layer_.device = device_;
         layer_.pixelFormat = MTLPixelFormatBGRA8Unorm;
         layer_.framebufferOnly = offlineClip_ ? NO : YES;
@@ -2433,10 +2456,11 @@ public:
         uniformPage_=uniformOffset_=0;
         gpuIcbInstanceUploadedBytes_ = 0;
         if(present) layer_.drawableSize = CGSizeMake(w, h);
-        // Opt-in late drawable acquisition (AIVERSE_METAL_LATE_DRAWABLE=1): the
-        // drawable is taken at the first screen pass, after offscreen passes and
-        // the game's CPU work. Default stays here: on the owner's Mac it showed no
-        // gain and one run measured ~8 ms vs ~4 ms frames (2026-11-21, unresolved).
+        // Late drawable acquisition: the drawable is taken at the first screen pass, after offscreen passes
+        // and the game's CPU work. Default on iOS: taken here, nextDrawable waited about 24 ms of every frame
+        // on an iPhone 15 Pro, so an idle game missed every second refresh (30 fps instead of 60). The Mac
+        // takes it here: it showed no gain there and one run measured ~8 ms vs ~4 ms frames (2026-11-21,
+        // unresolved). AIVERSE_METAL_LATE_DRAWABLE=1 / 0 selects either on both.
         drawable_ = nil;
         drawablePending_ = present;
         if (present && !lateDrawable_) acquireDrawable();
@@ -4962,8 +4986,13 @@ private:
     id<CAMetalDrawable> drawable_;
     bool drawablePending_ = false;   // beginFrame ran, nextDrawable not yet called
     const bool lateDrawable_ = [] {
+#if TARGET_OS_IOS
+        constexpr bool byDefault = true;
+#else
+        constexpr bool byDefault = false;
+#endif
         const char* v = std::getenv("AIVERSE_METAL_LATE_DRAWABLE");
-        return v && std::strcmp(v, "1") == 0;
+        return v && *v ? std::strcmp(v, "1") == 0 : byDefault;
     }();
     id<CAMetalDrawable> acquireDrawable() {
         if (!drawable_ && drawablePending_) {

@@ -6,6 +6,7 @@
 #include "engine/audio/NeuralSpeechBackend.h"
 #endif
 #include "engine/video/VideoSystem.h"   // Indirect<VideoSystem> member
+#include "HostShaderDefines.h"
 #include "ClientSplats.h"   // Indirect<ClientSplats> member
 #include "engine/ui/RaceHud.h"
 #include "engine/platform/WindowSettings.h"
@@ -138,12 +139,19 @@ Json GameClient::hostAnimationGraphProfile(uint64_t entityKey,uint64_t epoch,con
     return view_->sharedAnimationProfile(entityKey,epoch,action);
 }
 Json GameClient::hostParticleStats() const {
+#ifdef AIVERSE_CLIENT_NO_FX
+    Json result = Json::object();
+    for (const char* key : {"particles", "instances", "dropped", "culled", "drawCalls"})
+        result.set(key, Json::number(int64_t{0}));
+    return result;
+#else
     const auto& stats=fx_->particles().stats();
     Json r=Json::object();
     r.set("particles",Json::number(int64_t(stats.particles)));r.set("instances",Json::number(int64_t(stats.instances)));
     r.set("dropped",Json::number(int64_t(stats.dropped)));r.set("culled",Json::number(int64_t(stats.culled)));
     r.set("drawCalls",Json::number(int64_t(stats.drawCalls)));
     return r;
+#endif
 }
 void GameClient::fxConfigureEntityEffects(const Json& map) { fx_->configureEntityEffects(rulesJson_, map); }
 
@@ -262,33 +270,7 @@ void GameClient::initStep(gfx::Device& dev, int step) {
 #endif
         overlay_.init(dev, "fonts/ui.ttf", 17.0f);
         r3d_->setGpuDeviceLease(gpuDeviceLease_);
-        { // GLSL defines of this host, set before any lit pipeline exists
-        std::string glslPrelude;
-        // GLES / WebGL: the client never sets a static light grid, so its GLSL stays out of every lit program
-        // (LightShaders.h AIVERSE_NO_LIGHT_GRID). Galaxy S7 (Mali-T880): first map frame 66 s with it, 15 s
-        // without; Galaxy J5 2017 lost the WebGL context during those builds. AIVERSE_LIGHT_GRID=1 keeps it.
-        // Vulkan on a mobile GPU takes the same mobile GLSL path (Renderer3D::mobileGlslBackend): the Vulkan
-        // backend applies this prelude too. Galaxy A05s Vulkan ran at a quarter of the GLES rate without it.
-        const bool mobileGlsl = render::Renderer3D::mobileGlslBackend(dev);
-        if (mobileGlsl && std::getenv("AIVERSE_LIGHT_GRID") == nullptr) {
-            glslPrelude += "#define AIVERSE_NO_LIGHT_GRID 1\n";
-            r3d_->lights.setStaticLightGridShaders(false);
-        }
-        // Touch devices on GLES: hardware PCF for the sun shadow (Shaders.h AIVERSE_HW_SHADOW), set before any
-        // lit pipeline exists. Adreno 610: the manual bilinear filter cost ~6 ms a frame at 540p.
-        if (platform::isTouchDevice() && mobileGlsl) {
-            const char* e = std::getenv("AIVERSE_HW_SHADOW");
-#if defined(__EMSCRIPTEN__)
-            // WebGL: only with AIVERSE_HW_SHADOW=1. Chrome on ANGLE D3D11 draws no sun shadow with it, and
-            // Chrome on Mali-G77 gets slower (8.2 against 11.2 fps in skirmish).
-            const bool hw = e && *e == '1';
-#else
-            const bool hw = !(e && *e == '0');
-#endif
-            if (hw) { glslPrelude += "#define AIVERSE_HW_SHADOW 1\n"; r3d_->setHardwareShadowCompare(true); }
-        }
-        if (!glslPrelude.empty()) dev.setGlslPrelude(glslPrelude);
-        }
+        applyHostShaderDefines(*r3d_, dev);   // before any lit pipeline exists
         // GLES / WebGL: build each GL program when it is first drawn or warmed. Eager builds linked every
         // pipeline twice at a battle start (base + HDR variant) and waited on each link. AIVERSE_EAGER_SHADERS=1
         // restores eager builds (compile errors at creation).
@@ -945,6 +927,8 @@ void GameClient::natureUpdate(float dt) {
     if (!sim_ || !nature_->configured()) return;
     world::PhysisNatureRuntime::View v;
     v.focusX = cam_.target.x; v.focusY = cam_.target.y; v.focusZ = cam_.target.z;
+    const auto eye = cam_.eye();
+    v.haveEye = true; v.eyeX = eye.x; v.eyeY = eye.y; v.eyeZ = eye.z;
     v.dt = dt;
     v.secondsPerTick = 1.0 / double(std::max<uint32_t>(1, sim_->tickRate()));
     v.sourceToken = uint64_t(uintptr_t(sim_.get()));
@@ -1242,7 +1226,7 @@ bool GameClient::hostCanControl() const {
         (screen_ == Screen::Playing || screen_ == Screen::Paused);
 }
 bool GameClient::hostCanDebug() const {
-    return (hostCanControl()&&!playback_&&!sim_->hasCommandSink())||netLiveEditHold();
+    return (hostCanControl()&&!playback_&&sim_->hasLocalAuthority())||netLiveEditHold();
 }
 bool GameClient::hostPaused() const {
     return (hostCanControl() && (hostPaused_ || screen_ == Screen::Paused || directControlPaused())) ||

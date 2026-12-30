@@ -1,25 +1,73 @@
 {
   "schema": 1,
   "features": {
+    "nexus": {"requires": [], "roadmap": {"system": "gameplay", "id": "nexus"}, "api_paths": ["engine/mechanics/EcsDamageSystems.h", "engine/mechanics/EcsLocomotionSystems.h", "engine/physics/NexusImpulse.h", "libraries/include/aiverselib/mechanics/NexusHeat.h"]},
+    "polaris": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "gameplay", "id": "polaris"}, "api_paths": ["engine/mechanics/Polaris.h", "engine/mechanics/GpuPolaris.h", "engine/physics/PolarisBox3D.h", "libraries/include/aiverselib/world/PolarisHost.h"]},
+    "oath": {"requires": [], "roadmap": {"system": "gameplay", "id": "oath"}, "api_paths": ["libraries/include/aiverselib/systems/Oath.h", "libraries/include/aiverselib/systems/OathInventory.h", "libraries/include/aiverselib/mechanics/EcsInventorySystems.h"]},
+    "resonance": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "gameplay", "id": "resonance"}, "api_paths": ["engine/mechanics/Resonance.h", "engine/mechanics/GpuResonance.h", "engine/world/ResonanceLinks.h", "libraries/include/aiverselib/world/ResonanceHost.h"]},
+    "forensics": {"requires": [], "roadmap": {"system": "gameplay", "id": "forensics"}, "api_paths": ["libraries/include/aiverselib/world/SocietyForensics.h"]},
+    "umbra": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "gameplay", "id": "umbra"}, "api_paths": ["engine/mechanics/Umbra.h", "engine/mechanics/GpuUmbra.h", "engine/mechanics/UmbraSupport.h"]},
+    "glyph": {"requires": [], "roadmap": {"system": "gameplay", "id": "glyph"}, "api_paths": ["libraries/include/aiverselib/systems/Glyph.h", "engine/game/GateLock.h"]},
+    "parallax": {"requires": [], "roadmap": {"system": "gameplay", "id": "parallax"}, "api_paths": ["libraries/include/aiverselib/mechanics/Parallax.h"]},
+    "fold": {"requires": [], "roadmap": {"system": "gameplay", "id": "fold"}, "api_paths": ["libraries/include/aiverselib/mechanics/portals-rewind/Fold.h"]},
+    "palimpsest": {"requires": [], "roadmap": {"system": "gameplay", "id": "palimpsest"}, "api_paths": ["libraries/include/aiverselib/mechanics/portals-rewind/Palimpsest.h"]},
+    "rating-sign-520": {"requires": [], "roadmap": {"system": "ui", "id": "rating-sign-520"}, "api_paths": []},
+    "tests-tools-off-520": {"requires": [], "roadmap": {"system": "build", "id": "tests-tools-off-520"}, "api_paths": []},
+    "chronos-doubles": {"requires": [], "roadmap": {"system": "gameplay", "id": "chronos-doubles"}, "api_paths": ["libraries/include/aiverselib/mechanics/portals-rewind/Chronos.h", "libraries/include/aiverselib/mechanics/portals-rewind/ChronosEcs.h"]},
+    "gles-background-program-builds": {"requires": [], "roadmap": {"system": "build", "id": "gles-background-program-builds"}, "api_paths": ["engine/gfx/gl/ProgramBuildPool.h"]},
+    "android-long-frame-input": {"requires": [], "roadmap": {"system": "build", "id": "android-long-frame-input"}, "api_paths": ["engine/platform/android/InputWatchdog.h"]},
+    "web-shadow-fit": {"requires": [], "roadmap": {"system": "prisma", "id": "web-shadow-fit"}, "api_paths": ["engine/render/SunShadowFit.h"]},
+    "transmute": {"requires": [], "roadmap": {"system": "gameplay", "id": "transmute"}, "api_paths": ["engine/mechanics/EcsTransmute.h", "engine/mechanics/EcsTransmuteLease.h", "engine/mechanics/EcsTransmuteBody.h", "engine/mechanics/EcsTransmuteHost.h"]},
+    "multiplayer-wave-nineteen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-nineteen"}, "api_paths": []},
+    "multiplayer-wave-eighteen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-eighteen"}, "api_paths": []},
+    "multiplayer-wave-seventeen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-seventeen"}, "api_paths": []},
+    "multiplayer-wave-sixteen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-sixteen"}, "api_paths": []},
+    "multiplayer-wave-fifteen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-fifteen"}, "api_paths": []},
+    "multiplayer-wave-fourteen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-fourteen"}, "api_paths": []},
+    "multiplayer-wave-thirteen": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-thirteen"}, "api_paths": []},
+    "multiplayer-wave-twelve": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-twelve"}, "api_paths": []},
+    "multiplayer-wave-eleven": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-eleven"}, "api_paths": []},
+    "multiplayer-wave-ten": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-ten"}, "api_paths": []},
+    "multiplayer-wave-nine": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-nine"}, "api_paths": []},
+    "multiplayer-wave-eight": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-eight"}, "api_paths": []},
+    "multiplayer-wave-seven": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-seven"}, "api_paths": []},
+    "multiplayer-wave-six": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-six"}, "api_paths": []},
+    "multiplayer-wave-five": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-five"}, "api_paths": []},
+    "multiplayer-wave-four": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-four"}, "api_paths": []},
+    "multiplayer-wave-three": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-three"}, "api_paths": []},
+    "multiplayer-wave-two": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-two"}, "api_paths": []},
+    "multiplayer-wave-one": {"requires": [], "roadmap": {"system": "network", "id": "multiplayer-wave-one"}, "api_paths": ["engine/sim/Simulation.h", "engine/net/replica/EcsReplica.h"]},
+    "project-place": {"requires": ["multiplayer-wave-one"], "roadmap": {"system": "network", "id": "project-place"}, "api_paths": ["apps/studio-native/StudioPlaceGroup.h"]},
+    "replica-fields": {"requires": ["project-place"], "roadmap": {"system": "network", "id": "replica-fields"}, "api_paths": ["engine/net/replica/EcsFields.h", "apps/place/PlaceClient.h", "apps/place/PlaceServer.h"]},
+    "typed-ecs-replication": {"requires": ["replica-fields"], "roadmap": {"system": "network", "id": "typed-ecs-replication"}, "api_paths": ["engine/net/replica/EcsEntities.h", "engine/net/replica/EcsFields.h", "apps/place/PlaceClient.h", "apps/place/PlaceServer.h"]},
+    "replica-visuals": {"requires": [], "roadmap": {"system": "network", "id": "replica-visuals"}, "api_paths": []},
+    "replica-mirrors": {"requires": [], "roadmap": {"system": "network", "id": "replica-mirrors"}, "api_paths": []},
+    "web-transfer": {"requires": [], "roadmap": {"system": "build", "id": "web-transfer"}, "api_paths": []},
+    "web-map-ready": {"requires": [], "roadmap": {"system": "build", "id": "web-map-ready"}, "api_paths": []},
+    "web-parallel-bootstrap": {"requires": [], "roadmap": {"system": "build", "id": "web-parallel-bootstrap"}, "api_paths": []},
     "docs-only-main-gate": {"requires": [], "roadmap": {"system": "build", "id": "docs-only-main-gate"}, "api_paths": []},
-    "ci-windows-5": {"requires": [], "roadmap": {"system": "build", "id": "ci-windows-5"}, "api_paths": []},
-    "api-version-policy": {"requires": [], "roadmap": {"system": "build", "id": "api-version-policy"}, "api_paths": ["engine/core/ApiVersion.h", "apps/studio-web/src/types.ts"]},
-    "legacy-removal-5": {"requires": ["project-migrate-5"], "roadmap": {"system": "build", "id": "legacy-removal-5"}, "api_paths": ["tools/migrate/ProjectMigrate.h"]},
+    "ci-windows-5": {"requires": [], "roadmap": {"system": "build", "id": "accept-ci-windows-5"}, "api_paths": []},
+    "api-version-policy": {"requires": [], "roadmap": {"system": "build", "id": "accept-api-version-policy"}, "api_paths": ["engine/core/ApiVersion.h", "apps/studio-web/src/types.ts"]},
+    "legacy-removal-5": {"requires": ["project-migrate-5"], "roadmap": {"system": "build", "id": "accept-legacy-removal-5"}, "api_paths": ["tools/migrate/ProjectMigrate.h"]},
     "gpu-twins-webgpu": {"requires": ["compute-gpu-twins", "webgpu-web"], "roadmap": {"system": "render", "id": "gpu-twins-webgpu"}, "api_paths": []},
     "webgpu-note-phase": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "audio", "id": "webgpu-note-phase"}, "api_paths": []},
+    "archon-bridge-skill-long-spans": {"requires": [], "roadmap": {"system": "agents", "id": "archon-bridge-skill-long-spans"}, "api_paths": []},
     "genesis-sdk-reference": {"requires": [], "roadmap": {"system": "agents", "id": "genesis-sdk-reference"}, "api_paths": []},
     "liqua-flip-apic": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "physics", "id": "liqua-flip-apic"}, "api_paths": ["engine/fluid/LiquaFlip.h", "engine/fluid/GpuLiquaFlip.h"]},
     "liqua-mesh-surface": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "physics", "id": "liqua-mesh-surface"}, "api_paths": ["engine/fluid/LiquaMesh.h", "engine/fluid/GpuLiquaMesh.h"]},
     "liqua-shallow-water": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "physics", "id": "liqua-shallow-water"}, "api_paths": ["engine/fluid/LiquaFlood.h", "engine/fluid/GpuLiquaFlood.h"]},
     "liqua-lattice-boltzmann": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "physics", "id": "liqua-lattice-boltzmann"}, "api_paths": ["engine/fluid/LiquaLattice.h", "engine/fluid/LiquaLatticeEcs.h", "engine/fluid/GpuLiquaLattice.h"]},
-    "rollback-view-clock": {"requires": ["lockstep-module"], "roadmap": {"system": "network", "id": "rollback-view-clock"}, "api_paths": ["engine/net/Rollback.h"]},
+    "rollback-view-clock": {"requires": ["lockstep-module"], "roadmap": {"system": "network", "id": "accept-rollback-view-clock"}, "api_paths": ["engine/net/Rollback.h"]},
     "markup-entity-trace": {"requires": ["aiverse-markup"], "roadmap": {"system": "markup", "id": "markup-causal-chains"}, "api_paths": ["engine/markup/MarkupRepro.h", "engine/markup/MarkupCauses.h", "engine/sim/ExecutionTrace.h", "engine/sim/Simulation.h"]},
-    "ecs-appearance-history": {"requires": [], "roadmap": {"system": "ecs", "id": "ecs-appearance-history"}, "api_paths": []},
+    "ecs-appearance-history": {"requires": [], "roadmap": {"system": "ecs", "id": "accept-ecs-appearance-history"}, "api_paths": []},
+    "renderer3d-modules": {"requires": [], "roadmap": {"system": "render", "id": "renderer3d-modules"}, "api_paths": ["engine/render/MeshBuilder.h", "engine/render/ModelDraw.h", "engine/render/ModelRenderStats.h", "engine/render/PostProcess.h", "engine/render/RenderSettings.h"]},
     "renderer3d-selection-pass": {"requires": [], "roadmap": {"system": "render", "id": "renderer3d-split"}, "api_paths": []},
     "windows-ctest-fixtures": {"requires": [], "roadmap": {"system": "build", "id": "windows-ctest-fixtures"}, "api_paths": []},
+    "mobile-web-project-hosts": {"requires": [], "roadmap": {"system": "inputflow", "id": "accept-mobile-web-project-hosts"}, "api_paths": ["engine/ui/TouchControls.h"]},
+    "player-package-engine-files": {"requires": [], "roadmap": {"system": "studio", "id": "accept-player-package-engine-files"}, "api_paths": []},
     "skill-weather-search": {"requires": [], "roadmap": {"system": "agents", "id": "skill-weather-search"}, "api_paths": []},
     "simd-hot-loops": {"requires": [], "roadmap": {"system": "compute", "id": "simd-hot-loops"}, "api_paths": []},
-    "howto-above-focused-menu": {"requires": [], "roadmap": {"system": "ui", "id": "howto-above-focused-menu"}, "api_paths": []},
+    "howto-above-focused-menu": {"requires": [], "roadmap": {"system": "ui", "id": "accept-howto-above-focused-menu"}, "api_paths": []},
     "strata-spatial-prefilter": {"requires": [], "roadmap": {"system": "strata", "id": "strata-spatial-prefilter"}, "api_paths": []},
     "roadmap-acceptance": {"requires": [], "roadmap": {"system": "build", "id": "roadmap-acceptance"}, "api_paths": []},
     "difficulty-telemetry": {"requires": ["difficulty-profiles"], "roadmap": {"system": "gameplay", "id": "difficulty-telemetry"}, "api_paths": []},
@@ -29,32 +77,34 @@
     "difficulty-curve-editor": {"requires": ["difficulty-curve"], "roadmap": {"system": "gameplay", "id": "difficulty-curve-editor"}, "api_paths": []},
     "pulse-autotune": {"requires": [], "roadmap": {"system": "agents", "id": "pulse-autotune"}, "api_paths": []},
     "difficulty-curve": {"requires": [], "roadmap": {"system": "gameplay", "id": "difficulty-curve"}, "api_paths": []},
-    "sky-dome-snow-coat": {"requires": [], "roadmap": {"system": "prisma", "id": "sky-dome-snow-coat"}, "api_paths": ["engine/render/Renderer3D.h", "engine/view/game/GameLights.h", "engine/view/game/GameTerrainRender.h"]},
-    "physical-sky-mobile-limit": {"requires": [], "roadmap": {"system": "prisma", "id": "physical-sky-mobile-limit"}, "api_paths": ["engine/render/PhysicalSky.h"]},
+    "sky-dome-snow-coat": {"requires": [], "roadmap": {"system": "prisma", "id": "accept-sky-dome-snow-coat"}, "api_paths": ["engine/render/Renderer3D.h", "engine/view/game/GameLights.h", "engine/view/game/GameTerrainRender.h"]},
+    "physical-sky-mobile-limit": {"requires": [], "roadmap": {"system": "prisma", "id": "accept-physical-sky-mobile-limit"}, "api_paths": ["engine/render/PhysicalSky.h"]},
     "engine-layers-5": {"requires": [], "roadmap": {"system": "build", "id": "engine-layers-clean"}, "api_paths": ["engine/i18n/SourceStrings.h", "engine/audio/ScriptSound.h"]},
     "pulse": {"requires": [], "roadmap": {"system": "agents", "id": "pulse"}, "api_paths": ["engine/pulse/Recorder.h"]},
     "shatter-gcc-werror": {"requires": [], "roadmap": {"system": "physics", "id": "accept-shatter-gcc-werror"}, "api_paths": []},
     "texture-graph-catalog-exit-lifetime": {"requires": [], "roadmap": {"system": "render", "id": "accept-texture-graph-catalog-exit-lifetime"}, "api_paths": []},
-    "terrain-season-cover": {"requires": [], "roadmap": {"system": "terraweave", "id": "terrain-season-cover"}, "api_paths": []},
+    "terrain-season-cover": {"requires": [], "roadmap": {"system": "terraweave", "id": "accept-terrain-season-cover"}, "api_paths": []},
     "webgpu-pack-quality-tiers": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgpu-pack-quality-tiers"}, "api_paths": []},
     "webgpu-tools-windows-flags": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgpu-tools-windows-flags"}, "api_paths": []},
     "webgpu-record-pack-python": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgpu-record-pack-python"}, "api_paths": []},
     "game-unused-gamestate-refs": {"requires": [], "roadmap": {"system": "ecs", "id": "accept-game-unused-gamestate-refs"}, "api_paths": []},
     "speech-test-portable-sleep": {"requires": [], "roadmap": {"system": "audio", "id": "accept-speech-test-portable-sleep"}, "api_paths": []},
     "webgpu-tools-relative-dir": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgpu-tools-relative-dir"}, "api_paths": []},
+    "site-routes": {"requires": [], "roadmap": {"system": "build", "id": "site-routes"}, "api_paths": []},
     "site-dark-theme": {"requires": [], "roadmap": {"system": "build", "id": "site-dark-theme"}, "api_paths": []},
     "site-system-catalog": {"requires": [], "roadmap": {"system": "build", "id": "site-system-catalog"}, "api_paths": []},
     "ui-touch-scroll": {"requires": [], "roadmap": {"system": "ui", "id": "accept-ui-touch-scroll"}, "api_paths": ["engine/ui/UiTouchScroll.h"]},
+    "sprite-deformation": {"requires": [], "roadmap": {"system": "ui", "id": "sprite-deformation"}, "api_paths": ["engine/render/SpriteDeformation.h"]},
     "ui-sprites": {"requires": [], "roadmap": {"system": "ui", "id": "ui-sprites"}, "api_paths": ["tools/art2d/UiSprites.h", "engine/ui/UiPatch.h"]},
     "livepatch-web-code": {"requires": [], "roadmap": {"system": "studio", "id": "accept-livepatch-web-code"}, "api_paths": ["engine/game/NativeHotReload.h", "engine/agent_bridge/DeviceClient.h"]},
     "agent-windows-no-focus": {"requires": [], "roadmap": {"system": "agents", "id": "accept-agent-windows-no-focus"}, "api_paths": ["engine/platform/WindowPresence.h"]},
     "webgpu-web": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgpu-web"}, "api_paths": []},
     "webgpu-abort-pack-fetch": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgpu-abort-pack-fetch"}, "api_paths": []},
     "web-webgl2-single-sample-canvas": {"requires": [], "roadmap": {"system": "render", "id": "accept-web-webgl2-single-sample-canvas"}, "api_paths": []},
-    "ui-debugger-on-demand": {"requires": [], "roadmap": {"system": "ui", "id": "ui-debugger-on-demand"}, "api_paths": []},
+    "ui-debugger-on-demand": {"requires": [], "roadmap": {"system": "ui", "id": "accept-ui-debugger-on-demand"}, "api_paths": []},
     "shatter-destruction": {"requires": [], "roadmap": {"system": "physics", "id": "accept-shatter-destruction"}, "api_paths": ["engine/destruction/Destruction.h"]},
     "speech-synthesis": {"requires": [], "roadmap": {"system": "audio", "id": "accept-speech-synthesis"}, "api_paths": ["engine/audio/speech/Speech.h"]},
-    "gaussian-splat-scenes": {"requires": [], "roadmap": {"system": "render", "id": "gaussian-splat-scenes"}, "api_paths": ["engine/render/splat/SplatCloud.h", "engine/render/splat/SplatImport.h"]},
+    "gaussian-splat-scenes": {"requires": [], "roadmap": {"system": "render", "id": "accept-gaussian-splat-scenes"}, "api_paths": ["engine/render/splat/SplatCloud.h", "engine/render/splat/SplatImport.h"]},
     "splat-spz-empty-array-memcpy": {"requires": [], "roadmap": {"system": "render", "id": "splat-spz-empty-array-memcpy"}, "api_paths": []},
     "client-splats-unused-field": {"requires": [], "roadmap": {"system": "render", "id": "accept-client-splats-unused-field"}, "api_paths": []},
     "splat-lod-clamp-small-chunk": {"requires": [], "roadmap": {"system": "render", "id": "accept-splat-lod-clamp-small-chunk"}, "api_paths": []},
@@ -70,8 +120,9 @@
     "project-history-utf8-label": {"requires": [], "roadmap": {"system": "studio", "id": "accept-project-history-utf8-label"}, "api_paths": []},
     "studio-win-webview-controller-hresult": {"requires": [], "roadmap": {"system": "studio", "id": "accept-studio-win-webview-controller-hresult"}, "api_paths": []},
     "vivid-layers-facade": {"requires": [], "roadmap": {"system": "vivid", "id": "accept-vivid-layers-facade"}, "api_paths": ["apps/studio-web/src/humanCreatorApi.ts", "apps/studio-native/StudioHumanCreator.h"]},
+    "vivid-humanoit": {"requires": [], "roadmap": {"system": "vivid", "id": "accept-vivid-humanoit"}, "api_paths": ["engine/character/vivid/HumanAppearance.h"]},
     "human-creator-plugin": {"requires": ["vivid-layers-facade", "studio-plugin-extensions"], "roadmap": {"system": "vivid", "id": "accept-human-creator-plugin"}, "api_paths": ["apps/studio-web/src/pluginHost.ts"]},
-    "reel-video": {"requires": [], "roadmap": {"system": "render", "id": "reel-video-playback"}, "api_paths": ["engine/video/Mp4.h", "engine/video/VideoColor.h", "engine/video/GpuVideoColor.h", "engine/video/VideoCodec.h", "engine/video/VideoClock.h"]},
+    "reel-video": {"requires": [], "roadmap": {"system": "render", "id": "accept-reel-video"}, "api_paths": ["engine/video/Mp4.h", "engine/video/VideoColor.h", "engine/video/GpuVideoColor.h", "engine/video/VideoCodec.h", "engine/video/VideoClock.h"]},
     "reel-capture-game-clock": {"requires": [], "roadmap": {"system": "render", "id": "accept-reel-capture-game-clock"}, "api_paths": ["engine/video/VideoSystem.h"]},
     "clip-restart-while-finishing": {"requires": [], "roadmap": {"system": "lens", "id": "accept-clip-restart-while-finishing"}, "api_paths": ["engine/video/ClipCapture.h"]},
     "sound-generation": {"requires": [], "roadmap": {"system": "audio", "id": "accept-sound-generation"}, "api_paths": ["engine/audio/gen/SoundProvider.h", "engine/audio/gen/ProceduralSound.h", "engine/audio/gen/NoteRender.h", "engine/audio/gen/MusicCompose.h", "engine/audio/gen/SoundDescribe.h", "engine/livepatch/SoundGenPatch.h"]},
@@ -88,6 +139,7 @@
     "compute-profiler": {"requires": ["compute-gpu-twins"], "roadmap": {"system": "ecs", "id": "compute-profiler"}, "api_paths": ["engine/compute/ComputeTwinCatalog.h"]},
     "pack-bcrypt-link": {"requires": [], "roadmap": {"system": "build", "id": "accept-pack-bcrypt-link"}, "api_paths": []},
     "liqua-heatpass-unused-pi": {"requires": [], "roadmap": {"system": "physics", "id": "accept-liqua-heatpass-unused-pi"}, "api_paths": []},
+    "touch-scroll-test-timing": {"requires": [], "roadmap": {"system": "ui", "id": "touch-scroll-test-timing"}, "api_paths": []},
     "modeling-asset-pack-warnings-dangling": {"requires": [], "roadmap": {"system": "studio", "id": "accept-modeling-asset-pack-warnings-dangling"}, "api_paths": []},
     "tests-clean-under-asan": {"requires": [], "roadmap": {"system": "build", "id": "accept-tests-clean-under-asan"}, "api_paths": []},
     "protected-build": {
@@ -342,6 +394,43 @@
         "engine/fx/SpectraFxGpuEvolution.h"
       ]
     },
+    "physis-dust-front": {
+      "requires": [
+        "physis-weather",
+        "physis-weather-drawing"
+      ],
+      "roadmap": {
+        "system": "physis",
+        "id": "accept-physis-dust-front"
+      },
+      "api_paths": [
+        "engine/physis/PhysisWeather.h",
+        "engine/render/WeatherVolumes.h"
+      ]
+    },
+    "physis-weather-drawing": {
+      "requires": [],
+      "roadmap": {
+        "system": "physis",
+        "id": "accept-physis-weather-drawing"
+      },
+      "api_paths": [
+        "engine/render/WeatherVolumes.h",
+        "engine/world/PhysisWeatherPresentation.h"
+      ]
+    },
+    "physis-weather": {
+      "requires": [],
+      "roadmap": {
+        "system": "physis",
+        "id": "accept-physis-weather"
+      },
+      "api_paths": [
+        "engine/physis/PhysisLightning.h",
+        "engine/physis/PhysisWeather.h",
+        "engine/physis/PhysisWeatherAssets.h"
+      ]
+    },
     "physis-fire-detail": {
       "requires": [],
       "roadmap": {
@@ -387,7 +476,8 @@
         "engine/character/vivid/HumanAppearance.h"
       ]
     },
-    "sun-vsm-zero-weight-tap": {"requires": [], "roadmap": {"system": "lighting", "id": "sun-vsm-zero-weight-tap"}, "api_paths": []},
+    "sun-vsm-zero-weight-tap": {"requires": [], "roadmap": {"system": "lighting", "id": "accept-sun-vsm-zero-weight-tap"}, "api_paths": []},
+    "virtual-sun-shadows-own-scenes": {"requires": [], "roadmap": {"system": "lighting", "id": "accept-virtual-sun-shadows-own-scenes"}, "api_paths": ["engine/render/SunVirtualShadows.h"]},
     "vivid-creator-finish": {
       "requires": [
         "vivid-skin-detail"
@@ -436,8 +526,8 @@
         "engine/character/vivid/HumanAppearance.h"
       ]
     },
-    "studio-web-tests-windows-path": {"requires": [], "roadmap": {"system": "studio", "id": "studio-web-tests-windows-path"}, "api_paths": []},
-    "imgui-editor-removal": {"requires": [], "roadmap": {"system": "studio", "id": "imgui-editor-removal"}, "api_paths": []},
+    "studio-web-tests-windows-path": {"requires": [], "roadmap": {"system": "studio", "id": "accept-studio-web-tests-windows-path"}, "api_paths": []},
+    "imgui-editor-removal": {"requires": [], "roadmap": {"system": "studio", "id": "accept-imgui-editor-removal"}, "api_paths": []},
     "vivid-portrait-detail": {
       "requires": [
         "vivid-actors"
@@ -682,6 +772,18 @@
         "engine/render/StrataModelAdapter.h"
       ]
     },
+    "strata-vertex-pages": {
+      "requires": [],
+      "roadmap": {
+        "system": "strata",
+        "id": "accept-strata-vertex-pages"
+      },
+      "api_paths": [
+        "engine/render/StrataDiskPages.h",
+        "engine/render/StrataIndexResidency.h",
+        "engine/render/StrataPortableRender.h"
+      ]
+    },
     "strata-two-pass-hiz": {
       "requires": [],
       "roadmap": {
@@ -790,6 +892,11 @@
         "system": "build",
         "id": "linux-egl-forest"
       },
+      "api_paths": []
+    },
+    "android-startup-recovery": {
+      "requires": [],
+      "roadmap": {"system": "render", "id": "android-startup-recovery"},
       "api_paths": []
     },
     "android-gpu-exit": {
@@ -1062,7 +1169,7 @@
       },
       "api_paths": []
     },
-    "editor-test-script-pools": {"requires": [], "roadmap": {"system": "ecs", "id": "editor-test-script-pools"}, "api_paths": []},
+    "editor-test-script-pools": {"requires": [], "roadmap": {"system": "ecs", "id": "accept-editor-test-script-pools"}, "api_paths": []},
     "studio-windows-worker-lifetime": {
       "requires": [],
       "roadmap": {
@@ -1089,14 +1196,15 @@
     },
     "native-lua-api-v2": {
       "requires": ["ecs-only-migration"],
-      "roadmap": {"system": "ecs", "id": "native-lua-api-v2"},
+      "roadmap": {"system": "ecs", "id": "accept-native-lua-api-v2"},
       "api_paths": ["engine/game/Script.h", "engine/game/GameQueries.h", "engine/game/NativeSystem.h"]
     },
+    "ecs-planet-surface-lights": {"requires": [], "roadmap": {"system": "ecs", "id": "ecs-planet-surface-lights"}, "api_paths": ["engine/game/PlanetSurfaceState.h", "engine/view/game/GameLights.h"]},
     "ecs-only-migration": {
       "requires": [],
       "roadmap": {
         "system": "ecs",
-        "id": "ecs-only-migration"
+        "id": "accept-ecs-only-migration"
       },
       "api_paths": [
         "engine/sim/SystemAccess.h",
@@ -1377,6 +1485,7 @@
         "tools/modeling/SurfaceProxy.h"
       ]
     },
+    "lease-expiry-dropped-player": {"requires": [], "roadmap": {"system": "network", "id": "accept-lease-expiry-dropped-player"}, "api_paths": []},
     "museum-oak-moss": {
       "requires": [
         "arbor-bark-specimens"
@@ -1403,6 +1512,17 @@
       },
       "api_paths": [
         "engine/world/TerraWeaveArborShoots.h"
+      ]
+    },
+    "terraweave-grown-plants": {
+      "requires": [],
+      "roadmap": {
+        "system": "terraweave",
+        "id": "terraweave-grown-plants"
+      },
+      "api_paths": [
+        "engine/world/TerraWeaveArborGrownTree.h",
+        "engine/render/TerraWeaveGrownTreeModel.h"
       ]
     },
     "terraweave-impostor-contour": {
@@ -1434,6 +1554,19 @@
       },
       "api_paths": [
         "engine/render/PhysicalSky.h"
+      ]
+    },
+    "terrain-picture-stones": {
+      "requires": [
+        "sediment-stochastic-tiling"
+      ],
+      "roadmap": {
+        "system": "terraweave",
+        "id": "accept-terrain-picture-stones"
+      },
+      "api_paths": [
+        "engine/render/PictureStones.h",
+        "engine/view/game/GamePictureStones.h"
       ]
     },
     "sediment-stochastic-tiling": {
@@ -1644,6 +1777,16 @@
       "roadmap": {"system": "terraweave", "id": "accept-terrain-editor"},
       "api_paths": ["engine/world/TerrainBrush.h", "engine/world/GpuTerrainBrush.h", "engine/world/TerrainScatter.h", "engine/livepatch/TerrainPatch.h"]
     },
+    "asset-license-ledger": {
+      "requires": [],
+      "roadmap": {"system": "asset-packs", "id": "asset-license-ledger"},
+      "api_paths": ["engine/data/AssetLicenses.h"]
+    },
+    "flito-image-to-3d": {
+      "requires": ["asset-license-ledger"],
+      "roadmap": {"system": "render", "id": "accept-flito-image-to-3d"},
+      "api_paths": ["tools/models/flito_import.py"]
+    },
     "modeling-from-image": {
       "requires": ["modeling-library"],
       "roadmap": {"system": "studio", "id": "accept-modeling-from-image"},
@@ -1684,9 +1827,24 @@
         "engine/render/PrismaCompositor.h"
       ]
     },
-    "studio-hierarchy-groups-50": {"requires": [], "roadmap": {"system": "studio", "id": "studio-hierarchy-groups-50"}, "api_paths": ["apps/studio-native/StudioSession.cpp"]},
-    "studio-window-scroll": {"requires": [], "roadmap": {"system": "studio", "id": "studio-window-scroll"}, "api_paths": []},
-    "studio-key-hints-platform": {"requires": [], "roadmap": {"system": "studio", "id": "studio-key-hints-platform"}, "api_paths": []},
+    "grass-ecosystem-traits": {
+      "requires": ["living-ecosystem-traits"],
+      "roadmap": {"system": "terraweave", "id": "grass-ecosystem-traits"},
+      "api_paths": ["engine/world/TerraWeaveForestEcology.h"]
+    },
+    "living-ecosystem-traits": {
+      "requires": [],
+      "roadmap": {"system": "terraweave", "id": "living-ecosystem-traits"},
+      "api_paths": ["engine/world/TerraWeaveForestEcology.h"]
+    },
+    "terraweave-photo-foliage": {
+      "requires": [],
+      "roadmap": {"system": "terraweave", "id": "terraweave-photo-foliage"},
+      "api_paths": ["tools/terrain/PhotoFoliage.h"]
+    },
+    "studio-hierarchy-groups-50": {"requires": [], "roadmap": {"system": "studio", "id": "accept-studio-hierarchy-groups-50"}, "api_paths": ["apps/studio-native/StudioSession.cpp"]},
+    "studio-window-scroll": {"requires": [], "roadmap": {"system": "studio", "id": "accept-studio-window-scroll"}, "api_paths": []},
+    "studio-key-hints-platform": {"requires": [], "roadmap": {"system": "studio", "id": "accept-studio-key-hints-platform"}, "api_paths": []},
     "terraweave-meadow-grass": {
       "requires": [],
       "roadmap": {
@@ -1696,6 +1854,19 @@
       "api_paths": [
         "engine/world/TerraWeaveGrassSpecies.h",
         "engine/world/TerraWeaveGrassSpeciesJson.h"
+      ]
+    },
+    "client-relief-and-gl-fixes": {"requires": [], "roadmap": {"system": "render", "id": "accept-client-relief-and-gl-fixes"}, "api_paths": []},
+    "webgl-fewer-gpu-waits": {"requires": [], "roadmap": {"system": "render", "id": "accept-webgl-fewer-gpu-waits"}, "api_paths": []},
+    "nereid-spectral-sea": {
+      "requires": [],
+      "roadmap": {
+        "system": "nereid",
+        "id": "nereid-spectral-sea"
+      },
+      "api_paths": [
+        "engine/render/NereidSea.h",
+        "engine/world/NereidSeaScene.h"
       ]
     },
     "nereid-ocean-acceptance": {
@@ -1861,9 +2032,10 @@
         "apps/studio-native/StudioAssetTransfers.h"
       ]
     },
+    "gl-texture-slots-above-16": {"requires": [], "roadmap": {"system": "render", "id": "accept-gl-texture-slots-above-16"}, "api_paths": []},
     "studio-effects-modules-50": {
       "requires": [],
-      "roadmap": {"system": "studio", "id": "studio-effects-modules-50"},
+      "roadmap": {"system": "studio", "id": "accept-studio-effects-modules-50"},
       "api_paths": []
     },
     "studio-scene-utf8-labels": {
@@ -2323,6 +2495,9 @@
         "engine/xr/XrHaptics.h"
       ]
     },
+    "mac-fixes-520": {"requires": [], "roadmap": {"system": "build", "id": "mac-fixes-520"}, "api_paths": []},
+    "web-stack-size": {"requires": [], "roadmap": {"system": "build", "id": "accept-web-stack-size"}, "api_paths": []},
+    "gl-program-build-order": {"requires": [], "roadmap": {"system": "render", "id": "accept-gl-program-build-order"}, "api_paths": []},
     "xr-inspectors": {
       "requires": [
         "xr-tools"
@@ -2479,6 +2654,7 @@
       },
       "api_paths": []
     },
+    "driving-race-shared-default": {"requires": [], "roadmap": {"system": "gameplay", "id": "accept-driving-race-shared-default"}, "api_paths": []},
     "gl-program-delete-during-builds": {
       "requires": [],
       "roadmap": {
@@ -2549,7 +2725,7 @@
       "requires": [],
       "roadmap": {
         "system": "gameplay",
-        "id": "anatomy-damage"
+        "id": "accept-anatomy-damage"
       },
       "api_paths": [
         "libraries/include/aiverselib/mechanics/anatomy/Anatomy.h",
@@ -2693,7 +2869,7 @@
       },
       "api_paths": []
     },
-    "lit-shader-init-order": {"requires": [], "roadmap": {"system": "render", "id": "lit-shader-init-order"}, "api_paths": []},
+    "lit-shader-init-order": {"requires": [], "roadmap": {"system": "render", "id": "accept-lit-shader-init-order"}, "api_paths": []},
     "genre-word-scrub": {
       "requires": [],
       "roadmap": {
@@ -2791,7 +2967,7 @@
       },
       "api_paths": []
     },
-    "native-module-abi-bump": {"requires": [], "roadmap": {"system": "ecs", "id": "native-module-abi-bump"}, "api_paths": []},
+    "native-module-abi-bump": {"requires": [], "roadmap": {"system": "ecs", "id": "accept-native-module-abi-bump"}, "api_paths": []},
     "rmlui-document-destruction": {
       "requires": [],
       "roadmap": {
@@ -2820,14 +2996,14 @@
       "requires": [],
       "roadmap": {
         "system": "build",
-        "id": "project-migrate-5"
+        "id": "accept-project-migrate-5"
       },
       "api_paths": [
         "engine/core/ApiVersion.h",
         "tools/migrate/ProjectMigrate.h"
       ]
     },
-    "simd-avx2-msvc-transition": {"requires": [], "roadmap": {"system": "compute", "id": "simd-avx2-msvc-transition"}, "api_paths": []},
+    "simd-avx2-msvc-transition": {"requires": [], "roadmap": {"system": "compute", "id": "accept-simd-avx2-msvc-transition"}, "api_paths": []},
     "http-dechunk-overflow": {
       "requires": [],
       "roadmap": {
@@ -2893,7 +3069,7 @@
       },
       "api_paths": []
     },
-    "trace-value-field-name": {"requires": [], "roadmap": {"system": "markup", "id": "trace-value-field-name"}, "api_paths": []},
+    "trace-value-field-name": {"requires": [], "roadmap": {"system": "markup", "id": "accept-trace-value-field-name"}, "api_paths": []},
     "studio-windows-early-close-exit": {
       "requires": [],
       "roadmap": {
@@ -3038,6 +3214,12 @@
     "engine-release-400": {"requires": [], "roadmap": {"system": "build", "id": "accept-engine-release-400"}, "api_paths": []},
     "engine-release-410": {"requires": [], "roadmap": {"system": "build", "id": "accept-engine-release-410"}, "api_paths": []},
     "engine-release-420": {"requires": [], "roadmap": {"system": "build", "id": "accept-engine-release-420"}, "api_paths": []},
+    "nereid-surf-runup": {"requires": ["nereid-spectral-sea"], "roadmap": {"system": "nereid", "id": "accept-nereid-surf-runup"}, "api_paths": []},
+    "nereid-water-colour": {"requires": ["nereid-spectral-sea"], "roadmap": {"system": "nereid", "id": "accept-nereid-water-colour"}, "api_paths": []},
+    "engine-release-510": {"requires": [], "roadmap": {"system": "build", "id": "accept-engine-release-510"}, "api_paths": []},
+    "engine-release-520": {"requires": [], "roadmap": {"system": "build", "id": "accept-engine-release-520"}, "api_paths": []},
+    "studio-acceptance-stalls": {"requires": [], "roadmap": {"system": "build", "id": "studio-acceptance-stalls"}, "api_paths": []},
+    "engine-3d-demos": {"requires": [], "roadmap": {"system": "render", "id": "engine-3d-demos"}, "api_paths": []},
     "web-shader-warmup-settings-test": {
       "requires": [],
       "roadmap": {
@@ -3078,7 +3260,7 @@
       },
       "api_paths": []
     },
-    "vulkan-cached-readback": {"requires": [], "roadmap": {"system": "render", "id": "vulkan-cached-readback"}, "api_paths": []},
+    "vulkan-cached-readback": {"requires": [], "roadmap": {"system": "render", "id": "accept-vulkan-cached-readback"}, "api_paths": []},
     "web-walk-iteration": {
       "requires": [],
       "roadmap": {
@@ -3176,7 +3358,28 @@
         "id": "accept-studio-collab"
       },
       "api_paths": []
-    }
+    },
+    "artifact-player": {
+      "requires": [],
+      "roadmap": {
+        "system": "build",
+        "id": "artifact-player"
+      },
+      "api_paths": []
+    },
+    "map-softlock-check": {"requires": [], "roadmap": {"system": "playtest", "id": "map-softlock-check"}, "api_paths": ["engine/playtest/SoftlockCheck.h", "engine/game/SoftlockMap.h"]},
+    "material-contact-sound": {"requires": [], "roadmap": {"system": "audio", "id": "material-contact-sound"}, "api_paths": ["engine/audio/contact/ContactSound.h", "engine/audio/contact/ModalShape.h", "engine/audio/contact/PhysicsSound.h"]},
+    "spatial-sound-propagation": {"requires": [], "roadmap": {"system": "audio", "id": "spatial-sound-propagation"}, "api_paths": ["engine/audio/propagation/SoundSpace.h", "engine/audio/propagation/SoundPropagation.h", "engine/view/game/GameAcoustics.h"]},
+    "heat-phase-change": {"requires": [], "roadmap": {"system": "physis", "id": "heat-phase-change"}, "api_paths": ["engine/world/heat/HeatField.h", "engine/world/heat/HeatEcs.h", "engine/world/heat/GpuHeat.h", "engine/render/HeatSurface.h"]},
+    "deformable-matter": {"requires": [], "roadmap": {"system": "physics", "id": "deformable-matter"}, "api_paths": ["engine/world/ground/SoftGround.h", "engine/world/ground/SoftBody.h", "engine/world/ground/GroundEcs.h", "engine/world/ground/GpuGround.h", "engine/render/GroundSurface.h"]},
+    "description-to-mechanics": {"requires": [], "roadmap": {"system": "agents", "id": "description-to-mechanics"}, "api_paths": ["engine/playtest/MechanicComposer.h", "engine/game/MechanicTrial.h"]},
+    "neural-materials": {"requires": [], "roadmap": {"system": "render", "id": "neural-materials"}, "api_paths": ["engine/render/neural/NeuralSurface.h"]},
+    "distributed-world-sim": {"requires": [], "roadmap": {"system": "network", "id": "distributed-world-sim"}, "api_paths": ["engine/net/shard/WorldShard.h", "engine/net/shard/ShardJournal.h"]},
+    "shared-work-copies": {"requires": [], "roadmap": {"system": "agents", "id": "shared-work-copies"}, "api_paths": []},
+    "msvc-ninja-ccache": {"requires": [], "roadmap": {"system": "build", "id": "msvc-ninja-ccache"}, "api_paths": []},
+    "gpu-choice": {"requires": [], "roadmap": {"system": "build", "id": "gpu-choice"}, "api_paths": ["engine/gfx/GpuPreference.h"]},
+    "android-32bit": {"requires": [], "roadmap": {"system": "build", "id": "android-32bit"}, "api_paths": []},
+    "ground-tread": {"requires": [], "roadmap": {"system": "terraweave", "id": "accept-ground-tread"}, "api_paths": ["engine/render/GroundTread.h"]}
   },
   "claims": []
 }

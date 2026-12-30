@@ -1,4 +1,4 @@
-# AIVERSE — 完整概览
+# Nemi Engine — 完整概览
 
 引擎各部分的参考：结构、构建、格式、子系统、平台和验证状态。
 简短介绍（引擎为何而生、解决什么问题）见 [README](../../README.zh-CN.md)。
@@ -207,7 +207,7 @@ aiversebuild --project ~/AiverseGames/dune2 --target macos
   自带（不会被复制到新项目，新项目有自己的）。
 - 凡是编辑器接受项目路径的地方，`.aiverse` 和文件夹都可以：`AiverseStudio.exe --project "My Strategy.aiverse"`、`--project`、项目中心的“打开…”
   （显示 `.aiverse` 和项目文件夹）、最近项目、MCP `open_game`、`aiversebuild --project x.aiverse`。`.aiverse` 不会进入构建。
-- 在改名为 AIVERSE 之前创建的项目保留其 `<名称>.rtsproj`：在所有地方都能同样打开，原地重写，不会被改名；
+- 旧项目保留其 `<名称>.rtsproj`：在所有地方都能同样打开，原地重写，不会被改名；
   如果文件夹中两者都有，以 `.aiverse` 为准。
 - **HTML5 Studio**
   - macOS (Finder / Terminal): `open -a AiverseStudioHTML5 "My Game.aiverse"`.
@@ -488,7 +488,7 @@ Web 构建中的命令行参数通过 URL 传入：`index.html?map=0&spectate` =
 屏幕键盘：`platform::startTextInput(area)` / `stopTextInput()` 在 iOS、Android 和移动浏览器上打开和关闭键盘（在桌面上不做任何事）。
 文本以任意语言的 `Char` 事件到达，退格/回车以 `KeyDown`/`KeyUp` 到达；`softKeyboardHeight()` 和 `KeyboardChanged` 事件告知屏幕底部被
 遮挡了多少，`TextInputEnded` 表示用户自己关闭了键盘。界面（`UiLayer`）在 `<input type="text|password|search|email|number">` 和
-`<textarea>` 获得焦点时会自动调用这些接口。
+`<textarea>` 获得焦点时会自动调用这些接口。点按输入框会重新打开已关闭的键盘；在 Android 上会多次向系统请求，直到键盘出现。
 
 `Platform.h` 中面向移动端和浏览器的其他功能：
 - `safeAreaInsets()` —— 为摄像头刘海、圆角、主屏幕指示条和系统栏留出的边距（iOS、Android、移动版 Safari/Chrome；桌面为 0，在带刘海的
@@ -537,7 +537,7 @@ Web 构建中的命令行参数通过 URL 传入：`index.html?map=0&spectate` =
 `--no-editor`）：
 
 ```bash
-# ARCHIVE is the path to the AIVERSE archive downloaded from index.json.
+# ARCHIVE is the path to the Nemi Engine archive downloaded from index.json.
 unzip "$ARCHIVE" -d ~/aiverse      # unzip keeps the executable bit
 ~/aiverse/AIVERSE/bin/aiversemcp --no-editor --engine ~/aiverse/AIVERSE
 ```
@@ -547,7 +547,7 @@ unzip "$ARCHIVE" -d ~/aiverse      # unzip keeps the executable bit
 `xattr -dr com.apple.quarantine ~/aiverse/AIVERSE`。
 
 自行下载引擎的程序读取分支根目录的 **`index.json`**（`https://raw.githubusercontent.com/chromealex/AIVERSE/builds/index.json`），而不是
-README。下面是一条历史 AIVERSE 记录的示例；新构建的路径包含 AIVERSE，`rtsmcp` 键保持不变：
+README。下面是一条历史 Nemi Engine 记录的示例；新构建的路径包含 `AIVERSE`，`rtsmcp` 键保持不变：
 
 ```json
 {

@@ -6,13 +6,402 @@
     "branch": "https://github.com/chromealex/AIVERSE/tree/builds"
   },
   "next": {
-    "version": "5.1.0",
-    "summary": "В 5.1.0 перенесём остаток ECS (поверхность планеты, карта света), добавим персонажей VIVID из Humanoit и импорт картинки в 3D через FLiTo.",
-    "summaryEn": "Version 5.1.0 moves the rest of ECS (planet surface, light map), adds VIVID characters from Humanoit and image-to-3D import through FLiTo.",
+    "version": "6.0.0",
     "note": "Planned number of the next tag: system cards say a feature in main 'will appear' in it. The integrator updates this when the release is tagged (then the entry moves into releases). Optional summary/summaryEn show on the release page; versions after it go into \"later\"."
   },
-  "later": [],
+  "later": [
+    {
+      "version": "6.1.0",
+      "summary": "В 6.1.0 на язык Fledge переедут звук и сжатие голоса.",
+      "summaryEn": "In 6.1.0 sound and voice compression move to the Fledge language."
+    }
+  ],
   "releases": [
+    {
+      "version": "5.2.2",
+      "tag": "v5.2.2",
+      "date": "2026-12-30",
+      "commit": "7f4f1dfb",
+      "title": "Восстановление запуска на Android",
+      "titleEn": "Android startup recovery",
+      "summary": "Если первый экран не открылся, движок повторяет попытку. Разработчики могут узнать, до какого этапа дошла загрузка и почему завершился предыдущий процесс.",
+      "summaryEn": "The engine retries a failed opening screen. Developers can see how far startup progressed and, when available, why the previous process ended.",
+      "highlights": [
+        {
+          "title": "Повторное открытие экрана",
+          "titleEn": "Retrying a screen",
+          "text": "При ошибке загрузки документа или обработчика открытия движок делает до трёх повторных попыток, затем возвращается к стартовому экрану или меню.",
+          "textEn": "If the document fails to load or its open callback fails, the engine retries up to three times before returning to the entry screen or menu."
+        },
+        {
+          "title": "Графика при запуске",
+          "titleEn": "Graphics during startup",
+          "text": "Движок восстанавливает поверхность OpenGL ES после временных ошибок. Заставка и интерфейс могут использовать одну текстуру для одной и той же картинки в исходном размере.",
+          "textEn": "The engine recreates the OpenGL ES surface after transient errors. The splash and UI can share a texture for the same full-size image."
+        },
+        {
+          "title": "Диагностика с согласия игрока",
+          "titleEn": "Diagnostics with player consent",
+          "text": "Событие startup_stage отмечает этапы запуска вплоть до показа экрана. При следующем запуске startup_previous передаёт последнюю сохранённую отметку и доступную на Android 11 и новее причину завершения процесса.",
+          "textEn": "The startup_stage event tracks startup through screen presentation. On the next launch, startup_previous reports the last saved checkpoint and the process exit reason when available on Android 11 or later."
+        }
+      ]
+    },
+    {
+      "version": "5.2.1",
+      "tag": "v5.2.1",
+      "date": "2026-12-29",
+      "commit": "0332c2fa",
+      "title": "Один APK для всех телефонов",
+      "titleEn": "One APK for every phone",
+      "summary": "5.2.1 исправляет установку игр на телефоны с 32-битным Android, например на многие Galaxy A13. Игры снова запускаются на iOS 27, а у моря стало меньше огрехов вдоль берега.",
+      "summaryEn": "5.2.1 fixes the installation of games on phones with a 32-bit Android, such as many Galaxy A13. Games start on iOS 27 again, and the sea has fewer flaws along the shore.",
+      "highlights": [
+        {
+          "title": "Игры ставятся на 32-битный Android",
+          "titleEn": "Games install on a 32-bit Android",
+          "text": "APK и AAB теперь по умолчанию содержат сборки для 64-битных и 32-битных телефонов, хромбуков и эмулятора. APK от этого больше, а Google Play из AAB отправит каждому телефону только его часть. Нужен файл поменьше — перечислите нужные варианты в packaging.targets.android.abis. Если этот список в проекте уже есть, он остаётся в силе.",
+          "textEn": "An APK and an AAB now carry builds for 64-bit and 32-bit phones, Chromebooks and the emulator by default. The APK grows, while Google Play sends each phone only its part of an AAB. For a smaller file list the ABIs you need in packaging.targets.android.abis. A list that a project already has stays in force."
+        },
+        {
+          "title": "Игры снова запускаются на iOS 27",
+          "titleEn": "Games start on iOS 27 again",
+          "text": "Экспортированная игра закрывалась сразу после запуска. Теперь она открывается как обычно.",
+          "textEn": "An exported game closed right after launch. It now opens as usual."
+        },
+        {
+          "title": "Море у берега",
+          "titleEn": "The sea by the shore",
+          "text": "Пропали пунктирные линии вдоль берега и у камней, стеклянные складки света на дне и стена воды на стыке участков дна. Далёкая вода берёт цвет и глубину от дна под ней.",
+          "textEn": "Gone are the dashed lines along the shore and by rocks, the glassy folds of light on the bed and the wall of water where two parts of the bed meet. Far water takes its colour and depth from the bed below it."
+        },
+        {
+          "title": "Объёмные текстуры в WebGPU",
+          "titleEn": "Volume textures in WebGPU",
+          "text": "Браузерная версия на WebGPU рисует сцены с объёмными текстурами, например планету с облаками.",
+          "textEn": "The browser version on WebGPU draws scenes with volume textures, such as a planet with clouds."
+        },
+        {
+          "title": "Пакеты этого выпуска",
+          "titleEn": "Packages of this release",
+          "text": "Готовые пакеты есть для Windows, Linux, Android и веба. Пакетов для macOS и iOS в этом выпуске нет, но исправление для iOS 27 вошло в исходный код.",
+          "textEn": "Ready packages are there for Windows, Linux, Android and the web. This release has no macOS or iOS package, but the iOS 27 fix is in the source code."
+        }
+      ]
+    },
+    {
+      "version": "5.2.0",
+      "tag": "v5.2.0",
+      "date": "2026-12-26",
+      "commit": "80d2d1b6",
+      "title": "Следы на снегу, плавление и один мир на нескольких серверах",
+      "titleEn": "Tracks in snow, melting and one world on several servers",
+      "summary": "В 5.2.0 снег и грязь хранят следы, лёд тает, а предметы звучат по своему материалу. Один мир можно вести на нескольких серверах, а механику собрать по описанию. Игры открываются одной страницей прямо в чате. Море получило мутную и цветную воду и волны, которые набегают на песок.",
+      "summaryEn": "In 5.2.0 snow and mud keep tracks, ice melts, and things sound like what they are made of. Several servers can run one world, and a mechanic can be put together from a description. Games open as a single page right in a chat. The sea gains muddy and coloured water and waves that run up the sand.",
+      "highlights": [
+        {
+          "title": "Следы на снегу и вмятины на глине",
+          "titleEn": "Tracks in snow and dents in clay",
+          "text": "Человек проваливается в рыхлый снег на полметра, а на глине оставляет вмятину в два сантиметра. Колесо выдавливает грязь в стороны, и колея остаётся.",
+          "textEn": "A person sinks half a metre into loose snow and leaves a two-centimetre dent in clay. A wheel pushes mud aside, and the rut stays.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-physics-soft-ground/steps.jpg",
+              "caption": "Робот прошёл по снегу, грязи, песку и глине.",
+              "captionEn": "The robot crossed snow, mud, sand and clay."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-23-physics-soft-ground/wheel.jpg",
+              "caption": "Колея от колеса под нагрузкой 350 кг.",
+              "captionEn": "The rut of a wheel under 350 kg."
+            }
+          ]
+        },
+        {
+          "title": "Лёд тает, лава застывает",
+          "titleEn": "Ice thaws, lava sets",
+          "text": "Лёд, воск, металл и лава проводят тепло, плавятся, текут и снова твердеют. Поднесите пламя к ледяной глыбе, и вода стечёт с неё, а на холоде замерзнет.",
+          "textEn": "Ice, wax, metal and lava conduct heat, melt, flow and set again. Hold a flame to a block of ice: the water runs off it and freezes again in the cold.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-physis-heat/ice.jpg",
+              "caption": "Лёд тает под пламенем, вода растекается в чаше.",
+              "captionEn": "Ice melts under the flame and the water spreads in the bowl."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-23-physis-heat/lava.jpg",
+              "caption": "Лава натекает на ледяную глыбу.",
+              "captionEn": "Lava runs onto a block of ice."
+            }
+          ]
+        },
+        {
+          "title": "Звук удара и звук за стеной",
+          "titleEn": "The sound of an impact and sound behind a wall",
+          "text": "Удар, трение и качение звучат по материалу, форме и скорости предмета, без записанных звуков. Звук огибает углы, проходит через двери и глохнет за стеной.",
+          "textEn": "Impacts, scraping and rolling sound according to the material, shape and speed of a thing, with no recordings. Sound bends around corners, comes through doors and gets dull behind walls.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-audio-contact-sound/six.jpg",
+              "caption": "Шесть предметов из разных материалов падают на пол.",
+              "captionEn": "Six objects of different materials fall to the floor."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-23-audio-sound-propagation/shut.jpg",
+              "caption": "Дверь закрыта, слышно только то, что проходит сквозь стену.",
+              "captionEn": "The door is shut: only what passes the wall is heard."
+            }
+          ]
+        },
+        {
+          "title": "Один мир на нескольких серверах",
+          "titleEn": "One world on several servers",
+          "text": "Мир делится между серверами, и границы сдвигаются туда, где больше людей. Если сервер остановился, мир ждёт, а сервер читает свой журнал и продолжает с того же мгновения.",
+          "textEn": "Servers share one world, and their borders move towards the crowd. If a server stops, the world waits while it reads its log and carries on from the same moment.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-network-distributed-world/square.jpg",
+              "caption": "Цвет одежды показывает, какой сервер ведёт человека.",
+              "captionEn": "The colour of the coat shows which server owns the person."
+            }
+          ]
+        },
+        {
+          "title": "Механика по описанию",
+          "titleEn": "Mechanics from a description",
+          "text": "Напишите, что должен уметь лучник. Движок подберёт подходящие системы, поменяет правила и покажет бой с новой механикой и без неё.",
+          "textEn": "Write what the archer should do. The engine finds the systems for it, changes the rules and shows the fight with the new mechanic and without it.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-agents-mechanic-composer/wolves.jpg",
+              "caption": "Маг призвал трёх волков. На дальнем поле тот же бой без механики.",
+              "captionEn": "The mage has summoned three wolves. On the far field is the same fight without the mechanic."
+            }
+          ]
+        },
+        {
+          "title": "Карта, на которой нельзя застрять",
+          "titleEn": "A map where nobody gets stuck",
+          "text": "Проверка находит места, откуда игроку уже не выбраться, и показывает шаги, которые туда ведут.",
+          "textEn": "The check finds places a player can no longer leave and shows the steps that lead there.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-playtest-softlock/stuck.jpg",
+              "caption": "Ключ ушёл не на ту дверь. Место без выхода отмечено красным.",
+              "captionEn": "The key went to the wrong door. The place with no way out is red."
+            }
+          ]
+        },
+        {
+          "title": "Нейросетевые материалы",
+          "titleEn": "Neural materials",
+          "text": "Цвет, рельеф и блеск поверхности хранятся вместе: две маленькие картинки и крошечная сеть, которую считает сам шейдер. В примере материал стал в 38 раз легче.",
+          "textEn": "Colour, relief and gloss of a surface are kept together: two small pictures and a tiny network that the shader itself runs. In the example the material is 38 times lighter.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-render-neural-materials/wood.jpg",
+              "caption": "Слева исходный материал, рядом два сжатых.",
+              "captionEn": "The source material on the left, then the two compressed ones."
+            }
+          ]
+        },
+        {
+          "title": "Смерчи, ураганы и пыльная буря",
+          "titleEn": "Tornadoes, hurricanes and a wall of dust",
+          "text": "Погода стала объёмной: воронка смерча, глаз урагана, завеса дождя, ветвистые молнии. Пыльная буря идёт по карте стеной, и в неё можно войти.",
+          "textEn": "Weather has volume: the funnel of a tornado, the eye of a hurricane, curtains of rain, branching lightning. A dust storm crosses the map as a wall you can walk into.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-24-physis-weather-drawing/hurricane.jpg",
+              "caption": "Ураган сверху: глаз, стена облаков и два рукава.",
+              "captionEn": "A hurricane from above: the eye, the wall of cloud and two arms."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-24-physis-weather-drawing/waterspout.jpg",
+              "caption": "Водяной смерч поднимает брызги.",
+              "captionEn": "A waterspout throws up spray."
+            }
+          ]
+        },
+        {
+          "title": "Игра прямо в чате",
+          "titleEn": "A game right in the chat",
+          "text": "Опишите игру, и Claude напишет её на Nemi Engine и покажет в артефакте. Графика, физика, звук и управление работают внутри одной страницы.",
+          "textEn": "Describe a game, and Claude writes it on Nemi Engine and shows it in an artifact. Graphics, physics, sound and controls work inside a single page.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-24-build-artifact-player/grove.jpg",
+              "caption": "Хрустальная роща: соберите всё за сто секунд и не попадитесь слизням.",
+              "captionEn": "Crystal grove: collect everything in a hundred seconds and dodge the slimes."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": "5.1.0",
+      "tag": "v5.1.0",
+      "date": "2026-12-23",
+      "commit": "7af60402",
+      "title": "Возвращение в матч, живые деревья и 12 игровых механик",
+      "titleEn": "Match recovery, living trees and 12 game mechanics",
+      "summary": "В 5.1.0 два игрока могут продолжить матч после остановки сервера. Деревья растут к свету, а у открытого моря появились ветровые волны и прибой. В браузере можно попробовать 12 игровых механик, вырастить дерево и согнуть спрайт в нескольких местах. В Studio можно ограничить память под вершины модели.",
+      "summaryEn": "In 5.1.0, two players can resume a match after a server stops. Trees grow towards light, and the open sea has wind waves and surf. Try twelve game mechanics in a browser, grow a tree or bend a sprite in several places. In Studio, set a vertex memory budget for a model.",
+      "highlights": [
+        {
+          "title": "Продолжение матча после сбоя",
+          "titleEn": "Resuming a match after a crash",
+          "text": "На карте Training Range оба игрока вернулись в матч после остановки основного сервера. Для этого нужны служба Online и два серверных процесса.",
+          "textEn": "On Training Range, both players rejoined after the primary server stopped. This setup requires the Online service and two server processes.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-20-online-recovery/a.png",
+              "caption": "Клиент 1 после переподключения к резервному серверу.",
+              "captionEn": "Client 1 after reconnecting to the standby server."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-20-online-recovery/b.png",
+              "caption": "Клиент 2 после переподключения к резервному серверу.",
+              "captionEn": "Client 2 after reconnecting to the standby server."
+            }
+          ]
+        },
+        {
+          "title": "Деревья, которые тянутся к свету",
+          "titleEn": "Trees that reach for the light",
+          "text": "Восемь видов деревьев и кустов с листьями из геометрии. Кроны сохраняют очертания вдали, зимой видны тонкие ветви. В веб-демо можно поменять вид, высоту и время года.",
+          "textEn": "Eight species of trees and bushes with leaves built from geometry. Crowns keep their outline at a distance, and winter shows the fine branches. Change the species, height and season in the web demo.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-22-terraweave-grown-trees/before-after.jpg",
+              "caption": "Та же сцена, свет и зерно: слева прежние деревья, справа новые.",
+              "captionEn": "The same scene, light and seed: earlier trees on the left, new ones on the right."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-22-terraweave-grown-trees/seasons.jpg",
+              "caption": "Осень, зима и цветение.",
+              "captionEn": "Autumn, winter and blossom."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-23-render-engine-demos/grown-tree.jpg",
+              "caption": "Выращенный дуб и такие же деревья вдали.",
+              "captionEn": "A grown oak with more of its kind in the distance."
+            }
+          ]
+        },
+        {
+          "title": "Море с ветровыми волнами и прибоем",
+          "titleEn": "A sea with wind waves and surf",
+          "text": "Волны считаются по спектру настоящего моря, у берега накатывают на пляж с пеной. Можно нырнуть и посмотреть на поверхность снизу. Режим включается одной строкой в сцене.",
+          "textEn": "Waves follow the spectrum of a real sea and run up the beach with foam. Dive to see the surface from below. One line in the scene turns the mode on.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-22-nereid-spectral-sea/shore.jpg",
+              "caption": "Прибой, дно сквозь воду и блики солнца.",
+              "captionEn": "Surf, the bed through the water and sun glitter."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-22-nereid-spectral-sea/under.jpg",
+              "caption": "Поверхность из-под воды.",
+              "captionEn": "The surface from under water."
+            }
+          ]
+        },
+        {
+          "title": "Как согнуть спрайт в нескольких местах",
+          "titleEn": "How to bend a sprite in several places",
+          "text": "Нажмите на край пластины. Вместе с контуром сдвинутся заклёпки и краска. Следующий удар можно поставить в любой точке.",
+          "textEn": "Press the edge of the plate. The rivets and paint move with the outline. Place the next dent anywhere.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-render-engine-demos/plate.jpg",
+              "caption": "Пластина AX-07 после двух ударов.",
+              "captionEn": "The AX-07 plate after two strikes."
+            }
+          ]
+        },
+        {
+          "title": "Что наследует росток?",
+          "titleEn": "What does a seedling inherit?",
+          "text": "У дерева выросли два потомка. Один созреет за 52 тика, второй за 61. В опыте можно проследить их родословную, отключить полив и сравнить деревья с травой.",
+          "textEn": "One tree produced two offspring. One will mature in 52 ticks and the other in 61. Trace the family, turn off the water and compare trees with grass.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-render-engine-demos/ecology.jpg",
+              "caption": "Несколько поколений деревьев. Метками отмечены родитель и потомок.",
+              "captionEn": "Several generations of trees. Markers show a parent and its offspring."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-22-terraweave-ecology/forest.png",
+              "caption": "Live forest inspector на тике 100. У родителя и двух потомков разные сроки созревания.",
+              "captionEn": "Live forest inspector at tick 100. The founder and its two offspring have different maturity ages."
+            }
+          ]
+        },
+        {
+          "title": "Два рычага и один игрок",
+          "titleEn": "Two levers, one player",
+          "text": "Запишите путь к левому рычагу, вызовите временного двойника и возьмитесь за правый. Это один из 11 опытов мастерской в браузере.",
+          "textEn": "Record a route to the left lever, summon a time double and pull the right lever. This is one of 11 Workshop experiments in the browser.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-render-engine-demos/chronos.jpg",
+              "caption": "Игрок у правого рычага, временной двойник у левого. Сейф открыт.",
+              "captionEn": "The player at the right lever, the time double at the left one. The safe is open."
+            },
+            {
+              "src": "docs/devlog/media/2026-12-23-render-engine-demos/umbra.jpg",
+              "caption": "Тень от треугольника закрывает робота от лампы.",
+              "captionEn": "The shadow of the triangle covers the robot from the lamp."
+            }
+          ]
+        },
+        {
+          "title": "Как открыть ворота монетой",
+          "titleEn": "Opening a gate with a coin",
+          "text": "В TRANSMUTE можно поменять местами массу монеты и гири. Монета станет достаточно тяжёлой, чтобы удержать нажимную плиту.",
+          "textEn": "In TRANSMUTE you can swap the masses of a coin and a weight. The coin becomes heavy enough to hold down the pressure plate.",
+          "media": [
+            {
+              "src": "docs/devlog/media/2026-12-23-render-engine-demos/transmute.jpg",
+              "caption": "TRANSMUTE: монета держит плиту, ворота открыты.",
+              "captionEn": "TRANSMUTE: the coin holds the plate and the gate is open."
+            }
+          ]
+        },
+        {
+          "title": "Память под вершины STRATA",
+          "titleEn": "STRATA vertex memory",
+          "text": "Для моделей с подгрузкой с диска в Studio можно ограничить объём памяти под вершины. Панель показывает, как сцена использует этот запас.",
+          "textEn": "For models streamed from disk, Studio lets you limit vertex memory. The panel shows how the scene uses that budget.",
+          "media": [
+            {
+              "src": "docs/evidence/studio-publication-510-static_geometry.png",
+              "caption": "В Studio после перезапуска сохранился бюджет вершин 16 МиБ.",
+              "captionEn": "The 16 MiB vertex budget persisted across a Studio restart."
+            }
+          ]
+        },
+        {
+          "title": "Мерки VIVID в сантиметрах",
+          "titleEn": "VIVID measurements in centimetres",
+          "text": "Если известен исходный рост модели, можно задать новый рост и высоту колен и бёдер от пола. На кадрах рост Iris меняется со 160 до 180 см. Форму проверили с экспериментальным адаптером Human Creator 0.3.0. Эта версия пока не выпущена.",
+          "textEn": "Given the original model height, set a new height and the distances from the floor to the knees and hips. The frames show Iris at 160 and 180 cm. The form was tested with an experimental adapter for Human Creator 0.3.0. That version is unreleased.",
+          "media": [
+            {
+              "src": "docs/evidence/vivid-body-510-before.png",
+              "caption": "Iris в окне Studio Metal до изменения роста, 160 см.",
+              "captionEn": "Iris in the Studio Metal viewport at 160 cm."
+            },
+            {
+              "src": "docs/evidence/vivid-body-510-after.png",
+              "caption": "Та же модель после задания роста 180 см.",
+              "captionEn": "The same model after setting height to 180 cm."
+            }
+          ]
+        }
+      ]
+    },
     {
       "version": "5.0.0",
       "tag": "v5.0.0",
@@ -620,10 +1009,10 @@
       "tag": "v2.0.0",
       "date": "2026-11-16",
       "commit": "ad6025b50",
-      "title": "RTSEngine становится AIVERSE",
-      "titleEn": "RTSEngine becomes AIVERSE",
-      "summary": "Движок, который назывался RTSEngine, теперь AIVERSE: C++20-движок для игр любого жанра, где ИИ-агент собирает игру из данных, а не из кода. Около 990 коммитов с версии 1.0.",
-      "summaryEn": "The engine formerly known as RTSEngine is now AIVERSE: a C++20 engine for games of any genre, where an AI agent builds the game from data, not code. Around 990 commits since 1.0.",
+      "title": "История Nemi Engine — смена имени RTSEngine",
+      "titleEn": "Nemi Engine history — retiring the RTSEngine name",
+      "summary": "Nemi Engine, ранее известный как RTSEngine, — движок на C++20 для игр любого жанра, где ИИ-агент собирает игру из данных, а не из кода. Около 990 коммитов с версии 1.0.",
+      "summaryEn": "Nemi Engine, formerly known as RTSEngine, is a C++20 engine for games of any genre, where an AI agent builds the game from data, not code. Around 990 commits since 1.0.",
       "highlights": [
         {
           "title": "Новое имя везде",

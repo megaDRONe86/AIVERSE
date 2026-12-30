@@ -480,7 +480,7 @@ private:
     bool objectScreen(const SceneObject& o, float lift, float2& sp) const;   // flat maps: worldToScreen({x, lift, z})
     static Vec3 simPoint(float3 g);   // planets: picked sim-space point -> command point (1/256 units)
     GameCore& mod() { return sim_->module().as<GameCore>(); }
-    bool groundAt(float sx, float sy, float3& out) const;
+    bool groundAt(float sx, float sy, float3& out) const;     // the drawn ground, relief included
     bool panPointAt(float sx, float sy, float3& out) const;   // camera drag anchor: plane at the camera target height
     // targets: also remembered objects (fog memory ghosts), for order targets; never for selection
     Entity pick(float sx, float sy, bool targets = false) const;
@@ -545,7 +545,8 @@ private:
     void issueScriptCommand(int index, Entity target, Vec3 point, bool havePoint);
     bool scriptCommandClick(const platform::Event& e);
     bool mapClickTap(float x, float y);   // rules "mapClick": send the tap command at a screen point (ClientScriptCmd.cpp)
-    bool scriptCommandKey(platform::Key k);
+    void bindCommandCards();
+    bool scriptCommandKey(const std::vector<std::string>& actions, bool repeat);
     std::string scriptCommandHint();
     void issueViewCommands();
     // ClientScriptUi.cpp: view scripts' ui.* -> data model "script" and ui/hud documents (scriptui.lua)
@@ -553,6 +554,7 @@ private:
     void scriptUiReset();
     void scriptUiFrame();
     int scriptCmd_ = -1;
+    std::vector<Entity> scriptSelection_;
     void buildOverlays(UiState& s);
     void loadDocuments();
     static constexpr int kDocuments = 4;
@@ -849,6 +851,8 @@ private:
     std::unique_ptr<compute::ComputeRuntime> computeRuntime_;
     void computeFrame(gfx::Device& dev, double cpuFrameMs);   // GameClient.cpp: attach to the match, re-decide paths
     std::unique_ptr<Simulation> sim_;
+    std::shared_ptr<WorkerPool> simWorkers_;   // Simulation::setWorkers: kept between matches
+    const std::shared_ptr<WorkerPool>& simWorkers();
     std::unique_ptr<net::NetClient> net_;     // after sim_: destroyed first, so it never outlives the sim it drives
     ClientCutscene cutscene_;                 // full-screen intro / cutscene videos, Video.Skip (ClientCutscene.h)
     ClientClip clip_;                         // one-button clip recording (ClientClip.h); stops before audio_ goes

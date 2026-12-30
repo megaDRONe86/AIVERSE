@@ -50,9 +50,13 @@ bool isTouchDevice() { return false; }
 bool readContentFile(const std::string&, std::string&) { return false; }
 std::string clipboardText() { return {}; }
 void setClipboardText(const std::string&) {}
-void startTextInput(const TextInputArea&) {}
-void stopTextInput() {}
-bool textInputActive() { return false; }
+int keyboardAsked = 0, keyboardLeft = 0;     // what a phone would hear
+bool typing = false;
+float keyboardHeight = 0;
+void startTextInput(const TextInputArea&) { ++keyboardAsked; typing = true; }
+void stopTextInput() { keyboardLeft += typing; typing = false; }
+bool textInputActive() { return typing; }
+float softKeyboardHeight() { return keyboardHeight; }
 }
 int testFontEffects(Rml::RenderManager& manager);
 int testScreenReader(aiverse::ui::UiLayer& ui);
@@ -164,6 +168,44 @@ int main() {
     check(testScreenReader(ui)==0,"screen reader");
     ui.setViewport(800,600,1); ui.update();
     check(testTouchScroll(ui)==0,"touch scrolling");
+    {   // The on-screen keyboard follows the focused field, and a tap on that field brings back one that is not there.
+        using namespace aiverse;
+        using E = platform::EventType;
+        auto* page=ui.context()->LoadDocumentFromMemory(R"rml(<rml><head><style>body { margin: 0; width: 100%; height: 100%; }
+            input { display: block; position: absolute; left: 0; width: 200px; height: 40px; } #a { top: 0; } #b { top: 60px; }
+            #plain { display: block; position: absolute; left: 0; top: 120px; width: 200px; height: 40px; tab-index: auto; }</style></head>
+            <body><input id="a" type="text"/><input id="b" type="text"/><div id="plain"/></body></rml>)rml","typing");
+        check(page,"page with text fields");
+        page->Show(); ui.update();
+        auto tap=[&](float x,float y) {
+            for(E type : {E::TouchBegin,E::TouchEnd}) { platform::Event e; e.type=type; e.x=x; e.y=y; e.touchId=3; ui.handleEvent(e); }
+            const int asked=platform::keyboardAsked; platform::keyboardAsked=0; return asked;
+        };
+        platform::keyboardAsked=platform::keyboardLeft=0; platform::typing=false; platform::keyboardHeight=0;
+        page->GetElementById("a")->Focus(); ui.update();
+        check(platform::keyboardAsked==1 && platform::typing,"a field a script focuses asks for the keyboard, without a tap");
+        ui.update();
+        check(platform::keyboardAsked==1,"and asks once, not in every frame");
+        platform::keyboardAsked=0;
+        check(tap(50,20)==1,"a tap on the focused field asks again: no keyboard has come");
+        platform::keyboardHeight=300;
+        check(tap(50,20)==0,"it is there: nothing to ask for");
+        check(tap(50,80)==1,"another field takes it over");
+        platform::keyboardHeight=0;                      // put away, and the field has kept its focus
+        check(tap(50,80)==1,"put away, a tap brings it back");
+        platform::Event cancel; cancel.type=E::TouchBegin; cancel.x=50; cancel.y=80; cancel.touchId=3; ui.handleEvent(cancel);
+        cancel.type=E::TouchCancel; ui.handleEvent(cancel);
+        check(platform::keyboardAsked==0,"a finger the system takes away is no tap");
+        check(tap(50,140)==0 && platform::keyboardLeft==1 && !platform::typing,"a tap beside the fields lets the keyboard go");
+        page->GetElementById("a")->Focus(); ui.update();
+        platform::Event ended; ended.type=E::TextInputEnded; platform::typing=false; ui.handleEvent(ended); ui.update();
+        platform::keyboardAsked=0;
+        check(!ui.textInputFocused() && !platform::typing,"closed by the player the field lets go");
+        check(tap(50,20)>=1 && platform::typing,"and the next tap opens it");
+        page->GetElementById("a")->Blur(); ui.update();
+        page->Close(); ui.update();
+        platform::typing=false; platform::keyboardAsked=0;
+    }
     {   // The RmlUi debugger exists only after F8: its hidden documents would be updated every frame.
         auto debugDocuments=[&]{
             int n=0; auto* root=ui.context()->GetRootElement();

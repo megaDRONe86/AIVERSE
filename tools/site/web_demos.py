@@ -58,6 +58,18 @@ def check_portable(data, relative):
         raise ValueError(f'local build path in {relative}')
 
 
+def demo_labels(data):
+    """Update captions in prebuilt pages before checking their pinned site digest.
+
+    Some pages come only from the last published bundle. Keep API calls,
+    repository links, asset paths and the compiled runtime unchanged.
+    """
+    text = data.decode('utf-8')
+    text = text.replace('the AIVERSE engine', 'Nemi Engine')
+    text = re.sub(r'(?<![./\w-])AIVERSE(?: ENGINE)?(?![\w/-]|\.\w|::)', 'Nemi Engine', text)
+    return text.encode('utf-8')
+
+
 def copy_web_demos(entries, out, demo_root, repo):
     """Copy only declared assets. The checked-in digests pin the tested browser build."""
     for slug, files in entries.items():
@@ -70,9 +82,16 @@ def copy_web_demos(entries, out, demo_root, repo):
                     or not re.fullmatch(r'[a-f0-9]{64}', digest)):
                 raise ValueError(f'invalid demo asset: {slug}/{name}')
             relative = f'demos/{slug}/{name}'
+            data = None
             if source and source.exists():
                 data = (source / name).read_bytes()
-            else:
+            elif name == 'index.html' and (repo / relative).is_file():
+                # A checked-in page can change independently of its published WASM.
+                # Other demos have source templates that differ from their built pages.
+                page = (repo / relative).read_bytes()
+                if hashlib.sha256(page).hexdigest() == digest:
+                    data = page
+            if data is None:
                 previous = subprocess.run(['git', 'cat-file', 'blob', f'origin/gh-pages:{relative}'],
                                           cwd=repo, capture_output=True)
                 if previous.returncode:
@@ -80,6 +99,8 @@ def copy_web_demos(entries, out, demo_root, repo):
                 data = previous.stdout
                 if name == 'index.html':
                     data = unversioned_index(data)
+            if (name.endswith('.html') or name == 'viewer.js') and hashlib.sha256(data).hexdigest() != digest:
+                data = demo_labels(data)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError(f'checksum mismatch for {relative}. Supply its verified build with --demo-root.')
             if name == 'index.html':

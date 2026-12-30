@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "engine/platform/android/StartupTrace.h"
+#endif
 #include "UiLayer.h"
 #include "UiPatch.h"
 #include "UiScreenReader.h"
@@ -10,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <utility>
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
@@ -253,6 +257,7 @@ struct UiLayer::Impl {
     bool debuggerReady = false;
     bool rtl = false;   // right-to-left UI language (class "rtl" on documents)
     Rml::Element* textField = nullptr; // field the on-screen keyboard was opened for
+    bool fieldTapped = false;          // a tap has ended on it: see syncTextInput
     bool owner = false;    // this layer initialised RmlUi (and shuts it down)
     bool shared = false;   // a further layer: own context and renderer on the first layer's RmlUi
     std::string contextName;
@@ -461,8 +466,11 @@ void UiLayer::syncTextInput() {
     if (!context()) return;
     Rml::Element* f = impl_->context->GetFocusElement();
     if (!isTextField(f)) f = nullptr;
+    // A tap on the field that is typed in already asks once more while no keyboard is there: it was put away (Back on Android leaves the field its focus in a
+    // browser), or the system has not heard the first asking. The fields of a phone do the same.
+    const bool again = std::exchange(impl_->fieldTapped, false) && platform::softKeyboardHeight() <= 0;
     if (f) {
-        if (f != impl_->textField || !platform::textInputActive()) {
+        if (f != impl_->textField || again || !platform::textInputActive()) {
             const float s = platform::dpiScale();
             const Rml::Vector2f pos = f->GetAbsoluteOffset(Rml::BoxArea::Border);
             const Rml::Vector2f size = f->GetBox().GetSize(Rml::BoxArea::Border);
@@ -527,6 +535,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
         return !c.ProcessMouseButtonDown(e.button, mods);
     case EventType::MouseUp:
         c.ProcessMouseMove(x, y, mods);
+        m.fieldTapped = m.textField && within(c.GetHoverElement(), m.textField);
         return !c.ProcessMouseButtonUp(e.button, mods);
     case EventType::MouseWheel:
         m.touchScroll.stop();
@@ -612,6 +621,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
         if (pressLive) {
             // taken away by the system (its own edge gesture, a call): neither a tap nor the end of a swipe, the page only hears `mouseout`
             if (e.type == EventType::TouchCancel) c.ProcessMouseLeave(); else c.ProcessMouseMove(tx, ty, 0);
+            m.fieldTapped = m.textField && within(c.GetHoverElement(), m.textField);
             c.ProcessMouseButtonUp(0, 0);
         }
         c.ProcessMouseLeave(); // no hover state on touch screens
@@ -739,6 +749,10 @@ std::optional<markup::UiCoverage> UiLayer::renderMarkupCoverage(markup::FrameKey
 void UiLayer::render() {
     if (!context()) return;
     Impl& m = *impl_;
+#ifdef __ANDROID__
+    auto& startupTrace = platform::startup::trace();
+    startupTrace.renderBegin();
+#endif
     const auto dims = m.context->GetDimensions();
     if (m.renderer.linear()) {
         m.dev->endPass();   // the caller's pass: the UI goes into the layer first
@@ -756,11 +770,17 @@ void UiLayer::render() {
             m.markupCoverage->alphaEvidence=m.linear.captureMarkupAlpha(m.markupCoverage->frame);
 #endif
         m.linear.composite(m.targetColor, m.targetDepth, dims.x, dims.y, drew);
+#ifdef __ANDROID__
+        startupTrace.renderEnd(drew);
+#endif
         m.dev->setScissor({});
         return;
     }
     m.renderer.beginFrame(dims.x, dims.y);
     m.context->Render();
+#ifdef __ANDROID__
+    startupTrace.renderEnd(m.renderer.draws() != 0);
+#endif
     m.renderer.trimPictures();
     m.dev->setScissor({});
 }

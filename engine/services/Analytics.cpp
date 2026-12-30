@@ -14,8 +14,8 @@ namespace json = plugins::json;
 
 struct State {
     bool loaded = false;
-    std::vector<std::string> providers;
-    bool consent = true;
+    std::vector<std::string> providers, diagnostics;
+    bool consent = true, stagesOnce = false;
 };
 State& S() { static State s; return s; }
 
@@ -31,6 +31,12 @@ void load() {
     if (order.empty()) order = {"gameanalytics", "facebook", "appmetrica", "mock-analytics"};
     for (auto& n : order)
         if (plugins::available(n) && std::find(s.providers.begin(), s.providers.end(), n) == s.providers.end()) s.providers.push_back(n);
+    s.diagnostics = s.providers;
+    if (const json::Value& asked = cfg["diagnostics"]; !asked.isNull())
+        std::erase_if(s.diagnostics, [&](const std::string& p) {
+            return asked.isArray() ? std::none_of(asked.arr.begin(), asked.arr.end(), [&](auto& v) { return v.str() == p; }) : asked.str() != p;
+        });
+    s.stagesOnce = cfg["startupStages"].str() == "first";
     s.consent = !cfg["consentRequired"].boolean(false);
     privacy::attach(); // an ATT answer that arrived on its own (prompt at launch) reaches the providers
 }
@@ -55,12 +61,12 @@ json::Value cleanValue(const std::string& fieldsJson) {
     return out;
 }
 
-// Sends to every provider; event-like methods are dropped without consent.
-void send(const std::string& method, const json::Value& args, bool needsConsent = true) {
+// Sends to every provider or to the named ones; event-like methods are dropped without consent.
+void send(const std::string& method, const json::Value& args, bool needsConsent = true, const std::vector<std::string>* to = nullptr) {
     load();
     if (needsConsent && !S().consent) return;
     const std::string text = json::dump(args);
-    for (auto& p : S().providers) plugins::call(p, method, text);
+    for (auto& p : to ? *to : S().providers) plugins::call(p, method, text);
 }
 
 json::Value withFields(const std::string& fieldsJson) {
@@ -81,6 +87,15 @@ void event(const std::string& name, const std::string& fieldsJson) {
     a.set("name", json::Value::string(name));
     send("event", a);
 }
+
+void diagnostic(const std::string& name, const std::string& fieldsJson) {
+    load();
+    json::Value a = withFields(fieldsJson);
+    a.set("name", json::Value::string(name));
+    send("event", a, true, &S().diagnostics);
+}
+
+bool startupStages(bool firstLaunch) { load(); return firstLaunch || !S().stagesOnce; }
 
 void design(const std::string& id, const std::string& fieldsJson, std::optional<double> value) {
     if (id.empty()) return;

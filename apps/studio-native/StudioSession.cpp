@@ -1,5 +1,7 @@
 #include "engine/render/Subsurface.h"
+#include "engine/mechanics/TransmuteDocument.h"
 #include "StudioMapBlocks.h"
+#include "engine/mechanics/MechanicDocument.h"
 #include "engine/platform/EnhancedInputPresets.h"
 #include "StudioHierarchyGroups.h"
 #include "engine/game/Components.h"
@@ -312,6 +314,8 @@ Json genericField(const std::string& key,const Json& value) {
 }
 // Numeric Inspector keys map to the same document the game and splat_place read.
 // Rotation is authored as yaw, pitch, roll, not Euler X/Y/Z.
+namespace tx = lib::mechanics::transmute;
+namespace mechanicsDoc = lib::mechanics::authoring;
 namespace scans = render::splat;
 struct ScanField {
     const char* key;
@@ -492,6 +496,17 @@ Json StudioSession::componentCatalog(const std::string& entityId) const {
         !comps.has("SpectraSource"),comps.has("SpectraSource")?"Already on this entity":"");
     item("Light","Point Light","Rendering","Adds a light entity at this position","light",true,"");
     item("NereidWater","NEREID Water","World","Rivers, lakes and sea are authored in World › NEREID Water","water",false,"Create water from the NEREID Water panel");
+    const auto type=ws_.project.rules.findType(e.type);
+    const bool collider=type>=0 && ws_.project.rules.types[size_t(type)].collider;
+    const bool blocked=lockedIds().contains(entityId) || hiddenIds().contains(entityId);
+    const auto* txReason=collider?"Requires a spawned ECS entity":blocked?"Unlock and show the entity":
+        comps.has(tx::kBodyKey)?"Already on this entity":"";
+    item(tx::kBodyKey,"TRANSMUTE","Gameplay","Exchange mass and restitution with another body","native",!*txReason,txReason);
+    for (auto group : mechanicsDoc::groups) for (const auto& spec : group) {
+        const auto* reason=collider?"Requires a spawned ECS entity":blocked?"Unlock and show the entity":
+            comps.has(spec.id)?"Already on this entity":"";
+        item(spec.id,spec.title,"Gameplay",spec.description,"native",!*reason,reason);
+    }
     item("Unit","Unit","Gameplay","Type, owner and stats come from rules.json","native",false,"Defined by the entity type");
     for(const auto& name:{"EchoZone","FractureMember","AetherGasCell",
                           "EchoPortal","EchoEmitter","EchoReceiver",
@@ -684,6 +699,50 @@ Json StudioSession::inspectorFor(const std::string& entityId) const {
                     } catch (const std::runtime_error&) {
                         // Malformed authoring remains inspectable via the generic read-only fields.
                     }
+                }
+                if (name == tx::kBodyKey) {
+                    tx::BodyConfig body;
+                    if (tx::readBodyConfig(value,body)) {
+                        Json fields = Json::array();
+                        const auto config = tx::writeBodyConfig(body);
+                        for (const auto& f : tx::bodyNumbers) {
+                            auto field = numericProp(f.key,f.label,config[f.key]);
+                            field.set("min",Json::number(f.low));
+                            field.set("max",Json::number(f.high));
+                            fields.push(field);
+                        }
+                        for (const auto& f : tx::bodyIntegers) {
+                            auto field = numericProp(f.key,f.label,config[f.key],true);
+                            field.set("min",Json::number(int64_t(0)));
+                            field.set("max",Json::number(int64_t(UINT32_MAX)));
+                            fields.push(field);
+                        }
+                        for (const auto& f : tx::bodyFlags)
+                            fields.push(prop(f.key,f.label,"boolean",config[f.key]));
+                        auto card = component(tx::kBodyKey,"TRANSMUTE",fields,
+                            "Mass is conserved. Copying is available only for restitution.");
+                        card.set("scope",graphDocumentScope());
+                        components.push(std::move(card));
+                        continue;
+                    }
+                }
+                if (const auto* spec=mechanicsDoc::findSpec(name)) {
+                    auto config=mechanicsDoc::defaults(*spec);
+                    if (mechanicsDoc::mergeConfig(*spec,value,config)) {
+                        auto fields=Json::array();
+                        for (const auto& field : spec->fields) {
+                            auto row=numericProp(field.key,field.label,config[field.key],true);
+                            row.set("step",Json::number(int64_t(1)));
+                            row.set("min",Json::number(int64_t(field.low)));
+                            row.set("max",Json::number(int64_t(field.high)));
+                            fields.push(std::move(row));
+                        }
+                        auto card=component(spec->id,spec->title,fields,spec->description);
+                        card.set("scope",graphDocumentScope());
+                        components.push(std::move(card));
+                        continue;
+                    }
+                    // Malformed data remains visible through the read-only inspector.
                 }
                 if(name=="SpectraSource"){
                     Json fields=Json::array();
@@ -3420,8 +3479,9 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
             } else if (key=="androidEmulatorAbi") {
                 Json targets=next["targets"].isObject()?next["targets"]:Json::object();
                 Json android=targets["android"].isObject()?targets["android"]:Json::object();
-                if (value.boolean(false)) { Json a=Json::array(); a.push(str("arm64-v8a")); a.push(str("armeabi-v7a")); a.push(str("x86_64")); android.set("abis",a); }
-                else android.erase("abis");
+                // A missing list means every ABI (docs/build-size.md).
+                if (value.boolean(false)) android.erase("abis");
+                else { Json a=Json::array(); a.push(str("arm64-v8a")); a.push(str("armeabi-v7a")); android.set("abis",a); }
                 if (android.size()) targets.set("android",android); else targets.erase("android");
                 if (targets.size()) next.set("targets",targets); else next.erase("targets");
             } else throw std::runtime_error("Unknown size setting: "+key);
@@ -3440,6 +3500,15 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
             throw std::runtime_error("Web graphics settings changed or a build is running. Reload the Build window.");
         Json q=Json::object();q.set("mode",params["mode"]);
         const Json result=ws_.call("web_graphics",q);
+        if (result.has("error")) throw std::runtime_error(result.getStr("error"));
+        return snapshot();
+    }
+    // GPU of two-GPU computers (game.json gpu, docs/gpu-choice.md) for the selected target, through gpu_preference.
+    if (method == "studio.buildGpu") {
+        if (ws_.building() || params.getStr("project")!=ws_.project.dir || params.getStr("revision")!=manifest["gpu"].dump())
+            throw std::runtime_error("Graphics card settings changed or a build is running. Reload the Build window.");
+        Json q=Json::object();q.set("mode",params["mode"]);q.set("platform",params["platform"]);
+        const Json result=ws_.call("gpu_preference",q);
         if (result.has("error")) throw std::runtime_error(result.getStr("error"));
         return snapshot();
     }
@@ -3507,6 +3576,13 @@ Json StudioSession::buildRequest(const std::string& method, const Json& params) 
                 for (const char* k:{"mode","webgpu","pack","packPath","packBytes","summary"}) web.set(k,wg[k]);
                 out.set("webGraphics",web);
                 out.set("webGraphicsRevision",str(manifest["graphics"].dump()));
+            }
+        }
+        {   // graphics card of two-GPU computers (studio.buildGpu, docs/gpu-choice.md)
+            const Json gpu=ws_.call("gpu_preference",Json::object());
+            if (!gpu.has("error")) {
+                out.set("gpu",gpu["modes"]);
+                out.set("gpuRevision",str(manifest["gpu"].dump()));
             }
         }
         out.set("markup",manifest["markup"]);
@@ -3784,7 +3860,6 @@ Json StudioSession::pluginOpRequest(const std::string& method,const Json& params
     const auto ticket=params.getStr("ticket");
     Json out=Json::object();
     if(method=="studio.pluginOpClaim"){out.set("granted",Json::fromBool(pluginOps_.claim(ticket)));return out;}
-    if(method=="studio.pluginRuntimeReport"){editor::setStudioPluginPageStates(params["plugins"]);out.set("ok",Json::fromBool(true));return out;}
     auto call=pluginOps_.finish(ticket);
     if(!call)throw std::runtime_error("Unknown or unclaimed plugin operation");
     Json answer=Json::object();answer.set("id",call->id);
@@ -3796,7 +3871,7 @@ Json StudioSession::pluginOpRequest(const std::string& method,const Json& params
 }
 Json StudioSession::dispatch(const Json& request) {
     const std::string method=request.getStr("method");
-    if(method=="studio.pluginOpClaim"||method=="studio.pluginOpReply"||method=="studio.pluginRuntimeReport"){
+    if(method=="studio.pluginOpClaim"||method=="studio.pluginOpReply"){
         // Plugin pages answer agent calls; never blocked by a Scene stroke (the call itself already ran outside it).
         Json reply=Json::object();reply.set("id",request["id"]);
         try{reply.set("result",pluginOpRequest(method,request["params"]));}
@@ -4694,6 +4769,9 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if(params.has("expectedProject") && params.getStr("expectedProject")!=ws_.project.dir)
                 throw std::runtime_error("Studio operation project changed; reload before retrying");
             if (op.rfind("feature_readiness_",0)!=0 && ws_.project.dir.empty()) throw std::runtime_error("Open a project first");
+            if ((op=="terraweave_photo_preview" || op=="terraweave_photo_import") &&
+                (params.getStr("expectedProject")!=ws_.project.dir || stroking_))
+                throw std::runtime_error("Finish the stroke and refresh the current project before importing.");
             if(op.starts_with("splat_") && params.getStr("expectedProject")!=ws_.project.dir)
                 throw std::runtime_error("Scans requires the current project");
             if(op=="splat_preview" && params["params"].has("out"))
@@ -6152,7 +6230,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             reply.set("result",sceneBrushJson());
         } else if (method == "studio.agentInfo" || method == "studio.agentStart" || method == "studio.agentStop" || method == "studio.agentReset") {
             reply.set("result", agentRequest(method, params));
-        } else if (method == "studio.buildGameWindow" || method == "studio.buildProtection" || method == "studio.buildSize" || method == "studio.buildWebGraphics" || method == "studio.buildMarkup" || method == "studio.buildNativeProject" || method == "studio.buildInfo" || method == "studio.buildFileTextureSize" || method == "studio.buildFileExclusion" || method == "studio.buildFileCompression" || method == "studio.buildRemoveFileRule" || method == "studio.buildSplitLimit" || method == "studio.buildSplitMode" || method == "studio.buildCompression" || method == "studio.buildAtlasFixSizes" || method == "studio.buildAtlasPage" || method == "studio.buildAtlasEnabled" || method == "studio.installBuildTools" || method == "studio.buildToolchain" || method == "studio.buildStart" ||
+        } else if (method == "studio.buildGameWindow" || method == "studio.buildProtection" || method == "studio.buildSize" || method == "studio.buildWebGraphics" || method == "studio.buildGpu" || method == "studio.buildMarkup" || method == "studio.buildNativeProject" || method == "studio.buildInfo" || method == "studio.buildFileTextureSize" || method == "studio.buildFileExclusion" || method == "studio.buildFileCompression" || method == "studio.buildRemoveFileRule" || method == "studio.buildSplitLimit" || method == "studio.buildSplitMode" || method == "studio.buildCompression" || method == "studio.buildAtlasFixSizes" || method == "studio.buildAtlasPage" || method == "studio.buildAtlasEnabled" || method == "studio.installBuildTools" || method == "studio.buildToolchain" || method == "studio.buildStart" ||
                    method == "studio.buildLog" || method == "studio.buildEstimate" || method == "studio.buildCancel") {
             reply.set("result", buildRequest(method, params));
         } else if(method=="studio.worldProcessAreaBatchResize"){
@@ -6511,8 +6589,22 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             const int index=indexFor(entityId);
             const auto& source=ws_.map.data.entities[size_t(index)];
             auto candidate=source;
+            const auto* spec=mechanicsDoc::findSpec(componentId);
+            const bool transmuteBody=componentId==tx::kBodyKey;
+            if ((spec || transmuteBody) && (lockedIds().contains(entityId) || hiddenIds().contains(entityId)))
+                throw std::runtime_error("Mechanics require an editable entity");
             if(method=="studio.componentAdd") {
-                if(componentId=="SpectraSource"){
+                if (spec || transmuteBody) {
+                    const auto type=ws_.project.rules.findType(source.type);
+                    if (type>=0 && ws_.project.rules.types[size_t(type)].collider)
+                        throw std::runtime_error("Requires a spawned ECS entity");
+                    auto components=source.extra["components"];
+                    if (components.isNull()) components=Json::object();
+                    if (!components.isObject() || components.has(componentId))
+                        throw std::runtime_error("Cannot add a mechanic to invalid or occupied slot");
+                    components.set(componentId,transmuteBody?tx::writeBodyConfig({}):mechanicsDoc::defaults(*spec));
+                    candidate.extra.set("components",std::move(components));
+                } else if(componentId=="SpectraSource"){
                     if(source.extra["components"].has("SpectraSource"))throw std::runtime_error("VFX Renderer is already on this entity");
                     candidate=promotedAuthored(index);
                     auto components=candidate.extra["components"];
@@ -6522,7 +6614,7 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                     ws_.map.beginEdit();ws_.map.data.entities[size_t(index)]=std::move(candidate);ws_.map.touched();
                     reply.set("result",snapshot());return reply;
                 }
-                if(componentId=="MeshRenderer") {
+                else if(componentId=="MeshRenderer") {
                     if(source.extra["components"].has("StaticModel"))throw std::runtime_error("Mesh Renderer is already on this entity");
                     if(source.extra["components"].has("NereidWater"))throw std::runtime_error("Water entities are drawn by NEREID");
                     candidate=promotedAuthored(index);
@@ -6635,7 +6727,47 @@ Json StudioSession::dispatchImplCore(const Json& request) {
                 for(const auto& id:targets)if(lockedIds().contains(id)||hiddenIds().contains(id))throw std::runtime_error("Transform requires editable entity");
             }
             const std::string componentId=params.getStr("componentId");
-            if (componentId == scans::kSplatSceneDocumentKey) {
+            if (const auto* spec=mechanicsDoc::findSpec(componentId); spec || componentId==tx::kBodyKey) {
+                if (!sameDocumentScope(params["scope"],graphDocumentScope()))
+                    throw std::runtime_error("Map changed. Reload mechanic properties");
+                if (params.has("entityIds") && (!params["entityIds"].isArray() ||
+                    params["entityIds"].size()!=targets.size()))
+                    throw std::runtime_error("Malformed mechanic targets");
+                std::map<size_t,Json> changes;
+                std::set<int> seen;
+                const auto locked=lockedIds(), hidden=hiddenIds();
+                for (const auto& id : targets) {
+                    if (!id.starts_with("entity:") || locked.contains(id) || hidden.contains(id))
+                        throw std::runtime_error("Mechanics require editable map entities");
+                    const int index=indexFor(id);
+                    if (!seen.insert(index).second) throw std::runtime_error("Duplicate mechanic target");
+                    const auto& target=ws_.map.data.entities.at(size_t(index));
+                    const int type=ws_.project.rules.findType(target.type);
+                    if (type>=0 && ws_.project.rules.types[size_t(type)].collider)
+                        throw std::runtime_error("Requires a spawned ECS entity");
+                    auto extra=target.extra;
+                    const auto& original=extra["components"][componentId];
+                    if (componentId==tx::kBodyKey) {
+                        tx::BodyConfig config;
+                        if (!tx::readBodyConfig(original,config)) throw std::runtime_error("Missing or invalid TRANSMUTE body");
+                        const auto before = config;
+                        if (!tx::patchBodyConfig(values,config)) throw std::runtime_error("Check TRANSMUTE values and limits");
+                        if (config == before) continue;
+                        extra.member("components").set(tx::kBodyKey,tx::writeBodyConfig(config));
+                    } else {
+                        auto config=mechanicsDoc::editedConfig(*spec,original,values);
+                        if (config==mechanicsDoc::readConfig(*spec,original)) continue;
+                        extra.member("components").set(componentId,std::move(config));
+                    }
+                    changes.emplace(size_t(index),std::move(extra));
+                }
+                if (!changes.empty()) {
+                    ws_.map.beginEdit();
+                    for (auto& [index,extra] : changes)
+                        ws_.map.data.entities[index].extra=std::move(extra);
+                    ws_.map.touched();
+                }
+            } else if (componentId == scans::kSplatSceneDocumentKey) {
                 if (!sameDocumentScope(params["scope"], graphDocumentScope()))
                     throw std::runtime_error("Map changed. Reload scan properties.");
                 std::map<size_t, Json> updates;
@@ -6766,6 +6898,10 @@ Json StudioSession::dispatchImplCore(const Json& request) {
             if (entityId.empty()) throw std::runtime_error("Missing document entity ID");
             const std::string key = params.getStr("key");
             const Json& value = params["value"];
+            if (params.getStr("componentId") == tx::kBodyKey)
+                throw std::runtime_error("TRANSMUTE edits require scoped studio.setProperties");
+            if (mechanicsDoc::findSpec(params.getStr("componentId")))
+                throw std::runtime_error("Mechanic edits require scoped studio.setProperties");
             if (params.getStr("componentId") == scans::kSplatSceneDocumentKey)
                 throw std::runtime_error("Scan edits require scoped studio.setProperties");
             if(params.getStr("componentId")=="SpectraSource"){

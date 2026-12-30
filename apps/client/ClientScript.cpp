@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "engine/platform/android/StartupTrace.h"
+#endif
 // Lua for the client UI: one sandboxed Lua 5.4 state that RmlUi documents run their <script> and
 // onclick="..." code in, plus the tables scripts drive the client with:
 //   game.*     client: language, maps, match start / pause / menu, events (game.on in ui/lib/meta.lua)
@@ -28,6 +31,7 @@ extern "C" {
 #include "GameClient.h"
 #include "MatchFiles.h"
 #include "engine/net/online/OnlineLua.h"
+#include "engine/net/MatchTicket.h"
 #include "engine/game/InitialVars.h"
 #include "engine/services/Ads.h"
 #include "engine/services/ServicesLua.h"
@@ -655,11 +659,33 @@ void GameClient::runGameScript() {
         lua_pushcfunction(lua_, pulse::uiEventCall);
         lua_setglobal(lua_, "_aiversePulseEvent");
     }
+#ifdef __ANDROID__
+    platform::startup::trace().mark("ui_script");
+    lua_pushcclosure(lua_, [](lua_State* L) -> int {
+        auto& t = platform::startup::trace();
+        const int phase = int(luaL_checkinteger(L, 1));
+        const char* name = luaL_checkstring(L, 2);
+        // Only static UI document identifiers. No parameters or error text.
+        t.screen = t.token(name) ? name : "other";
+        static const char* phases[] = {"screen_load","screen_open","screen_ready","screen_error","screen_retry"};
+        if (phase >= 0 && phase < 5) {
+            t.awaitingRender = phase == 2;
+            t.awaitingPresent = false;
+            t.mark(phases[phase], int(luaL_optinteger(L, 3, 0)));
+        }
+        return 0;
+    }, 0);
+    lua_setglobal(lua_, "_aiverseStartup");
+#endif
     if (!ui::luaRunFile(lua_, readContent, "engine/ui/lib/meta.lua", &err)) std::fprintf(stderr, "[lua] %s\n", err.c_str());
     if (pulse_) {
         lua_pushnil(lua_);
         lua_setglobal(lua_, "_aiversePulseEvent");
     }
+#ifdef __ANDROID__
+    lua_pushnil(lua_);
+    lua_setglobal(lua_, "_aiverseStartup");
+#endif
     initScriptUi();   // ClientScriptUi.cpp: data model "script" for view scripts (before ui/main.lua: games may extend it)
     std::string text;
     if (platform::readContentFile("ui/main.lua", text) && !ui::luaRunString(lua_, text, "@ui/main.lua", &err))
@@ -679,9 +705,23 @@ void GameClient::openOnline() {
     } catch (const std::exception& e) { std::fprintf(stderr, "[online] %s\n", e.what()); }
     online_ = std::make_unique<online::OnlineHost>(cfg);
     online_->emit = [this](const char* name, const Json& e) { luaEmit(name, e); };
+    online_->lostBattle = [this]() -> uint64_t {
+        return battle_ && net_ && (net_->phase() == net::NetClient::Phase::Reconnecting ||
+                                   net_->recoveryProbeDue()) && net_->matchPayload()
+            ? net_->matchPayload()->matchId : 0;
+    };
     online_->joinBattle = [this](const std::string& ticket, const std::string& compat, std::string* why) {
         const auto& s = online_->client().session();
-        return joinBattle(ticket, s.display, compat, why);
+        const auto id = online_->lostBattle();
+        const auto seed = id && net_->inMatch() ? net_->match().seed : 0;
+        const auto hash = online_->recoveryHash;
+        auto snapshot = id && net_->session() ? net_->session()->checkpoint(online_->recoveryTick, hash) : nullptr;
+        const auto claims = net::ClientTicket::decode(ticket);
+        const bool managed = online_->managedLockstep;
+        if (!joinBattle(ticket, s.display, compat, why)) return false;
+        if (managed && claims && net_)
+            net_->enableRecovery(claims->claims.matchId, seed, hash, id == claims->claims.matchId ? snapshot : nullptr);
+        return true;
     };
     online_->matchSavePath = [this](const std::string& slot) {
         if (!MatchFiles::validName(slot)) return std::string();

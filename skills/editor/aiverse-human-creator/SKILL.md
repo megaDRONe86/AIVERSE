@@ -25,6 +25,23 @@ One document, two editors:
   `plugin:human-creator/creator` and `/appearance`; its `src/web` calls `invokeHuman` from `humanCreatorApi.ts`). After
   changing a `studio.human*` method, update the plugin, re-lock and release it (docs/vivid.md § Human Creator plugin).
 
+## Fitting imported body proportions
+
+In Character Creator > Body adjust `body.kneeLine`, `body.hipLine` and the
+width and depth fields for neck, thighs and calves. Inspect clothing in a
+standing pose. To fit by centimetres use `human_look_save` with
+`{"name":"Tailored","measurements":{"sourceCm":160,"heightCm":180,"kneeCm":52,"hipCm":98}}`.
+Supply the actual source stature. The knee and hip heights are floor distances
+for normalized reference lines, not circumference or inseam. Measurements
+apply after other fields. Verify the stored scales with `human_look_get`.
+Out-of-range proportions fail before writing the preset. Studio clients can
+send the same measurements alongside look to studio.humanAppearanceApply
+and studio.humanAppearanceSave. Read back the fitted look and verify its
+body scales before continuing edits with the new preview revision.
+To verify a saved fit, pass name and sourceCm to human_look_get or
+studio.humanAppearanceLoad. Compare the returned measurements to your
+target using the same source height, allowing 0.001 cm for rounding.
+
 ## Workflow (MCP)
 1. `human_schema` once: section ids, field `key`s (DNA paths), `min`/`max`, presets, 52 channel names,
    reference rig `nodes`, morph `targets`, head `vertices`. Never guess a key or a range.

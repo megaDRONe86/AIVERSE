@@ -45,7 +45,7 @@ EM_JS(void, aiverse_web_text_input, (int show, float x, float y, float w, float 
         };
         el.addEventListener('input', function (e) { if (!e.isComposing) flush(); });
         el.addEventListener('compositionend', flush);
-        el.addEventListener('blur', function () { if (R.active) { R.active = false; _aiverse_web_ended(); } });
+        el.addEventListener('blur', function () { if (R.active && !R.again) { R.active = false; _aiverse_web_ended(); } });
         var vv = window.visualViewport;
         var report = function () {
             var covered = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
@@ -62,7 +62,9 @@ EM_JS(void, aiverse_web_text_input, (int show, float x, float y, float w, float 
         s.left = (r.left + x) + 'px'; s.top = (r.top + y) + 'px';
         s.width = Math.max(1, w) + 'px'; s.height = Math.max(1, h) + 'px';
         R.active = true;
-        if (document.activeElement !== R.el) { R.el.focus({preventScroll: true}); R.sentinel(); }
+        // It has the focus already and is asked for again: Back on Android puts the keyboard away and leaves the focus, and only a new focus brings it back.
+        if (document.activeElement === R.el) { R.again = true; R.el.blur(); R.again = false; }
+        R.el.focus({preventScroll: true}); R.sentinel();
     } else if (!show && R.active) {
         R.active = false;
         R.el.blur();
@@ -656,6 +658,9 @@ bool createWebGLContext() {
     // is drawn offscreen and only the final composite reaches the canvas, so a 4x MSAA canvas smoothed no
     // 3D edge and cost GPU time on GPU-bound devices (PowerVR GE8320, Apple A16 on WebGL2).
     a.depth = EM_TRUE; a.antialias = EM_FALSE; a.alpha = EM_FALSE;
+    a.powerPreference = gfx::gpuPreference() == gfx::GpuPreference::LowPower ? EM_WEBGL_POWER_PREFERENCE_LOW_POWER
+                      : gfx::gpuPreference() == gfx::GpuPreference::System ? EM_WEBGL_POWER_PREFERENCE_DEFAULT
+                                                                           : EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
     g_ctx = emscripten_webgl_create_context(kCanvas, &a);
     if (g_ctx <= 0) { emscripten_log(EM_LOG_ERROR, "WebGL2 is not available"); return false; }
     emscripten_webgl_make_context_current(g_ctx);
@@ -664,6 +669,8 @@ bool createWebGLContext() {
     return true;
 }
 } // namespace
+
+void resolveContentRoot() { state().contentRoot = "/content"; }
 
 int run(const AppConfig& cfg, AppCallbacks cb) {
     auto& S = state();
@@ -674,7 +681,7 @@ int run(const AppConfig& cfg, AppCallbacks cb) {
         };
     }
     S.cfg = cfg; S.cb = std::move(cb);
-    S.contentRoot = "/content";
+    resolveContentRoot();
     S.userDir = "/user";
     // Phones and tablets are known before init, so the first quality defaults already use the mobile
     // tiers. A touch laptop has a fine primary pointer: it stays a desktop until its first touch event.
@@ -686,6 +693,7 @@ int run(const AppConfig& cfg, AppCallbacks cb) {
     aiverse_web_plugins_init();
     plugins::detail::setBackend(&g_pluginBackend);
 
+    resolveGpuPreference(cfg);
     g_wantWebGPU = wantWebGPU(cfg, urlGraphicsOverride());
     g_webGPUExplicit = webGPUAskedExplicitly(cfg, urlGraphicsOverride());
     if (!g_wantWebGPU && !createWebGLContext()) return 1;

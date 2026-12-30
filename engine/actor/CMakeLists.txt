@@ -35,13 +35,25 @@ endif()
 if(AIVERSE_BUILD_SERVER AND NOT EMSCRIPTEN)
     add_executable(aiverse_actor_server ../../apps/actor/server.cpp)
     target_link_libraries(aiverse_actor_server PRIVATE aiverse_authority)
+    if(TARGET aiversemcp AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+        add_custom_target(aiverse_authority_worker
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:aiverse_actor_server>" "$<TARGET_FILE_DIR:aiversemcp>/$<TARGET_FILE_NAME:aiverse_actor_server>"
+            DEPENDS aiverse_actor_server VERBATIM)
+        add_dependencies(aiversemcp aiverse_authority_worker)
+    endif()
+    if(AIVERSE_BUILD_TESTS AND Python3_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME authority_server_handoff COMMAND ${Python3_EXECUTABLE} -B
+            ${PROJECT_SOURCE_DIR}/tests/actor/authority_handoff.py $<TARGET_FILE:aiverse_actor_server> $<TARGET_FILE:aiverse_actor_transport_tests>)
+        set_tests_properties(authority_server_handoff PROPERTIES LABELS "World;PERSISTENCE;NETWORK" TIMEOUT 180)
+    endif()
 endif()
 # Actor projects run in the one game client (apps/client/main.cpp: game.json "module" "actor").
-if(TARGET aiverse_client AND AIVERSE_DESKTOP AND NOT AIVERSE_SCENE_CLIENT AND AIVERSE_GAME_WITH_ACTOR_SYSTEMS)
-    target_sources(aiverse_client PRIVATE ../../apps/actor/client.cpp)
-    target_link_libraries(aiverse_client PRIVATE AIVERSE::libraries)   # apps/actor/client.cpp uses library headers
-    target_compile_definitions(aiverse_client PRIVATE AIVERSE_CLIENT_ACTOR=1)
-    target_link_libraries(aiverse_client PRIVATE aiverse_authority aiverse_render2d aiverse_audio aiverse_fx AIVERSE::MotionWeave AIVERSE::View aiverse_roads_view)
+# Every platform: AIVERSE_CLIENT_TARGET is "main" (a shared library) on Android, aiverse_client elsewhere.
+if(AIVERSE_BUILD_CLIENT AND NOT AIVERSE_SCENE_CLIENT AND AIVERSE_GAME_WITH_ACTOR_SYSTEMS)
+    target_sources(${AIVERSE_CLIENT_TARGET} PRIVATE ../../apps/actor/client.cpp)
+    target_link_libraries(${AIVERSE_CLIENT_TARGET} PRIVATE AIVERSE::libraries)   # apps/actor/client.cpp uses library headers
+    target_compile_definitions(${AIVERSE_CLIENT_TARGET} PRIVATE AIVERSE_CLIENT_ACTOR=1)
+    target_link_libraries(${AIVERSE_CLIENT_TARGET} PRIVATE aiverse_authority aiverse_render2d aiverse_audio aiverse_fx AIVERSE::MotionWeave AIVERSE::View aiverse_roads_view)
 endif()
 if(AIVERSE_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_executable(aiverse_actor_transport_tests ../../tests/actor/transport.cpp)
