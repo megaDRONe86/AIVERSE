@@ -1,0 +1,220 @@
+{
+  "schema": 1,
+  "id": "ecs-planet-surface-lights",
+  "owner": "ecs",
+  "changed_paths": [
+    "apps/client/GameClientMatch.cpp",
+    "apps/client/Lobby.cpp",
+    "apps/editor/core/LightBakeCapture.h",
+    "apps/editor/core/WorldInspect.cpp",
+    "apps/headless/main.cpp",
+    "apps/studio-native/CMakeLists.txt",
+    "apps/studio-native/StudioAuthoredLights.h",
+    "apps/studio-native/tests/StudioAuthoredLightsTests.cpp",
+    "docs/agents/feature-policy.json",
+    "docs/planets.md",
+    "engine/compute/ComputeTwinCatalog.h",
+    "engine/game/Combat.cpp",
+    "engine/game/DirectControl.cpp",
+    "engine/game/Encounters.cpp",
+    "engine/game/Fidelity.cpp",
+    "engine/game/GameCore.cpp",
+    "engine/game/GameState.h",
+    "engine/game/PlanetSurfaceState.h",
+    "engine/game/Planets.cpp",
+    "engine/game/ProjectilePrograms.cpp",
+    "engine/game/Save.cpp",
+    "engine/game/ScriptApi.cpp",
+    "engine/game/Units.cpp",
+    "engine/game/Vision.cpp",
+    "engine/view/game/GameLights.cpp",
+    "engine/view/game/GameLights.h",
+    "engine/view/game/GameLightsData.cpp",
+    "engine/view/game/GameView.cpp",
+    "libraries/include/aiverselib/world/CrowdGameCoreSurface.h",
+    "libraries/include/aiverselib/world/GranularGameCorePlanetSoil.h",
+    "libraries/include/aiverselib/world/NereidPlanetBankErosion.h",
+    "libraries/include/aiverselib/world/NereidPlanetSedimentTransport.h",
+    "libraries/include/aiverselib/world/WorldProcessesNativeModule.h",
+    "libraries/include/aiverselib/world/WorldProcessesPlanetBankPipeline.h",
+    "libraries/include/aiverselib/world/WorldProcessesPlanetForestPipeline.h",
+    "libraries/include/aiverselib/world/WorldProcessesPlanetPhysicsHost.h",
+    "skills/visuals/aiverse-lighting/SKILL.md",
+    "skills/world/aiverse-planets/SKILL.md",
+    "tests/ecs_library_surface_access_test.cpp",
+    "tests/tests_view.cpp",
+    "tests/world_processes_gamecore_native_test.cpp"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": true,
+    "visible": false,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "World planet resource and presentation Light component integrated.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Existing grid and spatial hash share immutable geometry. ECS audit passed.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "planetSurfaceState and parseLightWorld are covered by native compilation and component checks.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "Updated aiverse-lighting and aiverse-planets guidance.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "mcp": {
+      "status": "pass",
+      "note": "Live Mac Studio link exercised lightbake_get, lightbake_set, lightbake_bake and lightbake_status, restored missing UVs and verified saved results after reopen. Separate scene entity and planet forest MCP fixtures verified edits and persistence.",
+      "evidence": [
+        "docs/evidence/studio-first-bake-96cdb65d2d.json",
+        "docs/agent-handoffs/studio-first-bake-510.md"
+      ]
+    },
+    "studio": {
+      "status": "pass",
+      "note": "Studio authored lights and Studio session tests passed.",
+      "evidence": [
+        "docs/agent-handoffs/510-combined-wave19.md",
+        "docs/evidence/combined-510-68ef07ad93.json"
+      ]
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "Internal data ownership migration. No new graph or widget.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "pass",
+      "note": "Native persistence, planetary cave save and rollback and GameCore replay passed.",
+      "evidence": [
+        "docs/agent-handoffs/510-combined-wave19.md",
+        "docs/evidence/combined-510-68ef07ad93.json"
+      ]
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "Internal data ownership migration. No new graph or widget.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "pass",
+      "note": "macOS arm64 -O2 CPU migration paths only. Five processes, median 1.184 ms for 100000 bind/read pairs and 3.76 us per 4096-light traversal, zero ordinary operator new calls in both steady loops. Import median 1.075 ms, 67 new calls. Peak RSS 14893056 bytes. No GPU work in these APIs. Excludes rendering and geometry construction.",
+      "evidence": [
+        "docs/evidence/cpu-budget-510-4756de8.json"
+      ]
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Mac native and Studio MCP plus Windows and Linux passed surface registration, ECS persistence, planetary authority and Studio authored lights. Does not measure visual fidelity. Windows arena.json headless failed separately.",
+      "evidence": [
+        "docs/evidence/desktop-components-8be861b634.json",
+        "docs/agent-handoffs/qa-wave-two-510.md",
+        "docs/evidence/desktop-mac-7205462b16.json"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "Uses the existing World, editor core and game view.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "headless": {
+      "status": "pass",
+      "note": "Native Studio projection and bake adapter tested without a display.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "examples": {
+      "status": "pass",
+      "note": "Resource access and light component examples in native fixtures.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Focused native projection and bake passed. Full AVS5 and rollback integration pending.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Stage log records tests, paths and outstanding acceptance.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "Resource ownership and migration documented in docs/planets.md.",
+      "evidence": [
+        "docs/evidence/ecs-planet-light-92df398a3c.json",
+        "docs/agent-handoffs/ecs-planet-surface-lights.md"
+      ]
+    },
+    "publishing": {
+      "status": "pass",
+      "note": "RU/EN publication materials verified locally. Deployment pending. Internal data migration with no visual change. The ECS entry explains saves, rollback and shared authored lights. No visual demo required.",
+      "evidence": [
+        "docs/devlog/entries/2026-12-20-ecs-planet-surface-lights.json",
+        "docs/evidence/studio-first-bake-96cdb65d2d.json"
+      ]
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-lighting",
+      "aiverse-planets"
+    ],
+    "mcp_tools": [
+      "lightbake_get",
+      "lightbake_set",
+      "lightbake_bake",
+      "lightbake_status"
+    ],
+    "studio_panels": [
+      "lightbake"
+    ],
+    "studio_methods": [
+      "studio.lightBakeJob",
+      "studio.lightBakeDisplay"
+    ]
+  },
+  "test_reports": [
+    "docs/evidence/qa3-combined-66098cc11b.json",
+    "docs/evidence/cpu-budget-510-4756de8.json",
+    "docs/evidence/studio-first-bake-96cdb65d2d.json",
+    "docs/evidence/desktop-components-8be861b634.json",
+    "docs/evidence/desktop-mac-7205462b16.json"
+  ]
+}

@@ -83,6 +83,10 @@ inline constexpr AppearanceField appearanceFields[]={
  {"body.hips","Hip width",.8f,1.2f,1},{"body.head","Head scale",.85f,1.15f,1},
  {"body.chestDepth","Chest depth",.85f,1.15f,1},{"body.waistDepth","Waist depth",.85f,1.15f,1},
  {"body.hipDepth","Hip depth",.85f,1.15f,1},
+ {"body.kneeLine","Knee height ratio",.85f,1.15f,1},{"body.hipLine","Hip height ratio",.9f,1.1f,1},
+ {"body.neck","Neck width",.85f,1.15f,1},{"body.neckDepth","Neck depth",.85f,1.15f,1},
+ {"body.thighs","Thigh width",.85f,1.15f,1},{"body.thighDepth","Thigh depth",.85f,1.15f,1},
+ {"body.calves","Calf width",.85f,1.15f,1},{"body.calfDepth","Calf depth",.85f,1.15f,1},
  {"body.legs","Leg length",.85f,1.15f,1},{"body.torso","Torso length",.85f,1.15f,1},
  // Makeup / detail layers: UV-space ellipses on the skin texture (centre U of
  // the face, then per-layer centre V and size), aligned once per model.
@@ -151,6 +155,32 @@ struct HumanAppearance {
   auto list=Json::array();for(const auto& f:appearanceFields){auto j=Json::object();j.set("key",Json::string(f.key));j.set("label",Json::string(f.label));j.set("min",Json::number(double(f.min),6));j.set("max",Json::number(double(f.max),6));j.set("initial",Json::number(double(f.initial),6));list.push(std::move(j));}return list;
  }
 };
+// Distances above the floor on the reference Y-up model, in centimetres.
+struct HumanBodyMeasurements {
+ float sourceCm, heightCm, kneeCm, hipCm;
+ static HumanBodyMeasurements fromJson(const Json& m) {
+  auto cm = [&](const char* key) {
+   if (!m.isObject() || m.size()!=4 || !m[key].isNumber())
+    throw std::invalid_argument("Expected four body measurements in cm");
+   return float(m[key].toDouble());
+  };
+  return {cm("sourceCm"),cm("heightCm"),cm("kneeCm"),cm("hipCm")};
+ }
+};
+HumanBodyMeasurements measureHumanBody(const HumanAppearance&, float sourceCm);
+void fitHumanBody(HumanAppearance&, HumanBodyMeasurements);
+// Resolve a saved profile against the requested model height. Never persist
+// these derived values: the same profile can be applied to another model.
+inline Json humanLookMeasurements(const Json& look, const Json& sourceCm) {
+ if(!sourceCm.isNumber()) throw std::invalid_argument("Expected numeric sourceCm");
+ const auto m=measureHumanBody(HumanAppearance::fromJson(look),float(sourceCm.toDouble()));
+ auto result=Json::object();
+ result.set("sourceCm",Json::number(double(m.sourceCm),6));
+ result.set("heightCm",Json::number(double(m.heightCm),6));
+ result.set("kneeCm",Json::number(double(m.kneeCm),6));
+ result.set("hipCm",Json::number(double(m.hipCm),6));
+ return result;
+}
 // Apply once to a fresh unpublished model. Does not change textures, geometry or gameplay.
 void applyHumanAppearance(render::Model&,const HumanAppearance&);
 // Post-animation presentation deformation. Upright Y-up full body only; all garment

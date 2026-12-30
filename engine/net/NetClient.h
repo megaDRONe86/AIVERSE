@@ -64,6 +64,11 @@ public:
     std::vector<NetEvent> takeEvents();
 
     Phase phase() const { return phase_; }
+    // A quiet managed relay warrants a ticket poll, never a speculative disconnect.
+    bool recoveryProbeDue() const {
+        return recoveryId_ && session_ && phase_ == Phase::Online &&
+               now_ >= lastMessage_ && now_ - lastMessage_ >= 1200;
+    }
     uint32_t clientId() const { return clientId_; }
     uint64_t reconnectToken() const { return reconnectToken_; }   // keep it to resume after a drop
     // Prefer transport timing. Browser WebSockets expose only application-level ping replies.
@@ -103,6 +108,9 @@ public:
     // from match().map with simConfig(), and must outlive the attachment: destroy the NetClient
     // or call leaveMatch() before destroying the Simulation.
     void attach(Simulation& sim);
+    void enableRecovery(uint64_t id, uint64_t seed, uint64_t hash, std::shared_ptr<const SimSnapshot> snapshot) {
+        recoveryId_ = id; recoverySeed_ = seed; recoveryHash_ = hash; recovery_ = std::move(snapshot);
+    }
     int advance(double seconds);
     void leaveMatch();                               // also detaches
     RollbackSession* session() { return session_.get(); }
@@ -168,13 +176,15 @@ private:
     std::deque<NetEvent> events_;
 
     std::optional<MatchStartMsg> match_;
+    uint64_t recoveryId_ = 0, recoverySeed_ = 0, recoveryHash_ = 0;
+    std::shared_ptr<const SimSnapshot> recovery_;
     bool pendingMatch_ = false;
     std::vector<TickBatchMsg> early_;               // confirmed input that arrived before attach()
     ClockRateMsg earlyRate_; bool haveEarlyRate_ = false;   // Msg::ClockRateSet before attach()
     Simulation* sim_ = nullptr;
     std::unique_ptr<RollbackSession> session_;
     bool resultSent_ = false;
-    uint64_t now_ = 0, lastPing_ = 0;
+    uint64_t now_ = 0, lastPing_ = 0, lastMessage_ = 0;
     uint32_t pongRttMs_ = 0;
     bool pingPending_ = false;
     std::optional<MatchPayloadMsg> payload_;

@@ -2,6 +2,7 @@
 // Runtime physics scene for authoritative hosts: bodies come and go at run time behind stable
 // handles. Independent of World (fixed JSON manifest + save/restore). Float state, one owner thread.
 #include "engine/data/Json.h"
+#include "MeshImpactLimit.h"
 #include "engine/physics/PhysicsComponents.h"
 #include <deque>
 #include <map>
@@ -40,7 +41,7 @@ struct BodyDesc {
     b3Vec3 size{1, 1, 1};              // box: full extents
     float radius = 0.5f;               // sphere / capsule
     float halfHeight = 0.5f;           // capsule: half distance between the cap centres (along local Y)
-    std::vector<b3Vec3> vertices;      // mesh (static only), local space
+    std::vector<b3Vec3> vertices;      // mesh (dynamic requires explicit mass and inertia), local space
     std::vector<int32_t> indices;      // mesh: 3 per triangle, counter-clockwise seen from outside
     b3Vec3 position{0, 0, 0};
     b3Quat rotation = b3Quat_identity;
@@ -48,9 +49,16 @@ struct BodyDesc {
     float density = 1000, friction = 0.5f, restitution = 0;
     float linearDamping = 0.05f, angularDamping = 0.05f, gravityScale = 1;
     bool sleep = true, bullet = false, sensor = false;
+    bool hitEvents = false;            // report blows in Scene::hits(); never changes the motion
     uint64_t category = 0;             // 0: by motion (kCategoryStatic/Dynamic/Kinematic, kCategorySensor)
     uint64_t mask = ~0ull;
     uint32_t userData = 0;
+    float meshMass=0, meshInertia=0; // kg, isotropic kg m² about the local origin
+    bool meshCCD = false; // sweep triangles when enabled on both meshes
+    bool meshPairs = false; // both surfaces must enable triangle pair contacts
+    bool exactMesh = false; // reject degenerates and keep distinct vertices, including close seams
+    int meshImpactLimit=kDefaultMeshImpactLimit;
+    MeshImpactPolicy meshImpactPolicy=MeshImpactPolicy::Hold;
 };
 
 struct SceneConfig {
@@ -61,7 +69,18 @@ struct SceneConfig {
     uint32_t maxBodies = 16384;        // 1..65535
 };
 
+// One record per resolved mesh impact, including repeated hits of the same pair.
+struct MeshImpact {
+    BodyHandle a,b;
+    b3Vec3 point,normal,impulse; // normal A -> B, impulse applied to B
+    float fraction;              // absolute fraction of the current tick
+    MeshImpactPolicy exhaustedA=MeshImpactPolicy::None,exhaustedB=MeshImpactPolicy::None;
+};
 struct ContactEvent { BodyHandle a = kNoBody, b = kNoBody; b3Vec3 point{0, 0, 0}, normal{0, 0, 0}; }; // normal a -> b
+// A blow of this tick between bodies of which one asked for hitEvents: `speed` is how fast the surfaces met, m/s.
+struct HitEvent { BodyHandle a = kNoBody, b = kNoBody; b3Vec3 point{0, 0, 0}, normal{0, 0, 0}; float speed = 0; }; // normal a -> b
+// A touching point of a body: the other body, the push on this body and how fast its surface slides over the other one.
+struct TouchPoint { BodyHandle other = kNoBody; b3Vec3 point{0, 0, 0}, normal{0, 0, 0}, slip{0, 0, 0}; float force = 0; }; // normal: into this body
 struct SensorEvent { BodyHandle sensor = kNoBody, visitor = kNoBody; bool begin = true; };
 struct MoveEvent { BodyHandle body = kNoBody; bool fellAsleep = false; };
 struct RayHit { BodyHandle body = kNoBody; b3Vec3 point{0, 0, 0}, normal{0, 0, 0}; float fraction = 1; };
@@ -78,6 +97,16 @@ struct SceneBody {
     std::string name;
 };
 
+// Triangle-mesh CCD bookkeeping for one body: a component on its Scene entity, present only when the
+// body enabled meshPairs and meshCCD. For CCD, preserve the first pre-edit shape through multiple recooks.
+struct MeshSweepState {
+    std::vector<b3Vec3> vertices, previous, deferred;
+    std::vector<int32_t> indices;
+    b3WorldTransform start{};
+    int meshImpactLimit=0;
+    MeshImpactPolicy meshImpactPolicy=MeshImpactPolicy::None;
+};
+
 class Scene {
 public:
     enum class Load { All, StaticOnly };
@@ -86,7 +115,7 @@ public:
     Scene(const Scene&) = delete;
     Scene& operator=(const Scene&) = delete;
 
-    // JSON scenes in the docs/physics.md format (+ "mesh" shape for static bodies). Throws JsonError
+    // JSON scenes in the docs/physics.md format (dynamic meshes require mass and inertia). Throws JsonError
     // with a readable message. StaticOnly keeps static bodies (and skips joints): the client copy
     // for prediction collisions.
     static SceneConfig config(const Json& scene, int workers = 1);
@@ -95,9 +124,11 @@ public:
     void load(const Json& scene, Load load = Load::All); // adds bodies; JSON ids resolve with find()
     BodyHandle find(const std::string& id) const;
 
-    // Returns kNoBody for an invalid description (non-finite, out of range, mesh not static) or when
+    // Returns kNoBody for an invalid description (non-finite, out of range, invalid mesh motion) or when
     // maxBodies are alive. Never throws.
     BodyHandle create(const BodyDesc& desc);
+    // Scene owner only, between steps. Preserves handle, filters, pose and material.
+    bool replaceMesh(BodyHandle h, const std::vector<b3Vec3>& vertices, const std::vector<int32_t>& indices);
     bool destroy(BodyHandle h);
     bool valid(BodyHandle h) const;
     size_t bodyCount() const { return ecs_.countExisting<SceneBody>(); }
@@ -126,11 +157,20 @@ public:
     // One fixed tick (1 / tickRate, substeps). Events below are copied and stay valid until the next step.
     void setAccessAudit(WorldAccessAudit* audit){ecs_.setAccessAudit(audit);}
     static SystemAccess stepAccess(){
-        return SystemAccess::named("physics.scene.step").read<SceneBody>()
+        return SystemAccess::named("physics.scene.step").read<SceneBody>().write<MeshSweepState>()
             .writeResource<Box3DBackend>().hasOrderedEffects().stage("physics");
     }
     void step();
+    // Between steps. Zero from the getter means no dynamic CCD mesh.
+    bool setMeshImpactLimit(BodyHandle h,int limit);
+    int meshImpactLimit(BodyHandle h) const;
+    bool setMeshImpactPolicy(BodyHandle h,MeshImpactPolicy policy);
+    MeshImpactPolicy meshImpactPolicy(BodyHandle h) const;
+    const std::vector<MeshImpact>& meshImpacts() const { return meshImpacts_; }
     const std::vector<ContactEvent>& contactBegins() const { return contactBegins_; }
+    const std::vector<HitEvent>& hits() const { return hits_; }
+    // Points where the body touches others and is pushed by them, at most `limit`. Between steps.
+    void touches(BodyHandle h, std::vector<TouchPoint>& out, size_t limit = 16) const;
     // Sensor begin / end per (sensor, visitor). Destroying either body ends its overlaps: the end events come
     // with the next step(), first in the list, with the dead handle (compare, do not query it).
     const std::vector<SensorEvent>& sensorEvents() const { return sensorEvents_; }
@@ -164,7 +204,33 @@ public:
     const aiverse::World& ecs() const { return ecs_; }
     Entity entity(BodyHandle h) const;
 
+    // Runtime-only native joint at the current relative pose. Scene::release
+    // retires incident joint entities when Box3D removes either endpoint.
+    Entity attachFixed(BodyHandle a, BodyHandle b) {
+        if (a == b || !valid(a) || !valid(b) || motion(b) != Motion::Dynamic) return {};
+        auto def = b3DefaultWeldJointDef();
+        def.base.bodyIdA = native(a);
+        def.base.bodyIdB = native(b);
+        def.base.localFrameA = b3InvMulWorldTransforms(b3Body_GetTransform(def.base.bodyIdA),
+                                                      b3Body_GetTransform(def.base.bodyIdB));
+        def.base.localFrameB = b3Transform_identity;
+        const auto id = b3CreateWeldJoint(world(),&def);
+        if (!b3Joint_IsValid(id)) return {};
+        const auto e = ecs_.create();
+        ecs_.add<Joint>(e,entity(a),entity(b));
+        ecs_.add<RuntimeWeld>(e,RuntimeWeld{id});
+        return e;
+    }
+    bool releaseFixed(Entity e) {
+        const auto* weld = ecs_.tryGetConst<RuntimeWeld>(e);
+        if (!weld) return false;
+        if (b3Joint_IsValid(weld->id)) b3DestroyJoint(weld->id,true);
+        ecs_.destroy(e);
+        return true;
+    }
+
 private:
+    struct RuntimeWeld { b3JointId id{}; };
     // Wire handle generations and native mesh lifetime only.
     struct Slot {
         Entity entity{};
@@ -177,6 +243,9 @@ private:
     bool acceptShape(b3ShapeId shape, const QueryFilter& filter) const;
     std::vector<BodyHandle> overlap(b3Vec3 origin, const b3Vec3* points, int count, float radius, const QueryFilter& filter) const;
     void release(Slot& s);
+    void finishMeshSweeps(const std::vector<b3WorldTransform*>& traces,
+                          const std::vector<b3CurveSample*>& curves,
+                          const std::vector<b3WorldTransform>& starts,int intervals);
 
     uint32_t maxBodies_;
     aiverse::World ecs_;
@@ -184,6 +253,8 @@ private:
     std::deque<uint32_t> free_;
     std::map<std::string, BodyHandle> names_;
     std::vector<ContactEvent> contactBegins_;
+    std::vector<HitEvent> hits_;
+    std::vector<MeshImpact> meshImpacts_;
     std::vector<SensorEvent> sensorEvents_;
     std::vector<MoveEvent> moved_;
     // Live sensor overlaps (sensor, visitor): destroy() ends them itself (Box3D drops destroyed shapes'

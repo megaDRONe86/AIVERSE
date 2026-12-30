@@ -1,6 +1,7 @@
 // Tests for battle networking (docs/battle-net.md): crypto + tickets, the secure UDP transport over
 // the simulated mobile network (loss, jitter, NAT rebinding, replays), hero input, hosted battles
 // (allocation, seating, payload, results consensus, desync, suspend/resume) and the control plane.
+#include "engine/platform/TemplatesDir.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -357,6 +358,147 @@ TEST(hosted_allocation_validation_and_admission) {
     CHECK(refused);
 }
 
+TEST(hosted_restore_confirms_only_the_input_delay_prefix) {
+    for (uint32_t delay : {1u, 5u}) {
+        net::ServerConfig cfg;
+        cfg.udpPort = cfg.wsPort = 0;
+        cfg.log = false;
+        cfg.hostedOnly = true;
+        net::Server srv(cfg);
+        auto match = allocation(83);
+        match.seed = 123;
+        match.settings.inputDelay = delay;
+        match.settings.rollbackWindow = 0;
+        match.settings.lagToleranceMs = 500;
+        auto& restore = match.restore.emplace(net::MatchAllocation::Checkpoint{});
+        restore.seed = match.seed;
+        restore.compat = match.compatKey;
+        restore.tick = 60;
+        restore.hash = 111;
+        CHECK(srv.allocateMatch(match));
+        std::unique_ptr<net::Conn> peers[2];
+        for (int i = 0; i < 2; ++i) {
+            auto [peer, endpoint] = net::makeLoopbackPair();
+            srv.addSecureConnection(std::move(endpoint), claims(83, i ? "u2" : "u1", uint8_t(i+1)));
+            net::HelloMsg hello;
+            hello.gameId = "g";
+            hello.name = i ? "B" : "A";
+            peer->send(net::encode(hello));
+            peers[i] = std::move(peer);
+        }
+        uint64_t now = 0;
+        auto expect = [&](uint32_t tick) {
+            for (auto end = now + 100; now < end; now += 10) {
+                for (auto& peer : peers) {
+                    peer->update(now);
+                    net::Bytes message;
+                    while (peer->recv(message)) {}
+                }
+                srv.update(now);
+            }
+            const auto rooms = srv.hostedMatches();
+            CHECK(rooms.size() == 1 && rooms[0].tick == tick);
+        };
+        net::InputFrameMsg first;
+        first.tick = restore.tick + delay;
+        expect(first.tick);
+        peers[0]->send(net::encode(first));
+        expect(first.tick); // waiting for the second peer
+        peers[1]->send(net::encode(first));
+        expect(first.tick + 1);
+    }
+}
+
+TEST(hosted_recovery_needs_both_checksums_even_after_timeout) {
+    net::ServerConfig cfg;
+    cfg.udpPort = cfg.wsPort = 0;
+    cfg.log = false;
+    cfg.hostedOnly = true;
+    net::Server srv(cfg);
+    auto match = allocation(82);
+    match.seed = 123;
+    std::string err;
+    CHECK(srv.allocateMatch(match, &err));
+    std::unique_ptr<net::Conn> peers[2];
+    for (int i = 0; i < 2; ++i) {
+        auto [peer, endpoint] = net::makeLoopbackPair();
+        srv.addSecureConnection(std::move(endpoint), claims(82, i ? "u2" : "u1", uint8_t(i+1)));
+        net::HelloMsg hello;
+        hello.gameId = "g";
+        hello.name = i ? "B" : "A";
+        peer->send(net::encode(hello));
+        peers[i] = std::move(peer);
+    }
+    uint64_t now = 0;
+    auto pump = [&](uint64_t duration) {
+        for (auto end = now + duration; now < end; now += 10) {
+            for (auto& p : peers) {
+                p->update(now);
+                net::Bytes message;
+                while (p->recv(message)) {}
+            }
+            srv.update(now);
+        }
+    };
+    pump(3000);
+    for (auto& p : peers) p->send(net::encode(net::ChecksumMsg{20, 111}));
+    pump(100);
+    auto cp = srv.hostedCheckpoint(82);
+    CHECK(cp && cp->tick == 20 && cp->hash == 111);
+    peers[0]->send(net::encode(net::ChecksumMsg{40, 222}));
+    pump(11000);
+    auto matches = srv.hostedMatches();
+    CHECK(matches.size() == 1 && matches[0].tick > 240);
+    cp = srv.hostedCheckpoint(82);
+    CHECK(cp && cp->tick == 20 && cp->hash == 111);
+    for (auto& p : peers) p->send(net::encode(net::ChecksumMsg{260, 333}));
+    pump(100);
+    cp = srv.hostedCheckpoint(82);
+    CHECK(cp && cp->tick == 260 && cp->hash == 333);
+}
+
+TEST(hosted_lease_expires_while_a_player_is_disconnected) {
+    net::ServerConfig cfg;
+    cfg.udpPort = cfg.wsPort = 0;
+    cfg.log = false;
+    cfg.hostedOnly = true;
+    net::Server srv(cfg);
+    CHECK(srv.allocateMatch(allocation(84)));
+    std::unique_ptr<net::Conn> peers[2];
+    for (int i = 0; i < 2; ++i) {
+        auto [peer, endpoint] = net::makeLoopbackPair();
+        srv.addSecureConnection(std::move(endpoint), claims(84, i ? "u2" : "u1", uint8_t(i+1)));
+        net::HelloMsg hello;
+        hello.gameId = "g";
+        hello.name = i ? "B" : "A";
+        peer->send(net::encode(hello));
+        peers[i] = std::move(peer);
+    }
+    uint64_t now = 0;
+    auto pump = [&](uint64_t duration) {
+        for (auto end = now + duration; now < end; now += 10) {
+            for (auto& p : peers) {
+                p->update(now);
+                net::Bytes message;
+                while (p->recv(message)) {}
+            }
+            srv.update(now);
+        }
+    };
+    pump(3000);
+    auto matches = srv.hostedMatches();
+    CHECK(matches.size() == 1 && matches[0].phase == 1 && matches[0].joined == 2);
+    peers[0]->close();
+    pump(100);
+    matches = srv.hostedMatches();
+    CHECK(matches.size() == 1 && matches[0].phase == 1);   // the server keeps the seat for a reconnect
+    srv.expireHostedLease(84);
+    pump(100);
+    CHECK(peers[1]->state() == net::ConnState::Closed);
+    CHECK(srv.takeReports().empty());
+    for (auto& m : srv.hostedMatches()) CHECK(m.phase == 2);
+}
+
 TEST(hosted_battles_on_a_bad_mobile_link) {
     battle::BattleLoadConfig cfg;
     cfg.matches = 3; cfg.playersPerMatch = 2; cfg.seconds = 15;
@@ -410,7 +552,7 @@ static std::string duelMap() {
 
 TEST(hosted_rts_topdown_battle_agrees_on_the_outcome) {
     battle::UnitBattleOptions o;
-    o.project = std::string(AIVERSE_TEMPLATES_DIR) + "/topdown_arena";
+    o.project = aiverse::platform::templatesDir(AIVERSE_SOURCE_DIR) + "/topdown_arena";
     o.mapJson = duelMap();
     o.rulesPatch = R"({"victory": "noUnits", "fogOfWar": {"mode": "off"}, "topDown": {"respawn": 0},
                       "types": {"drone": {"health": {"max": 220, "regen": 0}}}})";
@@ -432,7 +574,7 @@ TEST(hosted_rts_topdown_battle_agrees_on_the_outcome) {
 
 TEST(rts_outcome_freezes_at_the_result_tick) {
     battle::UnitBattleOptions o;
-    o.project = std::string(AIVERSE_TEMPLATES_DIR) + "/topdown_arena";
+    o.project = aiverse::platform::templatesDir(AIVERSE_SOURCE_DIR) + "/topdown_arena";
     o.mapJson = duelMap();
     o.rulesPatch = R"({"victory": "noUnits", "topDown": {"respawn": 0}, "types": {"drone": {"health": {"max": 120, "regen": 0}}}})";
     auto g = battle::unitBattleGame(o);

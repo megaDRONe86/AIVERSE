@@ -14,17 +14,19 @@ from pathlib import Path
 
 # Stable, already-implemented families; expand this as new universal authoring areas land.
 REQUIRED = {
-    "ui_sprites": ("ui_sprites_preview", "ui_sprites_create"),
+    "ui_sprites": ("object_deformation_preview", "sprite_deformation_preview", "ui_sprites_preview", "ui_sprites_create"),
     "macro": ("macro_material_templates", "macro_surface_validate", "macro_surface_save", "texture_graph_get", "texture_graph_bake_set", "texture_graph_material_variant", "material_apply"),
     "core": ("open_game", "map_validate"),
     "actor_map": ("actor_get", "actor_set"),
+    "transmute": ("transmute_get", "transmute_set"),
+    "mechanics": ("mechanic_list", "mechanic_get", "mechanic_set"),
     "scene": ("scene_entity_list", "scene_component_set"),
     "camera": ("lens_scene_get", "lens_camera_set"),
     "animation": ("animation_graph_list", "animation_graph_set"),
     # Motion Director (4.1.0, CMake AIVERSE_MOTION_DIRECTOR, default ON); an OFF build fails this family by design.
     "motion_director": ("motion_list", "motion_create", "motion_get", "motion_set", "motion_validate", "motion_providers",
                         "motion_sample", "motion_generate", "motion_retarget"),
-    "terrain": ("terrain_season_get", "terrain_season_set", "terrain_sculpt", "terrain_material", "terraweave_meadow_get", "terraweave_meadow_set"),
+    "terrain": ("terrain_season_get", "terrain_season_set", "terraweave_photo_preview", "terraweave_photo_import", "terrain_sculpt", "terrain_material", "terraweave_meadow_get", "terraweave_meadow_set"),
     "planet_forest": ("planet_forest_get", "planet_forest_set", "planet_forest_plant", "planet_forest_move", "planet_forest_remove"),
     "lighting": ("light_list", "scene_light_create", "lightbake_get", "lightbake_set", "lightbake_bake", "lightbake_status"),
     "physis": ("physis_get", "physis_set"),
@@ -35,7 +37,7 @@ REQUIRED = {
     "online": ("online_project_get", "online_project_set", "online_server_config_set", "online_server_config_get"),
     "mods": ("mods_policy_get", "mods_policy_set", "mods_resolve", "mods_preview_file", "mods_new", "mods_manifest_update"),
     "difficulty": ("balance_curve_catalog", "balance_curve_evaluate", "balance_curve_trial", "balance_curve_get", "balance_curve_preview", "balance_curve_set", "balance_curve_study", "balance_curve_experiment"),
-    "playtest": ("playtest_run", "playtest_report_get"),
+    "playtest": ("playtest_run", "playtest_report_get", "map_softlock_check"),
     "timetravel": ("timetravel_open", "timetravel_status", "timetravel_seek", "timetravel_state", "timetravel_commands", "timetravel_find_divergence",
                    "timetravel_trace_write", "timetravel_trace_compare", "timetravel_restore_check", "timetravel_close"),
     "liqua": ("liqua_presets", "liqua_list", "liqua_get", "liqua_set", "liqua_delete", "liqua_preview"),

@@ -4,6 +4,46 @@ Status: DESIGN / staged implementation; created 2026-11-19.
 Owner / branch: VIVID agent, `feature/vivid-digital-humans`.
 Handoff log: [docs/agent-handoffs/vivid.md](agent-handoffs/vivid.md).
 
+## Imported body measurements (5.1.0, Humanoit roadmap stage 1)
+
+Use Character Creator > Body with a full-height Y-up model. The Studio plugin
+reads the existing appearance schema. The knee and hip sliders reshape the
+vertical profile while keeping the floor, upper chest and crown fixed.
+Neck, thigh and calf width and depth sliders adjust the existing smooth
+height bands. These controls affect all garment skeletons at the same height.
+They are presentation only. Large values can also affect arms beside the torso.
+Old v1 looks omit these controls and default to neutral (1).
+
+Use `vivid::fitHumanBody(look, {160,180,52,98})` to fit a 160 cm base to
+180 cm stature, 52 cm knee height and 98 cm hip height. All dimensions start
+at the floor. `vivid::measureHumanBody(look,160)` returns the fitted reference
+heights. The reference lines start at 28% and 52% of the source bounds and
+follow the same warp as the rig. They are design guides, not detected joints.
+Keep the source upright and exclude props that extend the bounds. Fitting
+preserves existing leg and torso scales, and replaces height and line ratios.
+A rejected fit leaves the original look intact.
+
+For Studio preview pass an optional `measurements` object alongside `look`
+to `studio.humanAppearanceApply`. Use the same input with
+`studio.humanAppearanceSave` or save the returned fitted look directly.
+For example, `{"sourceCm":160,"heightCm":180,"kneeCm":52,"hipCm":98}`
+uses the same validation as `human_look_save`. Presets store fitted values.
+Invalid input leaves the preview revision and existing preset unchanged.
+Use `{"name":"Tailored","sourceCm":160}` with `studio.humanAppearanceLoad`
+or `human_look_get` to include the derived `measurements` object. The source
+height must be positive and at most 1000 cm. Omitting it keeps the original
+response. Changing it rescales the reported heights without changing the preset.
+
+The first stage uses AIVERSE's existing body field, serialization, renderer
+and editor. It includes no Humanoit code, models or other third-party assets.
+Marker sculpting, hair painting, sewing patterns and export remain separate
+work under this roadmap item. Review the upstream component and asset licenses
+before any reuse.
+
+GPU-TWIN: exempt — constant-size conversion of three authoring landmarks.
+SIMD: exempt — the authoring conversion has no bulk data loop. New bands use
+the existing joint presentation pass.
+
 ## Layers and the Human Creator facade
 
 VIVID stays one engine subsystem (`engine/character/vivid`), split into four layers. A layer includes only its

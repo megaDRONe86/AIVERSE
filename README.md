@@ -6,14 +6,14 @@
 </p>
 
 <p align="center">
-  <img alt="Release 4.2.0" src="https://img.shields.io/badge/release-4.2.0-2ea44f">
-  <img alt="341 agent skills" src="https://img.shields.io/badge/agent%20skills-341-d97757">
+  <img alt="Release 5.2.1" src="https://img.shields.io/badge/release-5.2.1-2ea44f">
+  <img alt="354 agent skills" src="https://img.shields.io/badge/agent%20skills-354-d97757">
   <img alt="166 libraries" src="https://img.shields.io/badge/libraries-166-6a3de8">
   <img alt="Deterministic" src="https://img.shields.io/badge/simulation-deterministic-111">
 </p>
 
 <p align="center">
-  <a href="https://chromealex.github.io/AIVERSE/en/"><img alt="Open the website" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20the%20website-chromealex.github.io%2FAIVERSE-2ea44f?style=for-the-badge"></a>
+  <a href="https://nemi.software/"><img alt="Open the website" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20the%20website-nemi.software-2ea44f?style=for-the-badge"></a>
 </p>
 
 <h3 align="center">A game engine for any genre, where an AI agent builds the game from data, not code</h3>
@@ -28,7 +28,7 @@
   <img alt="Rendering" src="https://img.shields.io/badge/rendering-Metal%20·%20GLES3%20·%20WebGL2%20·%20Vulkan-6a3de8">
   <img alt="MCP" src="https://img.shields.io/badge/AI%20agents-MCP-d97757">
   <img alt="MIT" src="https://img.shields.io/badge/license-MIT-2ea44f">
-  <a href="https://chromealex.github.io/AIVERSE/en/"><img alt="Website" src="https://img.shields.io/badge/website-chromealex.github.io%2FAIVERSE-111?logo=googlechrome&logoColor=white"></a>
+  <a href="https://nemi.software/"><img alt="Website" src="https://img.shields.io/badge/website-nemi.software-111?logo=googlechrome&logoColor=white"></a>
   <a href="https://t.me/aiverseengine"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-@aiverseengine-26A5E4?logo=telegram&logoColor=white"></a>
 </p>
 
@@ -101,7 +101,7 @@ you. AIVERSE ships the mechanics themselves — and makes the game something an 
 | **Multiplayer means endless desyncs.** One `float` is enough for a match on an iPhone and an Android phone to drift apart. | The simulation is bit-identical everywhere: fixed-point instead of floats, its own RNG, checksums. CI compares matches across Linux x64/ARM64, Windows and macOS on every push. Only commands go over the network; there is rollback lockstep and a server with matchmaking and replay-based verdicts. |
 | **Mobile GPUs are weak, yet the game must look good.** | Every expensive feature — shadows, particles, terrain, post-effects — has quality tiers and adapts to the GPU, from old Mali and Adreno to Apple Silicon. |
 | **Shipping on every platform is a project of its own.** Signing, icons, store and ads SDKs. | `aiversebuild` makes an .app, an Xcode project, Gradle/APK, web and .exe in one command. Icons and splash screens are generated. Plugins for the App Store, Google Play, RuStore, Yandex Games, Steam, AdMob, AppLovin and more — a build carries only the ones the game selects. |
-| **Every new game starts from zero.** | 30+ playable templates, genre kits with acceptance checklists, 341 skills for agents. A new game starts from a working one. |
+| **Every new game starts from zero.** | 30+ playable templates, genre kits with acceptance checklists, 354 skills for agents. A new game starts from a working one. |
 | **Meta and LiveOps get rewritten in every project.** | `aiverse::meta`: shop, currencies, quests, passes, daily rewards, energy, clans, tournaments, chests with pity — configured in JSON. |
 
 ---
@@ -196,7 +196,7 @@ The report marks every item as exact, approximate or not transferred. Re-importi
 
 Every template is a fully playable game with bots. Open it in the editor and start changing it.
 
-Templates are packages of the [catalog](https://chromealex.github.io/AIVERSE/catalog.html): the start screen lists the official ones, **More templates** searches the rest.
+Templates are packages of the [catalog](https://nemi.software/catalog.html): the start screen lists the official ones, **More templates** searches the rest.
 
 | Genre | Templates |
 |---|---|
@@ -245,7 +245,7 @@ Templates are packages of the [catalog](https://chromealex.github.io/AIVERSE/cat
 - `aiversemcp` — MCP server for agents — PHYSIS map configuration, validation and Undo/Redo
 - [PULSE](docs/pulse.md) — Find slow frames by location, camera direction and events
 - **Make a game** wizard
-- 341 skills for agents and genre kits with acceptance checklists
+- 354 skills for agents and genre kits with acceptance checklists
 - Importers for assets of classic games from your own copy
 
 </td>
@@ -340,7 +340,7 @@ Reference documents are in English. The overview, the game wizard, Unity migrati
 | [Terrain](docs/terrain.md) · [Planets](docs/planets.md) · [Pathfinding](docs/nav.md) | world and movement |
 | [Particles](docs/particles.md) · [Models](docs/models.md) · [Shader Graph](docs/shader-graph.md) | visuals |
 | [Meta game](docs/meta-game.md) · [LiveOps](docs/meta-liveops.md) · [Plugins](docs/plugins.md) | monetization and stores |
-| [FPS](docs/fps.md) · [Large worlds](docs/large-worlds.md) | FPS module |
+| [FPS](docs/fps.md) · [Large worlds](docs/large-worlds.md) · [One world on several servers](docs/distributed-world.md) | FPS module |
 | [Top-down heroes](docs/direct-control.md) · [Driving](docs/driving.md) · [City traffic](docs/traffic.md) | city games: cars, traffic lights, pedestrians, services, citizens with jobs |
 | [AGENTS.md](AGENTS.md) | rules for agents that change the engine itself |
 | [Using AIVERSE](docs/agents/using-aiverse.md) | using the engine from another project: first steps, rules, intent search |

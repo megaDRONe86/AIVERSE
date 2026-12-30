@@ -34,6 +34,8 @@ public:
     // heavy load steps wait for it: between steps of a second each a title of many pictures would come in bits.
     bool opened() const { return opened_; }
     void setProgress(float p);             // 0..1, real loading progress (shown smoothed, never backwards)
+    // Complete the bar only. Boot timing, fades and pending image work stay intact.
+    void finishProgress() { if (imagesLoaded()) shown_ = progress_ = 1.0f; }
     void skip() { if (spec_.skippable) skipped_ = true; }
     bool readyToLeave(bool loaded) const { return splash::readyToLeave(spec_, elapsed_, loaded && imagesLoaded(), skipped_); }
     bool imagesLoaded() const { return nextImage_ >= int(pending_.size()); }

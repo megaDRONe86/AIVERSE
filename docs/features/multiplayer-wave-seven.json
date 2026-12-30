@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "id": "multiplayer-wave-seven",
+  "owner": "network",
+  "changed_paths": [
+    "apps/place/PlaceClient.cpp",
+    "apps/place/PlaceClient.h",
+    "apps/place/PlacePredict.cpp",
+    "apps/place/PlacePredict.h",
+    "apps/place/PlaceServer.cpp",
+    "apps/place/PlaceServer.h",
+    "apps/place/PlaceView.cpp",
+    "apps/studio-web/src/panels/ReplicationInspector.tsx",
+    "apps/studio-web/src/panels/replicaFields.ts",
+    "apps/studio-web/tests/replicaFields.test.mjs",
+    "docs/agents/feature-policy.json",
+    "docs/handoff/studio-html5/place-network-physics.md",
+    "docs/multiplayer-wave-one.md",
+    "docs/replica.md",
+    "examples/place/arena.json",
+    "skills/gameplay/aiverse-physics/references/scene-character.md",
+    "skills/network/aiverse-replica/SKILL.md",
+    "tests/editor/replica_fields_mcp.py",
+    "tests/place/place_tests.cpp"
+  ],
+  "traits": {
+    "editable": true,
+    "simulation": true,
+    "visible": true,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "Replay nearby rigid body poses and compensate explicit Place pushes within a bounded server history.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "One authoritative host and existing Box3D prediction world. No second solver.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "PlaceConfig, PlaceClient::predictedBodyPose, bodyPredictionStats and PlaceServerStats::compensatedBodies.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "aiverse-replica and aiverse-physics reference describe the opt-in behaviour.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "mcp": {
+      "status": "pass",
+      "note": "game_file_read and game_file_write switched radius and window, reopened and launched.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "studio": {
+      "status": "pass",
+      "note": "Packaged Place clients ran the arena with both options and reconnected.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "inspector": {
+      "status": "pass",
+      "note": "Network physics saved 12 m and 150 ms in the browser fixture.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "persistence": {
+      "status": "pass",
+      "note": "Saved and reopened scene through MCP. Separate Node tests cover preservation of other settings.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "No graph nodes or graph runtime changed.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "pass",
+      "note": "Sixteen 4G clients plus late join with 8 m prediction and 120 ms push window. At most 32 retained contacts per player per tick.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Mac headless and Studio web repeat. Graphical Place and replica MCP passed on Linux arm64, Linux x64 and Windows MSVC in the staged player profile.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json",
+        "docs/evidence/network-platform-a738060947.json"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "Existing Replica, Scene queries, Place prediction and Studio file operations.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "headless": {
+      "status": "pass",
+      "note": "Secure groups, delayed pushes, two-body transfer and stale fallback passed.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "examples": {
+      "status": "pass",
+      "note": "examples/place/arena.json and multiplayer guide.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Mac Fast Debug Place, secure, group and Replica tests plus Studio Session, 29 Node checks, 16-client 4G scenario and MCP save and launch. Staged graphical checks from a738060947.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/network-tail-66098cc11b.json",
+        "docs/evidence/network-platform-a738060947.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Agent and integration records included.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "Guide covers scope, limits, native API and verification.",
+      "evidence": [
+        "docs/agent-handoffs/multiplayer-wave-seven.md",
+        "docs/evidence/multiplayer-wave-seven-dc2f3644f8.json"
+      ]
+    },
+    "publishing": {
+      "status": "pass",
+      "note": "Nearby prediction and explicit push compensation settings. Local RU/EN devlog package with reviewed captures. The desktop Studio session uses native Place processes and UDP. No web demo under the release-site exception. This checks material readiness only. External publication and release are separate.",
+      "evidence": [
+        "docs/devlog/entries/2026-12-22-network-prediction.json",
+        "docs/evidence/multiplayer-wave-six-policy.png",
+        "docs/evidence/multiplayer-wave-seven-physics.png",
+        "docs/evidence/multiplayer-wave-eight-state.png",
+        "docs/agents/contracts/release-site.md"
+      ]
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-replica",
+      "aiverse-physics"
+    ],
+    "mcp_tools": [
+      "game_file_read",
+      "game_file_write"
+    ],
+    "studio_panels": [
+      "game",
+      "inspector"
+    ],
+    "studio_methods": [
+      "studio.placeGroup",
+      "studio.op"
+    ]
+  },
+  "test_reports": [
+    "docs/evidence/network-tail-66098cc11b.json",
+    "docs/evidence/network-platform-a738060947.json"
+  ]
+}

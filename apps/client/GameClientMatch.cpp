@@ -1,6 +1,9 @@
 // GameClient match lifecycle: match / replay files, MARKUP repro points, starting a match and fitting
 // the camera. Split from GameClient.cpp (build memory).
 #include <algorithm>
+#if defined(AIVERSE_DEFORMED_MESH)
+#include "engine/view/game/DeformationMesh.h"
+#endif
 #include "engine/game/LocalComputerAdmission.h"
 #include <cmath>
 #include <cstdio>
@@ -16,6 +19,7 @@
 #include "ClientPulse.h"
 #include "StartPlayers.h"
 #include "RegionSettings.h"
+#include "engine/core/WorkerPool.h"
 #include "engine/data/JsonCompose.h"
 #include "engine/game/InitialVars.h"
 #include "engine/game/Localize.h"
@@ -39,6 +43,11 @@ using platform::Key;
 using i18n::Args;
 
 namespace aiverse::client {
+
+const std::shared_ptr<WorkerPool>& GameClient::simWorkers() {
+    if (!simWorkers_) simWorkers_ = std::make_shared<WorkerPool>(WorkerPool::recommendedWorkers(kSimulationWorkers));
+    return simWorkers_;
+}
 
 std::vector<std::string> GameClient::matchFileList(bool replay) const {
     return MatchFiles::list(std::filesystem::path(saveDir())/"matches", replay);
@@ -234,8 +243,6 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         std::string terr; // 2D tile maps: the tileset decides cell kinds / levels / fields
         if (!applyTilesToMap(map, [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, &terr)) throw std::runtime_error(terr);
         SimConfig cfg;
-        // startMatch owns offline play. Network peers construct their simulation in Lobby.
-        cfg.singleAuthorityPhysics = !playback;
         cfg.seed = uint64_t(std::time(nullptr));
         if (const char* sd = std::getenv("AIVERSE_SEED")) cfg.seed = uint64_t(std::strtoull(sd, nullptr, 10));   // testing: reproducible matches
         if (file) cfg.seed = file->seed;
@@ -243,10 +250,13 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
             cfg.tickRate = file->replay.tickRate;
             cfg.inputDelayTicks = file->replay.inputDelay;
         }
-        auto candidate = std::make_unique<Simulation>(cfg, std::make_unique<GameCore>());
         Json rules = rulesJson_;
         if (!embedScripts(rules, map, [](const std::string& p, std::string& o) { return platform::readContentFile(p, o); }, &terr)) throw std::runtime_error(terr);
         if (!file) cityPrepare(rules, map);
+        // Decide before setup. A city mirror attaches its transport only after setup.
+        cfg.role = playback ? WorldRole::Replay : city_ ? WorldRole::Mirror : WorldRole::Offline;
+        cfg.singleAuthorityPhysics = cfg.role == WorldRole::Offline;
+        auto candidate = std::make_unique<Simulation>(cfg, std::make_unique<GameCore>());
         Hasher content;
         content.str(rules.dump()); content.str(map.dump());
 #if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
@@ -257,7 +267,13 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         constexpr bool relaunchRestore = false;
 #endif
         if (file && !file->nativeReplay && !relaunchRestore && content.value() != file->contentHash) throw std::runtime_error("Match rules or map changed");
+        candidate->setWorkers(simWorkers());
         candidate->setup(rules, map);
+#if defined(AIVERSE_DEFORMED_MESH)
+        game::installDeformationMeshes(*candidate, [](const std::string& path,std::string& out) {
+            return platform::readContentFile(path,out);
+        });
+#endif
         // Replay consumes recorded commands, not local bot decisions.
         // Validate the effective seats after authored overrides and before
         // publishing the new Simulation, including saved bots and spectate.
@@ -382,7 +398,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
     {   // generated maps (map / world body "generate"): the view reads the map the simulation was built from
         const Json& vm = mod().generatedMap() ? *mod().generatedMap() : map;
         // planets: bodies / heights / cells from the simulation's Surface (visual keys from the map); flat: unchanged
-        if (mod().surface(*sim_)) view_->setSimWorld(mod().state(*sim_).surface, mod().state(*sim_).grid, vm);
+        if (mod().surface(*sim_)) view_->setSimWorld(mod().state(*sim_).grid.surf, mod().state(*sim_).grid, vm);
         else view_->setWorld(vm);
         view_->setTerrainMaterial(vm["terrainMaterial"], mod().state(*sim_).grid.w, mod().state(*sim_).grid.h);
         view_->setTerrainDetail(vm);

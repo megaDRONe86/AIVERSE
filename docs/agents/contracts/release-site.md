@@ -2,16 +2,19 @@
 
 Extracted verbatim from the previous root AGENTS.md; original section numbering and repository-root-relative paths remain intentional. Follow cross-references via the root routing table. These rules are binding, not optional guidance.
 
-## Current release: 4.2.0 released, 5.0.0 in preparation (2026-12-15)
+## Current release: 5.2.1 released, 6.0.0 in preparation (2026-12-28)
 
-- **4.2.0** is out (tag `v4.2.0`, GitHub release, site `releases.html`); **4.1.0** before it. Do not
+- **5.2.1** is out (tag `v5.2.1`, GitHub release, site `releases.html`); **5.2.0** before it. Do not
   change their entries in `docs/devlog/releases.json` and do not move the tags.
-- **The next release is 5.0.0.** Everything merged into `main` from now on goes into 5.0.0:
-  `next.version` in `docs/devlog/releases.json` is `5.0.0`. A flagship system that reaches
-  `main` gets `"release": "5.0.0"` in `docs/devlog/systems.json` (site: «появится в 5.0.0»).
+- Follow [Version branches](workflow-parallel.md#version-branches) for every release.
+  Each version has its own integration branch named exactly `X.Y.Z`. Keep the roadmap target on the
+  assigned version. Integration into a version branch does not mark a feature released or done.
+- **The next release is 6.0.0.**
+  `next.version` in `docs/devlog/releases.json` is `6.0.0`. A flagship system that reaches
+  `main` gets `"release": "6.0.0"` in `docs/devlog/systems.json` (site: «появится в 6.0.0»).
 - Do not bump `project(AIVERSE VERSION ...)` in `CMakeLists.txt` and do not tag or publish
   builds yourself: the integrator (MAIN agent) does it at release time (§8). Write in your
-  handoff what of your work should be mentioned in the 5.0.0 notes, including breaking changes
+  handoff what of your work should be mentioned in the assigned version’s release notes, including breaking changes
   (save/format changes, renamed paths or APIs).
 
 ## Ход разработки на сайте — обязательная запись (2026-11-21, указание пользователя)
@@ -143,6 +146,11 @@ Extracted verbatim from the previous root AGENTS.md; original section numbering 
   дневника и на странице системы. Как собрать, проверить и опубликовать — навык
   `skills/workflow/aiverse-site-demo` (его делает отдельный этап инфраструктуры демо; пока навыка
   нет — собрать демо-проект и web-билд, проверить в браузере и описать в handoff, MAIN опубликует).
+  **Картинку демо рисует только рендер движка, и демо — трёхмерная сцена (указания пользователя
+  2026-12-23).** `render::Renderer3D` из web-сборки движка, а не свой WebGL/Canvas-код страницы и не
+  плоская схема. Страница держит только кнопки и текст. Общая основа для небольших демо —
+  `demos/shared/` (сцена, свет, камера, ввод InputFlow, сборка `build.sh`), примеры —
+  `demos/grown-trees` и `demos/ecology`.
   Без демо — только невидимая работа (API, рефакторинг, тесты), инструменты редактора (для них
   кадры Studio) или фича, которая не работает в браузере (WebGL2/WebGPU): тогда это прямо написать
   в `limits` записи.

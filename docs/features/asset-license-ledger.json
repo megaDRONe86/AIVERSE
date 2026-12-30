@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "id": "asset-license-ledger",
+  "owner": "studio",
+  "changed_paths": [
+    "engine/data/AssetLicenses.h",
+    "docs/agents/feature-policy.json",
+    "docs/asset-licenses.md",
+    "tests/asset_license_audit.cpp",
+    "tests/asset_license_import.py",
+    "tools/aiversebuild/main.cpp",
+    "apps/editor/core/NativeBuildOps.cpp",
+    "apps/studio-native/StudioTools.h",
+    "apps/studio-web/src/panels/BuildPanel.tsx",
+    "skills/workflow/aiverse-release-build/SKILL.md",
+    "CMakeLists.txt",
+    "engine/compute/ComputeTwinCatalog.h"
+  ],
+  "traits": {
+    "editable": false,
+    "simulation": false,
+    "visible": true,
+    "runtime": true
+  },
+  "checks": {
+    "implementation": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "architecture": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "native_api": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "skill": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "mcp": {
+      "status": "pass",
+      "note": "Native asset_license_check refused a declared denial.",
+      "evidence": [
+        "docs/agent-handoffs/510-combined-wave19.md",
+        "docs/evidence/combined-510-68ef07ad93.json"
+      ]
+    },
+    "studio": {
+      "status": "pass",
+      "note": "Build panel in Chromium with mock bridge plus packaged controls and native registry. Native Mac Studio after reopening accepted three synthetic declarations and blocked one denied PLY, confirmed via MCP.",
+      "evidence": [
+        "docs/agent-handoffs/510-combined-wave19.md",
+        "docs/evidence/combined-510-68ef07ad93.json",
+        "docs/evidence/studio-publication-510.json",
+        "docs/evidence/studio-publication-510-approved.png",
+        "docs/evidence/studio-publication-510-denied.png"
+      ]
+    },
+    "inspector": {
+      "status": "not_applicable",
+      "note": "Project packaging and import workflow outside scene editing.",
+      "evidence": []
+    },
+    "persistence": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "graphs": {
+      "status": "not_applicable",
+      "note": "Project packaging and import workflow outside scene editing.",
+      "evidence": []
+    },
+    "performance": {
+      "status": "pass",
+      "note": "macOS arm64 -O2 native audit. Median 8.747 ms for 1579572 bytes and 353.412 ms for 101092608 bytes, five launches per size. Each under the 60 s import test timeout. Peak child RSS bounded by 14893056 bytes, below the large input size. Streaming file I/O, no simulation hot path or GPU. Both tail changes blocked.",
+      "evidence": [
+        "docs/evidence/ledger-example-773b14710f.json",
+        "docs/evidence/cpu-budget-510-4756de8.json"
+      ]
+    },
+    "platforms": {
+      "status": "pass",
+      "note": "Desktop tooling on macOS, Windows MSVC, Linux arm64 GCC and x64 GCC/Clang passed asset_license_import and asset_license_workspace on 773b14710f. Native audit, fixture GLB/PLY/SPZ import, rollback and MCP readback only. No real FLiTo grant, Studio UI, mobile runtime or web runtime tested.",
+      "evidence": [
+        "docs/evidence/desktop-qa-773b14710f.json",
+        "tests/asset_license_import.py"
+      ]
+    },
+    "dependencies": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "headless": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "examples": {
+      "status": "pass",
+      "note": "Ran the documented ledger with a computed fixture digest through the native auditor. Approved passed. Changed bytes and denied rights each blocked.",
+      "evidence": [
+        "docs/asset-licenses.md",
+        "docs/evidence/ledger-example-773b14710f.json"
+      ]
+    },
+    "tests": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "handoff": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "documentation": {
+      "status": "pass",
+      "note": "Native audit and external export header fixtures only. See scope and limitations in handoff.",
+      "evidence": [
+        "docs/agent-handoffs/flito-license.md",
+        "docs/asset-licenses.md",
+        "docs/evidence/asset-license-ledger-8c3cadf050.json"
+      ]
+    },
+    "publishing": {
+      "status": "pass",
+      "note": "RU/EN publication materials verified locally. Deployment pending. Editor tool covered by Studio captures. Studio Build renders both allowed and denied declarations for the same synthetic project. Shared import entry links to the asset policy.",
+      "evidence": [
+        "docs/devlog/entries/2026-12-20-flito-image-to-3d.json",
+        "docs/evidence/studio-publication-510-static_geometry.png",
+        "docs/evidence/studio-publication-510-approved.png",
+        "docs/evidence/studio-publication-510-denied.png",
+        "docs/evidence/studio-publication-510.json",
+        "docs/asset-licenses.md"
+      ]
+    }
+  },
+  "integrations": {
+    "skills": [
+      "aiverse-release-build"
+    ],
+    "mcp_tools": [
+      "asset_license_check"
+    ],
+    "studio_panels": [
+      "build"
+    ],
+    "studio_methods": [
+      "studio.op"
+    ]
+  },
+  "test_reports": [
+    "docs/evidence/qa3-combined-66098cc11b.json",
+    "docs/evidence/ledger-example-773b14710f.json",
+    "docs/evidence/desktop-qa-773b14710f.json",
+    "docs/evidence/cpu-budget-510-4756de8.json",
+    "docs/evidence/studio-publication-510.json"
+  ]
+}
