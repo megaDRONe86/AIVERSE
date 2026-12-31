@@ -168,7 +168,7 @@ int main() {
     check(testScreenReader(ui)==0,"screen reader");
     {   // the main button of the front document, pressed by a gamepad: hidden and disabled ones are passed over
         struct Clicks final : Rml::EventListener { std::string last; void ProcessEvent(Rml::Event& e) override { last=e.GetCurrentElement()->GetId(); } } clicks;
-        auto* page=ui.context()->LoadDocumentFromMemory("<rml><head><style>body{width:100px;height:100px;} .off{display:none;} .dead{pointer-events:none;}</style></head><body>"
+        auto* page=ui.context()->LoadDocumentFromMemory("<rml><head><style>body{width:100px;height:100px;} button{display:block;width:90px;height:20px;} .off{display:none;} .dead{pointer-events:none;}</style></head><body>"
             "<div class=\"off\"><button id=\"a\" pad-default=\"\">a</button></div><button id=\"b\" class=\"dead\" pad-default=\"\">b</button><button id=\"c\" pad-default=\"\">c</button></body></rml>");
         check(page!=nullptr,"pad document");
         if(page) {
@@ -180,6 +180,40 @@ int main() {
         }
     }
     ui.setViewport(800,600,1); ui.update();
+    {   // a gamepad goes through the buttons of a page; a window over it keeps the choice to itself
+        struct Clicks final : Rml::EventListener { std::string last; void ProcessEvent(Rml::Event& e) override { last=e.GetCurrentElement()->GetId(); } } clicks;
+        auto* page=ui.context()->LoadDocumentFromMemory(R"rml(<rml><head><style>body { width: 800px; height: 600px; }
+            button, div { display: block; position: absolute; pointer-events: auto; } button { width: 100px; height: 40px; }
+            #a { left: 10px; top: 10px; } #b { left: 200px; top: 10px; } #c { left: 10px; top: 100px; width: 290px; } #far { left: 10px; top: 300px; }
+            #window { left: 0; top: 0; width: 800px; height: 600px; display: none; } #ok { left: 300px; top: 200px; }
+            #list { left: 400px; top: 300px; width: 120px; height: 60px; overflow: hidden auto; } #list button { position: relative; } </style></head>
+            <body><button id="a">a</button><button id="b" pad-default="">b</button><button id="c">c</button><button id="far">f</button>
+            <div id="list"><button id="l1">1</button><button id="l2">2</button><button id="l3">3</button></div>
+            <div id="window"><button id="ok" pad-back="">ok</button></div></body></rml>)rml","pad page");
+        check(page!=nullptr,"pad page");
+        page->Show(); page->PullToFront(); ui.update();
+        const char* ids[]={"a","b","c","far","l1","l2","l3","ok"};
+        for(const char* id:ids) page->GetElementById(id)->AddEventListener(Rml::EventId::Click,&clicks);
+        auto pressed=[&]{ clicks.last.clear(); ui.padShow(true); ui.update(); ui.padPress(); return clicks.last; };
+        check(pressed()=="b","the choice starts at the main button");
+        ui.padMove(-1,0); check(pressed()=="a","left");
+        ui.padMove(0,1); check(pressed()=="c","down to the wide button");
+        ui.padMove(0,1); check(pressed()=="far","down again");
+        ui.padMove(1,0); check(pressed()=="l1","right into the list");
+        ui.padMove(0,1); ui.update(); ui.padMove(0,1); ui.update(); check(pressed()=="l3","down the list, to a button it had not shown");
+        check(page->GetElementById("list")->GetScrollTop()>0,"the list has scrolled to it");
+        check(!ui.padBack(),"nothing to go back from");
+        page->GetElementById("window")->SetProperty("display","block"); ui.update();
+        check(pressed()=="ok","a window takes the choice");
+        ui.padMove(-1,0); check(pressed()=="ok","and keeps it");
+        clicks.last.clear(); check(ui.padBack()&&clicks.last=="ok","the way back");
+        page->GetElementById("window")->SetProperty("display","none"); ui.update();
+        check(pressed()=="b","closed: the main button again");
+        ui.padShow(false); ui.update();
+        Rml::ElementList rings; page->QuerySelectorAll(rings,".pad-ring"); check(rings.empty(),"no ring without a pad");
+        for(const char* id:ids) page->GetElementById(id)->RemoveEventListener(Rml::EventId::Click,&clicks);
+        page->Close(); ui.update();
+    }
     check(testTouchScroll(ui)==0,"touch scrolling");
     {   // The on-screen keyboard follows the focused field, and a tap on that field brings back one that is not there.
         using namespace aiverse;

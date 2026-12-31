@@ -261,3 +261,6 @@ input.text selection { background-color: #e8c26a66; color: #ffffff; }
 
 .selection-shortcut { position: absolute; left: 100%; top: 0; margin-left: 4dp; white-space: nowrap; }
 .selection-shortcut img { width: 24dp; height: 24dp; }
+
+/* the button a gamepad has chosen (game.json gamepad.navigate): the engine puts the ring round it */
+.pad-ring { z-index: 1000; border: 3dp #ffffff; border-radius: 10dp; }

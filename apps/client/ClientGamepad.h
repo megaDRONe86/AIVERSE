@@ -24,6 +24,9 @@
 // "cursor": false: no cursor at all, a game whose screens have one main button each. While the pad steers a hero (game.json
 // directControl) there is no cursor either, its sticks belong to the hero (docs/direct-control.md).
 //
+// "navigate": true (with "cursor": false): the left stick and the d-pad go from button to button of the page, a held one
+// repeats, "press" clicks the chosen button. "back" clicks what the page marks with pad-back, else it is "event:back".
+//
 // Presentation / input only: everything becomes the same platform events as mouse and keyboard.
 #pragma once
 #include <functional>
@@ -46,12 +49,14 @@ public:
         float originX = 0, originY = 0;
         float panX = 0, panY = 0;              // -1..1 camera pan (right / down)
         float zoom = 0;                        // wheel steps this frame (+ = in)
+        int navX = 0, navY = 0;                // "navigate": one step through the buttons of the page (right / down)
     };
 
     void configure(const Json& manifest);
     // targets: snap candidates for this frame (empty = no snapping).
     Frame update(const platform::GamepadState& pad, float dt, float width, float height, const std::vector<Target>& targets, bool steering = false);   // steering: the pad flies a hero, it moves no cursor and no camera
     bool active() const { return active_; }   // a pad was used recently: draw the cursor, hide the mouse one
+    bool navigates() const { return active_ && navigate_ && !steering_; }   // the page shows its chosen button
     bool cursorShown() const { return active_ && cursor_ && !steering_; }
     float cursorX() const { return x_; }
     float cursorY() const { return y_; }
@@ -75,7 +80,9 @@ private:
     float deadZone_ = 0.2f, speed_ = 900, panSpeed_ = 1, zoomSpeed_ = 1;
     std::string snapTargets_ = "structures";
     float snapRadius_ = 70;
-    bool flick_ = true, enabled_ = true, cursor_ = true, steering_ = false;
+    bool flick_ = true, enabled_ = true, cursor_ = true, steering_ = false, navigate_ = false;
+    int navHeldX_ = 0, navHeldY_ = 0;
+    float navWait_ = 0;   // seconds until a held direction steps again
     Binding bindings_[kSlots];
     struct Chord { int mod = -1, button = -1; Binding binding; };   // mod == button: double press
     std::vector<Chord> chords_;

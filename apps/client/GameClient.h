@@ -783,6 +783,7 @@ private:
     ClientTelemetry telemetry_;           // opt-in device telemetry (ClientTelemetry.cpp, docs/device-telemetry.md)
     ClientGamepad gamepad_;               // pad cursor / pan / zoom / bindings (ClientGamepad.cpp)
     bool padInjecting_ = false;
+    bool padNavShown_ = false;   // the page shows the button a pad has chosen
     float padPanX_ = 0, padPanY_ = 0;
     void updateGamepad(float dt);
     void feedGamepad();

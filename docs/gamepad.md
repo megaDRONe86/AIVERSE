@@ -31,7 +31,16 @@ send modifier draws the origin -> cursor arrow. A node-capture game's layout as 
 ```
 
 `press` clicks the main button of the front UI document on any screen: the first visible element with the attribute
-`pad-default`. `"cursor": false` removes the cursor for games whose screens need nothing more. While the player steers a
+`pad-default`. `"cursor": false` removes the cursor for games whose screens need nothing more. 
+
+`"navigate": true` (with `"cursor": false`) lets the pad go through whole pages. The left stick and the d-pad move a choice from
+button to button, a held direction repeats, `press` clicks the chosen button and `back` clicks the element marked `pad-back` (when
+there is none, view scripts hear `ui.on("pad", {action = "back"})`). The choice starts at `pad-default`. It covers every visible
+`<button>` and every element with the attribute `pad-item` that a tap would reach now, so an open window keeps it to itself. A list
+without buttons scrolls. The ring round the choice is the class `.pad-ring`, for the game's skin to restyle; a touch or the mouse hides
+it. A press on `pad-default` and `pad-back` also reaches only what is not covered.
+
+While the player steers a
 hero (`directControl`) there is no cursor either: the left stick and the d-pad fly the hero (InputFlow action
 `DirectControlPadMove`, context `Units.DirectControl`), a button's `"gamepad": <PadButton index>` triggers its ability.
 A press taken by a screen button does not reach the bindings of the match until the pad is let go. `event:<name>` actions
@@ -41,3 +50,6 @@ UI Lua: `game.gamepad()` (true while a pad was the last device used), `game.send
 
 One pad steers the client: the one touched last (`platform::activeGamepad`). Silent devices that a system lists as pads do not
 block it. On the web a PlayStation pad without the standard mapping is read by its raw layout.
+
+iOS apps declare the extended gamepad in `Info.plist` (`GCSupportsControllerUserInteraction`, `GCSupportedGameControllers`), also for
+an iPhone app that runs on a Mac.

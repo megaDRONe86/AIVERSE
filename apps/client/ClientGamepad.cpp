@@ -17,7 +17,7 @@ ClientGamepad::Binding ClientGamepad::parseBinding(const std::string& s) {
     else if (s == "middleClick") b.kind = Binding::MiddleClick;
     else if (s == "pan") b.kind = Binding::Pan;
     else if (s == "upgrade" || s == "cancel" || s == "press" || s.rfind("send:", 0) == 0 || s.rfind("ability:", 0) == 0 ||
-             s.rfind("convert:", 0) == 0 || s.rfind("event:", 0) == 0) {
+             s.rfind("convert:", 0) == 0 || s.rfind("event:", 0) == 0 || s == "back") {
         b.kind = Binding::Action;
         b.action = s;
     }
@@ -39,6 +39,7 @@ void ClientGamepad::configure(const Json& manifest) {
     const Json& g = manifest["gamepad"];
     enabled_ = g.getBool("enabled", true);
     cursor_ = g.getBool("cursor", true);
+    navigate_ = !cursor_ && g.getBool("navigate", false);
     deadZone_ = std::clamp(float(g["deadZone"].toDouble(0.2)), 0.f, 0.9f);
     speed_ = float(g["cursorSpeed"].toDouble(900));
     panSpeed_ = float(g["panSpeed"].toDouble(1));
@@ -89,6 +90,22 @@ ClientGamepad::Frame ClientGamepad::update(const platform::GamepadState& pad, fl
     if (any) active_ = true;
     if (!active_) return f;
 
+    if (navigate_) {
+        int nx = int(pad.down(PadButton::Right)) - int(pad.down(PadButton::Left)), ny = int(pad.down(PadButton::Down)) - int(pad.down(PadButton::Up));
+        // a leaning stick is one direction; it lets go later than it takes hold, so it does not chatter at the limit
+        const float hold = navHeldX_ || navHeldY_ ? 0.35f : 0.55f;
+        if (!nx && !ny && std::max(std::fabs(lx), std::fabs(ly)) > hold) {
+            if (std::fabs(lx) > std::fabs(ly)) nx = lx > 0 ? 1 : -1; else ny = ly > 0 ? 1 : -1;
+        }
+        if (nx) ny = 0;
+        const bool same = nx == navHeldX_ && ny == navHeldY_;
+        navWait_ = same ? navWait_ - dt : 0.4f;
+        // a stick still held from steering when a page opens chooses nothing until it is let go or repeats
+        const bool step = (nx || ny) && !steering && !steering_ && (!same || navWait_ <= 0);
+        if (step) { f.navX = nx; f.navY = ny; if (same) navWait_ = 0.13f; }
+        navHeldX_ = nx; navHeldY_ = ny;
+        if (steering || steering_) navWait_ = 0.6f;
+    }
     steering_ = steering;
     const bool pointer = cursor_ && !steering;
     if (!pointer) lx = ly = rx = ry = lt = rt = 0;   // the sticks and triggers belong to the game

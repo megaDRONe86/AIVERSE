@@ -19,6 +19,7 @@
 #include <cstdio>
 
 #include "UiInternal.h"
+#include "UiPad.h"
 #include "UiKeyboard.h"
 #include "UiLinear.h"
 #include "UiTouchScroll.h"
@@ -234,6 +235,7 @@ struct UiLayer::Impl {
     UiFontEngine fonts;
     UiKeyboard keyboard;
     UiLinearComposite linear;
+    UiPad pad;
 #if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
     markup::UiCoverage* markupCoverage=nullptr; // synchronous render call only
 #endif
@@ -502,21 +504,11 @@ bool UiLayer::pointerOverUi() const {
     return hover&&hover->GetOwnerDocument();
 }
 
-bool UiLayer::pressDefault() {
-    if (!context()) return false;
-    for (int i = context()->GetNumDocuments() - 1; i >= 0; --i) {
-        Rml::ElementDocument* document = context()->GetDocument(i);
-        if (!document->IsVisible()) continue;
-        Rml::ElementList marked;
-        document->QuerySelectorAll(marked, "[pad-default]");
-        for (Rml::Element* el : marked)
-            if (el->IsVisible(true) && el->GetComputedValues().pointer_events() != Rml::Style::PointerEvents::None) {
-                el->Click();
-                return true;
-            }
-    }
-    return false;
-}
+bool UiLayer::pressDefault() { return context() && UiPad::pressDefault(*context()); }
+bool UiLayer::padPress() { return context() && impl_->pad.press(*context()); }
+bool UiLayer::padBack() { return context() && UiPad::back(*context()); }
+void UiLayer::padMove(int dx, int dy) { if (context()) impl_->pad.move(*context(), dx, dy); }
+void UiLayer::padShow(bool on) { if (context()) impl_->pad.show(*context(), on); }
 
 bool UiLayer::pointerHasAttribute(const char* name) const {
     for (Rml::Element* el = context() ? context()->GetHoverElement() : nullptr; el; el = el->GetParentNode())

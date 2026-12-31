@@ -18,7 +18,7 @@ void GameClient::updateGamepad(float dt) {
     static bool configured = false;   // game.json is loaded once per process
     if (!configured) { gamepad_.configure(manifest_); configured = true; }
     int n = platform::pollGamepads();
-    if (n == 0) return;
+    if (n == 0) { if (padNavShown_) ui_.padShow(padNavShown_ = false); return; }
     padIndex_ = platform::activeGamepad(padIndex_);   // the pad in the player's hands, not a silent device listed before it
     const int idx = padIndex_;
     std::vector<ClientGamepad::Target> targets;
@@ -36,11 +36,15 @@ void GameClient::updateGamepad(float dt) {
     padInjecting_ = true;
     for (const auto& e : f.events) event(e);
     padInjecting_ = false;
+    if (const bool nav = gamepad_.navigates(); nav || padNavShown_) ui_.padShow(padNavShown_ = nav);
+    ui_.padMove(f.navX, f.navY);
     for (const auto& a : f.actions)
         if (a.what == "press") {
             // the press belongs to the button of the screen: the game gets nothing until the pad is let go
-            if (ui_.pressDefault()) padPressTaken_ = true;
-        } else if (sim_ && (screen_ == Screen::Playing || (screen_ == Screen::Paused && a.what.rfind("event:", 0) == 0)))
+            if (gamepad_.navigates() ? ui_.padPress() : ui_.pressDefault()) padPressTaken_ = true;
+        } else if (a.what == "back" && ui_.padBack()) {
+            padPressTaken_ = true;
+        } else if (sim_ && (screen_ == Screen::Playing || (screen_ == Screen::Paused && (a.what == "back" || a.what.rfind("event:", 0) == 0))))
             runPadAction(a);   // a paused match still hears the events of its game ("go on")
     padAiming_ = f.aiming;
     padOriginX_ = f.originX;
@@ -114,9 +118,9 @@ void GameClient::runPadAction(const ClientGamepad::Action& a) {
             Command c; c.type = kCmdUpgrade; c.units = {e}; c.param = up; issue(c);
             return;
         }
-    } else if (a.what.rfind("event:", 0) == 0) {
+    } else if (a.what == "back" || a.what.rfind("event:", 0) == 0) {   // "back" that no page has taken
         Json args = Json::object();
-        args.set("action", Json::string(a.what.substr(6)));
+        args.set("action", Json::string(a.what == "back" ? a.what : a.what.substr(6)));
         viewScripts_.uiEvent(*sim_, "pad", args);
     }
 }

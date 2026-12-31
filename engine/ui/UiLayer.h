@@ -49,9 +49,15 @@ public:
     bool handleEvent(const platform::Event& e);
     std::string pointerCursor() const;
     bool pointerOverUi() const; // Current hover only; ignores a press captured by the UI.
-    // Presses the main button of the front document, for a pad or a remote: the first visible element that takes the
-    // pointer and carries the attribute pad-default. False: there is none.
+    // Presses the main button of the front document, for a pad or a remote: the first element a tap would reach that
+    // carries the attribute pad-default. False: there is none.
     bool pressDefault();
+    // A pad goes through the buttons of the documents (UiPad.h): padShow every frame, on while the pad is in use and does
+    // not steer a hero. padPress clicks the chosen button (else the main one), padBack the element with pad-back.
+    void padShow(bool on);
+    void padMove(int dx, int dy);
+    bool padPress();
+    bool padBack();
     bool pointerHasAttribute(const char* name) const;   // the hovered element or an ancestor carries the attribute
     void update();   // layout + data bindings; call once per frame before render()
     void render();   // inside an active render pass, after the scene

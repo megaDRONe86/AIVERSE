@@ -8,12 +8,14 @@ namespace aiverse::platform::detail {
 
 void pollGamepadBackend(GamepadState (&pads)[kMaxGamepads]) {
     @autoreleasepool {
-        NSArray<GCController*>* list = GCController.controllers;
+        // only what has sticks and buttons: a remote or another small device must not take the slot of a pad
+        NSMutableArray<GCController*>* list = [NSMutableArray array];
+        for (GCController* c in GCController.controllers) if (c.extendedGamepad) [list addObject:c];
         for (int i = 0; i < kMaxGamepads; i++) {
             GamepadState& p = pads[i];
             GCExtendedGamepad* g = i < int(list.count) ? list[NSUInteger(i)].extendedGamepad : nil;
             p.connected = g != nil;
-            if (!g) continue;
+            if (!g) { p.name.clear(); continue; }
             if (p.name.empty()) {
                 const char* vendor = list[NSUInteger(i)].vendorName.UTF8String;
                 p.name = vendor ? vendor : "Gamepad";

@@ -473,6 +473,38 @@ TEST(gamepad_steering_a_hero_leaves_the_cursor_alone) {
 
 // chords from game.json: modifier + face = send percent from the origin to the cursor / upgrade / convert, a double
 // press, d-pad actions, trigger modifiers (events); chords swallow the face button's own binding
+TEST(gamepad_navigates_the_buttons_of_a_page) {
+    client::ClientGamepad pad;
+    pad.configure(Json::parse(R"({"gamepad": {"cursor": false, "navigate": true, "buttons": {"a": "press", "b": "back"}}})"));
+    platform::GamepadState s;
+    s.connected = true;
+    const auto run = [&](float dt, bool steering = false) {
+        auto f = pad.update(s, dt, 100, 100, {}, steering);
+        for (int i = 0; i < int(platform::PadButton::Count); ++i) s.prev[i] = s.buttons[i];
+        return f;
+    };
+    s.buttons[int(platform::PadButton::Right)] = true;
+    CHECK(run(0.02f).navX == 1);
+    CHECK(pad.navigates() && !pad.cursorShown());
+    CHECK(run(0.02f).navX == 0);   // held: once, then it waits
+    int steps = 0;
+    for (int i = 0; i < 30; ++i) steps += run(0.02f).navX;
+    CHECK(steps == 2);
+    s.buttons[int(platform::PadButton::Right)] = false;
+    s.axes[int(platform::PadAxis::LY)] = 1;
+    CHECK(run(0.02f).navY == 1);
+    s.axes[int(platform::PadAxis::LY)] = 0;
+    run(0.02f);
+    // the stick of a flying hero chooses nothing, not even while the page that stops the flight opens
+    s.axes[int(platform::PadAxis::LX)] = 1;
+    CHECK(run(0.02f, true).navX == 0 && !pad.navigates());
+    CHECK(run(0.02f).navX == 0 && run(0.02f).navX == 0);
+    s.axes[int(platform::PadAxis::LX)] = 0;
+    s.buttons[int(platform::PadButton::B)] = true;
+    const auto f = run(0.02f);
+    CHECK(f.actions.size() == 1 && f.actions[0].what == "back");
+}
+
 TEST(gamepad_chords_and_game_actions) {
     using platform::PadAxis;
     using platform::PadButton;
