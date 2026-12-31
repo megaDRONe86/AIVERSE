@@ -11,6 +11,7 @@
 #include "engine/ui/RaceHud.h"
 #include "engine/platform/WindowSettings.h"
 #include "engine/platform/Haptics.h"
+#include "engine/gfx/GpuTier.h"
 #include "engine/render/PrismaVolumeData.h"
 #include "engine/render/PrismaDlss.h"
 #include "engine/view/VisibilityVolume.h"
@@ -1159,6 +1160,12 @@ void GameClient::runViewScripts(float dt) {
         p = planet() ? view_->objectViewPos(*object, 0.f) : object->pos;
         return true;
     });
+    viewScripts_.setNodeReader([this](Entity e, const std::string& node, render::float3 offset, render::float3& p) {
+        render::mat4 frame;
+        if (!view_->effectNodeOf(e, node, frame)) return false;
+        p = frame.transformPoint(offset);
+        return true;
+    });
     viewScripts_.setShotReaders([this](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
                                     return view_->muzzleOf(e, p, d, target, barrel); },
                                 [this](Entity e, Entity shooter, render::float3& p) { return view_->bodyOf(e, shooter, p); });
@@ -1167,6 +1174,7 @@ void GameClient::runViewScripts(float dt) {
     viewScripts_.update(*sim_, dt);
     viewScripts_.setVisualPositionReader({});
     viewScripts_.setShotReaders({}, {});
+    viewScripts_.setNodeReader({});
     viewScripts_.setPreloader({});
     if (std::vector<Entity> requested; viewScripts_.takeSelectionRequest(requested)) {
         selection_.clear();
@@ -1621,6 +1629,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         // Clear overlay key highlights together with InputFlow cancellation.
         std::fill_n(keys_,int(platform::Key::Count),false);
     } else {
+        feedGamepad();   // InputFlow bindings of the pad (ClientGamepadHost.cpp)
         const auto timed=inputShortcuts_.advance(float(dt));
         if(directControlActive())directControlTimedActions(timed);
         else if(!regionSwipe_->enabled && !planet())applyRtsActions(timed);
@@ -1692,7 +1701,29 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     // Results keep drawing the same 3D world after simulation ticks stop.
     // Sample that frame cost too, without advancing gameplay or sampling paused menus.
     if (sim_ && (screen_ == Screen::Playing || screen_ == Screen::Over)) {
-        if (quality_.update(dt)) { // too slow for these tiers: step down (keeps the pause menu in sync)
+        // The first seconds say nothing about the device: the driver still finishes programs at their first draw.
+        if (qualityBetweenMatches_ && (matchShown_ += dt) < 4.0) {
+        } else if (qualityBetweenMatches_) {
+            // New tiers rebuild the model programs, and draws are skipped until the driver has them: the scene would blink
+            // in the middle of the match. The first step is kept for the next loading screen, nothing is given back.
+            // Only frames below the minimum rate count; a busy scene on a fast display is no reason.
+            const bool step = !qualityStepWaits_ && quality_.update(dt);
+            // Fewer pixels rebuild nothing, so a slow device gets them at once (the governor's resolution steps).
+            if (matchResolution_.resolutionSteps() > 0 && !quality_.locked() && matchResolution_.update(dt)) {
+                platform::setRenderScaleFactor(matchResolution_.resolutionScale());
+                std::printf("[quality] resolution %.3f (window %.1f ms)\n", double(matchResolution_.resolutionScale()),
+                            double(matchResolution_.windowMeanMs()));
+                std::fflush(stdout);
+            }
+            if (step && !(quality_.lastChangeDown() && quality_.windowMeanMs() > quality_.absoluteSlowMs()))
+                quality_.reset(int(r3d_->shadowQuality()), int(r3d_->lights.quality()), int(r3d_->materialQuality()));
+            else if (step) {
+                qualityStepWaits_ = true;
+                std::printf("[quality] next match: shadows %d lights %d materials %d (window %.1f ms)\n", quality_.shadows(),
+                            quality_.lights(), quality_.materials(), double(quality_.windowMeanMs()));
+                std::fflush(stdout);
+            }
+        } else if (quality_.update(dt)) { // too slow for these tiers: step down (keeps the pause menu in sync)
             r3d_->setShadowQuality(ShadowQuality(quality_.shadows()));
             r3d_->lights.setQuality(aiverse::render::LightQuality(quality_.lights()));
             shadowQuality_ = boundShadowQuality_ = quality_.shadows();
@@ -1797,7 +1828,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         scene_->moveMarkers.clear();
         for (auto& [p, until] : markers_) if (until > time_) scene_->moveMarkers.push_back(p);
         markers_.erase(std::remove_if(markers_.begin(), markers_.end(), [&](auto& m) { return m.second < time_; }), markers_.end());
-        if (screen_ == Screen::Playing) { directControlPresent(dt, alpha); directControlCamera(dt); viewCameraFrame(dt); }
+        if (screen_ == Screen::Playing) { directControlPresent(viewDt, alpha); directControlCamera(dt); viewCameraFrame(dt); }
     }
 
     g_stages.lap(1, pulseFrame);   // scene

@@ -138,7 +138,7 @@ void Renderer3D::renderModels(int phase) {
             const float scale = length(float3{it.world.m[0], it.world.m[1], it.world.m[2]});
             if (length(e) * scale < sunShadow_.farShadowTexelWorld_ * 3.0f) shadow = false;
         }
-        bool take = phase == 0 ? shadow : phase == 3 ? visible && it.outline.w > 0 : phase == 4 ? visible && transparentItem(it.flags) :
+        bool take = phase == 0 ? shadow : phase == 3 ? visible && (seeThrough_ ? it.behind.w > 0 && it.tint.w > .5f : it.outline.w > 0) : phase == 4 ? visible && transparentItem(it.flags) :
                     visible && (phase == 2) == blended;
         if (phase != 0 && it.tint.w <= 0.f) take = false;
         if (it.shadowRole == (phase == 0 ? 1 : 2)) take = false;   // batched parts cast through their shadow batch
@@ -170,11 +170,12 @@ void Renderer3D::renderModels(int phase) {
         if (take && probes_.probeBakePass_ && (!it.rigid || it.joints >= 0 || it.morph >= 0 || it.baked || it.vertexOverride.valid() ||
                                        (probes_.probeStaticOnly_ && !(it.flags & kDrawStatic))))
             take = false;
-        if (take && phase != 0 && geometryMainView_ && it.geometry.occlusion && !it.vertexOverride.valid() && !it.mat->shaderGraph && it.joints < 0 && !it.baked && it.morph < 0 && it.outline.w == 0 &&
+        if (take && phase != 0 && geometryMainView_ && it.geometry.occlusion && !it.vertexOverride.valid() && !it.mat->shaderGraph && it.joints < 0 && !it.baked && it.morph < 0 && it.outline.w == 0 && it.behind.w == 0 &&
             geometryOcclusion_.hidden(viewProj_ * it.world, it.prim->boundsMin, it.prim->boundsMax)) {
             if (phase == 1 || phase == 2) ++geometryStats_.occluded;
             take = false;
         }
+        if(take&&phase==1&&modelLayer_)take=(modelLayer_==2)==(it.behind.w>0||(it.flags&kDrawNoSnowCoat)!=0);
         if(take&&depthPrepass_)take=phase==1&&it.mat->alpha==AlphaMode::Opaque&&!blended&&!it.particleSide&&
             (it.mat->doubleSided||subsurfaceShaderActive(*it.mat));
         if(it.particleSide==1)particleOwnerMode_=0;

@@ -215,7 +215,7 @@ void ClientClip::onEvent(const platform::Event& e, bool allowed) {
 void ClientClip::frame(gfx::Device& device, audio::AudioEngine& audio, double dt, bool inMatch, const Notice& notice) {
     Impl& m = *impl_;
     if (!m.enabled) return;
-    m.adapter.pollGamepads();
+    m.adapter.readGamepads();   // GameClient::updateGamepad polls once a frame
     const auto events = m.flow.update(float(dt));
     if (video::clipToggleRequested(events)) toggle(audio, notice);
     if (video::replaySaveRequested(events)) saveReplay(notice);

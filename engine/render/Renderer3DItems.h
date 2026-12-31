@@ -87,7 +87,7 @@ struct ModelItem {
     float dissolve, teamGlow;
     float lodThreshold=1; bool lodInvert=false;
     float lodTintLevel=0; // LOD-levels debug view colour (selected or incoming level)
-    float4 outline;
+    float4 outline, behind;
     int32_t morph;      // offset into morphData_ (sparse weights + channels + count), -1 = none
     int16_t lmPage = -1;  // baked lightmap page (anim = uv2 scale / offset), -1 = none
     uint8_t gi = 0;       // 0 realtime ambient, 1 lightmap, 2 light probes

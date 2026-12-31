@@ -15,8 +15,22 @@ EM_JS(int, aiverse_web_gamepads, (float* out), {
         HEAPF32[base] = p && p.connected ? 1 : 0;
         if (!p || !p.connected) continue;
         n++;
-        for (var b = 0; b < 17; b++) HEAPF32[base + 1 + b] = p.buttons[b] ? p.buttons[b].value : 0;
-        for (var a = 0; a < 4; a++) HEAPF32[base + 18 + a] = p.axes[a] || 0;
+        // A browser without a layout for a PlayStation pad (mapping "") gives it raw: square, cross, circle, triangle,
+        // the right stick on axes 2 and 5, the d-pad as a hat on axis 9.
+        var raw = p.mapping !== 'standard' && /054c|dualsense|dualshock|wireless controller/i.test(p.id);
+        var order = raw ? [1, 2, 0, 3] : [0, 1, 2, 3];
+        for (var b = 0; b < 17; b++) {
+            var button = p.buttons[b < 4 ? order[b] : b];
+            HEAPF32[base + 1 + b] = button && !(raw && b > 11 && b < 16) ? button.value || (button.pressed ? 1 : 0) : 0;
+        }
+        for (var a = 0; a < 4; a++) HEAPF32[base + 18 + a] = p.axes[raw && a === 3 ? 5 : a] || 0;
+        if (raw && p.axes.length > 9 && Math.abs(p.axes[9]) <= 1.01) {
+            var hat = Math.round((p.axes[9] + 1) * 3.5);   // 0 up, clockwise by eighths
+            HEAPF32[base + 13] = hat === 7 || hat <= 1 ? 1 : 0;
+            HEAPF32[base + 14] = hat >= 3 && hat <= 5 ? 1 : 0;
+            HEAPF32[base + 15] = hat >= 5 && hat <= 7 ? 1 : 0;
+            HEAPF32[base + 16] = hat >= 1 && hat <= 3 ? 1 : 0;
+        }
     }
     return n;
 });

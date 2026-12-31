@@ -16,9 +16,13 @@
 // structure under the cursor when the modifier went down, or of the selected ones, to the structure under the
 // cursor), "ability:N" (the N-th usable player ability, 1-based), "upgrade" (the structure under the cursor, or
 // the selected one, to its next level: the first `upgrades` entry sharing its tags), "convert:<tag>" (the first
-// `upgrades` entry with that tag), "cancel" (Escape); any other "event:<name>" goes to the view scripts as
+// `upgrades` entry with that tag), "cancel" (Escape),
+// "press" (on every screen: clicks the button the front document marks with the attribute pad-default); any other "event:<name>" goes to the view scripts as
 // ui.on("pad", fn({action = name})). "lt" / "rt" name the triggers as buttons (a trigger used in a chord no
 // longer zooms).
+//
+// "cursor": false: no cursor at all, a game whose screens have one main button each. While the pad steers a hero (game.json
+// directControl) there is no cursor either, its sticks belong to the hero (docs/direct-control.md).
 //
 // Presentation / input only: everything becomes the same platform events as mouse and keyboard.
 #pragma once
@@ -46,8 +50,9 @@ public:
 
     void configure(const Json& manifest);
     // targets: snap candidates for this frame (empty = no snapping).
-    Frame update(const platform::GamepadState& pad, float dt, float width, float height, const std::vector<Target>& targets);
+    Frame update(const platform::GamepadState& pad, float dt, float width, float height, const std::vector<Target>& targets, bool steering = false);   // steering: the pad flies a hero, it moves no cursor and no camera
     bool active() const { return active_; }   // a pad was used recently: draw the cursor, hide the mouse one
+    bool cursorShown() const { return active_ && cursor_ && !steering_; }
     float cursorX() const { return x_; }
     float cursorY() const { return y_; }
     const std::string& snapTargets() const { return snapTargets_; }
@@ -70,7 +75,7 @@ private:
     float deadZone_ = 0.2f, speed_ = 900, panSpeed_ = 1, zoomSpeed_ = 1;
     std::string snapTargets_ = "structures";
     float snapRadius_ = 70;
-    bool flick_ = true, enabled_ = true;
+    bool flick_ = true, enabled_ = true, cursor_ = true, steering_ = false;
     Binding bindings_[kSlots];
     struct Chord { int mod = -1, button = -1; Binding binding; };   // mod == button: double press
     std::vector<Chord> chords_;

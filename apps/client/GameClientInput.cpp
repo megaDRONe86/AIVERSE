@@ -254,7 +254,13 @@ void GameClient::event(const Event& incoming) {
         GameClient& client;
         const Event& event;
         ~Lifted() {
-            if (event.type == EventType::TouchEnd || event.type == EventType::TouchCancel) client.touches_.erase(event.touchId);
+            // The same for the sticks: a finger lifted while the match was paused would steer the hero for ever, and no
+            // other finger could take the stick over. A no-op when the match itself has seen the end of the touch.
+            if (event.type == EventType::TouchEnd || event.type == EventType::TouchCancel) {
+                client.touches_.erase(event.touchId);
+                client.directControl_.pointerLost(event.touchId);
+            } else if (event.type == EventType::MouseUp) client.directControl_.pointerLost(-100 - event.button);
+            else if (event.type == EventType::FocusLost) client.directControl_.cancelAll();
         }
     } lifted{*this, incoming};
     const bool videoCaptured = cutscene_.onEvent(incoming);

@@ -1,6 +1,7 @@
 // GLSL defines a game host chooses for phones, tablets and web pages, shared by GameClient and by the actor and
 // voxel hosts. Call before Renderer3D::init: no lit pipeline may exist yet.
 #pragma once
+#include "engine/gfx/GpuTier.h"
 #include "engine/platform/Platform.h"
 #include "engine/render/Renderer3D.h"
 #include <cstdlib>
@@ -30,7 +31,9 @@ inline void applyHostShaderDefines(render::Renderer3D& renderer, gfx::Device& de
         // Chrome on Mali-G77 gets slower (8.2 against 11.2 fps in skirmish).
         const bool hw = e && *e == '1';
 #else
-        const bool hw = !(e && *e == '0');
+        // Weak GPUs only (their Low shadows are one tap anyway): from Medium up the soft edge needs the raw
+        // depth, and with a compare sampler the picture differed from the web build of the same game.
+        const bool hw = e ? *e != '0' : gfx::isWeakMobileGpu(device.info().name);
 #endif
         if (hw) { glslPrelude += "#define AIVERSE_HW_SHADOW 1\n"; renderer.setHardwareShadowCompare(true); }
     }

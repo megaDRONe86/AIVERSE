@@ -361,6 +361,7 @@ float g_logical = 1.0f;
 double g_cssW = 0, g_cssH = 0;
 
 bool mobileCanvas = false;
+float g_scaleFactor = 1.0f, g_scaleRequest = 1.0f;   // setRenderScaleFactor: on top of the default size of the canvas
 void updateSize() {
     auto& S = state();
     double cssW = 0, cssH = 0;
@@ -381,6 +382,7 @@ void updateSize() {
         if (pixels >= 1 && cssW * cssH * dpr * dpr > pixels)
             dpr = std::sqrt(pixels / (cssW * cssH));
     }
+    dpr *= g_scaleFactor;
     g_cssW = cssW; g_cssH = cssH;
     g_logical = 1.0f;
     if (const char* w = std::getenv("AIVERSE_WINDOW_WIDTH")) {
@@ -522,6 +524,11 @@ void requestWebGPUThen(bool startLoop);  // below: WebGPU device request with We
 void frame(void*) {
     auto& S = state();
     double dt = g_clock.tick(emscripten_get_now() / 1000.0);
+    if (g_scaleFactor != g_scaleRequest && g_initialized) {
+        g_scaleFactor = g_scaleRequest;
+        updateSize();
+        Event e; e.type = EventType::Resized; detail::dispatch(e);
+    }
     if (g_webgpuRequestPending) return;
     // A lost WebGPU device, or a program the WGSL pack lacks (stale pack: re-record it with
     // tools/webgpu/record_pack.sh): reload the page on WebGL2 instead of drawing without it. A reload,
@@ -605,6 +612,13 @@ void showSoftKeyboard(bool show, const TextInputArea& a) {
 } // namespace detail
 
 const char* name() { return "web"; }
+bool setRenderScaleFactor(float factor) {
+    if (const char* e = std::getenv("AIVERSE_RENDER_SCALE"); e && *e) return false;   // explicit absolute scale wins
+    if (!std::isfinite(factor)) return false;
+    g_scaleRequest = std::clamp(factor, 0.5f, 1.0f);   // the canvas changes at the start of the next frame
+    return true;
+}
+float renderScaleFactor() { return g_scaleRequest; }
 void setTitle(const std::string& t) { emscripten_set_window_title(t.c_str()); }
 
 struct WebPluginBackend : plugins::detail::Backend {
@@ -625,6 +639,8 @@ std::string urlGraphicsOverride() {
     return buf;
 }
 void registerInputCallbacks() {
+    // Inside a frame of another page a press does not move the keyboard here by itself, because the press is consumed.
+    EM_ASM({ addEventListener("pointerdown", function() { if (!document.hasFocus()) window.focus(); }, true); });
     emscripten_set_mousedown_callback(kCanvas, nullptr, EM_TRUE, onMouse);
     emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, nullptr, EM_TRUE, onMouse);
     emscripten_set_mousemove_callback(kCanvas, nullptr, EM_TRUE, onMouse);

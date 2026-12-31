@@ -248,7 +248,7 @@ public:
             D3D11_RASTERIZER_DESC r{};r.FillMode=D3D11_FILL_SOLID;r.DepthClipEnable=TRUE;r.ScissorEnable=TRUE;
             r.FrontCounterClockwise=TRUE;
             r.CullMode=d.cull==CullMode::None?D3D11_CULL_NONE:d.cull==CullMode::Back?D3D11_CULL_BACK:D3D11_CULL_FRONT;
-            D3D11_DEPTH_STENCIL_DESC z{};z.DepthEnable=d.depthTest||d.depthWrite;z.DepthFunc=d.depthTest?D3D11_COMPARISON_LESS_EQUAL:D3D11_COMPARISON_ALWAYS;
+            D3D11_DEPTH_STENCIL_DESC z{};z.DepthEnable=d.depthTest||d.depthWrite;z.DepthFunc=d.depthTest?(d.depthFarther?D3D11_COMPARISON_GREATER:D3D11_COMPARISON_LESS_EQUAL):D3D11_COMPARISON_ALWAYS;
             z.DepthWriteMask=d.depthWrite?D3D11_DEPTH_WRITE_MASK_ALL:D3D11_DEPTH_WRITE_MASK_ZERO;
             D3D11_BLEND_DESC blend{};auto& rt=blend.RenderTarget[0];
             rt.RenderTargetWriteMask=d.colorWrite?D3D11_COLOR_WRITE_ENABLE_ALL:0;
@@ -344,7 +344,7 @@ public:
             const std::pair<D3DRENDERSTATETYPE,DWORD> states[]={
                 {D3DRS_CULLMODE,d.cull==CullMode::None?D3DCULL_NONE:d.cull==CullMode::Back?D3DCULL_CW:D3DCULL_CCW},
                 {D3DRS_ZENABLE,d.depthTest||d.depthWrite},{D3DRS_ZWRITEENABLE,d.depthWrite},
-                {D3DRS_ZFUNC,d.depthTest?D3DCMP_LESSEQUAL:D3DCMP_ALWAYS},
+                {D3DRS_ZFUNC,DWORD(d.depthTest?(d.depthFarther?D3DCMP_GREATER:D3DCMP_LESSEQUAL):D3DCMP_ALWAYS)},
                 {D3DRS_COLORWRITEENABLE,d.colorWrite?15u:0u},{D3DRS_ALPHABLENDENABLE,d.blend==BlendMode::Alpha},
                 {D3DRS_SRCBLEND,D3DBLEND_SRCALPHA},{D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA},
                 {D3DRS_SEPARATEALPHABLENDENABLE,TRUE},{D3DRS_SRCBLENDALPHA,D3DBLEND_ONE},{D3DRS_DESTBLENDALPHA,D3DBLEND_INVSRCALPHA}};

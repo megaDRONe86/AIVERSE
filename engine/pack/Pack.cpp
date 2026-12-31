@@ -75,6 +75,10 @@ std::unique_ptr<Source> openFileSource(const std::string& path) {
     return std::make_unique<FileSource>(f);
 }
 
+namespace { PackagedSourceOpener g_packagedOpener = nullptr; }
+void setPackagedSourceOpener(PackagedSourceOpener opener) { g_packagedOpener = opener; }
+std::unique_ptr<Source> openPackagedSource(const std::string& path) { return g_packagedOpener ? g_packagedOpener(path) : nullptr; }
+
 std::unique_ptr<Source> memorySource(std::string bytes) { return std::make_unique<MemorySource>(std::move(bytes)); }
 
 std::string normalizePath(std::string_view p) {

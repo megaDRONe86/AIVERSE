@@ -350,7 +350,7 @@ private:
                (!t[1]&&!include[1]) || (!t[2]&&!include[2]))continue;
             const size_t pixel=size_t(y)*dst.width+x;
             float z=float((a.depth*t[0]+b.depth*t[1]+c.depth*t[2])/area);
-            if(depth && p.depthTest && z>depth->depth[pixel])continue;
+            if(depth && p.depthTest && (p.depthFarther ? z<=depth->depth[pixel] : z>depth->depth[pixel]))continue;
             if(depth && p.depthWrite)depth->depth[pixel]=z;
             if(!color || !p.colorWrite)continue;
             t[0]*=a.inverseW;t[1]*=b.inverseW;t[2]*=c.inverseW;

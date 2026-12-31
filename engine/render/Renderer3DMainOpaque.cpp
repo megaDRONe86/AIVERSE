@@ -104,7 +104,7 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
                 item.motionPersistentId==first.motionPersistentId&&
                 item.motionNodeIndex==first.motionNodeIndex&&item.model==first.model&&
                 item.inView&&item.rigid&&!item.gpuIndexed.valid()&&
-                item.model&&!item.model->hasPortableImageAlias()&&item.outline.w==0.f&&
+                item.model&&!item.model->hasPortableImageAlias()&&item.outline.w==0.f&&item.behind.w==0.f&&
                 item.mat&&item.mat->alpha==AlphaMode::Opaque&&!item.mat->transparent&&
                 item.tint.w>=.99f&&!(item.flags&kDrawTransparent)&&
                 macro::sameTemporalTransform(item.world,first.world)&&
@@ -328,6 +328,12 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
         macro_.macroSurfaceRayWidth_,macro_.macroSurfaceRayHeight_,macro_.macroSurfaceRayMainPass_&&macro_.macroSurfaceRayAdaptive_):
         macro::fixedSurfaceRayLimits(rayCeiling);
     macro_.macroSurfaceRayBudget_.begin(rayCeiling,rayLimits);
+    const bool seeThroughItems=!studioDebugMode_&&std::any_of(modelItems_.begin(),modelItems_.end(),[](const ModelItem& i){return i.inView&&i.behind.w>0;});
+    const auto drawSeeThrough=[&]{
+        for(uint8_t part:{1,2}){seeThrough_=part;renderModels(3);}   // the dark body goes over the bright edge
+        seeThrough_=0;
+    };
+    bool seeThroughDone=false;
     const bool hiZPass=hiZPrepared&&!gbufferPass&&!surfaces_.surfaceGBufferStatus_.requested;
     if(hiZPass){
         gpuDraws_.gpuHiZEarly_=gpuDraws_.gpuHiZ_.early();
@@ -342,13 +348,22 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
         if(surfaceLights.valid()&&!gbufferPass&&
            !surfaces_.surfaceGBufferStatus_.requested&&!hiZPass)
             virtualShadows_.localVsmSurfaceModelPacket_=&surfaceLights;
+        if(seeThroughItems&&!gbufferPass&&!surfaces_.surfaceGBufferStatus_.requested&&!hiZPass&&!macro_.checkedModelMacroPlan_.valid())modelLayer_=1;
         const char* prepassEnv=std::getenv("AIVERSE_DEPTH_PREPASS");
         const bool prepass=prepassEnv&&(prepassEnv[0]=='0'||prepassEnv[0]=='1')?prepassEnv[0]=='1':depthPrepassEnabled_;
         if(prepass&&geometryMainView_&&!auxiliaryModelPass_){
             depthPrepass_=true;renderModels(1);depthPrepass_=false;
             currentPipe_={};lastItem_=nullptr;
         }
+        if(modelLayer_==1){   // silhouettes over the scenery alone, then whatever moves over them: it never hides its own kind
+            renderModels(1);
+            currentPipe_={};lastItem_=nullptr;
+            drawSeeThrough();seeThroughDone=true;
+            modelLayer_=2;
+            currentPipe_={};lastItem_=nullptr;
+        }
         renderModels(1);
+        modelLayer_=0;
     }
     gpuDraws_.gpuHiZEarly_={};
     if(hiZPass){
@@ -446,6 +461,7 @@ void Renderer3D::renderMainOpaque(MainViewFrame& frame) {
             macro_.macroSelectedCommands_.block(macro::SelectedOpaqueBlocker::Outline);
         renderModels(3); // legacy game outline; editor uses a depth-tested mask
     }
+    if (seeThroughItems && !seeThroughDone) drawSeeThrough();   // a route that cannot split the pass: only what stands far in front hides
     if (capture) {
         section("main.captureReplay");
         sceneCapture_.end(*this, mainPass, sw, sh,captureOptimization&&!sceneCapture_.captureTransferDisabled_); dev_->setViewport({0, 0, sw, sh});

@@ -122,6 +122,9 @@ public:
     using MuzzleReader = std::function<bool(Entity e, Entity target, int barrel, render::float3& pos, render::float3& dir)>;
     using BodyReader = std::function<bool(Entity e, Entity attacker, render::float3& pos)>;
     void setShotReaders(MuzzleReader muzzle, BodyReader body);
+    // view.node: a point of a node of the drawn model (GameView::effectNodeOf); empty = the function returns nil.
+    using NodeReader = std::function<bool(Entity e, const std::string& node, render::float3 offset, render::float3& pos)>;
+    void setNodeReader(NodeReader node);
     // view.preload's host (GameView::preload): decodes and uploads the pictures now and returns how many threads helped;
     // keep = null: the script did not say that its lists are complete. Empty = nothing is loaded and the function returns 0.
     using Preloader = std::function<size_t(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures,

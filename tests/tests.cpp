@@ -878,6 +878,12 @@ TEST(i18n_tags_and_negotiation) {
     CHECK(i18n::chooseLanguage(g, "ru", {"en-US"}) == "ru");          // saved choice wins
     CHECK(i18n::chooseLanguage(g, "fr", {"ru-RU", "en"}) == "ru");    // stale choice: system language
     CHECK(i18n::chooseLanguage(g, "", {"ja"}) == "en");               // nothing matches: source
+    CHECK(i18n::chooseLanguage(g, "", {"ja", "ru"}) == "ru");         // a later preference of the user
+    const auto first = i18n::readGameLanguages(Json::parse(R"({"sourceLanguage": "ru", "languages": ["ru", "en"], "languageMatch": "first"})"));
+    CHECK(first.firstOnly && !i18n::readGameLanguages(Json::parse(R"({"languages": ["ru", "en"]})")).firstOnly);
+    CHECK(i18n::chooseLanguage(first, "", {"de-DE", "en-US"}) == "ru");   // "first": only the first one counts
+    CHECK(i18n::chooseLanguage(first, "", {"en-GB", "ru"}) == "en" && i18n::chooseLanguage(first, "", {}) == "ru");
+    CHECK(i18n::chooseLanguage(first, "en", {"de-DE"}) == "en");      // the player's own choice still wins
 }
 
 TEST(i18n_format_and_lookup) {

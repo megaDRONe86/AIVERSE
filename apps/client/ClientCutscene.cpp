@@ -100,7 +100,7 @@ void ClientCutscene::frame(gfx::Device& device, audio::AudioEngine& audio, doubl
     m.system.update(m.world, int64_t(std::llround(std::max(0.0, dt) * 1e6)), h);
 
     // Skip asked last frame (events arrive between frames): applied to what was shown.
-    m.adapter.pollGamepads();
+    m.adapter.readGamepads();
     const auto events = m.flow.update(float(dt));
     const bool skip = video::videoSkipRequested(events);
     if (skip && m.shownWorld && m.shown.entity.valid() && video::skipFullscreenVideo(*m.shownWorld, m.shown.entity))

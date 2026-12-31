@@ -101,8 +101,11 @@ Sample: `templates/topdown_arena` ("Scrapyard Arena").
   to the correction smoother (`engine/view/game/DirectControlPrediction.h`, `net::CorrectionSmoother`); large jumps
   (respawn, escape) snap.
 - **Local visual prediction** (render only). Input reaches the sim after the input delay plus the interpolation lag;
-  the client draws the local hero where the input already in flight takes it (sim position + integral of the
-  stick's velocity over that lead), clamped by walls, eased. Nothing feeds the sim, so peers never diverge.
+  the client draws the local hero as if he answered at once. Every frame his offset grows by what the stick asks now and
+  shrinks by what the sim, with `move.accel` / `move.decel`, does with the older stick it is executing, so ticks, the late
+  start and the speeding up of the sim do not show; blows and slowdowns do. The offset slides along walls (the body's
+  radius in front) and drifts slowly to the usual one. Nothing feeds the sim, so peers never diverge.
+  Frame times are evened out to the beat of the display (`platform::detail::FrameSmoother`), no time is lost.
   game.json `directControl.prediction`: `false` or `{"enabled", "maxLead": 0.3, "maxOffset": 3, "easeHalfLifeMs": 35,
   "correctionHalfLifeMs": 50}`.
 
@@ -174,6 +177,29 @@ The map can change these per map (map `rules`, docs/game-format.md § Per-map ru
              "bounds": true, "margin": 4}
 }
 ```
+
+`"gamepad"` of a button is a `PadButton` index (0 A / cross, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 Back, 7 Start, ...); the pad's left
+stick and d-pad move the hero ([gamepad.md](gamepad.md)).
+
+`"follow": false` on a floating stick keeps its base where the finger landed. By default the base moves after a finger that
+runs farther than one and a half radii away, so the thumb can end up in the middle of the screen.
+
+**Double tap** (`joystick.doubleTap`, absent = off): `{"ability": "order", "press": 0.2, "time": 0.3, "slack": 0.35}`. Two short taps
+anywhere in the stick's area, the second within `time` seconds after the first, tap the button of that ability while it is shown. A touch
+longer than `press` seconds or drifting more than `slack` radii is the stick, not a tap. The second touch goes on as the stick.
+`"on": "stick"` (default `"area"`) wants both taps on the stick itself: where it is drawn at rest, or where the finger last left it.
+Pair it with `"rest": "stay"` of the joystick (default `"center"`): a floating stick that was let go stays where it was, so the player
+taps it without looking. `"taps": 1` (default 2) makes one short tap enough: lift the thumb and tap, or tap with
+the other thumb while the first one steers. `"ring": true` draws the charge of the ability around the stick, in the `color` of its button. With
+`"drawn": false` the button has no picture and takes no touches, but keeps its `key`, `gamepad` and gesture; `view.control_button(id, shown)`
+still says when the gesture and the ring are there. Tests: `direct_control_double_tap_on_stick`, `direct_control_single_tap`.
+
+**Flick** (`joystick.flick`, absent = off): `{"ability": "dash", "travel": 0.5, "time": 0.12, "cone": 45}`. While the stick
+is held, a quick jab the way it already points (past the edge, back and forth, or lifted and pushed again) taps the button
+of that ability: the finger covers `travel` of the radius within `time` seconds, at most `cone` degrees off. The first push
+from rest, a turn and a reversal do not count. The button may stay visible as well. `"pull": 1.7` (off by default) adds a
+strong pull: a finger that runs this many radii away from the base taps the button too, also with the first push; the base
+then follows the finger, so the next pull starts anew. With `pull` the stick wears a ring that shows the cooldown of the ability.
 
 **Aim assist** (`aimAssist`, absent = off; `true` = touch + pad). Client side only: the aim of an assisted source
 (touch aim stick, pad stick, mouse) bends to the target least off it inside `cone` degrees (nearer ones win ties; the

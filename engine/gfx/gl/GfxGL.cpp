@@ -1470,6 +1470,17 @@ public:
         if(needsSlicedLoadingShaderWarmup())loadingLinkBudget_.begin(maxBlockingLinks);
     }
     void endLoadingShaderWarmup() override { loadingLinkBudget_.end(); }
+    bool warmShaders(const std::vector<std::string>& labels) override {
+        activateWindow();
+        bool ready = true;
+        shaders_.each([&](uint32_t, GLShader& s) {
+            if (s.state == GLShaderState::Ready || s.state == GLShaderState::Failed ||
+                std::find(labels.begin(), labels.end(), s.label) == labels.end()) return;
+            if (buildPending(s) || !loadingLinkBudget_.admit(true, s.requireLinked)) ready = false;
+            else finishBuild(s);
+        });
+        return ready;
+    }
     bool passRequiresLinked_ = false; // open pass has requireLinkedPrograms: its binds wait for their programs
     static bool shaderContextAvailable() {
 #if defined(__EMSCRIPTEN__)
@@ -3114,7 +3125,6 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         invalidateGlState();
         if(!complete||e!=GL_NO_ERROR){error_="GL color copy failed";return false;}
-        provenCopy_ = {from.id, to.id, sw, sh};
         return true;
     }
 
@@ -3227,9 +3237,9 @@ public:
             else { glEnable(GL_CULL_FACE); glCullFace(cull == 1 ? GL_BACK : GL_FRONT); glFrontFace(GL_CCW); }
             gl_.cull = cull;
         }
-        const int depthTest = !d.depthTest ? 0 : d.depthAlwaysWrite ? 2 : 1;
+        const int depthTest = !d.depthTest ? 0 : d.depthAlwaysWrite ? 2 : d.depthFarther ? 3 : 1;
         if (!known || gl_.depthTest != depthTest) {
-            if (depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(depthTest == 2 ? GL_ALWAYS : GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
+            if (depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(depthTest == 2 ? GL_ALWAYS : depthTest == 3 ? GL_GREATER : GL_LEQUAL); } else glDisable(GL_DEPTH_TEST);
             gl_.depthTest = depthTest;
         }
         const int depthWrite = d.depthWrite ? 1 : 0;

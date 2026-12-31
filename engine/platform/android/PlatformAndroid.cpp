@@ -12,6 +12,7 @@
 #include "../SystemSpeech.h"
 #include "../../gfx/Gfx.h"
 #include "../../gfx/GpuTier.h"
+#include "../../i18n/Localization.h"
 #if defined(AIVERSE_WITH_VULKAN)
 #include "../../gfx/vulkan/Vulkan.h"
 #endif
@@ -764,6 +765,8 @@ std::unique_ptr<pack::Source> openAssetPack(const std::string& path) {
     AAsset* a = AAssetManager_open(g_app->activity->assetManager, path.c_str(), AASSET_MODE_BUFFER);
     return a ? std::make_unique<AssetSource>(a) : nullptr;
 }
+// For worker-thread readers (ContentReader.cpp): AAssetManager is thread-safe, each call opens its own asset.
+std::unique_ptr<pack::Source> openPackagedContent(const std::string& path) { return openAssetPack("content/" + path); }
 } // namespace
 
 bool mountPack(const std::string& path) {
@@ -805,6 +808,21 @@ bool readContentFile(const std::string& rel, std::string& out) {
     return readOwnContentFile(rel, out);
 }
 
+// AiverseActivity.systemLocales(): "de-DE,en-US", most preferred first.
+void readSystemLanguages() {
+    JNIEnv* env = gameThreadEnv();
+    if (!env || !g_app->activity->clazz) return;
+    jobject act = g_app->activity->clazz;
+    jclass cls = env->GetObjectClass(act);
+    jmethodID m = cls ? env->GetMethodID(cls, "systemLocales", "()Ljava/lang/String;") : nullptr;
+    if (m && !env->ExceptionCheck()) {
+        auto list = static_cast<jstring>(env->CallObjectMethod(act, m));
+        if (!env->ExceptionCheck()) i18n::setPlatformLanguages(utf8(env, list));
+        if (list) env->DeleteLocalRef(list);
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();   // an older activity without the method
+    if (cls) env->DeleteLocalRef(cls);
+}
 namespace {
 int64_t monotonicNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -855,6 +873,7 @@ void resolveContentRoot() { state().contentRoot = "content"; }
 
 int run(const AppConfig& cfg, AppCallbacks cb) {
     auto& S = state();
+    readSystemLanguages();
     S.cfg = cfg; S.cb = std::move(cb);
     S.touch = true;
     resolveContentRoot();
@@ -1071,6 +1090,7 @@ std::string systemProperty(const char* name) {
 
 void android_main(android_app* app) {
     aiverse::platform::g_app = app;
+    aiverse::pack::setPackagedSourceOpener(aiverse::platform::openPackagedContent);
     redirectStdioToLogcat();
     // Testing over adb without a rebuild (only the device's shell can set debug.* properties):
     //   adb shell setprop debug.aiverse.args "--map 0 --spectate --gfx vulkan"

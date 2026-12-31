@@ -1,4 +1,5 @@
 #include "Native.h"
+#include <atomic>
 #include <cstdio>
 #include "GameCore.h"
 #include "Internal.h"
@@ -400,8 +401,10 @@ void NativeModules::sceneBodies(GameCore& game, Simulation& sim, uint8_t viewer,
 }
 
 namespace {
+// Room for a crowded battle: a few hundred units, shots and events as flat arrays.
+constexpr std::size_t kNativeViewNodes=16384,kNativeViewBytes=256*1024;
 bool boundedNativeView(const Json& value,std::size_t depth,std::size_t& nodes){
-    if(depth>8||++nodes>1024)return false;
+    if(depth>8||++nodes>kNativeViewNodes)return false;
     if(value.isString())return value.str().size()<=512;
     if(value.isArray())for(const auto& item:value.items())
         if(!boundedNativeView(item,depth+1,nodes))return false;
@@ -418,8 +421,12 @@ Json NativeModules::viewSnapshot(GameCore& game, Simulation& sim, uint8_t viewer
         // Trusted native producers must also bound their own traversal. The
         // detached payload has an independent limit before entering Lua.
         std::size_t nodes=0;
-        if(!value.isObject()||!boundedNativeView(value,0,nodes)||value.dump(-1).size()>16384)return Json();
-        return value;
+        if(value.isObject()&&boundedNativeView(value,0,nodes)&&value.dump(-1).size()<=kNativeViewBytes)return value;
+        // A view that silently gets nothing looks like a frozen picture: say it, once per session.
+        static std::atomic<bool> told{false};
+        if(value.isObject()&&!told.exchange(true))
+            std::fprintf(stderr,"[native] view snapshot of '%s' refused: over depth 8, %zu nodes or %zu bytes\n",moduleId.c_str(),kNativeViewNodes,kNativeViewBytes);
+        return Json();
     }
     return Json();
 }

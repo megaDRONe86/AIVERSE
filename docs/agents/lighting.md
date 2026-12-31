@@ -537,3 +537,13 @@ MobileGlslPolicy.h. Keep mobileGlslBackend unchanged for unrelated passes.
 GPU-TWIN: exempt — draw-time selection of an existing shader budget.
 The physical_sky test checks the budget and shaft flags on every upload.
 Mobile hardware evidence remains separate from target compilation.
+
+### Ambient light and sun shadows on mobile tiers (2026-12-29)
+
+A 3D shooter on a Redmi 14C (Mali-G52, Low tiers) was visibly darker than its web build: `GameEnvironmentMap` left the
+picture of the environment out on Low materials, so models fell back to the hemisphere of sky and ground colours.
+The picture is now the ambient light on every material tier; Low reads one prefiltered band and skips it on rough
+surfaces (`ModelShaders.h`, GLSL and MSL). A material tier must not change the brightness of the scene.
+`AIVERSE_HW_SHADOW` with Medium or High shadows lit every pixel: without raw depth the blocker search found nothing.
+The filter now uses a fixed soft edge there, and Android turns the define on for weak GPUs only (`GpuTier.h`).
+GPU-TWIN: exempt, shading only. Checked on the Android emulator (GLES) against the web build, not on Metal.

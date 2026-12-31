@@ -3,6 +3,8 @@
 // game.json:
 //   "sourceLanguage": "en",          // language of names written directly in rules/maps (default "en")
 //   "languages": ["en", "ru"],       // languages offered to the player (default: just the source)
+//   "languageMatch": "first"         // only the first language of the system counts, any other one means the source
+//                                    // (default "any": the later preferences of the user are tried as well)
 // Tables: <content>/engine/lang/<tag>.json (engine/UI strings), then <content>/lang/<tag>.json
 // (the game's own strings; may override engine ones).
 #pragma once
@@ -13,6 +15,7 @@ namespace aiverse::i18n {
 struct GameLanguages {
     std::string source = "en";
     std::vector<std::string> available;
+    bool firstOnly = false;   // "languageMatch": "first"
 };
 
 GameLanguages readGameLanguages(const Json& manifest);
