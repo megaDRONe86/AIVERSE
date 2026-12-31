@@ -115,7 +115,7 @@ int setPosition(lua_State* L, Vm& vm) {
         (unit.flags & (kUnitOffMap | kUnitUnderConstruction))) { lua_pushboolean(L, false); return 1; }
     auto& tr = w.get<Transform>(e);
     const Vec3 delta{p.x-tr.pos.x, Real{}, p.z-tr.pos.z};
-    if (q16(delta.x) || q16(delta.z)) w.get<Unit>(e).facing = delta / delta.length();
+    if (const Real len = delta.length(); len > Real{}) w.get<Unit>(e).facing = delta / len;   // a step below 1/256 rounds to length 0
     p.y = m.groundHeight(*vm.sim, p);
     tr.pos = p; // preserve prevPos for render interpolation, and stop native locomotion
     w.get<Mobile>(e) = Mobile{};

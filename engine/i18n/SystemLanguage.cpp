@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(__APPLE__)
@@ -47,7 +48,11 @@ EM_JS(char*, aiverseBrowserLanguages, (), {
 });
 #endif
 
+std::string& platformLanguages() { static std::string list; return list; }
+
 } // namespace
+
+void setPlatformLanguages(std::string commaSeparated) { platformLanguages() = std::move(commaSeparated); }
 
 std::vector<std::string> systemLanguages() {
     std::vector<std::string> out;
@@ -78,6 +83,9 @@ std::vector<std::string> systemLanguages() {
 #elif defined(__EMSCRIPTEN__)
     if (char* s = aiverseBrowserLanguages()) { addList(out, s, ','); std::free(s); }
 #elif defined(__ANDROID__)
+    // The activity's list first; the properties only when there is none (tools, a failed call).
+    addList(out, platformLanguages(), ',');
+    if (!out.empty()) return out;
     // System locale ("ru-RU"); older devices only have language + region properties.
     char v[PROP_VALUE_MAX] = {};
     if (__system_property_get("persist.sys.locale", v) > 0) addTag(out, v);

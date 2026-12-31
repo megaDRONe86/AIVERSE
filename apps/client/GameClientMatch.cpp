@@ -177,6 +177,7 @@ void GameClient::startMatchView(const Json& rules, const Json& map, uint8_t slot
             std::printf("[view%s] t=%u %s\n", e.error ? " error" : "", unsigned(e.tick), e.text.c_str()); std::fflush(stdout); };
     if (viewScripts_.load(*sim_, rules, map, slot)) viewScripts_.attach(*sim_);
     view_->lights().configure(manifest_["lighting"], map["lighting"], map["lights"]); // day/night, map lights
+    view_->configureEnvironment(manifest_["lighting"]);
     sunVsmSettings_ = render::parseSunVsmSettings(manifest_["lighting"], map["lighting"]);
     sunVsmLastStatus_.clear();
     ++sunVsmWorldEpoch_;sunVsmViewRevision_=sunVsmRigidWorldRevision_=0;
@@ -359,6 +360,15 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         configurePrisma(map);
         natureStart(map);
         configureBakedLighting(maps_[idx].file);
+        if (qualityStepWaits_ && !quality_.locked()) {   // the step the last match asked for
+            r3d_->setShadowQuality(render::ShadowQuality(quality_.shadows()));
+            r3d_->lights.setQuality(render::LightQuality(quality_.lights()));
+            r3d_->setMaterialQuality(render::MaterialQuality(quality_.materials()));
+            shadowQuality_ = boundShadowQuality_ = quality_.shadows();
+            matQuality_ = boundMatQuality_ = quality_.materials();
+        }
+        qualityStepWaits_ = false;
+        qualityBetweenMatches_ = manifest_.getStr("adaptiveQuality", "live") == "between-matches";
         {   // "quality": { "resolutionSlowMs", "resolutionChanges" } of the project: how readily the resolution steps are taken
             const Json& q = manifest_["quality"];
             quality_.setResolutionPolicy({float(q.getInt("resolutionSlowMs", 0)), int(q.getInt("resolutionChanges", 0))});
@@ -370,8 +380,17 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         // On by default; AIVERSE_RESOLUTION_GOVERNOR=0 turns it off. Galaxy A05s (09-terrain-gles-a05s, NEREID wet ocean):
         // the governor settles at 2/3 (800x360), wet 38.7 / 38.0 fps GLES and 37.2 fps Vulkan, dry stays 1200x540 at 60 fps.
         static const bool resolutionRung = [] { const char* e = std::getenv("AIVERSE_RESOLUTION_GOVERNOR"); return !(e && *e == '0'); }();
-        quality_.setResolutionSteps(resolutionRung && platform::setRenderScaleFactor(1.0f) ?
-                                    render::QualityGovernor::kResolutionLevels - 1 : 0);
+        // between-matches: a device that needed fewer pixels in two matches in a row keeps them. After the first one the
+        // full size gets another chance: a hitch of a few seconds must not blur every later match.
+        matchShown_ = 0;
+        slowMatches_ = qualityBetweenMatches_ && matchResolution_.resolutionLevel() > 0 ? slowMatches_ + 1 : 0;
+        const bool keepResolution = slowMatches_ >= 2;
+        const int resolutionSteps = resolutionRung && platform::setRenderScaleFactor(keepResolution ? matchResolution_.resolutionScale() : 1.0f) ?
+                                    render::QualityGovernor::kResolutionLevels - 1 : 0;
+        quality_.setResolutionSteps(qualityBetweenMatches_ ? 0 : resolutionSteps);
+        if (!keepResolution) matchResolution_.reset(1, 1, 0);   // every tier at its floor: only the resolution is left to step
+        matchResolution_.setResolutionSteps(qualityBetweenMatches_ ? resolutionSteps : 0);
+        // "quality.resolutionChanges": the live ladder begins at the level of the last match (level 0 with between-matches)
         quality_.startResolution(startResolution);
         if (quality_.resolutionLevel() > 0) platform::setRenderScaleFactor(quality_.resolutionScale());
     } catch (const std::exception& e) {

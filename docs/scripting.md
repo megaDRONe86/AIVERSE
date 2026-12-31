@@ -724,7 +724,8 @@ editor Game view does not yet. Test: `openwar_player_colors_flat_lighting_view_c
 
 During the game client's `view.on_frame`, `view.visual_position(hero)` returns
 the current scene position as Lua numbers in **x, z, y** order, including
-interpolation and local prediction. It returns `nil` when unavailable, hidden,
+interpolation, local prediction and the `offset` of `view.entity_fx`: to hold an entity at a place of the
+script's own, take the offset it was given last off first, or it jumps to and fro every other frame. It returns `nil` when unavailable, hidden,
 remembered or only a radar contact. `game.pos(hero)` still reads simulation
 coordinates. For a hero using the Mobile component's velocity, use this
 inside your view callback with the current hero handle.
@@ -775,7 +776,13 @@ view.on("attack", function(ev)   -- an instant weapon: the flash, and the hit wh
 end)
 ```
 
-Tests: `view_shot_points_and_effect_direction`, `sprite_muzzles_heads_and_turning_guns`.
+`view.node(e, node [, x, y, z])` returns `x, z, y` of a point of a drawn 3D model: the point is given in the frame of the named node
+(in the model's own units) and follows the pose, the tilt and the scale the model was last drawn with. `"origin"` names the model
+itself, so a point known in the model's coordinates needs no node. `nil` for what is not drawn or has no such node. Use it for flashes,
+trails and jets that must stay on a barrel or a nozzle; subtract the `"origin"` point and add `view.visual_position` when the unit
+moves fast, because the frame being built is one ahead of the drawn one.
+
+Tests: `view_node_points`, `view_shot_points_and_effect_direction`, `sprite_muzzles_heads_and_turning_guns`.
 
 If movement uses a custom velocity, sample `game.pos(hero)` only when
 `game.tick()` changes. Divide the displacement by the elapsed tick count
@@ -818,7 +825,7 @@ the units. Test: `view_draw_ground_world_triangles`.
 `view.control_button(id, shown)` shows or hides a touch button of game.json `directControl.buttons` (`topDown`) by
 its `id` (default: its `action`): contextual buttons such as "strike" only while a threat is near. The host applies
 the calls after the frame's scripts; a hidden button is not drawn and takes no touches (docs/direct-control.md
-"Action buttons"). Client only; presentation only. Test: `view_control_button_requests`.
+"Action buttons"). The ids `"joystick"` and `"aimStick"` hide only the picture of the sticks, for scenes the player does not steer. Client only; presentation only. Test: `view_control_button_requests`.
 
 A unit type's view can carry a flat ground shadow image drawn through the same ground canvas (layer -1, before the
 view scripts' `draw_ground` batches of layer >= 0): `"groundShadow": {"image": "ui/shadows/Tank.png", "size": [w, d],
@@ -855,6 +862,7 @@ on the local machine only:
 | `opacity` | 0..1: below .99 the model is drawn in the blended pass (sorted back to front, no shadow-map casting) and still writes depth, so the ground layers drawn after that pass (paint layers, `draw_ground`, sprites) stay behind it; 0 draws nothing (1) |
 | `tint` | `{r, g, b}` multiplies the surface colour (1, 1, 1) |
 | `outline` | `{r, g, b, width}`: a 2D sprite gets an outline of its own shape in that colour, `width` cells thick, under the picture and whatever stands on it (a head that turns). It keeps its colour in the dark, casts no shadow, fades with `opacity`, and `time` eases it in and out; width 0: none. Twelve more quads for a sprite that has one, nothing for the others (0, 0, 0, 0) |
+| `behind` | `{r, g, b, width}`: a 3D model shows as a silhouette in that colour (display space) where scenery (structures and whatever never moves) hides it: a dark body with a bright edge `width` world units thick, over the building, tree or wall. What is not hidden looks as always; not for corpses, nothing with opacity below 0.5. Width 0: none. Two flat draws for a model that has one, nothing for the others (1, 1, 1, 0) |
 | `haze` | 0..1: a 2D sprite becomes moving air of its own shape as well: what is behind it is seen bent through it, with a thin light rim. With `opacity` 0 only the air is left. A cloaked enemy the viewer has nothing to detect with, on ground he sees, is not drawn, but with `haze` its air is: he sees that something is there. One copy of the picture a frame while there is any, whatever their number; where the picture cannot be read the air only shimmers (0) |
 | `team_mix` | `{r, g, b, amount}`: the team colour moves towards rgb by amount, in display space, before it is applied to the team-coloured surfaces (Unity's `Color.Lerp` of a `_BaseColor`) (amount 0) |
 | `team_glow` | emission of the team colour on team-coloured surfaces: `team * team_glow` in display space (0) |
@@ -864,7 +872,7 @@ on the local machine only:
 | `time`, `ease` | seconds to ease from the values drawn now to the new ones (frame time, also while paused; default 0 = at once) and `"linear"` / `"smooth"` (smoothstep) |
 
 Fields left out keep their current target. `view.entity_fx(h)` returns the values drawn now (`scale`, `tint`,
-`team_mix`, `shadow_scale`, `offset`, `outline` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
+`team_mix`, `shadow_scale`, `offset`, `outline`, `behind` as arrays) or nil, `view.entity_fx(h, nil)` removes them (drawn unchanged at once). A call with
 a bad field raises an error and changes nothing. The values follow the entity's interpolated position and facing, its
 attachments, effect anchors, selection outline (faded with it) and, when it dies, its corpse (death clip / fall / fade)
 for up to 10 s after it left the simulation; then they are dropped. They apply on every backend (GL / GLSL and Metal

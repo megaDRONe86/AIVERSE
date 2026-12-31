@@ -1647,6 +1647,10 @@ private:
     // overrides. depthPrepass_ is true only while the depth-only replay is being recorded.
     bool depthPrepassEnabled_ = false;
     bool depthPrepass_ = false;
+    uint8_t seeThrough_ = 0;   // renderModels(3) as the silhouettes behind obstacles: 1 bright edge, 2 dark body
+    uint8_t modelLayer_ = 0;   // renderModels(1) split round the silhouettes: 1 the scenery, 2 whatever moves or has a silhouette
+    // World units: what is closer to the model than this does not hide it (the ground; without the split its own parts too).
+    float seeThroughDepth() const { return modelLayer_ ? 0.25f : 2.4f; }
     VirtualShadowPass virtualShadows_;   // Renderer3DVirtualShadows.h
     std::vector<DrawItem> items_;
     std::deque<Mesh> meshSnapshots_;

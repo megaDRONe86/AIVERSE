@@ -1,7 +1,9 @@
 // GameClient side of the gamepad (ClientGamepad.h): polling, snap targets, event injection, the cursor.
 #include "GameClient.h"
 #include "engine/view/game/GameView.h"
+#include <algorithm>
 #include <cstdlib>
+#include <iterator>
 extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
@@ -17,8 +19,8 @@ void GameClient::updateGamepad(float dt) {
     if (!configured) { gamepad_.configure(manifest_); configured = true; }
     int n = platform::pollGamepads();
     if (n == 0) return;
-    int idx = 0;
-    while (idx < platform::kMaxGamepads && !platform::gamepad(idx).connected) idx++;
+    padIndex_ = platform::activeGamepad(padIndex_);   // the pad in the player's hands, not a silent device listed before it
+    const int idx = padIndex_;
     std::vector<ClientGamepad::Target> targets;
     const std::string& want = gamepad_.snapTargets();
     if (sim_ && screen_ == Screen::Playing && want != "none")
@@ -29,17 +31,33 @@ void GameClient::updateGamepad(float dt) {
             float2 sp;
             if (objectScreen(o, 0.5f, sp)) targets.push_back({sp.x, sp.y});
         }
-    auto f = gamepad_.update(platform::gamepad(idx), dt, float(platform::windowWidth()), float(platform::windowHeight()), targets);
+    auto f = gamepad_.update(platform::gamepad(idx), dt, float(platform::windowWidth()), float(platform::windowHeight()), targets,
+                             screen_ == Screen::Playing && directControlActive());
     padInjecting_ = true;
     for (const auto& e : f.events) event(e);
     padInjecting_ = false;
-    if (sim_ && screen_ == Screen::Playing)
-        for (const auto& a : f.actions) runPadAction(a);
+    for (const auto& a : f.actions)
+        if (a.what == "press") {
+            // the press belongs to the button of the screen: the game gets nothing until the pad is let go
+            if (ui_.pressDefault()) padPressTaken_ = true;
+        } else if (sim_ && (screen_ == Screen::Playing || (screen_ == Screen::Paused && a.what.rfind("event:", 0) == 0)))
+            runPadAction(a);   // a paused match still hears the events of its game ("go on")
     padAiming_ = f.aiming;
     padOriginX_ = f.originX;
     padOriginY_ = f.originY;
     padPanX_ = f.panX;
     padPanY_ = f.panY;
+}
+
+void GameClient::feedGamepad() {
+    platform::GamepadState pad = platform::gamepad(padIndex_);
+    if (padPressTaken_) {
+        bool held = false;
+        for (int i = 0; i < int(platform::PadButton::Count); ++i) held = held || pad.down(platform::PadButton(i));
+        padPressTaken_ = held;
+        if (held) std::fill(std::begin(pad.buttons), std::end(pad.buttons), false);
+    }
+    if (directControlActive()) inputShortcuts_.readGamepad(pad);
 }
 
 // Game actions of the pad layout (ClientGamepad.h): a game's "buttons" / "chords".
@@ -104,7 +122,7 @@ void GameClient::runPadAction(const ClientGamepad::Action& a) {
 }
 
 void GameClient::drawGamepadCursor() {
-    if (!gamepad_.active()) return;
+    if (!gamepad_.cursorShown()) return;
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     ImVec2 c(gamepad_.cursorX(), gamepad_.cursorY());
     dl->AddCircle(c, 14.f, IM_COL32(0, 0, 0, 160), 24, 5.f);

@@ -18,16 +18,23 @@ ContentReader makeContentReader(const std::string& projectRoot,size_t limit) {
     const auto root=std::filesystem::absolute(projectRoot).lexically_normal();
     aiverse::pack::Key key{};const bool haveKey=contentKey(key);
     auto pack=std::shared_ptr<aiverse::pack::Pack>(aiverse::pack::Pack::openFile((root/"content.rpak").string(),haveKey?&key:nullptr));
+    // Android: the content is inside the APK, not in the file system.
+    if(!pack)if(auto source=aiverse::pack::openPackagedSource("content.rpak"))pack=aiverse::pack::Pack::open(std::move(source),haveKey?&key:nullptr);
     aiverse::pack::wipeBytes(key.data(),key.size());
     if(pack&&!aiverse::pack::acceptProtectedPack(*pack,nullptr))pack.reset();   // only this build's own content
     if(pack){for(size_t i=0;i<pack->chunks().size();++i){const auto& info=pack->chunks()[i];
         if(info.file.find("..")!=std::string::npos||std::filesystem::path(info.file).is_absolute())continue;
-        auto source=aiverse::pack::openFileSource((root/info.file).string());if(source)pack->attachChunk(i+1,std::move(source));}}
+        auto source=aiverse::pack::openFileSource((root/info.file).string());if(!source)source=aiverse::pack::openPackagedSource(info.file);if(source)pack->attachChunk(i+1,std::move(source));}}
     return [root,limit,pack](const std::string& name,std::string& out){
         if(name.empty()||name.find("..")!=std::string::npos||name.find('\\')!=std::string::npos||name.find(':')!=std::string::npos||name.find('\0')!=std::string::npos||std::filesystem::path(name).is_absolute())return false;
         if(pack){if(const auto* e=pack->find(name)){if(e->rawSize>limit)return false;return pack->read(*e,out,true);}}
         if(aiverse::pack::isProtectedBuild())return false;   // protected build: no loose files around its own pack
-        std::ifstream input(root/name,std::ios::binary|std::ios::ate);if(!input)return false;
+        std::ifstream input(root/name,std::ios::binary|std::ios::ate);
+        if(!input){
+            auto source=aiverse::pack::openPackagedSource(name);
+            if(!source||source->size()>limit)return false;
+            out.resize(size_t(source->size()));return source->read(0,out.data(),out.size());
+        }
         const auto end=input.tellg();if(end<0||uint64_t(end)>limit)return false;
         out.resize(size_t(end));input.seekg(0);return bool(input.read(out.data(),std::streamsize(out.size())));
     };

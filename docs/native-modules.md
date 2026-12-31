@@ -51,7 +51,9 @@ values. Compare every checksum against the legacy factory before using it.
 For new formats prefer registered resource IO. See [the strategy module](../examples/native/strategy/Strategy.cpp).
 
 For setup-only modules use `NativeSystem::installer<Logic>()` with static
-`setup(Simulation&, const Json&)`. Keep component registration inside setup. Static
+`setup(Simulation&, const Json&)`. Keep component registration inside setup. An optional
+static `bool scriptCommand(Simulation&, const ScriptCommandDef&, const Command&)` handles the
+rules "commands" of the module; setup declares what it writes with `setCommandAccess`.
 Register `inspectComponents` and `viewSnapshot` as static callbacks. The host writes
 the old empty maps and skips the idle tick.
 
@@ -661,7 +663,7 @@ Use `native_status` to inspect the project build and `native_build` to build a h
 
 ### Explicit player-view snapshot
 
-A native logic type can provide `static Json viewSnapshot(GameCore&, Simulation&, uint8_t viewer)` for public game presentation. The default is null. View Lua calls `view.native_snapshot("module_id")`; the runtime passes the local viewer and resolves only an actually loaded module. Return an object or null. The owner must bound traversal and explicitly check viewer authorization, fog/visibility and its own disclosure rules. This is not editor inspection, generic ECS reflection, network replication or a command interface. Never return private AI evidence, hidden world state, credentials or provider requests. Never write gameplay state, emit commands or call providers. The dispatcher limits payloads to 16 KiB, depth 8, 1024 nodes, key size 128 and string size 512 bytes before Lua conversion. Native calls are outside the Lua instruction count, so producers should be cheap and avoid unbounded scans. Initial use: the fixed visible spectator Gather Lab HUD. Native/view acceptance pending.
+A native logic type can provide `static Json viewSnapshot(GameCore&, Simulation&, uint8_t viewer)` for public game presentation. The default is null. View Lua calls `view.native_snapshot("module_id")`; the runtime passes the local viewer and resolves only an actually loaded module. Return an object or null. The owner must bound traversal and explicitly check viewer authorization, fog/visibility and its own disclosure rules. This is not editor inspection, generic ECS reflection, network replication or a command interface. Never return private AI evidence, hidden world state, credentials or provider requests. Never write gameplay state, emit commands or call providers. The dispatcher limits payloads to 256 KiB, depth 8, 16384 nodes, key size 128 and string size 512 bytes before Lua conversion; a refused snapshot gives nil and is reported in the log once. Native calls are outside the Lua instruction count, so producers should be cheap and avoid unbounded scans. Initial use: the fixed visible spectator Gather Lab HUD. Native/view acceptance pending.
 
 ### Confirmed system input source (optional server extension)
 

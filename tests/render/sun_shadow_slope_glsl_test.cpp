@@ -127,6 +127,15 @@ int main() {
         ok = compile("opaque Unlit 450 HDR", "#version 450\n" +
                      aiverse::gfx::colorShaderPrefix(false, true) + plain, 450, ECoreProfile) && ok;
     }
+    // The environment picture is the ambient light of the models on every tier, Low included (Redmi 14C was dark without).
+    for (const char* q : {"0", "1"}) for (const char* hardware : {"", "#define AIVERSE_HW_SHADOW 1\n"})
+        ok = compile("model with environment ES 300", std::string("#version 300 es\nprecision highp float;\nprecision highp int;\n") +
+                     aiverse::gfx::colorShaderPrefix(false, false) + hardware + "#define AIVERSE_MODEL_ENVIRONMENT 1\n" +
+                     "#define AIVERSE_INST 28\n#define AIVERSE_Q " + q + "\n" + kModelFS, 300, EEsProfile) && ok;
+    has("GLSL Low reads one environment band", kModelFS, "vec3 lowEnv = amb;");
+    has("MSL Low reads one environment band", kModelMSL, "float3 lowEnv = amb;");
+    // A compare sampler has no raw depth: the blocker search would find nothing and light every pixel.
+    has("compare sampler skips the blocker search", AIVERSE_GLSL_SHADOW, "#else\n    if (u_quality.y > 1.5) {");
     for (bool hardware : {false, true}) {
         const std::string es = std::string("#version 300 es\nprecision highp float;\nprecision highp int;\n") +
             aiverse::gfx::colorShaderPrefix(false, false) +

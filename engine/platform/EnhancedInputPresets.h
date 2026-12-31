@@ -182,6 +182,17 @@ inline ecfg::Asset unitsReference() {
         result.actions.push_back({choice,ei::ValueType::Boolean});
         topdown.bind(choice,{ei::Device::Keyboard,int(Key::Num1)+slot-1},{},{ei::Trigger::pressed()},false);
     }
+    // the pad's left stick and d-pad steer the hero: screen axes, down is +y as on the stick
+    result.actions.push_back({"DirectControlPadMove",ei::ValueType::Axis2D});
+    const auto padMove=[&](ei::Device device,int code,std::vector<ei::Modifier> mods) {
+        topdown.bind("DirectControlPadMove",{device,code},std::move(mods),{},false);
+    };
+    padMove(ei::Device::GamepadAxis,int(PadAxis::LX),{});
+    padMove(ei::Device::GamepadAxis,int(PadAxis::LY),{ei::Modifier::swapXY()});
+    padMove(ei::Device::GamepadButton,int(PadButton::Left),{ei::Modifier::negate()});
+    padMove(ei::Device::GamepadButton,int(PadButton::Right),{});
+    padMove(ei::Device::GamepadButton,int(PadButton::Up),{ei::Modifier::swapXY(),ei::Modifier::negate()});
+    padMove(ei::Device::GamepadButton,int(PadButton::Down),{ei::Modifier::swapXY()});
     id=1;
     for(auto& mapping:topdown.mappings) mapping.id=id++;
     result.contexts.push_back({std::move(topdown),100,false});

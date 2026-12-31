@@ -8,6 +8,7 @@
 #include "Game2DView.h"
 #include "engine/animation/ModelPoseRetarget.h"
 #include "engine/view/ModelPublicationEpoch.h"
+#include "GameEnvironmentMap.h"
 #include "GameModelStreaming.h"
 #include "engine/view/AppearanceAuthoringService.h"
 #include "engine/render/MacroResidentNormalBake.h"
@@ -536,6 +537,9 @@ void GameView::streamModelVariants(double budgetMs) {
 
 bool GameView::warmPipelines(render::Renderer3D& renderer, uint16_t type) {
     if (!typeLoaded(type)) return false;
+    // A model program with the environment map is another program: without this the loading screen prepared the plain ones
+    // and every model built its real program at its first draw in the match.
+    environmentMap_->apply(renderer);
     bool ready=true;
     const auto& look=looks_[type];
     for(const auto& choice:look.models) if(choice.model) ready=renderer.warmModelPipelines(*choice.model,&choice.materials) && ready;

@@ -58,6 +58,9 @@ void GameClient::directControlConfigure() {
             if(button.key>0 && button.key<int(Key::Count))
                 abilityBindings.bind(name,{ei::Device::Keyboard,button.key},{},
                                      {ei::Trigger::pressed()},false);
+            if(button.padButton>=0 && button.padButton<int(platform::PadButton::Count))
+                abilityBindings.bind(name,{ei::Device::GamepadButton,button.padButton},{},
+                                     {ei::Trigger::pressed()},false);
         }
         std::uint64_t next=1;
         for(auto& mapping:abilityBindings.mappings)mapping.id=next++;
@@ -204,6 +207,7 @@ void GameClient::directControlFrame(double dt) {
             in.right=move->value.x>0.01f;
             in.left=move->value.x< -0.01f;
         }
+        if(const auto* pad=input.state("DirectControlPadMove")) { in.padMoveX=pad->value.x; in.padMoveY=pad->value.y; }
         if(const auto* fire=input.state("TopDownFire"))in.fireKey=fire->active;
     }
     if (directControl_.actionHeld("TopDownFire")) in.fireKey = true;   // a touch "action" button held for fire / run
@@ -231,6 +235,7 @@ void GameClient::directControlFrame(double dt) {
         }
     }
     tdInput_ = q;
+    tdSentTick_ = uint32_t(sim_->tick());
     if (directControl_.changed(q)) {
         Command c; c.type = kCmdDirectControl; c.param = direct_control::pack(q);
         issue(c);
@@ -328,9 +333,16 @@ void GameClient::directControlPresent(double dt, float alpha) {
         const Vec2 d = direct_control::directionXZ(tdInput_.moveAngle);
         wx = float(d.x.toDouble()) * speed; wz = float(d.y.toDouble()) * speed;
     }
-    // input issued now executes inputDelay ticks later; the drawn state lags the newest tick by (1 - alpha) ticks
-    const float lead = (float(sim_->config().inputDelayTicks) + 1.0f - alpha) / float(std::max<uint32_t>(1, sim_->tickRate()));
-    tdPredict_.frame(float(dt), wx, wz, lead, have && !directControlPaused(), hx, hz, [&](float x, float z) { return directControlPassable(hero, x, z); });
+    DirectControlPrediction::Frame f;
+    f.dt = float(dt); f.alpha = alpha;
+    f.wishX = wx; f.wishZ = wz; f.heroX = hx; f.heroZ = hz;
+    f.sentTick = tdSentTick_; f.drawnTick = uint32_t(sim_->tick());
+    f.delayTicks = sim_->config().inputDelayTicks; f.tickRate = sim_->tickRate();
+    f.held = !mod().gameplayRan();
+    if (const DirectControlRules* td = directControlRules(w)) { f.accel = float(td->accel.toDouble()); f.decel = float(td->decel.toDouble()); }
+    f.haveHero = have && !directControlPaused();
+    if (have) f.radius = float(rules_.types[w.get<Unit>(hero).type].radius.toDouble());
+    tdPredict_.frame(f, [&](float x, float z) { return directControlPassable(hero, x, z); });
     for (auto& o : scene_->objects) {
         if (!o.entity.valid() || !w.alive(o.entity)) continue;
         const bool local = o.entity == hero;

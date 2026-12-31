@@ -215,6 +215,12 @@ void main() {
     probeAt(wp.xyz, v_gia, v_gibx, v_giby, v_gibz);
 #endif
     gl_Position = u_viewProj * wp;
+#if defined(OUTLINE) && !defined(SELECTION_MASK)
+    if (I.draw.w > 0.0) {   // silhouette behind obstacles: its depth is taken this far closer to the camera
+        vec4 nearer = u_viewProj * vec4(wp.xyz + normalize(u_camPos.xyz - wp.xyz) * I.draw.w, 1.0);
+        gl_Position.z = nearer.z / max(nearer.w, 0.001) * gl_Position.w;
+    }
+#endif
 }
 )");
 
@@ -364,7 +370,14 @@ void main() {
     if (texture(tex1, v_uv).a * PALETTE_BASE.a < m_misc.x) discard;
 #endif
 #endif
-    o_color = vec4(rtsEncodeScene(v_team.rgb), v_tint.a);
+    vec3 flatColor = v_team.rgb;
+#if !defined(SELECTION_MASK)
+    if (v_draw.w > 0.0 && v_draw.z <= 0.0) {   // the body of a silhouette behind obstacles: turned-away surfaces shine, so its shape can be read
+        float turned = 1.0 - abs(dot(normalize(v_nrm), normalize(u_camPos.xyz - v_wpos)));
+        flatColor *= 0.7 + 3.0 * turned * turned;
+    }
+#endif
+    o_color = vec4(rtsEncodeScene(flatColor), v_tint.a);
 #else
     float edge = 0.0;
 #if !defined(AIVERSE_OPAQUE_UNLIT)
@@ -635,7 +648,16 @@ void main() {
     float a2 = rough * rough * rough * rough;
     float e = clamp(2.0 / a2 - 2.0, 1.0, 512.0);
     vec3 spec = F0 * pow(ndh, e) * (e + 8.0) * 0.125 * ndl;
+#if defined(AIVERSE_MODEL_ENVIRONMENT)
+    // One prefiltered band (Medium blends two), and none on rough surfaces: the diffuse band stands in there.
+    vec4 er = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    vec2 eAB = vec2(-1.04, 1.04) * (min(er.x * er.x, exp2(-9.28 * ndv)) * er.x + er.y) + er.zw;
+    vec3 lowEnv = amb;
+    if (rough < 0.8) lowEnv = environmentBand(reflect(-V, n), floor(rough * 3.0 + 0.5)) * ambientVisibility;
+    vec3 ambSpec = lowEnv * (F0 * eAB.x + eAB.y) * min((1.0 - rough) * 4.0, 1.0);   // the wide sun lobe of this tier already lights rough surfaces
+#else
     vec3 ambSpec = F0 * amb * (1.0 - rough) * 0.5;
+#endif
 #else
     float a = rough * rough, a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -1102,6 +1124,12 @@ vertex VOut vs_main(VERTEX_ARGS) {
     probeAt(gi, tex8, wp.xyz, o.gia, o.gibx, o.giby, o.gibz);
 #endif
     o.pos = f.viewProj * wp;
+#if defined(OUTLINE) && !defined(SELECTION_MASK)
+    if (I.draw.w > 0.0) {   // silhouette behind obstacles: its depth is taken this far closer to the camera
+        const float4 nearer = f.viewProj * float4(wp.xyz + normalize(f.camPos.xyz - wp.xyz) * I.draw.w, 1.0);
+        o.pos.z = nearer.z / max(nearer.w, 0.001) * o.pos.w;
+    }
+#endif
     return o;
 }
 #if defined(AIVERSE_MESH_STAGE)
@@ -1429,7 +1457,14 @@ fragment float4 fs_main(
         discard_fragment();
 #endif
 #endif
-    return float4(rtsEncodeScene(in.team.rgb), in.tint.a);
+    float3 flatColor = in.team.rgb;
+#if !defined(SELECTION_MASK)
+    if (in.draw.w > 0.0 && in.draw.z <= 0.0) {   // the body of a silhouette behind obstacles: turned-away surfaces shine, so its shape can be read
+        float turned = 1.0 - abs(dot(normalize(in.nrm), normalize(f.camPos.xyz - in.wpos)));
+        flatColor *= 0.7 + 3.0 * turned * turned;
+    }
+#endif
+    return float4(rtsEncodeScene(flatColor), in.tint.a);
 #else
     float edge = 0.0;
 #if !defined(AIVERSE_OPAQUE_UNLIT)
@@ -1682,7 +1717,16 @@ inline const char* kModelMSLPart2 =
     float a2 = rough * rough * rough * rough;
     float e = clamp(2.0 / a2 - 2.0, 1.0, 512.0);
     float3 spec = F0 * pow(ndh, e) * (e + 8.0) * 0.125 * ndl;
+#if defined(AIVERSE_MODEL_ENVIRONMENT)
+    // One prefiltered band (Medium blends two), and none on rough surfaces: the diffuse band stands in there.
+    float4 er = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    float2 eAB = float2(-1.04, 1.04) * (min(er.x * er.x, exp2(-9.28 * ndv)) * er.x + er.y) + er.zw;
+    float3 lowEnv = amb;
+    if (rough < 0.8) lowEnv = environmentBand(tex13,s13,environment,reflect(-V, n), floor(rough * 3.0 + 0.5)) * ambientVisibility;
+    float3 ambSpec = lowEnv * (F0 * eAB.x + eAB.y) * min((1.0 - rough) * 4.0, 1.0);   // the wide sun lobe of this tier already lights rough surfaces
+#else
     float3 ambSpec = F0 * amb * (1.0 - rough) * 0.5;
+#endif
 #else
     float a = rough * rough, a2 = a * a;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;

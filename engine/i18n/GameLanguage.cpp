@@ -19,6 +19,7 @@ GameLanguages readGameLanguages(const Json& manifest) {
         if (!t.empty() && std::find(g.available.begin(), g.available.end(), t) == g.available.end()) g.available.push_back(t);
     }
     if (g.available.empty()) g.available.push_back(g.source);
+    g.firstOnly = manifest.getStr("languageMatch", "any") == "first";
     return g;
 }
 
@@ -27,6 +28,7 @@ std::string chooseLanguage(const GameLanguages& g, const std::string& saved, con
     for (auto& a : g.available) if (a == s) return a;
     std::string fallback = std::find(g.available.begin(), g.available.end(), g.source) != g.available.end()
                                ? g.source : g.available.front();
+    if (g.firstOnly && system.size() > 1) return negotiate({system.front()}, g.available, fallback);
     return negotiate(system, g.available, fallback);
 }
 

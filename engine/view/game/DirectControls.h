@@ -23,10 +23,29 @@ struct Rules;
 struct DirectControlStickConfig {
     bool enabled = true;
     bool floating = true;            // floating: appears where the finger lands inside `area`; fixed: at `center`
+    bool follow = true;              // a floating base moves after a finger that runs away; false: it stays where it appeared
+    bool restInPlace = false;        // "rest": "stay": a floating stick let go stays drawn where it was; "center" (default): back at `center`
     float radius = 64;               // logical points: full deflection
     float deadzone = 0.12f;          // fraction of the radius
     float area[4] = {0, 0.3f, 0.5f, 1};   // normalized screen rect x0 y0 x1 y1 that captures the finger
     float center[2] = {0.14f, 0.78f};     // fixed stick centre / idle drawing position (normalized)
+    // "flick": a held stick jabbed once more the way it already points (past the edge, back and forth, or lifted and
+    // pushed again) taps the button of this ability. The first push from rest never counts.
+    std::string flickAbility;             // empty: off
+    float flickTravel = 0.5f;             // how far the finger jumps along the stick, fraction of the radius
+    float flickTime = 0.12f;              // ... within this many seconds
+    float flickCone = 45;                 // degrees between the jab and where the stick pointed
+    float flickPull = 0;                  // a strong pull this many radii away from the base counts as well (0: off)
+    // "doubleTap": two short taps in the stick's area, one right after the other, tap the button of this ability. The
+    // second touch goes on to be the stick, so nobody has to lift the finger again to fly on.
+    std::string doubleTapAbility;         // empty: off
+    float doubleTapPress = 0.2f;          // the first touch is a tap when it is not longer than this (seconds)
+    float doubleTapTime = 0.3f;           // ... and the second one comes within this many seconds after it
+    // "on": "stick": both taps must land on the stick itself: where it is drawn, or where the finger last left it
+    bool doubleTapOnStick = false;
+    int doubleTapTaps = 2;                // "taps": 1: a single short tap is enough, also with a second finger while the first one steers
+    bool doubleTapRing = false;           // "ring": the charge of the ability is drawn as a ring around the stick while its button is shown
+    float doubleTapSlack = 0.35f;         // how far a tap may drift, and the second may be away: fraction of the radius, the second gets twice that
 };
 
 struct DirectControlButtonConfig {
@@ -49,6 +68,7 @@ struct DirectControlButtonConfig {
     std::string id;                  // name for view.control_button(id, shown) (view scripts show / hide the button)
     std::string icon;                // content image drawn inside the button ("" = none)
     bool shown = true;               // "shown": false starts hidden until a view script shows it
+    bool drawn = true;               // "drawn": false: never drawn nor touchable, the ability is used by a gesture of the stick, a key or the pad
     float color[3] = {120 / 255.0f, 200 / 255.0f, 1.0f};   // "color": [r, g, b] 0..1 of the inner disc
 };
 
@@ -94,13 +114,18 @@ DirectControlControlConfig parseDirectControls(const Json& gameJson, const std::
 
 class VirtualStick {
 public:
-    void configure(const DirectControlStickConfig& c) { cfg_ = c; cancel(); }
+    void configure(const DirectControlStickConfig& c) { cfg_ = c; cancel(); rested_ = false; }
     // A pointer press: captured when inside the area (or the fixed ring); returns true when taken.
     bool begin(int64_t id, float x, float y, float screenW, float screenH);
+    bool inArea(float x, float y, float W, float H) const {   // where a floating stick may be started
+        return cfg_.floating && x >= cfg_.area[0] * W && x <= cfg_.area[2] * W && y >= cfg_.area[1] * H && y <= cfg_.area[3] * H;
+    }
     bool move(int64_t id, float x, float y);
     bool end(int64_t id);                 // true when it was this stick's pointer
-    void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; }
+    void cancel() { active_ = false; pointer_ = -1; vx_ = vy_ = 0; trailCount_ = 0; pulled_ = false; }
     bool active() const { return active_; }
+    // Flick detector: called with the clock on every pointer move and every frame; true once per jab.
+    bool flicked(float time);
     int64_t pointer() const { return pointer_; }
     float rawDeflection() const;          // |offset| / radius of the held stick (0 when idle), before the dead zone
     // deflection in [-1, 1]^2 (screen axes: +y down), dead zone removed and rescaled; length <= 1
@@ -114,6 +139,14 @@ private:
     bool active_ = false;
     int64_t pointer_ = -1;
     float ox_ = 0, oy_ = 0, vx_ = 0, vy_ = 0;   // origin, raw offset (points)
+    bool rested_ = false;                       // restInPlace: the stick has been used, ox_ / oy_ is where it stays
+    // flick: the finger's last positions, and the direction the stick was held in (armed)
+    struct TrailPoint { float t, x, y; };
+    static constexpr int kTrail = 32;
+    TrailPoint trail_[kTrail] = {};
+    int trailCount_ = 0;
+    bool armed_ = false, pulled_ = false;       // pulled_: the finger has just run flickPull radii away
+    float armedAt_ = 0, armX_ = 0, armY_ = 0;
 };
 
 // A button event for the host to send as kCmdDirectControlAbility (direct_control::Ability). dirX / dirY: the button's drag in
@@ -165,6 +198,9 @@ public:
     bool pointerDown(int64_t id, float x, float y, float screenW, float screenH, bool touchUi);
     bool pointerMove(int64_t id, float x, float y);
     bool pointerUp(int64_t id, float x, float y);
+    // The finger is gone while the match did not take events (a pause, a panel over it): the stick is let go and a held
+    // aim / hold button is cancelled, nothing is cast. Nothing happens for a pointer that pointerUp already ended.
+    void pointerLost(int64_t id);
     void cancelAll();
     // keyboard / pad buttons: down / up (aim buttons aim with the cursor / aim stick then: no drag direction)
     void buttonDown(int button);
@@ -179,6 +215,7 @@ public:
     void worldMove(float& x, float& z) const { x = moveDirX_; z = moveDirZ_; }   // last composed move stick (world)
     int buttonAt(float x, float y, float screenW, float screenH) const;   // -1: none (hidden buttons are skipped)
     // view.control_button(id, shown): a hidden button is not drawn and takes no touches; hiding a held one releases it
+    // The sticks answer to "joystick" and "aimStick": only their picture is hidden, for scenes without a player's hand in them
     void setShown(const std::string& id, bool shown);
     bool shown(size_t button) const { return button < shown_.size() && shown_[button]; }
     bool actionHeld(const std::string& action) const;   // an "action" button of that action is held by a finger
@@ -209,6 +246,16 @@ public:
     static ViewDrawBatch drawLock(float x, float y, float radius, float time);
 
 private:
+    void stickFlick();                      // the move stick's flick gesture -> a tap of its ability button
+    bool onStick(float x, float y, float screenW, float screenH) const;   // on the resting move stick, or where the finger left it
+    void drawCharge(ViewDrawBatch& b, float x, float y, float r, const std::vector<float>& ready) const;   // doubleTapRing
+    float liftX_ = 0, liftY_ = 0;           // where the finger last left the move stick
+    bool lifted_ = false;
+    void tapAbility(const std::string& ability);   // a tap of the first shown button with this ability
+    // "doubleTap" of the move stick: where and when it was touched, and when a short tap ended (-1: none)
+    float tapDownAt_ = -1, tapUpAt_ = -1, tapX_ = 0, tapY_ = 0, tapDrift_ = 0;
+    int64_t tap2Id_ = -1;                 // "taps": 1: a second finger that taps while the first one steers
+    float tap2At_ = 0, tap2X_ = 0, tap2Y_ = 0, tap2Drift_ = 0;
     void buttonCenter(size_t i, float screenW, float screenH, float& x, float& y) const;
     DirectControlControlConfig cfg_;
     DirectControlRules rules_;
@@ -216,6 +263,7 @@ private:
     std::vector<int64_t> buttonPointers_;   // per button: pointer holding it (-1 none)
     std::vector<float> dragX_, dragY_, downX_, downY_;   // per button: where the finger went down / is now
     std::vector<uint8_t> keyHeld_;          // per button: held by its key / pad button
+    bool moveDrawn_ = true, aimDrawn_ = true;   // setShown("joystick" / "aimStick")
     std::vector<uint8_t> shown_;            // per button: drawn and touchable (setShown)
     std::vector<DirectControlButtonEvent> events_;
     DirectControlEscapePreview escape_;

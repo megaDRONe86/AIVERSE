@@ -50,6 +50,7 @@ struct ViewScripts::Impl {
     std::function<bool(uint64_t,render::float3&)> visualPosition;
     ViewScripts::MuzzleReader muzzle;
     ViewScripts::BodyReader body;
+    ViewScripts::NodeReader node;
     ViewScripts::Preloader preloader;
     std::string screen = "playing";   // host screen state (view.screen()): playing | paused | over
     ViewCameraRequest cameraRequest{};
@@ -545,6 +546,15 @@ int vMuzzle(lua_State* L, Vm& vm) {
     for (float v : {p.x, p.z, p.y, d.x, d.y, d.z}) lua_pushnumber(L, v);
     return 6;
 }
+// view.node(e, node [, x, y, z]) -> x, z, y: a point given in the node's own frame, as the model was last drawn ("origin": the model itself)
+int vNode(lua_State* L, Vm& vm) {
+    Entity e; render::float3 p{}; const auto& read = viewOf(vm).node;
+    const std::string node = luaL_checkstring(L, 2);
+    const render::float3 offset{float(luaL_optnumber(L, 3, 0)), float(luaL_optnumber(L, 4, 0)), float(luaL_optnumber(L, 5, 0))};
+    if (!argEntity(L, 1, e) || !e.valid() || !read || !read(e, node, offset, p)) { lua_pushnil(L); return 1; }
+    lua_pushnumber(L, p.x); lua_pushnumber(L, p.z); lua_pushnumber(L, p.y);
+    return 3;
+}
 // view.body(e [, attacker]) -> x, z, y
 int vBody(lua_State* L, Vm& vm) {
     Entity e, attacker; render::float3 p{}; const auto& read = viewOf(vm).body;
@@ -771,7 +781,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
             for (int i = 0; i < n; ++i) { lua_pushnumber(L, cur.v[at + i]); lua_rawseti(L, -2, i + 1); }
             lua_setfield(L, -2, k);
         };
-        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2); vec("outline", V::kOutline, 4);
+        vec("scale", V::kScale, 3); vec("tint", V::kTint, 3); vec("team_mix", V::kTeamMix, 4); vec("shadow_scale", V::kShadowScale, 3); vec("offset", V::kOffset, 2); vec("outline", V::kOutline, 4); vec("behind", V::kBehind, 4);
         lua_pushnumber(L, cur.v[V::kOpacity]); lua_setfield(L, -2, "opacity");
         lua_pushnumber(L, cur.v[V::kHitFlash]); lua_setfield(L, -2, "hit_flash");
         lua_pushnumber(L, cur.v[V::kTeamGlow]); lua_setfield(L, -2, "team_glow");
@@ -826,6 +836,7 @@ int vEntityFx(lua_State* L, Vm& vm) {
     field("roll", V::kRoll, 1, true, -360.0f, 360.0f);
     field("offset", V::kOffset, 2, false, -1000.0f, 1000.0f);
     field("outline", V::kOutline, 4, false, 0.0f, 64.0f);
+    field("behind", V::kBehind, 4, false, 0.0f, 64.0f);
     field("haze", V::kHaze, 1, true, 0.0f, 1.0f);
     {   // corpse_age = seconds since the death on the script's clock (false: the view's own clock again)
         lua_getfield(L, 2, "corpse_age");
@@ -1094,6 +1105,7 @@ void ViewScripts::setMapDragOffset(float dx, float dy) { impl_->dragDx=dx; impl_
 void ViewScripts::setCamera(const ViewCamera& camera) { impl_->camera = camera; }
 void ViewScripts::setVisualPositionReader(std::function<bool(uint64_t,render::float3&)> reader) { impl_->visualPosition=std::move(reader); }
 void ViewScripts::setShotReaders(MuzzleReader muzzle, BodyReader body) { impl_->muzzle = std::move(muzzle); impl_->body = std::move(body); }
+void ViewScripts::setNodeReader(NodeReader node) { impl_->node = std::move(node); }
 void ViewScripts::setPreloader(Preloader preloader) { impl_->preloader = std::move(preloader); }
 void ViewScripts::setScreen(const std::string& screen) { impl_->screen = screen.empty() ? "playing" : screen; }
 bool ViewScripts::fogDisabled() const { return impl_->fogDisabled; }
@@ -1175,7 +1187,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
                                      {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>}, {"set_cursor", bind<vSetCursor>},
                                      {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>}, {"hold_corpses", bind<vHoldCorpses>},
                                      {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"preload", bind<vPreload>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
-                                     {"draw_ground", bind<vDrawGround>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
+                                     {"draw_ground", bind<vDrawGround>}, {"node", bind<vNode>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
                                      {"animation_load", bind<vAnimationLoad>}, {"animation_define", bind<vAnimationDefine>}, {"animation_use", bind<vAnimationUse>}, {"animation_status", bind<vAnimationStatus>}, {"animation_notifies", bind<vAnimationNotifies>}, {nullptr, nullptr}};
     luaL_newlib(vm.L, funcs);
     lua_setglobal(vm.L, "view");

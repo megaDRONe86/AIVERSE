@@ -401,6 +401,10 @@ void GameView::drawObject(Renderer3D& r, EntityAnim& st, const SceneObject& o, f
             const float3 c{pc.x + (fx.v[V::kTeamMix] - pc.x) * m, pc.y + (fx.v[V::kTeamMix + 1] - pc.y) * m, pc.z + (fx.v[V::kTeamMix + 2] - pc.z) * m};
             d.team = {c.x * c.x, c.y * c.y, c.z * c.z};
         }
+        if (!st.dead && fx.v[V::kBehind + 3] > 0) {   // colour in display space, like team_mix
+            const float* b = &fx.v[V::kBehind];
+            d.behind = {b[0] * b[0], b[1] * b[1], b[2] * b[2], b[3]};
+        }
         const float g = fx.v[V::kTeamGlow];
         d.teamGlow = g * g;   // emission = team colour * glow (display space) -> linear
         if (d.tint.w < 0.99f) d.flags |= kDrawFadeDepth;   // a faded solid: in front of the ground layers drawn later

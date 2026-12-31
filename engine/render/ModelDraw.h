@@ -123,6 +123,9 @@ struct ModelDraw {
     const BakedSample* baked = nullptr;            // skin from Model::baked instead of nodeWorld
     float dissolve = 0;                            // 0..1: burn away (spawn, death, construction)
     float4 outline{0, 0, 0, 0};                    // rgb (linear) + width in world units; a = 0: none
+    // Silhouette where something stands in front of the model (seeThroughDepth): rgb (linear) + width of its
+    // bright edge in world units; a = 0: none. Two flat draws with the outline program and a "farther" depth test.
+    float4 behind{0, 0, 0, 0};
     // Appended to preserve existing positional aggregate ModelDraw callers.
     GpuIndexedSelectionPacket gpuIndexed{};
     // Stage16.4a: one independent packet per original material/primitive.

@@ -3,6 +3,7 @@
 #include "engine/game/DirectControl.h"
 #include "engine/view/game/DirectControls.h"
 #include "engine/view/game/DirectControlPrediction.h"
+#include "engine/platform/PlatformCommon.h"
 
 namespace {
 const char* kDirectControlRules = R"J({
@@ -351,6 +352,33 @@ TEST(direct_control_controls_sticks_keys_quantize_and_camera) {
     CHECK(tc.compose(none, 3.14159265f / 2).moveAngle == 49152);
     tc.pointerUp(2, 200, 390);
     CHECK(tc.compose(none, 0).moveMag == 0);
+    {   // the finger is lifted while a pause takes the events: the stick is let go and the next finger gets it
+        game::DirectControls lost = tc;
+        CHECK(lost.pointerDown(7, 200, 400, W, H, true));
+        lost.pointerMove(7, 200, 500);
+        CHECK(lost.compose(none, 0).moveMag > 0);
+        CHECK(!lost.pointerDown(8, 220, 400, W, H, true));   // one finger holds the stick
+        lost.pointerLost(8);                                 // another finger's end changes nothing
+        CHECK(lost.compose(none, 0).moveMag > 0);
+        lost.pointerLost(7);
+        CHECK(lost.compose(none, 0).moveMag == 0);
+        CHECK(lost.pointerDown(9, 220, 400, W, H, true));
+        lost.pointerUp(9, 220, 400);
+        lost.pointerLost(9);
+        CHECK(lost.takeButtonEvents().empty());
+    }
+    {   // a floating base moves after a finger that runs away; "follow": false keeps it where the finger landed
+        for (const bool follow : {true, false}) {
+            Json sj = Json::parse(follow ? R"({"directControl": {"touchControls": "always", "joystick": {"radius": 50, "area": [0, 0.5, 0.5, 1]}}})"
+                                         : R"({"directControl": {"touchControls": "always", "joystick": {"radius": 50, "area": [0, 0.5, 0.5, 1], "follow": false}}})");
+            game::DirectControls sc;
+            sc.configure(sj, r, rts);
+            CHECK(sc.pointerDown(9, 200, 450, W, H, true));
+            sc.pointerMove(9, 400, 450);
+            sc.pointerMove(9, 300, 450);        // back, still to the right of the landing point
+            CHECK(sc.compose(none, 0).moveMag == 1000 && sc.compose(none, 0).moveAngle == (follow ? 49152 : 16384));
+        }
+    }
     // keys: W + D diagonal, full speed
     game::DirectControlFrameInput keys; keys.up = true; keys.right = true;
     q = tc.compose(keys, 0);
@@ -448,6 +476,12 @@ TEST(direct_control_action_buttons_show_hide_and_hold) {
     CHECK(!tc.actionHeld("TopDownFire"));
     evs = tc.takeButtonEvents();
     CHECK(evs.size() == 1 && evs[0].button == 0 && evs[0].phase == direct_control::Phase::Release);
+    // the picture of the stick goes the same way
+    const size_t withStick = tc.draw(W, H, {1.0f, 1.0f})[0].verts.size();
+    tc.setShown("joystick", false);
+    CHECK(tc.draw(W, H, {1.0f, 1.0f})[0].verts.size() < withStick);
+    tc.setShown("joystick", true);
+    CHECK(tc.draw(W, H, {1.0f, 1.0f})[0].verts.size() == withStick);
     tc.pointerUp(1, 940, 540);
     CHECK(tc.takeButtonEvents().empty());
 }
@@ -644,25 +678,69 @@ TEST(direct_control_outcome_freezes_once_decided) {
     CHECK(mod(*sim).outcomeBlob(*sim) == blob && mod(*sim).outcome(*sim)->tick == at && sim->result() == 1);
 }
 
-TEST(direct_control_client_prediction_and_correction_smoothing) {
-    game::DirectControlPrediction p;
-    auto open = [](float, float) { return true; };
-    // moving east at 6 u/s with 0.1 s of input in flight: drawn about 0.6 ahead of the sim position
-    for (int i = 0; i < 60; ++i) p.frame(1.0f / 60, 6, 0, 0.1f, true, 0, 0, open);
+namespace {
+// a hero on open ground as the sim moves him (20 ticks a second, input 2 ticks late), drawn 60 times a second
+struct DrawnFlight {
+    game::DirectControlPrediction p{{true, 0.3f, 3, 30}};
+    std::vector<std::pair<uint32_t, float>> sent;
+    std::function<bool(float, float)> passable;
+    float pos = 0, prev = 0, vel = 0, cur = 0, shown = 0, simSpeed = 1;
+    uint32_t tick = 5;
+    int frames = 0;
+    float frame(float wish) {   // the drawn speed
+        const uint32_t at = tick;
+        sent.push_back({tick + 2, wish});
+        if (++frames % 3 == 0) {
+            for (auto& c : sent) if (c.first <= tick) cur = c.second;
+            const float dv = cur - vel, r = (cur * cur >= vel * vel && cur * vel >= 0 ? 60 : 50) * 0.05f;
+            vel = std::abs(dv) <= r ? cur : vel + (dv > 0 ? r : -r);
+            prev = pos; pos += vel * simSpeed * 0.05f; ++tick;
+            if (passable && !passable(pos + 0.4f, 0)) { pos = prev; vel = 0; }
+        }
+        game::DirectControlPrediction::Frame f;
+        f.dt = 1.0f / 60; f.wishX = wish; f.sentTick = at; f.drawnTick = tick; f.alpha = float(frames % 3) / 3;
+        f.delayTicks = 2; f.accel = 60; f.decel = 50; f.haveHero = true; f.radius = 0.4f;
+        f.heroX = prev + (pos - prev) * f.alpha;
+        p.frame(f, passable);
+        float dx, dz;
+        p.offset(1, true, dx, dz);
+        const float last = shown;
+        shown = f.heroX + dx;
+        return (shown - last) * 60;
+    }
+};
+} // namespace
+
+TEST(direct_control_prediction_flies_evenly_from_the_first_frame) {
+    for (int wait = 6; wait < 9; ++wait) {   // the stick may come at any moment of a tick
+        DrawnFlight h;
+        for (int i = 0; i < wait; ++i) CHECK(h.frame(0) == 0);
+        CHECK(h.frame(6) > 1);               // at once
+        float last = 0;
+        for (int i = 0; i < 60; ++i) {       // no stop, no leap when the sim sets off behind him
+            const float v = h.frame(6);
+            CHECK(v > last - 0.1f && v < 6.3f && (i < 10 || v > 5.6f));
+            last = v;
+        }
+        for (int i = 0; i < 60; ++i) { const float v = h.frame(0); CHECK(v > -0.8f && v < last + 0.3f); last = std::max(v, 0.0f); }
+        CHECK(std::abs(h.shown - h.pos) < 0.05f);
+    }
+    DrawnFlight slow;                        // something slows the hero: he is seen slow, not torn away from the sim
+    slow.simSpeed = 0.5f;
+    float v = 0;
+    for (int i = 0; i < 240; ++i) v = slow.frame(6);
+    CHECK(std::abs(v - 3) < 0.2f && std::abs(slow.shown - slow.pos) < 1.2f);
+}
+
+TEST(direct_control_prediction_stops_at_walls_and_blends_corrections) {
+    DrawnFlight h;
+    h.passable = [](float x, float) { return x < 3; };
+    for (int i = 0; i < 120; ++i) { const float v = h.frame(6); CHECK(v > -0.4f && h.shown <= 2.61f); }
+    CHECK(h.shown > 2.4f);
+    auto& p = h.p;
     float dx, dz;
-    p.offset(1, true, dx, dz);
-    CHECK(std::abs(dx - 0.6f) < 0.05f && std::abs(dz) < 1e-4f);
     p.offset(2, false, dx, dz);
     CHECK(dx == 0 && dz == 0);   // other objects: no prediction
-    // the stick is released: the offset runs out within the lead (the sim catches up)
-    for (int i = 0; i < 30; ++i) p.frame(1.0f / 60, 0, 0, 0.1f, true, 0, 0, open);
-    p.offset(1, true, dx, dz);
-    CHECK(std::abs(dx) < 0.02f);
-    // a wall right in front: never drawn inside it
-    auto wall = [](float x, float) { return x < 0.2f; };
-    for (int i = 0; i < 60; ++i) p.frame(1.0f / 60, 6, 0, 0.1f, true, 0, 0, wall);
-    p.predicted(dx, dz);
-    CHECK(dx < 0.2f);
     // rollback corrections blend in (and snap when large)
     p.beforeRollback({{7, {1.0f, 0.0f}}, {8, {0.0f, 0.0f}}});
     p.afterRollback({{7, {0.5f, 0.0f}}, {8, {9.0f, 0.0f}}});
@@ -670,9 +748,27 @@ TEST(direct_control_client_prediction_and_correction_smoothing) {
     CHECK(std::abs(dx - 0.5f) < 1e-4f);
     p.offset(8, false, dx, dz);
     CHECK(dx == 0);
-    for (int i = 0; i < 30; ++i) p.frame(1.0f / 60, 0, 0, 0.1f, false, 0, 0, open);
+    game::DirectControlPrediction::Frame none;
+    none.dt = 1.0f / 60;
+    for (int i = 0; i < 30; ++i) p.frame(none, {});
     p.offset(7, false, dx, dz);
     CHECK(std::abs(dx) < 0.01f);
+}
+
+TEST(frame_times_follow_the_beat_of_the_display) {
+    platform::detail::FrameSmoother s;
+    double real = 0, given = 0, last = 0;
+    for (int i = 1; i < 600; ++i) {   // 60 Hz, the clock rounded to a millisecond, every 50th frame missed
+        const double now = std::round((i + i / 50) * 1000.0 / 60) / 1000, out = s.tick(now - real);
+        real = now; given += out;
+        if (i > 60 && i % 50) CHECK(std::abs(out - 1.0 / 60) < 2e-4);
+        if (i > 60 && i % 50 == 0) CHECK(std::abs(out - 2.0 / 60) < 3e-4);
+        CHECK(std::abs(given - real) < 4e-3);
+        last = out;
+    }
+    CHECK(last > 0);
+    for (int i = 0; i < 200; ++i) { real += 1.0 / 144; last = s.tick(1.0 / 144); given += last; }   // another display
+    CHECK(std::abs(last - 1.0 / 144) < 1e-4 && std::abs(given - real) < 4e-3);
 }
 
 TEST(direct_control_controls_aim_buttons_and_escape_preview) {
@@ -787,6 +883,228 @@ TEST(direct_control_aim_assist_bends_touch_aim_and_taps_fire) {
     game::DirectControls plain;
     plain.configure(Json::parse(R"({"directControl": {"aimStick": true}})"), r, rts);
     CHECK(!plain.config().assist.any());
+}
+
+TEST(direct_control_stick_double_tap) {
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "doubleTap": {"ability": "missile"}},
+        "buttons": [{"ability": "missile", "id": "m", "anchor": [1, 1], "offset": [-10, -10], "radius": 5}]}})"), r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1;
+    auto wait = [&](float seconds) { t += seconds; in.time = t; tc.compose(in, 0); };
+    auto touch = [&](float x, float y, float held, float drift = 0) {   // press, hold, lift; returns the taps the press made
+        tc.pointerDown(1, x, y, 1000, 600, true);
+        const size_t taps = tc.takeButtonEvents().size();
+        wait(held);
+        tc.pointerMove(1, x + drift, y);
+        tc.pointerUp(1, x + drift, y);
+        return taps;
+    };
+    wait(0.1f);
+    CHECK(touch(300, 300, 0.08f) == 0);
+    wait(0.1f);
+    CHECK(tc.pointerDown(1, 310, 305, 1000, 600, true) && tc.takeButtonEvents().size() == 1);   // the second touch
+    tc.pointerMove(1, 360, 305);
+    CHECK(tc.compose(in, 0).moveMag > 0);                                                          // ... is the stick at once
+    tc.pointerUp(1, 360, 305);
+    wait(1);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 1);
+    wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);         // the third tap begins a new pair
+    wait(1);
+    CHECK(touch(300, 300, 0.4f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);          // held: not a tap
+    wait(1);
+    CHECK(touch(300, 300, 0.08f, 40) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);     // a push of the stick
+    wait(1);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.6f); CHECK(touch(300, 300, 0.08f) == 0);         // too late
+    wait(1);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(500, 300, 0.08f) == 0);         // elsewhere
+    wait(1);
+    tc.setShown("m", false);
+    CHECK(touch(300, 300, 0.08f) == 0); wait(0.1f); CHECK(touch(300, 300, 0.08f) == 0);         // nothing to press
+}
+
+TEST(direct_control_double_tap_on_stick) {   // "on": "stick", "rest": "stay", a button that is never drawn
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "center": [0.5, 0.8], "follow": false, "rest": "stay",
+                     "doubleTap": {"ability": "missile", "on": "stick", "ring": true}},
+        "buttons": [{"ability": "missile", "id": "m", "anchor": [0, 0], "offset": [100, 100], "radius": 40, "drawn": false}]}})"), r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1;
+    auto wait = [&](float seconds) { t += seconds; in.time = t; tc.compose(in, 0); };
+    auto tap = [&](float x, float y) {
+        tc.pointerDown(1, x, y, 1000, 600, true);
+        const size_t taps = tc.takeButtonEvents().size();
+        wait(0.08f);
+        tc.pointerUp(1, x, y);
+        wait(0.1f);
+        return taps;
+    };
+    auto steer = [&](float x, float y, float dx, float dy) {
+        tc.pointerDown(1, x, y, 1000, 600, true);
+        wait(0.3f);
+        tc.pointerMove(1, x + dx, y + dy);
+        wait(0.3f);
+        tc.pointerUp(1, x + dx, y + dy);
+        wait(1);
+    };
+    wait(0.1f);
+    CHECK(tc.buttonAt(100, 100, 1000, 600) == -1);
+    CHECK(tap(500, 480) == 0 && tap(510, 490) == 1);      // the stick rests at its centre
+    wait(1);
+    CHECK(tap(200, 200) == 0 && tap(200, 200) == 0);      // elsewhere: nothing ...
+    wait(1);
+    CHECK(tap(200, 200) == 0 && tap(200, 200) == 1);      // ... but the stick has moved there and stays
+    wait(1);
+    steer(300, 300, 45, 0);
+    CHECK(tap(280, 300) == 0 && tap(300, 320) == 1);      // on the stick he has let go
+    wait(1);
+    steer(300, 300, 120, 0);
+    CHECK(tap(420, 300) == 0 && tap(425, 305) == 1);      // where the thumb was lifted
+    wait(1);
+    steer(300, 300, 45, 0);
+    CHECK(tap(300, 420) == 0 && tap(300, 420) == 0);      // beside it
+    const size_t ringed = tc.draw(1000, 600, {0.5f})[0].verts.size();
+    tc.setShown("m", false);
+    CHECK(tc.draw(1000, 600, {0.5f})[0].verts.size() < ringed);   // no ring and no ability while the button is hidden
+    wait(1);
+    CHECK(tap(300, 420) == 0 && tap(300, 420) == 0);
+}
+
+TEST(direct_control_single_tap) {   // "taps": 1: one short tap, by the steering thumb or by the other one
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0.2, 1, 1], "rest": "stay", "doubleTap": {"ability": "missile", "taps": 1}},
+        "aimStick": {"enabled": false},
+        "buttons": [{"ability": "missile", "id": "m", "anchor": [0, 0], "offset": [100, 60], "radius": 40, "drawn": false}]}})"), r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1;
+    auto wait = [&](float seconds) { t += seconds; in.time = t; tc.compose(in, 0); };
+    auto touch = [&](int64_t id, float x, float y, float held, float dx) {
+        tc.pointerDown(id, x, y, 1000, 600, true);
+        wait(held);
+        tc.pointerMove(id, x + dx, y);
+        tc.pointerUp(id, x + dx, y);
+        return tc.takeButtonEvents().size();
+    };
+    wait(0.1f);
+    CHECK(touch(1, 300, 300, 0.08f, 0) == 1);
+    CHECK(touch(1, 300, 300, 0.5f, 0) == 0);       // held: the stick
+    CHECK(touch(1, 300, 300, 0.1f, 60) == 0);      // pushed: the stick
+    tc.pointerDown(1, 300, 300, 1000, 600, true);
+    tc.pointerMove(1, 340, 300);
+    wait(0.5f);
+    CHECK(touch(2, 800, 400, 0.08f, 0) == 1);      // the other thumb, while the first one steers
+    CHECK(touch(2, 800, 400, 0.5f, 0) == 0);
+    CHECK(!tc.pointerDown(2, 800, 50, 1000, 600, true));      // outside the area of the stick
+    tc.setShown("m", false);
+    CHECK(touch(2, 800, 400, 0.08f, 0) == 0);
+    tc.pointerUp(1, 340, 300);
+    CHECK(tc.takeButtonEvents().empty());
+}
+
+TEST(direct_control_stick_flick) {
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    Json gj = Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "flick": {"ability": "missile"}},
+        "buttons": [{"ability": "missile", "anchor": [1, 1], "offset": [-10, -10], "radius": 5}]}})");
+    game::DirectControls tc;
+    tc.configure(gj, r, rts);
+    game::DirectControlFrameInput in;
+    float t = 1, px = 300, py = 300, fps = 60;
+    // the finger goes to (x, y) in `seconds`; returns the taps it made
+    auto drag = [&](float x, float y, float seconds) {
+        const int n = std::max(1, int(seconds * fps + 0.5f));
+        const float x0 = px, y0 = py;
+        size_t taps = 0;
+        for (int i = 1; i <= n; ++i) {
+            px = x0 + (x - x0) * float(i) / float(n); py = y0 + (y - y0) * float(i) / float(n);
+            tc.pointerMove(1, px, py);
+            t += 1 / fps; in.time = t;
+            tc.compose(in, 0);
+            taps += tc.takeButtonEvents().size();
+        }
+        return taps;
+    };
+    CHECK(tc.pointerDown(1, px, py, 1000, 600, true));
+    CHECK(drag(420, 300, 0.1f) == 0);   // the first push from rest, even far past the edge
+    CHECK(drag(420, 300, 0.4f) == 0);   // held
+    CHECK(drag(460, 300, 0.07f) == 1);  // a jab past the edge
+    CHECK(drag(460, 300, 0.3f) == 0);
+    CHECK(drag(425, 300, 0.07f) == 0);  // back
+    CHECK(drag(460, 300, 0.07f) == 1);  // and forth
+    CHECK(drag(460, 300, 0.3f) == 0);
+    CHECK(drag(340, 300, 0.12f) == 0);  // a reversal
+    CHECK(drag(340, 300, 0.3f) == 0);
+    CHECK(drag(400, 380, 0.15f) == 0);  // a turn
+    CHECK(drag(400, 380, 0.3f) == 0);
+    CHECK(drag(440, 420, 0.6f) == 0);   // a slow pull of the base
+    tc.pointerUp(1, px, py);
+    CHECK(tc.pointerDown(1, 300, 300, 1000, 600, true));   // lifted and pushed again the same way
+    px = py = 300;
+    CHECK(drag(335, 335, 0.07f) == 1);
+    tc.pointerUp(1, px, py);
+    in.time = t += 1; tc.compose(in, 0);
+    CHECK(tc.pointerDown(1, 300, 300, 1000, 600, true));   // too late: an ordinary start
+    px = py = 300;
+    CHECK(drag(335, 335, 0.07f) == 0);
+    fps = 7;                             // a slow phone: the jab fits into one frame
+    CHECK(drag(335, 335, 0.6f) == 0);
+    CHECK(drag(370, 370, 0.07f) == 1);
+    CHECK(drag(370, 370, 0.6f) == 0);
+    CHECK(drag(300, 300, 0.2f) == 0);
+}
+
+TEST(direct_control_stick_pull) {
+    std::vector<std::string> ids = {"drone"};
+    game::DirectControlRules r = game::parseDirectControl(Json::parse(R"({"heroes": "drone"})"), ids);
+    game::Rules rts;
+    rts.types.resize(1);
+    rts.types[0].id = "drone";
+    rts.types[0].abilities.resize(1);
+    rts.types[0].abilities[0].id = "missile";
+    game::DirectControls tc;
+    tc.configure(Json::parse(R"({"directControl": {"touchControls": "always",
+        "joystick": {"radius": 50, "area": [0, 0, 1, 1], "flick": {"ability": "missile", "pull": 1.7}},
+        "buttons": [{"ability": "missile", "anchor": [1, 1], "offset": [-10, -10], "radius": 5, "shown": false}]}})"), r, rts);
+    CHECK(tc.pointerDown(1, 300, 300, 1000, 600, true));
+    tc.pointerMove(1, 380, 300);
+    CHECK(tc.takeButtonEvents().empty());        // past the edge, not far enough
+    tc.pointerMove(1, 390, 300);
+    CHECK(tc.takeButtonEvents().size() == 1);    // a strong pull, the hidden button is tapped once
+    tc.pointerMove(1, 395, 300);
+    CHECK(tc.takeButtonEvents().empty());        // the base has followed
+    tc.pointerMove(1, 350, 300);
+    tc.pointerMove(1, 430, 300);
+    CHECK(tc.takeButtonEvents().size() == 1);
 }
 
 TEST(direct_control_speed_camera_zooms_out_and_looks_ahead) {

@@ -3,6 +3,9 @@
 // 0, 1/3, 2/3, 1; band 4 is cosine-weighted irradiance / pi.
 // Split-sum approximation assumes N=V=R during prefiltering.
 #pragma once
+#include <atomic>
+#include <system_error>
+#include <thread>
 #include "HdrTexture.h"
 #include <stdexcept>
 #include <span>
@@ -65,6 +68,23 @@ inline constexpr int specularSamples=256,diffuseSamples=128;
 inline constexpr int brdfSize=128,brdfSamples=512;
 inline constexpr int radianceHeight=bandHeight*bands,brdfHeight=brdfSize+2,combinedHeight=radianceHeight+brdfHeight;
 static_assert(brdfSize+2==bandWidth);
+// Rows are independent, so the result does not depend on the number of threads. One core of a phone needs seconds
+// for the whole atlas, and the game waits for it. The web build has one thread.
+template<class Row> inline void eachRow(int rows,const Row& row){
+#ifndef __EMSCRIPTEN__
+    const int count=std::clamp(int(std::thread::hardware_concurrency()),1,8);
+    if(count>1){
+        std::atomic<int> next{0};
+        const auto work=[&]{for(int y;(y=next.fetch_add(1))<rows;)row(y);};
+        std::vector<std::thread> helpers;
+        try{for(int i=1;i<count;++i)helpers.emplace_back(work);}catch(const std::system_error&){} // fewer helpers
+        work();
+        for(auto& t:helpers)t.join();
+        return;
+    }
+#endif
+    for(int y=0;y<rows;++y)row(y);
+}
 inline float dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 inline float smithG1(float nd,float a2){
     if(nd<=0.f)return 0.f;
@@ -109,7 +129,7 @@ inline std::array<float,2> integrateBrdf(float ndv,float roughness){
 inline const std::vector<uint16_t>& brdfLut(){
     static const std::vector<uint16_t> lut=[]{
         std::vector<uint16_t> pixels(size_t(bandWidth)*brdfHeight*4u);
-        for(int y=0;y<brdfSize;++y){
+        eachRow(brdfSize,[&](int y){
             const float rough=(y+.5f)/brdfSize;
             const auto vectors=brdfHalfVectors(rough);
             for(int x=0;x<brdfSize;++x){
@@ -118,7 +138,7 @@ inline const std::vector<uint16_t>& brdfLut(){
                 pixels[i]=hdr_detail::toHalf(ab[0]);pixels[i+1]=hdr_detail::toHalf(ab[1]);
                 pixels[i+2]=0;pixels[i+3]=0x3c00u;
             }
-        }
+        });
         auto copy=[&](int dx,int dy,int sx,int sy){
             const size_t d=(size_t(dy)*bandWidth+dx)*4,s=(size_t(sy)*bandWidth+sx)*4;
             for(size_t c=0;c<4;++c)pixels[d+c]=pixels[s+c];
@@ -169,7 +189,7 @@ inline RadianceImage convolve(const RadianceImage& source){
         }
         for(auto& q:kernel)q.weight/=weight;
     }
-    for(int band=0;band<bands;++band)for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+    eachRow(bands*height,[&](int row){for(int band=row/height,y=row%height,x=0;x<width;++x){
         const Vec n=direction((x+.5f)/width,(y+.5f)/height);
         Vec sum{};
         if(band==0)sum=sample(source,n);
@@ -182,7 +202,7 @@ inline RadianceImage convolve(const RadianceImage& source){
         }
         const size_t i=(size_t(band*bandHeight+y+1)*bandWidth+x+1)*4;
         result.rgba16f[i]=hdr_detail::toHalf(sum.x);result.rgba16f[i+1]=hdr_detail::toHalf(sum.y);result.rgba16f[i+2]=hdr_detail::toHalf(sum.z);result.rgba16f[i+3]=0x3c00u;
-    }
+    }});
     // Duplicate wrap columns and clamp pole rows to isolate each filtered band.
     auto copy=[&](int dx,int dy,int sx,int sy){
         const size_t d=(size_t(dy)*bandWidth+dx)*4,s=(size_t(sy)*bandWidth+sx)*4;

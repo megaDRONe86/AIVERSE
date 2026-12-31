@@ -30,6 +30,21 @@ const GamepadState& gamepad(int index) {
     return index >= 0 && index < kMaxGamepads ? g_pads[index] : none;
 }
 
+int activeGamepad(int current) {
+    const auto touched = [](const GamepadState& p) {
+        if (!p.connected) return false;
+        for (bool b : p.buttons) if (b) return true;
+        for (float a : p.axes) if (std::fabs(a) > 0.5f) return true;
+        return false;
+    };
+    const bool held = current >= 0 && current < kMaxGamepads && g_pads[current].connected;
+    if (held && touched(g_pads[current])) return current;
+    for (int i = 0; i < kMaxGamepads; ++i) if (touched(g_pads[i])) return i;
+    if (held) return current;
+    for (int i = 0; i < kMaxGamepads; ++i) if (g_pads[i].connected) return i;
+    return 0;
+}
+
 const char* padButtonName(PadButton b) { return int(b) < int(PadButton::Count) ? kNames[int(b)] : ""; }
 
 PadButton padButtonFromName(const std::string& n) {

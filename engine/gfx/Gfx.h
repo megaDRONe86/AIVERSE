@@ -694,6 +694,9 @@ struct PipelineDesc {
     // Requires depthTest/depthWrite/depthOnly, excludes depthEqualOnly, and
     // is only available on backends admitting persistent depth atlases.
     bool depthAlwaysWrite=false;
+    // Draw only where the target is already closer (compare GREATER): silhouettes behind obstacles.
+    // Requires depthTest without depthWrite; every backend supports it.
+    bool depthFarther=false;
 };
 
 // Default: render to the screen. With targets: render into textures (both must match in size).
@@ -1056,6 +1059,9 @@ public:
     virtual bool needsSlicedLoadingShaderWarmup() const { return false; }
     virtual void beginLoadingShaderWarmup(unsigned maxBlockingLinks) { (void)maxBlockingLinks; }
     virtual void endLoadingShaderWarmup() {}
+    // Builds the deferred shaders with these labels before their first draw; on Metal the HDR scene variants of their
+    // pipelines. True when none of them is still building. Device thread, once per loading frame.
+    virtual bool warmShaders(const std::vector<std::string>& labels) { (void)labels; return true; }
     virtual ShaderHandle createShader(const ShaderDesc& d) = 0;   // returns invalid handle on failure (see lastError())
     // Start on the device thread, then poll on that same thread. Jobs must not outlive
     // the device. Dropping a job cancels publication; backend callbacks own their data.

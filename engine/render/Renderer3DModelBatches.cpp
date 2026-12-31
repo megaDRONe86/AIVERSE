@@ -58,16 +58,18 @@ void Renderer3D::packModelInstance(const ModelItem& x, int phase,
     d[18] = colourDraw ? callColour.z : lodColour ? lodRgb.z : x.tint.z;
     d[19] = phase == 0 && (x.flags & kDrawKeepShadow) ? 1.f : x.tint.w;
     if (phase == 3) {
-        d[20] = x.outline.x; d[21] = x.outline.y;
-        d[22] = x.outline.z; d[23] = 0;
+        const float4& c = seeThrough_ ? x.behind : x.outline;
+        const float k = seeThrough_ == 2 ? 0.16f : 1.0f;
+        d[20] = c.x * k; d[21] = c.y * k;
+        d[22] = c.z * k; d[23] = 0;
     } else {
         d[20] = x.team.x; d[21] = x.team.y;
         d[22] = x.team.z; d[23] = x.flash;
     }
     d[24] = (x.mat->receiveShadow && !(x.flags & kDrawNoReceiveShadow)) ? 1.0f : 0.0f;
     d[25] = x.dissolve;
-    d[26] = selectionOutline_.selectionMaskPass_ && phase == 3 ? 0.0f : x.outline.w;
-    d[27] = phase == 3 ? 0.0f : x.teamGlow;
+    d[26] = phase == 3 && (selectionOutline_.selectionMaskPass_ || seeThrough_ == 2) ? 0.0f : phase == 3 && seeThrough_ ? x.behind.w : x.outline.w;
+    d[27] = phase == 3 ? (seeThrough_ ? seeThroughDepth() : 0.0f) : x.teamGlow;
     d[28] = x.anim.x; d[29] = x.anim.y;
     d[30] = x.anim.z; d[31] = x.anim.w;
     d[32] = x.lodThreshold;

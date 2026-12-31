@@ -41,6 +41,9 @@ std::string negotiate(const std::vector<std::string>& preferred, const std::vect
 
 // Languages the OS/browser reports for the user, most preferred first, normalized. May be empty.
 std::vector<std::string> systemLanguages();
+// Android: the user's ordered list ("de-DE,en-US") as the activity knows it, set before the game starts. It follows the
+// per-app language of Android 13+, which the system properties do not show. Empty: systemLanguages() reads the properties.
+void setPlatformLanguages(std::string commaSeparated);
 
 // Named arguments for placeholders:  tr("hud.left", Args().num("min", 3).str("who", name))
 class Args {

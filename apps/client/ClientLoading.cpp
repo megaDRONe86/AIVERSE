@@ -15,13 +15,15 @@
 
 namespace aiverse::client {
 namespace {
-bool warmDuringLoad(float radius) {
+// `waits`: the project keeps the loading screen for its programs (game.json loading.shaderWait). Without either a native
+// build made every model program at its first draw: the first enemy, find or shot of a match froze the picture.
+bool warmDuringLoad(float radius, bool waits) {
 #if defined(__EMSCRIPTEN__)
     // A non-streaming Web build also needs to submit programs before the first map draw.
-    (void)radius;
+    (void)radius; (void)waits;
     return true;
 #else
-    return radius > 0;
+    return radius > 0 || waits;
 #endif
 }
 uint16_t appearanceType(const game::SceneObject& o,const game::Rules& rules) {
@@ -211,14 +213,14 @@ void GameClient::beginMapLoading() {
         if (!view_->typeLoaded(uint16_t(type))) {
             if (required) loadingTypes_.push_back(uint16_t(type));
             else backgroundTypes_.push_back(uint16_t(type));
-        } else if (required && warmDuringLoad(initialAssetRadius_)) {
+        } else if (required && warmDuringLoad(initialAssetRadius_, manifest_["loading"].getInt("shaderWait", 0) > 0)) {
             // A cancelled loading screen may leave models uploaded but compilation pending.
             queueLoadingWarm(uint16_t(type));
         }
     }
     std::sort(loadingTypes_.begin(), loadingTypes_.end());
     loadingTypes_.erase(std::unique(loadingTypes_.begin(), loadingTypes_.end()), loadingTypes_.end());
-    loadingStarted_ = std::chrono::steady_clock::now();
+    loadingStarted_ = modelsReadyAt_ = std::chrono::steady_clock::now();
     mapLoading_ = !loadingTypes_.empty() || !warmingTypes_.empty();
     loadingPrimed_ = false;
     std::printf("[streaming] initial=%zu background=%zu radius=%.1f focus=%.1f,%.1f\n",loadingTypes_.size(),backgroundTypes_.size(),initial,cam_.target.x,cam_.target.z);
@@ -292,7 +294,7 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
             const auto started = std::chrono::steady_clock::now();
             ClientPulse::measureType(sample, pulse::ResourceKind::Load, type, [&] {
                 view_->loadType(type);
-                if (warmDuringLoad(initialAssetRadius_)) queueLoadingWarm(type);
+                if (warmDuringLoad(initialAssetRadius_, manifest_["loading"].getInt("shaderWait", 0) > 0)) queueLoadingWarm(type);
                 if (typeAssetLoader_) typeAssetLoader_(type);
             });
             if (std::getenv("AIVERSE_LOAD_TRACE")) {
@@ -302,7 +304,31 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
             if (std::chrono::steady_clock::now() >= deadline) break;
         }
     }
-#if defined(__EMSCRIPTEN__)
+    // game.json loading.shaderWait: the loading screen stays for up to so many seconds after the last model until the
+    // programs of its types and of loading.warmShaders are linked, so that none of them is built in the first fights.
+    const Json& loading = manifest_["loading"];
+    const double shaderWait = double(loading.getInt("shaderWait", 0));
+    if (loadingCursor_ < loadingTypes_.size()) modelsReadyAt_ = std::chrono::steady_clock::now();
+    const bool waitShaders = shaderWait > 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - modelsReadyAt_).count() < shaderWait;
+    bool effectsReady = true;
+    if (loadingPrimed_ && !loading["warmShaders"].items().empty()) {
+        std::vector<std::string> labels;
+        for (const auto& label : loading["warmShaders"].items()) labels.push_back(label.str());
+        effectsReady = dev.warmShaders(labels) || !waitShaders;
+    }
+    if (waitShaders && !sliced) {
+        // Each type is asked again until its programs are linked; a few per frame, the driver builds them meanwhile.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(6);
+        for (size_t left = warmingTypes_.size(); left > 0 && std::chrono::steady_clock::now() < until; --left) {
+            const uint16_t type = warmingTypes_.front();
+            warmingTypes_.erase(warmingTypes_.begin());
+            if (!view_->warmPipelines(*r3d_, type)) warmingTypes_.push_back(type);
+        }
+    } else
+#if !defined(__EMSCRIPTEN__)
+    if (shaderWait > 0 && initialAssetRadius_ <= 0) warmingTypes_.clear();   // time is up: the rest is made as the match draws it
+    else
+#else
     if (initialAssetRadius_ <= 0 || sliced) {
         // Submit each type once within the loading budget. Normal draw owns completion
         // and fallback, so a rejected optional variant cannot pin the loading screen.
@@ -319,7 +345,7 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
     // Pending color programs are polled next frame, including those
     // postponed by the link budget. Failed variants are retired by the
     // renderer, never holding the loading screen indefinitely.
-    const bool shadersReady=warmingTypes_.empty()&&
+    const bool shadersReady=effectsReady&&warmingTypes_.empty()&&
         (!sliced||!r3d_->hasPendingModelPipelineJobs());
     if (pulse_ && pulse_->pending() && !pulse_->pending()->streaming)
         pulseStreaming(view_->pendingModelVariants());
@@ -349,6 +375,11 @@ void GameClient::frameMapLoading(gfx::Device& dev, double dt) {
         readout_.mapLoaded(ms);
         loadingSplash_.shutdown();
         mapLoading_ = false; mapJustLoaded_ = true;
+        // What the list above did not know of (Metal compiles from source): made in the background, its draw left out until
+        // then, instead of a frame that waits for it. Only for projects that have asked for prepared programs.
+        const bool background = shaderWait > 0 && dev.info().backend == gfx::Backend::Metal;
+        dev.setAsyncPipelineVariants(background);
+        r3d_->setAsyncPipelineCompiles(background);
     }
 }
 

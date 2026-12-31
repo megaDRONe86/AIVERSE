@@ -76,6 +76,12 @@ public:
 };
 
 std::unique_ptr<Source> openFileSource(const std::string& path);
+// Content that ships inside the application package and has no file system path (Android assets).
+// The platform sets the opener once at start, before any worker thread; the path is relative to the
+// content root. Without an opener openPackagedSource() returns nullptr. The opener must be thread-safe.
+using PackagedSourceOpener = std::unique_ptr<Source> (*)(const std::string& path);
+void setPackagedSourceOpener(PackagedSourceOpener opener);
+std::unique_ptr<Source> openPackagedSource(const std::string& path);
 std::unique_ptr<Source> memorySource(std::string bytes);
 
 struct Entry {

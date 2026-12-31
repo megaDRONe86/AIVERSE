@@ -544,6 +544,10 @@ namespace aiverse::render::shaders {
     "        s += sunCompare(uv + vec2( 0.5,  0.5) * r, d + dot(gradient, vec2( 0.5,  0.5) * r));\n" \
     "        return s * 0.25;\n" \
     "    }\n" \
+    "#ifdef AIVERSE_HW_SHADOW\n" \
+    "    // No raw depth, so no blocker search (it would find none and light every pixel): a fixed soft edge.\n" \
+    "    r = min(r, u_shadow.w * 3.0);\n" \
+    "#else\n" \
     "    if (u_quality.y > 1.5) {\n" \
     "        // PCSS for a directional area light. shadowSoftness remains the maximum world radius.\n" \
     "        // Search the centre as well as the disk so narrow casters are not missed at contact.\n" \
@@ -582,6 +586,7 @@ namespace aiverse::render::shaders {
     "        r = min(r, searchR);\n" \
     "        if (stablePlane && !magnified && diffusion <= 0.0 && r <= u_shadow.w) return sunPlaneCoverage(uv, d, gradient);\n" \
     "    }\n" \
+    "#endif\n" \
     "    // Per-pixel rotation requires temporal resolve; without it the noise remains visible as stipple.\n" \
     "    // Without TAA use a denser tapered disk; small temporal kernels keep a fixed disk.\n" \
     "    // Temporal sampling rotates the PCSS disk between frames only when HDR TAA is active.\n" \

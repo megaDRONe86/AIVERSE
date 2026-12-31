@@ -1967,7 +1967,8 @@ private:
         ds.depthWriteEnabled = d.depthWrite && d.depthTest ? wgpu::OptionalBool::True : wgpu::OptionalBool::False;
         ds.depthCompare = !d.depthTest ? wgpu::CompareFunction::Always :
                           d.depthAlwaysWrite ? wgpu::CompareFunction::Always :
-                          d.depthEqualOnly ? wgpu::CompareFunction::Equal : wgpu::CompareFunction::LessEqual;
+                          d.depthEqualOnly ? wgpu::CompareFunction::Equal :
+                          d.depthFarther ? wgpu::CompareFunction::Greater : wgpu::CompareFunction::LessEqual;
         ds.depthBias = int32_t(d.depthBiasConstant);
         ds.depthBiasSlopeScale = d.depthBiasSlope;
         wgpu::RenderPipelineDescriptor pd;

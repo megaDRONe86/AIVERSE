@@ -108,7 +108,7 @@ struct MTTextureView { id<MTLTexture> tex; uint32_t parentId = 0; };
 // Bindless sampled-texture table (RT materials): a tier-2 argument buffer of MTLResourceID entries
 // (Metal 3 layout of array<texture2d<float>, N>), plus the textures to declare with useResource.
 struct MTTextureTable { id<MTLBuffer> buffer; std::vector<id<MTLTexture>> textures; uint32_t capacity = 0; };
-struct MTShader { id<MTLFunction> vs; id<MTLFunction> fs; std::string source; bool linear = false; };
+struct MTShader { id<MTLFunction> vs; id<MTLFunction> fs; std::string source; bool linear = false; std::string label; };
 struct MTShaderCompilation { MTShader value; std::string error; std::atomic<bool> done{false}; };
 struct MTPipeline { id<MTLRenderPipelineState> meshState = nil; bool meshAttempted = false; uint32_t meshCapacity=0; id<MTLRenderPipelineState> state; id<MTLRenderPipelineState> icbPbrState; id<MTLArgumentEncoder> icbPbrEncoder; id<MTLDepthStencilState> depth; PipelineDesc desc; PipelineHandle hdr; ShaderHandle hdrShader; bool hdrFailed = false; bool icbDynamicGi = false; Device::ShaderJob hdrShaderJob; Device::PipelineJob hdrPipelineJob; };
 
@@ -1802,7 +1802,7 @@ public:
             return {};
         }
         MTShader s;
-        s.source = d.msl; s.linear = d.linearTarget;
+        s.source = d.msl; s.linear = d.linearTarget; if (d.label) s.label = d.label;
         s.vs = [lib newFunctionWithName:@"vs_main"];
         s.fs = [lib newFunctionWithName:@"fs_main"]; // optional for depth-only shaders
         if (!s.vs) { error_ = "MSL: vs_main not found"; return {}; }
@@ -2034,7 +2034,7 @@ public:
         if (!p.state) { ++*shaderAssets_->failureCounter(); error_ = std::string("pipeline: ") + (err ? err.localizedDescription.UTF8String : "?"); std::fprintf(stderr,"[metal-assets] pipeline failed: %s\n",error_.c_str()); if(shaderAssets_->strict())MetalShaderAssets::requiredFailure("pipeline archive miss"); return {}; }
         shaderAssets_->remember(pd);   // runtime pipeline cache (background; no-op with a packaged archive)
         MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
-        dd.depthCompareFunction = d.depthTest && !d.depthAlwaysWrite ? (d.depthEqualOnly?MTLCompareFunctionEqual:MTLCompareFunctionLessEqual) : MTLCompareFunctionAlways;
+        dd.depthCompareFunction = d.depthTest && !d.depthAlwaysWrite ? (d.depthEqualOnly?MTLCompareFunctionEqual:d.depthFarther?MTLCompareFunctionGreater:MTLCompareFunctionLessEqual) : MTLCompareFunctionAlways;
         dd.depthWriteEnabled = d.depthWrite ? YES : NO;
         p.depth = [device_ newDepthStencilStateWithDescriptor:dd];
         prepareIcbPbrPipeline(p, s);
@@ -2055,7 +2055,7 @@ public:
         auto result=std::make_shared<Result>();
         result->value.desc=d; result->value.desc.label=nullptr;
         MTLDepthStencilDescriptor* depth=[MTLDepthStencilDescriptor new];
-        depth.depthCompareFunction=d.depthTest && !d.depthAlwaysWrite ? (d.depthEqualOnly?MTLCompareFunctionEqual:MTLCompareFunctionLessEqual) : MTLCompareFunctionAlways;
+        depth.depthCompareFunction=d.depthTest && !d.depthAlwaysWrite ? (d.depthEqualOnly?MTLCompareFunctionEqual:d.depthFarther?MTLCompareFunctionGreater:MTLCompareFunctionLessEqual) : MTLCompareFunctionAlways;
         depth.depthWriteEnabled=d.depthWrite;
         result->value.depth=[device_ newDepthStencilStateWithDescriptor:depth];
         const auto failures=shaderAssets_->failureCounter();
@@ -2159,6 +2159,21 @@ public:
             std::fprintf(stderr,"[gfx] HDR warmup pipeline: %s\n",error_.c_str());
         return p->hdrFailed ? PipelineColorWarmStatus::Failed
                             : PipelineColorWarmStatus::Ready;
+    }
+    // The shaders themselves are compiled in createShader. What is still missing is the variant of their pipelines for the
+    // HDR scene pass: hdrPipeline() builds it at the first draw, from source, in the middle of a frame (first particle,
+    // first glow, first mark on the ground). Here all of them are started at once and compiled by the system's threads.
+    bool warmShaders(const std::vector<std::string>& labels) override {
+        std::vector<PipelineHandle> pipes;   // a finished variant joins the pool, so not while walking it
+        pipelines_.each([&](uint32_t id, const MTPipeline& p) {
+            if (p.desc.depthOnly || p.desc.colorFormat == PixelFormat::RGBA16F || p.desc.colorAttachmentCount != 1 || p.hdr.valid() || p.hdrFailed) return;
+            const MTShader* s = shaders_.get(p.desc.shader.id);
+            if (s && !s->linear && std::find(labels.begin(), labels.end(), s->label) != labels.end()) pipes.push_back({id});
+        });
+        bool ready = true;
+        for (const PipelineHandle h : pipes)
+            if (warmPipelineColorStatus(h, PixelFormat::RGBA16F) == PipelineColorWarmStatus::Pending) ready = false;
+        return ready;
     }
     bool asyncPipelineVariants_ = false;
     void setAsyncPipelineVariants(bool on) override { asyncPipelineVariants_ = on; }

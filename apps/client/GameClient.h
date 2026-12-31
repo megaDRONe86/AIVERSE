@@ -463,6 +463,7 @@ private:
     void framePostLoadWarm(gfx::Device& dev);
     size_t loadingCursor_ = 0;
     std::chrono::steady_clock::time_point loadingStarted_;
+    std::chrono::steady_clock::time_point modelsReadyAt_;   // the last model of the loading screen is there: loading.shaderWait counts from here
     void clearMatchView();
     void startMatchView(const Json& rules, const Json& map, uint8_t slot);
     void fitCamera();
@@ -610,6 +611,7 @@ private:
     game::DirectControls directControl_;
     game::DirectControlPrediction tdPredict_;
     direct_control::Input tdInput_;         // the input composed this frame (prediction)
+    uint32_t tdSentTick_ = 0;               // sim tick at that moment
     net::RollbackSession* tdHooked_ = nullptr;
     std::vector<bool> tdAbilityKeysHeld_;
     bool tdAutoAbilityContext_=false; // authored project context is never overwritten
@@ -698,6 +700,11 @@ private:
     std::vector<std::function<void()>> actions_, nextActions_;
     int shadowQuality_ = 0, boundShadowQuality_ = 0;
     render::QualityGovernor quality_;   // adaptive shadow/light/material tiers by frame time (lighting agent)
+    bool qualityBetweenMatches_ = false;   // game.json "adaptiveQuality": "between-matches": a step waits for the next match
+    bool qualityStepWaits_ = false;
+    double matchShown_ = 0;                     // seconds of the match on the screen: the first ones are not measured
+    int slowMatches_ = 0;                       // matches in a row that ended with fewer pixels
+    render::QualityGovernor matchResolution_;   // between-matches: the size of the picture is all that may change during a match
     bool audioOpened_ = false;
     std::string splashMusic_;            // game.json "splash": {"music"}
     int hostMusicFrames_ = 0;            // steady frames in a row, seconds since the first one: when the page's music is taken over
@@ -778,8 +785,11 @@ private:
     bool padInjecting_ = false;
     float padPanX_ = 0, padPanY_ = 0;
     void updateGamepad(float dt);
+    void feedGamepad();
     void runPadAction(const ClientGamepad::Action& a);   // ClientGamepadHost.cpp
     void openPadLua(lua_State* L);                       // game.sendPercent (ClientGamepadHost.cpp)
+    int padIndex_ = 0;   // the first connected pad
+    bool padPressTaken_ = false;   // the held button pressed a button of the screen
     bool padAiming_ = false; float padOriginX_ = 0, padOriginY_ = 0;
     void drawGamepadCursor();             // social / push / links Lua tables (ClientServices.cpp)                   // Spine skeletons in UI documents (ClientSpine.cpp, agent-bw-client)
     Indirect<ClientFx> fx_;                   // particle effects (ClientFx.cpp)

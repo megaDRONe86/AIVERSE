@@ -35,6 +35,9 @@ struct GamepadState {
 // Refreshes every pad (keeps last frame's buttons for edges); returns how many are connected.
 int pollGamepads();
 const GamepadState& gamepad(int index);
+// The pad the player uses: `current` until another one is touched (a button, or a stick / trigger past half). Systems list
+// silent devices as pads too (a mouse driver, a second record of the same pad), and those may come first.
+int activeGamepad(int current);
 const char* padButtonName(PadButton b);   // "a", "b", "x", "y", "lb", "rb", "back", "start", "ls", "rs", "up", "down", "left", "right", "guide"
 PadButton padButtonFromName(const std::string& name);   // Count when unknown
 // Radial dead zone with rescaling (|v| < dz -> 0, then linear up to 1).

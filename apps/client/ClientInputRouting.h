@@ -142,6 +142,8 @@ public:
         if(drag)return 2;
         return -1;
     }
+    // The pad the host polled this frame; its actions come out of the next advance().
+    void readGamepad(const platform::GamepadState& pad) {adapter_.readGamepad(pad);}
     void reset() {adapter_.focusLost();}
 private:
     void setOptionalContext(const char* name,bool enabled,int priority) {

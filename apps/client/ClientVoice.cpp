@@ -168,7 +168,7 @@ void ClientVoice::onEvent(const platform::Event& e, bool allowed) {
 void ClientVoice::update(double dt) {
     Impl& m = *impl_;
     if (!m.enabled) return;
-    m.adapter.pollGamepads();
+    m.adapter.readGamepads();   // GameClient::updateGamepad polls once a frame
     const auto events = m.flow.update(float(dt));
     if (!m.chat) return;
     namespace mic = platform::microphone;

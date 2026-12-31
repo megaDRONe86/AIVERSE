@@ -124,20 +124,25 @@ public:
     // Call once per presentation frame. Dead gamepads send zero levels to release held actions.
     // Do not poll a gamepad backend twice in a single frame when another host owns polling.
     void pollGamepads() {
-        using namespace lib::gameplay::inputflow;
         ::aiverse::platform::pollGamepads();
-        for (int pad = 0; pad < kMaxGamepads; ++pad) {
-            const auto& state = ::aiverse::platform::gamepad(pad);
-            for (int button = 0; button < int(PadButton::Count); ++button) {
-                const bool onScreen = pad == 0 && virtualButtons_[size_t(button)];
-                const float value = onScreen || (state.connected && state.down(PadButton(button))) ? 1.0f : 0.0f;
-                input_.setControl({Device::GamepadButton, button, pad}, value);
-            }
-            for (int axis = 0; axis < int(PadAxis::Count); ++axis) {
-                float value = state.connected ? state.axis(PadAxis(axis)) : 0.0f;
-                if (pad == 0 && std::abs(virtualAxes_[size_t(axis)]) > std::abs(value)) value = virtualAxes_[size_t(axis)];
-                input_.setControl({Device::GamepadAxis, axis, pad}, value);
-            }
+        readGamepads();
+    }
+    // All pads as the host polled them last: a second consumer in a frame must not poll again, the presses of the first
+    // one would be lost (GamepadState::prev).
+    void readGamepads() {
+        for (int pad = 0; pad < kMaxGamepads; ++pad) readGamepad(::aiverse::platform::gamepad(pad), pad);
+    }
+    // One pad the host has already polled, as logical pad `index`. A disconnected pad releases everything it held.
+    void readGamepad(const GamepadState& state, int index = 0) {
+        using namespace lib::gameplay::inputflow;
+        for (int button = 0; button < int(PadButton::Count); ++button) {
+            const bool onScreen = index == 0 && virtualButtons_[size_t(button)];
+            input_.setControl({Device::GamepadButton, button, index}, onScreen || (state.connected && state.down(PadButton(button))) ? 1.0f : 0.0f);
+        }
+        for (int axis = 0; axis < int(PadAxis::Count); ++axis) {
+            float value = state.connected ? state.axis(PadAxis(axis)) : 0.0f;
+            if (index == 0 && std::abs(virtualAxes_[size_t(axis)]) > std::abs(value)) value = virtualAxes_[size_t(axis)];
+            input_.setControl({Device::GamepadAxis, axis, index}, value);
         }
     }
 

@@ -752,7 +752,7 @@ VkPipeline VulkanDevice::pipelineFor(
     ds.depthTestEnable = d.depthTest && depth != VK_FORMAT_UNDEFINED;
     ds.depthWriteEnable = d.depthWrite && depth != VK_FORMAT_UNDEFINED;
     ds.depthCompareOp = d.depthAlwaysWrite ? VK_COMPARE_OP_ALWAYS :
-        (d.depthEqualOnly ? VK_COMPARE_OP_EQUAL : VK_COMPARE_OP_LESS_OR_EQUAL);
+        (d.depthEqualOnly ? VK_COMPARE_OP_EQUAL : d.depthFarther ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL);
     VkPipelineColorBlendAttachmentState ba[kMaxRenderTargetColors]{};
     for (int i = 0; i < colorCount; ++i) {
         blendState(d.blend, ba[i]);
