@@ -54,6 +54,11 @@ ScriptSoundSettings AudioScriptSound::settings() const {
     return s;
 }
 
+void AudioScriptSound::switchOn(bool music, bool on) {
+    if (music) { e_.setBusEnabled(audio::Bus::Music, on); return; }
+    for (audio::Bus b : {audio::Bus::Sfx, audio::Bus::Ui, audio::Bus::Voice, audio::Bus::Ambient}) e_.setBusEnabled(b, on);
+}
+
 uint32_t AudioScriptSound::say(const std::string& text, const ScriptSpeech& s) {
     audio::PlayParams pp;
     pp.volume = s.play.gain;

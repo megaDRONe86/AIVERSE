@@ -506,7 +506,7 @@ view.on_frame(function(dt) end)            -- dt in seconds (float)
 | `sound.variants(name)`, `sound.length(name [, variant])` | число файлов; длина одного в секундах (0 — неизвестно) |
 | `sound.music(name \| nil [, fade])`, `sound.current_music()` | проигрывает плейлист из `"music"` (кроссфейд `fade` секунд, по умолчанию 1.5; плейлист, который ещё затухает, возвращается с того места, где он есть); nil останавливает |
 | `sound.music_gain(g)` | скриптовый уровень музыки 0..4 (приглушение), поверх шины и настройки игрока |
-| `sound.settings()` → `{music, sfx, musicOn, sfxOn}` | громкости игрока 0..1 и переключатели вкл / выкл (модель данных клиента `music`, `sfx`, `musicOn`, `sfxOn`) |
+| `sound.settings([{musicOn, sfxOn}])` → `{music, sfx, musicOn, sfxOn}` | таблица в аргументе переключает музыку и остальные звуки, клиент сохраняет выбор; громкости игрока 0..1 и переключатели вкл / выкл (модель данных клиента `music`, `sfx`, `musicOn`, `sfxOn`) |
 | `sound.available()`, `sound.trace(text)` | работает ли микшер; `trace` печатает `audio\| text` в stdout при `AIVERSE_AUDIO_LOG=1` (инструменты сравнивают звуковые решения игры) |
 
 **Один микшер для меню и матчей: `view.ui_call(name, ...)`** → `ok, results...` синхронно вызывает глобальную функцию UI Lua клиента

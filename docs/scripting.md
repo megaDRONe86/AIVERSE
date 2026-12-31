@@ -541,7 +541,7 @@ the battle. Presentation only, never part of the simulation.
 | `sound.variants(name)`, `sound.length(name [, variant])` | number of files; length of one in seconds (0 unknown) |
 | `sound.music(name \| nil [, fade])`, `sound.current_music()` | plays a playlist of `"music"` (crossfade `fade` seconds, default 1.5; a playlist that is still fading out comes back from where it is); nil stops |
 | `sound.music_gain(g)` | script level of the music 0..4 (ducking), on top of the bus and the player's setting |
-| `sound.settings()` → `{music, sfx, musicOn, sfxOn}` | the player's volumes 0..1 and on / off switches (client data model `music`, `sfx`, `musicOn`, `sfxOn`) |
+| `sound.settings([{musicOn, sfxOn}])` → `{music, sfx, musicOn, sfxOn}` | the player's volumes 0..1 and on / off switches (client data model `music`, `sfx`, `musicOn`, `sfxOn`); the optional table turns the switches, the client saves them (`sfxOn`: every bus but music) |
 | `sound.say(text, {voice, seed, gain, pan, pitch, x, y, z, speaker, label, priority, interrupt})` → handle \| nil | speaks a line in a voice from `audio.json` `"speech"` (VOCE, [docs/speech.md](speech.md)); `seed` gives each character its own shade of a voice with `"vary": true`; a position makes it 3D |
 | `sound.speaking(handle)` → playing, time, word, wordText, visemes | where a line is now: 1-based word index and text for subtitles, mouth weights `{silence, aa, ee, oh, fv, mbp}` for a face |
 | `sound.caption(handle)` → before, word, after \| nil | the line split around the word being spoken, for karaoke subtitles (all of the line in `before` between words and after the end) |

@@ -68,6 +68,7 @@ public:
     virtual void musicGain(float gain) = 0;
     virtual std::string currentMusic() const = 0;
     virtual ScriptSoundSettings settings() const = 0;
+    virtual void switchOn(bool /*music, else every other sound*/, bool /*on*/) {}      // the player's own switches, kept by the host
     virtual uint32_t say(const std::string&, const ScriptSpeech&) { return 0; }                    // 0 = not started
     virtual bool speaking(uint32_t, ScriptSpeechState&) const { return false; }                   // false = unknown line
     virtual uint32_t speakerVoice(uint64_t, std::size_t* queued = nullptr) const { if (queued) *queued = 0; return 0; }

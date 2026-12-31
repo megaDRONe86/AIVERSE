@@ -126,9 +126,15 @@ int sCurrentMusic(lua_State* L) {
     if (m.empty()) lua_pushnil(L); else lua_pushlstring(L, m.data(), m.size());
     return 1;
 }
-// sound.settings() -> {music, sfx, musicOn, sfxOn}
+// sound.settings([{musicOn, sfxOn}]) -> {music, sfx, musicOn, sfxOn}; the table switches them first
 int sSettings(lua_State* L) {
     ScriptSound* h = host(L);
+    if (h && lua_istable(L, 1))
+        for (const bool music : {true, false}) {
+            lua_getfield(L, 1, music ? "musicOn" : "sfxOn");
+            if (!lua_isnil(L, -1)) h->switchOn(music, lua_toboolean(L, -1));
+            lua_pop(L, 1);
+        }
     const ScriptSoundSettings s = h ? h->settings() : ScriptSoundSettings{};
     lua_createtable(L, 0, 4);
     lua_pushnumber(L, s.music); lua_setfield(L, -2, "music");

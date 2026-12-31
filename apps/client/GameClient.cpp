@@ -608,6 +608,9 @@ void GameClient::updateAudio(double dt) {
         const float target[3] = {cam_.target.x, cam_.target.y, cam_.target.z}, eyeP[3] = {eye.x, eye.y, eye.z};
         audio_.setListener(GameAudio::cameraListener(target, eyeP));
     }
+    // a script has turned a switch (sound.settings): the bound values follow it and it is kept like one of the settings screen
+    if (const int on = audio_.busEnabled(audio::Bus::Music); on != boundMusicOn_) { musicOn_ = on; boundMusicOn_ = !on; model_.DirtyVariable("musicOn"); }
+    if (const int on = audio_.busEnabled(audio::Bus::Sfx); on != boundSfxOn_) { sfxOn_ = on; boundSfxOn_ = !on; model_.DirtyVariable("sfxOn"); }
     if (volume_ != boundVolume_ || musicVolume_ != boundMusicVolume_ || sfxVolume_ != boundSfxVolume_ ||
         musicOn_ != boundMusicOn_ || sfxOn_ != boundSfxOn_) { // changed from the pause menu / settings screen
         audio_.setMasterVolume(float(std::clamp(volume_, 0, 100)) / 100);

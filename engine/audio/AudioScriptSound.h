@@ -23,6 +23,7 @@ public:
     void musicGain(float gain) override;
     std::string currentMusic() const override;
     ScriptSoundSettings settings() const override;
+    void switchOn(bool music, bool on) override;
     uint32_t say(const std::string& text, const ScriptSpeech& s) override;
     bool speaking(uint32_t voice, ScriptSpeechState& out) const override;
     uint32_t speakerVoice(uint64_t speaker, size_t* queued) const override;

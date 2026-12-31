@@ -954,6 +954,10 @@ view.on_frame(function()
   local playing, t, paused = sound.state(h)
   view.notice(tostring(playing) .. ' ' .. tostring(paused) .. ' ' .. tostring(t >= 0))
   sound.pause(h, true); sound.seek(h, .2); sound.stop(h, .01)
+  local off = sound.settings{sfxOn = false, musicOn = false}                  -- the switches of a settings screen
+  assert(off.sfxOn == false and off.musicOn == false)
+  local on = sound.settings{musicOn = true}                                  -- what is not named stays
+  assert(on.sfxOn == false and on.musicOn == true)
  end
  sound.music_gain(.5); sound.trace('x')
  assert(type(sound.settings().music) == 'number' and sound.current_music() == nil)
@@ -979,6 +983,7 @@ end)
     r = view2.takeRequests();
     CHECK(r.size() == 1 && r[0].text == "true false true");
     CHECK(a->musicGain() == 0.5f);
+    CHECK(!a->busEnabled(audio::Bus::Sfx) && !a->busEnabled(audio::Bus::Voice) && a->busEnabled(audio::Bus::Music));
     for (auto& e : view.log()) std::printf("  view log: %s\n", e.text.c_str());
     for (auto& e : view2.log()) std::printf("  view log: %s\n", e.text.c_str());
     CHECK(view.log().empty() && view2.log().empty());
