@@ -3125,6 +3125,7 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         invalidateGlState();
         if(!complete||e!=GL_NO_ERROR){error_="GL color copy failed";return false;}
+        provenCopy_ = {from.id, to.id, sw, sh};
         return true;
     }
 
