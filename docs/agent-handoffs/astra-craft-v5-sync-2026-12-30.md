@@ -90,9 +90,7 @@ The fork's owner wants 5.2.2 with these additions in `main`, because a second pr
 tag `v5.2.2`, its files are this branch's, so the next release can be merged on top of it as usual. A build on 5.0.0 is made from c505f01d2,
 the commit before it.
 
-The second project's own additions are not in `main`: they lie in `claude/project-thread-vxjuuo` and `claude/project-thread-whei8d`
-(c9e800697, on 5.2.1). That branch merges `main` first and settles the conflicts with its own game next to it, then goes into `main` as one
-squash.
+The second project's own additions came into `main` on 2026-12-31 as one squash: [merge-fork-main](merge-fork-main-2026-12-31.md).
 
 ## Next step
 
