@@ -16,7 +16,7 @@ A tap with the drag of a double tap goes the way of the existing stick flick (In
 
 Checked: `direct_control_stick_double_tap`, `direct_control_stick_flick`, `i18n_tags_and_negotiation` (52 checks, built as a small program
 from the test sources, not the whole suite); WebGL 2 in Chromium with software rendering: silhouettes of robots behind a building in the
-game Minidrones. GfxCpu.cpp compiles. Not run: Metal, Direct3D, WebGPU, the Mac quick gate; Vulkan is built with the Android version.
+shooter. GfxCpu.cpp compiles. Not run: Metal, Direct3D, WebGPU, the Mac quick gate; Vulkan is built with the Android version.
 Next: look at the silhouettes on a phone with Vulkan.
 
 ## Second stage: whole silhouettes close behind a wall

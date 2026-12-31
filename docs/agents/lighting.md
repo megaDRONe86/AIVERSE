@@ -540,7 +540,7 @@ Mobile hardware evidence remains separate from target compilation.
 
 ### Ambient light and sun shadows on mobile tiers (2026-12-29)
 
-Minidrones on a Redmi 14C (Mali-G52, Low tiers) was visibly darker than its web build: `GameEnvironmentMap` left the
+A 3D shooter on a Redmi 14C (Mali-G52, Low tiers) was visibly darker than its web build: `GameEnvironmentMap` left the
 picture of the environment out on Low materials, so models fell back to the hemisphere of sky and ground colours.
 The picture is now the ambient light on every material tier; Low reads one prefiltered band and skips it on rough
 surfaces (`ModelShaders.h`, GLSL and MSL). A material tier must not change the brightness of the scene.

@@ -10,7 +10,7 @@ Reported by a player: the hero moves in small jerks while the stick is led, on a
 - `Renderer3D::seeThroughDepth()` 0.8 to 0.25 with the split opaque pass: a flying hero just behind a roof edge was closer to it than 0.8 and got no silhouette.
 - Simulation, saves and network data are untouched. SIMD / GPU twin: not applicable (one object a frame).
 
-Checks: the new tests of tests/tests_direct_control.inc compiled and run on their own (g++, headers only), not the whole suite; a web build drawn in software: see the numbers in the Minidrones repository, tools/dev/scenes/smooth.py. Not checked: phones, other GPU backends, network play.
+Checks: the new tests of tests/tests_direct_control.inc compiled and run on their own (g++, headers only), not the whole suite; a web build drawn in software: see the numbers in the the shooter repository, tools/dev/scenes/smooth.py. Not checked: phones, other GPU backends, network play.
 
 Measured in the web build at 60 frames a second, change of the drawn speed from frame to frame in a straight flight at 6 units a second: 2.99 on average before, 0.002 now.
 
