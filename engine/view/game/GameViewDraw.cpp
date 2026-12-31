@@ -63,6 +63,11 @@ bool GameView::muzzleWorld(Entity entity, float3 offset, float3& position) const
     return true;
 }
 
+size_t GameView::preload(const std::vector<std::string>& sprites, const std::vector<std::string>& pictures, const std::vector<std::string>* keep) {
+    const size_t a = twoD_ ? twoD_->preload(sprites, keep) : 0, b = overlays_->preload(pictures);
+    return std::max(a, b);
+}
+
 bool GameView::bodyOf(Entity e, Entity attacker, float3& pos) const {
     return e.valid() && twoD_ && twoD_->bodyPoint(e.packed(), attacker.valid() ? attacker.packed() : 0, pos);
 }
@@ -106,7 +111,8 @@ bool GameView::effectNodeOf(Entity e, const std::string& node, mat4& frame) cons
 
 bool GameView::muzzleOf(Entity e, float3& pos, float3& dir, Entity target, int barrel) const {
     if (!e.valid()) return false;
-    if (twoD_ && twoD_->muzzlePoint(e.packed(), pos, dir, barrel, target.valid() ? target.packed() : 0)) {   // a sprite's "muzzle"
+    if (float3 along; twoD_ && twoD_->muzzlePoint(e.packed(), pos, dir, barrel, target.valid() ? target.packed() : 0, &along)) {   // a sprite's "muzzle"
+        if (dot(along, along) > 0) { dir = along; return true; }   // the drawing says where its barrel points: the flash lies on it, wherever the target is
         const float l = std::sqrt(dir.x * dir.x + dir.z * dir.z);
         dir = l > 1e-4f ? float3{dir.x / l, 0, dir.z / l} : float3{0, 0, 1};
         if (float3 body; target.valid() && twoD_->bodyPoint(target.packed(), e.packed(), body)) {

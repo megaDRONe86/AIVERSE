@@ -6,6 +6,11 @@ Use the engine and its matching Android template and UI assets together. Release
 
 Group `startup_stage` by the analytics installation and `launch` (a run token, not a player ID). Sort by `step_index`, not delivery time. `elapsed_ms` is monotonic time since platform startup. Consent may release earlier records together. Events stop after 48 records or 120 seconds. Check the original game events separately.
 
+`"analytics": { "diagnostics": ["posthog"] }` in game.json sends these events to the named providers only: a launch makes up to 48 of
+them, and a publisher's dashboards may not want them. Without the setting every provider gets them. `"startupStages": "first"`
+beside it sends the stages of the first launch only, the one that finds no checkpoint of an earlier launch: enough for the funnel
+of new players at a fraction of the events. `startup_previous` still comes at every later launch.
+
 | Stage | Meaning |
 | --- | --- |
 | launch, resumed, surface_ready, first_present | Native loop, foreground, GLES surface, first successful presentation including splash |

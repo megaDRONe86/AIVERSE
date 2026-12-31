@@ -94,6 +94,12 @@ sRGB-encoded layer and one full-screen pass composites it over the scene in line
 nothing). GPUs without sRGB render targets silently keep the default. Code: `engine/ui/UiColor.h` (curves, key),
 `UiLinear.*` (layer + composite, GLSL and MSL), RHI `PixelFormat::RGBA8_sRGB`, `Device::copyColor`.
 
+`"ui": {"pictureMemory": 128}` limits what the pictures the interface has read from files take together, in megabytes of GPU memory
+(`0`, the default: no limit). Over the limit those go that have not been drawn for the longest time, never one that was drawn in the last
+ten seconds; a page that is opened again reads its own once more. Without a limit a session keeps every picture of every page it has
+shown, which for a game with many illustrated pages is more than its battles take. Code: `UiLayer::setPictureMemory`,
+`UiRenderer::trimPictures`.
+
 Optional `"accessibility"` block: `{"screenReader": false, "screenReaderHover": true, "screenReaderVoice": "system"}`
 sets the default of the screen reader that reads the UI aloud (`"engine"` = always the VOCE voice) (VOCE, [docs/speech.md](speech.md#screen-reader)); the player's own choice (Ctrl+Alt+R,
 Lua `game.screenReader(on)`) is saved and wins.
@@ -2202,7 +2208,9 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
 - **Timing**: the splash leaves when loading is done and `minSeconds` have passed (default: the
   end of the last layer with a duration, so a studio logo → game logo sequence plays once);
   `maxSeconds` caps that minimum (never the loading). `loop`: repeat the sequence while loading
-  takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu.
+  takes longer. `skippable`: a tap / click / key ends the minimum. `fadeOut`: crossfade to the menu;
+  the background colour fades with the pictures, unless an opaque one covers the screen: then it is left out, so a first page that shows
+  the same picture takes over without a flash of that colour.
 - **music**: the name of a `music` entry of the sound bank (`audio.json`) that plays from the first frame on, at the player's own
   levels. Loading does not interrupt it, and it goes on in the first menu until a screen or a script asks for another
   (`sound.music`); without it the client starts the bank's `menu` once the sounds are loaded. Web: a page can start it earlier
@@ -2221,8 +2229,10 @@ project folder, from the engine's `engine/assets` (`platform::setEngineAssetsDir
   step or resource it is loading and the percent; `"statusText": false` hides that text (a release
   build that shows only its own art), for the start and for map loads (`mapLoading` decides for those).
 - **In-engine splash**: drawn through the RHI from the first frame (`engine/splash`, one textured
-  quad pipeline, GLSL + MSL; images decoded one per frame and capped at 2048 px), so it runs on
-  any GPU. `AIVERSE_SPLASH=off` loads the old way; with `--map` the splash only covers loading
+  quad pipeline, GLSL + MSL; images decoded a few per frame and capped at 2048 px), so it runs on
+  any GPU. The base picture comes first, then the first picture of every layer; the clocks of the layers start when all of
+  these are there, and the first heavy load step waits for them (half a second at the most), so a title made of many
+  pictures never arrives in bits. `AIVERSE_SPLASH=off` loads the old way; with `--map` the splash only covers loading
   (`AIVERSE_SPLASH=full` plays it all).
 - **Native launch screen** (shown by the OS before the engine starts; a static image on a colour —
   `native`, else the first logo on `background`): iOS `LaunchScreen.storyboard` + `LaunchImage` /
@@ -2813,8 +2823,8 @@ The editor uses the projection and angle for its Scene and Game views.
 | `size` / `pixelsPerCell` / `scale` | world size: `[w, h]` cells, or frame pixels / `pixelsPerCell`; default width = footprint width (structures) or 1 |
 | `anchor` | pivot in the frame, 0..1 from the top-left (default `[0.5, 1]`, ground mode `[0.5, 0.5]`) |
 | `actions.attack` `sync` | `"sync": "shot"`: the clip is played once per shot, `hit` (a column of the clip, default 0) falls on the moment of the shot (weapons with `windup` reach it when the wind-up ends) and the pose returns to `idle` / `move` between shots; `"moving": true` also plays it for a unit that shoots on the move. Without `sync` the clip loops while the unit fires, as before |
-| `muzzle` | where shots leave the picture, `[x, y]` in the frame like `anchor` (values outside 0..1 are allowed), or a list with one entry a side: 4, 8, 16 ... entries from east clockwise (a list of one is the same on every side). An entry is a point, or a list of points: barrels that fire in turn. The number of sides need not be that of the pictures. Muzzle effects, projectiles, tracers and `view.muzzle` start there, on the side of the target that is shot at |
-| `turn` | degrees a second the picture turns at (default 0: it shows the facing of the simulation at once), the shorter way round. A shot ends the turn, so that it leaves the barrel that points at its target; for 2 s after a shot the picture follows that target. For guns that aim: their body needs no facing in the simulation |
+| `muzzle` | where shots leave the picture, `[x, y]` in the frame like `anchor` (values outside 0..1 are allowed), or a list with one entry a side: 4, 8, 16 ... entries from east clockwise (a list of one is the same on every side). An entry is a point, or a list of points: barrels that fire in turn. A point may have a third number, `[x, y, degrees]`: where that barrel points in the drawing (0 = to the right, 90 = down), and flashes and `view.muzzle` then lie along the barrel instead of along the way to the target. The number of sides need not be that of the pictures. Muzzle effects, projectiles, tracers and `view.muzzle` start there, on the side of the target that is shot at |
+| `turn` | degrees a second the picture turns at (default 0: it shows the facing of the simulation at once), the shorter way round. A shot ends the turn, so that it leaves the barrel that points at its target; for 2 s after a shot the picture follows that target. For guns that aim: their body needs no facing in the simulation. A gun with a `muzzle` that is a picture of its own (drawn on a roof) aims, as a `head` does, along the way seen on the screen from the middle of its muzzles to the body it hits |
 | `head` | a second picture that stands on the first and turns by itself (the gun on a tower or a roof): an object with the keys `sheet`, `frame`, `facings`, `mirror`, `size`, `anchor`, `actions`, `muzzle`, `turn` as above and `at`, the point of the body's frame its `anchor` stands on (default the middle). The body keeps its own sheet and may have a single facing; the head follows the facing and the targets, is drawn right after the body, from a finished structure on, takes the body's tint, opacity and scale, casts no shadow and shows `idle` or a `"sync": "shot"` `attack`. With a `muzzle` of the head the shots leave the head |
 | `body`, `bodySpread` | the point of the picture that shots hit (default: the middle of a unit's frame above its anchor) and how far, in frame heights, the hits of different shooters scatter round it: projectiles end there, and effects bound to `hit` without a `node` play there. Effect bindings may name `"node": "muzzle"` or `"node": "body"` |
 | `shotArc` | the shots of this unit fly in an arc this high, as a share of the way (0 = straight) |
@@ -3414,6 +3424,11 @@ Set `types.<type>.constructionLoop` in audio.json to a sound name. A visible con
 To put a unit shortcut beside the minimap, set `"selectionShortcut":{"type":"builder","label":"@hud.builder","image":"icons/builder.png","hotkey":"F5"}` in game.json. Only the type is required. Alternatively use `{"idleWorker":true}` to select an own worker with an empty order queue; combine both keys to restrict the worker type. Clicking or pressing the optional hotkey a second time with that unit selected centers the camera. Custom HUDs can bind `selectionShortcuts[]` and call `act(a.id)`.
 
 The game.json camera block accepts a shakes array. For example, `"shakes":[{"event":"unit_died","type":"fortress","amplitude":0.6,"frequency":10,"duration":0.5,"radius":30}]`. Events use view-script names. An ability event may filter by ability ID. The radius uses horizontal distance from the camera focus to the event.
+
+**How readily the resolution changes.** Every step of the adaptive resolution lays the interface out anew and is seen. game.json
+`"quality": {"resolutionSlowMs": 33, "resolutionChanges": 1}` asks for few of them: a step only when the mean frame is longer than
+`resolutionSlowMs`, at most `resolutionChanges` of them in a match, and the next match begins behind its loading screen at the level
+the last one has settled on. Without the block the ladder is as before. The menu is always drawn at the full resolution.
 
 **Haptic feedback.** game.json `"haptics"` holds vibration effects (intensity / sharpness envelopes) and rules
 that play them from physics contacts, vehicle telemetry, PHYSIS quakes, damage, shots and sim events by name

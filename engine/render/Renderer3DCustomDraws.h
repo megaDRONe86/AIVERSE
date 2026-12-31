@@ -77,6 +77,10 @@ public:
     void countMirrorFailure() { ++customAuxiliaryStats_.mirrorFailed; }
     void invalidateCheckedReceivers() { checkedReceiverFrame_.invalidate(); }
     void clearScene() noexcept;   // drop every callback and its evidence
+    void drawOverlays(Renderer3D& r, const gfx::PassDesc& mainPass, int w, int h);   // the callbacks of drawCustom, inside the open main pass
+    gfx::TextureHandle pictureSoFar(Renderer3D& r);   // Renderer3D::pictureSoFar
+    gfx::TextureHandle pictureSoFarTexture() const { return soFar_; }
+    void shutdown(Renderer3D& r);
 
 private:
     friend class Renderer3D;   // the frame schedule and the public API
@@ -95,6 +99,10 @@ private:
     CheckedSurfaceReceiverFrame checkedReceiverFrame_;
     const PostProcess* checkedReceiverPost_=nullptr; // borrowed only for this scene
     std::vector<DisplayDraw> displayDraws_;
+    const gfx::PassDesc* overlayPass_ = nullptr;   // while the drawCustom callbacks run: the open pass (pictureSoFar)
+    int overlayW_ = 0, overlayH_ = 0;
+    gfx::TextureHandle soFar_;                     // pictureSoFar's copy, made with the first call
+    int soFarFailed_ = 0;                          // copies refused one after the other: after a few nobody asks any more
 };
 
 } // namespace aiverse::render

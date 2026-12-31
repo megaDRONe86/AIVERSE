@@ -36,6 +36,9 @@ bool setPointerLock(bool) { return false; }
 bool pointerLocked() { return false; }
 bool setCursorImage(const uint8_t*, int, int, int, int) { return false; }
 #endif
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+void keepScreenOn(bool) {}   // desktop: the display follows the user's own settings
+#endif
 
 
 namespace detail {

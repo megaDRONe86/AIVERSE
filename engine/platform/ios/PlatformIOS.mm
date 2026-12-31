@@ -360,6 +360,7 @@ bool openUrl(const std::string& url) {
     [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];
     return true;
 }
+void keepScreenOn(bool on) { UIApplication.sharedApplication.idleTimerDisabled = on; }
 
 void resolveContentRoot() {
     @autoreleasepool {

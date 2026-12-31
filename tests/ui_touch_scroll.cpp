@@ -187,12 +187,71 @@ void layerTests(UiLayer& ui) {
     d->Close();
     ui.update();
 }
+
+// A page that turns sideways by itself (attribute swipe="x") with a list in it that scrolls up and down.
+void swipeTests(UiLayer& ui) {
+    using platform::EventType;
+    Rml::Context* c = ui.context();
+    Rml::ElementDocument* d = c->LoadDocumentFromMemory(R"rml(<rml><head><style>
+        body { margin: 0; width: 100%; height: 100%; }
+        #page { display: block; width: 100%; height: 100%; }
+        #list { position: absolute; left: 0; top: 0; width: 200px; height: 300px; overflow-y: auto; }
+        #list button { display: block; width: 180px; height: 100px; }
+        scrollbarvertical { width: 6px; }
+        scrollbarvertical sliderbar { min-height: 10px; }
+    </style></head><body><div id="page" swipe="x"><div id="list"><button id="s0"/><button id="s1"/><button/><button/><button/><button/></div></div></body></rml>)rml", "touch-swipe");
+    if (!d) { check(false, "swipe document"); return; }
+    d->Show();
+    struct Log : Rml::EventListener {
+        int moves = 0, ups = 0, outs = 0, clicks = 0;
+        void ProcessEvent(Rml::Event& e) override {
+            if (e == Rml::EventId::Mousemove) ++moves;
+            else if (e == Rml::EventId::Mouseup) ++ups;
+            else if (e == Rml::EventId::Click) ++clicks;
+            else if (e == Rml::EventId::Mouseout && e.GetTargetElement() == e.GetCurrentElement()) ++outs;
+        }
+    } log;
+    Rml::Element* page = d->GetElementById("page");
+    for (auto id : {Rml::EventId::Mousemove, Rml::EventId::Mouseup, Rml::EventId::Mouseout, Rml::EventId::Click}) page->AddEventListener(id, &log);
+    ui.update();
+    Rml::Element* list = d->GetElementById("list");
+
+    touch(ui, EventType::TouchBegin, 150, 50);
+    for (int i = 1; i <= 10; ++i) touch(ui, EventType::TouchMove, 150 - 10.f * i, 50 + float(i));
+    check(!ui.touchScrolling() && list->GetScrollTop() == 0 && log.moves >= 10, "a sideways swipe over a list stays with the page");
+    log = Log{};
+    touch(ui, EventType::TouchEnd, 50, 60);
+    check(log.ups == 1, "and the page hears the finger lift");
+
+    log = Log{};
+    touch(ui, EventType::TouchBegin, 50, 250);
+    for (int i = 1; i <= 10; ++i) touch(ui, EventType::TouchMove, 50, 250 - 10.f * i);
+    check(ui.touchScrolling() && std::abs(list->GetScrollTop() - 100) <= 1, "up and down the list still scrolls");
+    check(log.outs == 1 && log.ups == 0, "the page hears that the finger is gone");
+    sleepMs(150);
+    touch(ui, EventType::TouchEnd, 50, 150);
+
+    log = Log{};
+    list->SetScrollTop(0);
+    touch(ui, EventType::TouchBegin, 150, 50); touch(ui, EventType::TouchMove, 100, 50); touch(ui, EventType::TouchMove, -40, 50);
+    touch(ui, EventType::TouchEnd, -40, 50);
+    check(log.ups == 1, "a finger that lifts outside the window is heard");
+
+    log = Log{};
+    touch(ui, EventType::TouchBegin, 50, 50); touch(ui, EventType::TouchCancel, 50, 50);
+    check(log.clicks == 0 && log.ups == 0 && log.outs == 1, "a finger the system takes away is no tap");
+    touch(ui, EventType::TouchBegin, 50, 50); touch(ui, EventType::TouchEnd, 50, 50);
+    check(log.clicks == 1, "the next tap is one");
+    d->Close();
+    ui.update();
+}
 } // namespace
 
 int testTouchScroll(UiLayer& ui) {
     failures = 0;
     gestureTests();
     layerTests(ui);
+    swipeTests(ui);
     std::printf("touch scroll: %d failures\n", failures);
     return failures;
 }

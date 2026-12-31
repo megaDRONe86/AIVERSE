@@ -528,6 +528,7 @@ Web ビルドではコマンドラインの引数を URL で渡します：`inde
 しません）。テキストはどの言語でも `Char` イベントとして届き、Backspace/Enter は `KeyDown`/`KeyUp` として届きます。`softKeyboardHeight()` と
 `KeyboardChanged` イベントは画面の下がどれだけ隠れているかを、`TextInputEnded` はユーザーが自分でキーボードを閉じたことを伝えます。UI
 （`UiLayer`）は `<input type="text|password|search|email|number">` と `<textarea>` にフォーカスしたとき、これを自動で呼びます。
+フィールドをタップすると、閉じたキーボードが戻ります。Android ではキーボードが表示されるまで、システムに数回要求します。
 
 `Platform.h` にあるモバイルとブラウザー向けのその他の機能：
 - `safeAreaInsets()` — カメラの切り欠き、角丸、ホームインジケーター、システムバーのための余白（iOS、Android、モバイル Safari/Chrome。

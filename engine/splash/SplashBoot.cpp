@@ -77,11 +77,11 @@ void Boot::frame(gfx::Device& dev, double dt) {
         if (hooks_.overlayFades && hooks_.overlay) hooks_.overlay(dev, dt, screen_.shownProgress(), step_);
         return;
     }
-    // Loading: the first frame only shows the screen; then one load step per frame.
+    // Loading: the first frames only show the screen, until every layer of it is there (SplashScreen::opened); then one load step per frame.
     const bool stepsDone = step_ >= hooks_.steps;
     const bool done = stepsDone && !(hooks_.moreLoading && hooks_.moreLoading());
     screen_.update(dt, !done);
-    bool stepFinished = true;
+    bool stepFinished = step_ >= 0 || screen_.opened();
     if (step_ >= 0 && !stepsDone) {
         if (hooks_.stepUntil) stepFinished = hooks_.stepUntil(dev, step_);
         else if (hooks_.step) hooks_.step(dev, step_);

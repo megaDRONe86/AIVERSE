@@ -244,7 +244,10 @@ GameClient::BuildPreview GameClient::buildPreview(float sx, float sy) {
 
 void GameClient::event(const Event& incoming) {
     const bool cancelCard = inputShortcuts_.cancelCard(incoming.type);
-    if (incoming.type == EventType::FocusLost) { panning_ = sendDrag_ = false; touches_.clear(); }
+    if (incoming.type == EventType::FocusLost) {
+        panning_ = sendDrag_ = false;
+        touches_.clear();
+    }
     // A finger that is lifted is gone whoever takes the event (the pause, a loading map, a video): one left in touches_
     // would make every later one-finger drag of the map a two-finger gesture, until the end of the session.
     struct Lifted {

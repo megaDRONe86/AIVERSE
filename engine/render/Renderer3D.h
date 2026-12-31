@@ -810,7 +810,7 @@ public:
     // Only inside a drawCustom callback: a copy of all this pass has drawn so far, as large as the pass (moving air, glass over sprites).
     // It closes the pass, copies the colour and goes on in the same pass without a clear, so ask at most once a callback and bind
     // everything anew afterwards. Invalid when the target cannot be read: the caller draws without it.
-    gfx::TextureHandle pictureSoFar();
+    gfx::TextureHandle pictureSoFar() { return customDraws_.pictureSoFar(*this); }
     // Inside a custom draw: bind what the lit shaders share (U1 frame, U2 + tex1 point lights, tex0
     // shadow map), so custom lit shaders built on AIVERSE_*_SHADOW / AIVERSE_*_LIGHTS get the same lighting.
     void bindLitFrame();
@@ -1651,10 +1651,6 @@ private:
     uint8_t modelLayer_ = 0;   // renderModels(1) split round the silhouettes: 1 the scenery, 2 whatever moves or has a silhouette
     // World units: what is closer to the model than this does not hide it (the ground; without the split its own parts too).
     float seeThroughDepth() const { return modelLayer_ ? 0.25f : 2.4f; }
-    const gfx::PassDesc* overlayPass_ = nullptr;   // while the drawCustom callbacks run: the open pass (pictureSoFar)
-    int overlayW_ = 0, overlayH_ = 0;
-    gfx::TextureHandle soFar_;                     // pictureSoFar's copy, made with the first call
-    int soFarFailed_ = 0;                          // copies refused one after the other: after a few nobody asks any more
     VirtualShadowPass virtualShadows_;   // Renderer3DVirtualShadows.h
     std::vector<DrawItem> items_;
     std::deque<Mesh> meshSnapshots_;

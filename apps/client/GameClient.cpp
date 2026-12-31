@@ -637,7 +637,7 @@ void GameClient::toMenu() {
     pendingOrders_.clear();
     markers_.clear();
     hostPaused_ = false; pendingHostSteps_ = 0;
-    hostSpeed_=0;
+    hostSpeed_=0;scriptSpeed_=1;
     hostCheckpoint_.clear();
     mapLoading_ = false; loadingTypes_.clear(); loadingSplash_.shutdown();
     sound_.detach();
@@ -1169,10 +1169,13 @@ void GameClient::runViewScripts(float dt) {
     viewScripts_.setShotReaders([this](Entity e, Entity target, int barrel, render::float3& p, render::float3& d) {
                                     return view_->muzzleOf(e, p, d, target, barrel); },
                                 [this](Entity e, Entity shooter, render::float3& p) { return view_->bodyOf(e, shooter, p); });
+    viewScripts_.setPreloader([this](const std::vector<std::string>& sprites, const std::vector<std::string>& pictures, const std::vector<std::string>* keep) {
+        return view_->preload(sprites, pictures, keep); });
     viewScripts_.update(*sim_, dt);
     viewScripts_.setVisualPositionReader({});
     viewScripts_.setShotReaders({}, {});
     viewScripts_.setNodeReader({});
+    viewScripts_.setPreloader({});
     if (std::vector<Entity> requested; viewScripts_.takeSelectionRequest(requested)) {
         selection_.clear();
         for (Entity e : requested)
@@ -1258,7 +1261,7 @@ bool GameClient::hostCheckpoint(bool restore) {
 }
 double GameClient::simulationSpeed() const {
     static const double defaultSimSpeed = [] { const char* v = std::getenv("AIVERSE_SIM_SPEED"); return v ? std::clamp(std::atof(v), 0.1, 16.0) : 1.0; }();
-    return hostCanControl()&&hostSpeed_>0?hostSpeed_:defaultSimSpeed;
+    return (hostCanControl()&&hostSpeed_>0?hostSpeed_:defaultSimSpeed)*scriptSpeed_;
 }
 bool GameClient::setHostSpeed(double speed) {
 #if !defined(NDEBUG) || defined(AIVERSE_MARKUP_RELEASE)
@@ -1692,6 +1695,9 @@ void GameClient::frame(gfx::Device& dev, double dt) {
         }
     }
 
+    // The menu costs little: whatever the last match had to give up, it is drawn at the full resolution again.
+    if (!sim_ && platform::renderScaleFactor() < 1.0f) platform::setRenderScaleFactor(1.0f);
+
     // Results keep drawing the same 3D world after simulation ticks stop.
     // Sample that frame cost too, without advancing gameplay or sampling paused menus.
     if (sim_ && (screen_ == Screen::Playing || screen_ == Screen::Over)) {
@@ -1767,7 +1773,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
             const bool localDebug=hostCanDebug();
             if (singleStep) sim_->step();
             else if (simSpeed == 1.0) sim_->advance(dt,8,localDebug);
-            else sim_->advance(dt * simSpeed, int(8 * simSpeed + .5),localDebug);   // testing: match time faster than real time
+            else sim_->advance(dt * simSpeed, int(8 * simSpeed + .5),localDebug);   // game.speed; testing: match time faster than real time
             // All systems/commands completed and tick advanced before this pause.
             if(localDebug&&sim_->consumeDiagnosticPause()){hostPaused_=true;pendingHostSteps_=0;}
             alpha = float(sim_->alpha());
@@ -1781,7 +1787,7 @@ void GameClient::frame(gfx::Device& dev, double dt) {
     }
     viewDt = screen_ == Screen::Paused ? 0.0 : dt;
     if (sim_ && screen_ == Screen::Playing && !city_) {
-        viewDt *= mod().gameplayRate(*sim_).toDouble();
+        viewDt *= mod().gameplayRate(*sim_).toDouble() * scriptSpeed_;   // legs, shots and effects hurry with the match
         // A tick that moved nobody leaves the places of the tick before in Transform::prevPos: gliding from there
         // again would swing everybody back and forth as long as the gameplay is held.
         if (!mod().gameplayRan()) alpha = 1.0f;

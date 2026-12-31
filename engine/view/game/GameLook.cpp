@@ -1343,6 +1343,15 @@ void GameView::requestDetail(uint16_t type, bool detailed) {
 void GameView::loadType(uint16_t type) {
     if (!rules_ || type >= loadedTypes_.size() || typeCurrent(type) || modelMutationBlocked()) return;
     const bool replacing=loadedTypes_[type];
+    // AIVERSE_LOAD_TRACE: what a type costs the render thread, during a match too (the first time it appears)
+    struct Trace {
+        const GameView& view; uint16_t type; std::chrono::steady_clock::time_point from;
+        ~Trace() {
+            static const bool on = std::getenv("AIVERSE_LOAD_TRACE") != nullptr;
+            if (on) std::printf("[loading] look type=%u %s ms=%.2f\n", unsigned(type), view.rules_->types[type].id.c_str(),
+                                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        }
+    } trace{*this, type, std::chrono::steady_clock::now()};
     TypeLook ready;
     const auto path=requestedModels_[type].empty()?rules_->types[type].view["streaming"].getStr("detailModel"):requestedModels_[type];
     if(path.empty())buildLook(*dev_,rules_->types[type],ready);

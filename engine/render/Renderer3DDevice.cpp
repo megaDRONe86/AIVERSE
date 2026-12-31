@@ -283,8 +283,7 @@ void Renderer3D::shutdown() {
     surfaces_.shutdown(*this);
     skyDome_.shutdown(*this);
     selectionOutline_.shutdown(*this);
-    retireRenderTargets(soFar_);
-    soFar_={};
+    customDraws_.shutdown(*this);
     macro_.shutdownTilePrograms(*dev_);
     water_.shutdown(*this);
     for (auto p : {litPipe_, litBlendPipe_, shadowPipe_, linePipe_, triPipe_})
@@ -346,7 +345,7 @@ Renderer3D::ResidentMemoryStats Renderer3D::residentMemoryStats() const {
     // Renderer-owned scene/render targets (NOT shared by Prisma).
     addTexture(sunShadow_.shadowMap_,nullptr);
     addTexture(selectionOutline_.sceneSelectionMask_,nullptr);
-    addTexture(soFar_,nullptr);
+    addTexture(customDraws_.pictureSoFarTexture(),nullptr);
     addTexture(surfaces_.surfaceGBuffer_,nullptr);   // only while a surface G-buffer is requested
     for (const auto& t : surfaces_.specularGBuffer_) addTexture(t,nullptr);   // RT reflections only
     addTexture(surfaces_.indirectDiffuseGBuffer_,nullptr);

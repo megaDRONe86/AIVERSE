@@ -6,7 +6,10 @@
 #include <RmlUi/Core/Log.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "UiColor.h"
@@ -206,6 +209,7 @@ void UiRenderer::shutdown() {
     for (SpareBuffers* spare : {&spareVb_, &spareIb_}) for (const gfx::BufferHandle b : spare->drain()) dev_->destroyBuffer(b);
     for (auto& t : texs_) if (t.owned && t.tex.valid()) dev_->destroyTexture(t.tex);
     geos_.clear(); texs_.clear(); freeGeos_.clear(); freeTexs_.clear();
+    pictureBytes_ = 0;
     dev_->destroyTexture(white_);
     dev_->destroyPipeline(pipeline_);
     dev_->destroyShader(shader_);
@@ -292,7 +296,10 @@ void UiRenderer::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2
     const Geometry& g = geos_[handle - 1];
     gfx::TextureHandle tex = white_;
     bool decode = false;
-    if (texture && texture <= texs_.size() && texs_[texture - 1].tex.valid()) { tex = texs_[texture - 1].tex; decode = !texs_[texture - 1].linear; }
+    if (texture && texture <= texs_.size() && texs_[texture - 1].tex.valid()) {
+        Texture& t = texs_[texture - 1];
+        tex = t.tex; decode = !t.linear; t.drawn = frame_;
+    }
     struct { float mvp[16]; float tr[4]; } u{};
     if (hasTransform_) mul(proj_, transform_, u.mvp);
     else std::memcpy(u.mvp, proj_, sizeof u.mvp);
@@ -325,7 +332,46 @@ void UiRenderer::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
     freeGeos_.push_back(handle);
 }
 
+namespace {
+// AIVERSE_LOAD_TRACE: what a picture of the interface costs the render thread, the first time it is drawn.
+struct PictureTrace {
+    const Rml::Vector2i& dims; const Rml::String& source;
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    ~PictureTrace() {
+        static const bool on = std::getenv("AIVERSE_LOAD_TRACE") != nullptr;
+        if (on) std::printf("[loading] picture %s %dx%d ms=%.2f\n", source.c_str(), dims.x, dims.y,
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+    }
+};
+} // namespace
+
 Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i& dims, const Rml::String& source) {
+    const Rml::TextureHandle handle = readPicture(dims, source);
+    if (handle && (texs_[handle - 1].owned || texs_[handle - 1].splash)) {   // not a dynamic one: that belongs to whoever set it
+        Texture& t = texs_[handle - 1];
+        t.source = source; t.drawn = frame_;
+        t.bytes = size_t(dims.x) * size_t(dims.y) * 4;
+        pictureBytes_ += t.bytes;
+    }
+    return handle;
+}
+
+// The pictures of pages nobody has looked at for the longest time go first, until the rest fits. RmlUi reads one again when it is
+// drawn the next time, as it did the first time.
+void UiRenderer::trimPictures() {
+    constexpr uint32_t kLately = 600, kEvery = 30;   // frames: what was drawn in the last ten seconds stays whatever it weighs
+    if (!pictureMemory_ || pictureBytes_ <= pictureMemory_ || frame_ % kEvery) return;
+    std::vector<std::pair<uint32_t, std::string>> unseen;   // (last frame, source)
+    for (const Texture& t : texs_) if (t.bytes && frame_ - t.drawn > kLately) unseen.emplace_back(t.drawn, t.source);
+    std::sort(unseen.begin(), unseen.end());
+    for (const auto& [drawn, source] : unseen) {
+        if (pictureBytes_ <= pictureMemory_) break;
+        Rml::ReleaseTexture(source, this);
+    }
+}
+
+Rml::TextureHandle UiRenderer::readPicture(Rml::Vector2i& dims, const Rml::String& source) {
+    PictureTrace trace{dims, source};
 #ifdef __ANDROID__
     const auto path = source.rfind("engine/ui/",0) == 0 ? source.substr(7) : source;
     if (auto image = gfx::StartupImage::find(*dev_,path)) {
@@ -407,6 +453,7 @@ void UiRenderer::ReleaseTexture(Rml::TextureHandle handle) {
     if (!handle || handle > texs_.size()) return;
     Texture& t = texs_[handle - 1];
     if (t.owned && t.tex.valid()) dev_->destroyTexture(t.tex);
+    pictureBytes_ -= t.bytes;
     t = {};
     freeTexs_.push_back(handle);
 }

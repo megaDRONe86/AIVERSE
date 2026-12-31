@@ -218,8 +218,8 @@ constexpr bool kCheckFrameUploadErrors = false;
 #else
 constexpr bool kCheckFrameUploadErrors = true;
 #endif
-// Browsers answer these two parts of the unpack state in the graphics process as well. On the web only this file sets
-// them and each of its uploads puts them back, so between uploads they are 0.
+// Browsers ask the graphics process for these two parts of the unpack state, and the page waits. On the web only this
+// file sets them and each of its uploads puts them back, so between uploads they are 0.
 void readUnpackRows(GLint& rowLength, GLint& imageHeight) {
 #if defined(__EMSCRIPTEN__)
     rowLength = 0; imageHeight = 0;
@@ -3110,7 +3110,10 @@ public:
             sw = src->w; sh = src->h;
         }
         if (sw != dst->w || sh != dst->h) return false;
-        drainFrameErrors();if(!gpuHealthy())return false;
+        // The browser is asked about the first copy of a pair only: one that has worked works again.
+        const bool ask = provenCopy_.from != from.id || provenCopy_.to != to.id || provenCopy_.w != sw || provenCopy_.h != sh;
+        provenCopy_ = {};
+        drainFrameErrors(ask);if(!gpuHealthy())return false;
         // a blit (not glCopyTexSubImage2D): converts RGB8 / multisampled default framebuffers too
         const GLuint readFbo = from.valid() ? framebufferFor(from.id, 0) : 0, drawFbo = framebufferFor(to.id, 0);  // may bind while creating
         glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
@@ -3118,7 +3121,7 @@ public:
         glDisable(GL_SCISSOR_TEST);
         const bool complete=copyEndsComplete(readFbo,drawFbo);
         if(complete)glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        const auto e=frameError();if(e==0x0507)gpuTimelineFailed_=true;
+        const auto e=frameError(ask);if(e==0x0507)gpuTimelineFailed_=true;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         invalidateGlState();
         if(!complete||e!=GL_NO_ERROR){error_="GL color copy failed";return false;}
@@ -3525,6 +3528,7 @@ private:
     GLint maxTextureSize_ = 0;
     std::string error_;
     bool loggedStaleGlError_ = false;
+    struct { uint32_t from = 0, to = 0; int w = 0, h = 0; } provenCopy_;   // the last copyColor that is known to have worked
     GLuint vao_ = 0, ubo_ = 0, currentProgram_ = 0;
 #if defined(__EMSCRIPTEN__) || defined(__APPLE__)   // same guard as every use (Android: unused private field)
     GLuint slotUbos_[kMaxUniformSlots] = {};

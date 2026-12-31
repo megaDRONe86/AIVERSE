@@ -37,6 +37,10 @@ public:
 #endif
     using ImageSource = std::function<bool(const std::string& path, int& w, int& h, std::vector<unsigned char>& rgba)>;
     void setImageSource(ImageSource s) { imageSource_ = std::move(s); }
+    // UiLayer::setPictureMemory; trimPictures: after a frame, on the render thread
+    void setPictureMemory(size_t bytes) { pictureMemory_ = bytes; }
+    size_t pictureBytes() const { return pictureBytes_; }
+    void trimPictures();
 
     Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) override;
     void RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture) override;
@@ -61,7 +65,11 @@ private:
     uint32_t frame_ = 0;
     void applyScissor();
     // linear: RGBA8_sRGB premultiplied in linear light (no decode in the shader)
-    struct Texture { gfx::TextureHandle tex; bool owned = false; bool linear = false; std::string dynamicName; bool flipY = false; std::shared_ptr<gfx::StartupImage> splash; };
+    // source, bytes: only of a picture read from a file; drawn: the last frame that drew it
+    struct Texture { gfx::TextureHandle tex; bool owned = false; bool linear = false; std::string dynamicName; bool flipY = false;
+                     std::string source; size_t bytes = 0; uint32_t drawn = 0; std::shared_ptr<gfx::StartupImage> splash; };
+    Rml::TextureHandle readPicture(Rml::Vector2i& dims, const Rml::String& source);
+    size_t pictureMemory_ = 0, pictureBytes_ = 0;
     Rml::TextureHandle createLinearImage(unsigned char* rgba, Rml::Vector2i dims);
     template <class T> static uintptr_t put(std::vector<T>& v, std::vector<uintptr_t>& freeList, T item);
 

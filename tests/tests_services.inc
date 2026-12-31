@@ -80,6 +80,27 @@ TEST(analytics_fans_out_to_every_provider) {
     plugins::pump();
     CHECK(ga->take("event").size() == 1 && ga->take("event")[0].find("\"late\"") != std::string::npos);
 
+    // "diagnostics": the engine's own events go to the named providers only, the game's to all
+    plugins::configureGame(R"({ "plugins": { "gameanalytics": {}, "facebook": {} },
+                                "analytics": { "providers": ["gameanalytics", "facebook"], "diagnostics": ["facebook", "no-such-sdk"] } })");
+    analytics::reset();
+    ga->calls.clear(); fb->calls.clear();
+    analytics::event("game");
+    analytics::diagnostic("startup_stage", R"({"stage": "launch"})");
+    plugins::pump();
+    CHECK(ga->take("event").size() == 1 && fb->take("event").size() == 2);
+    CHECK(fb->take("event")[1] == R"({"fields":{"stage":"launch"},"name":"startup_stage"})");
+    analytics::setConsent(false, false);
+    analytics::diagnostic("startup_stage");
+    plugins::pump();
+    CHECK(fb->take("event").size() == 2);
+
+    // "startupStages": every launch tells its stages, or only the first one
+    CHECK(analytics::startupStages(true) && analytics::startupStages(false));
+    plugins::configureGame(R"({ "plugins": { "facebook": {} }, "analytics": { "startupStages": "first" } })");
+    analytics::reset();
+    CHECK(analytics::startupStages(true) && !analytics::startupStages(false));
+
     plugins::unregisterPlugin("gameanalytics");
     plugins::unregisterPlugin("facebook");
     analytics::reset();

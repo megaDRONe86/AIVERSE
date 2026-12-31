@@ -102,6 +102,7 @@ void setConsent(const Consent& c) {
     // Only the explicit consent path enables diagnostic delivery. Never start an
     // SDK at boot or infer permission from the default analytics setting.
     platform::startup::Sink report = [](const platform::startup::Mark& m, bool previous, int reason) {
+        if (!previous && !analytics::startupStages(!platform::startup::trace().returning)) return;
         auto fields = json::Value::object();
         fields.set("stage", json::Value::string(m.stage))
               .set("screen", json::Value::string(m.screen))
@@ -110,7 +111,7 @@ void setConsent(const Consent& c) {
               .set("step_index", json::Value::number(int64_t(m.sequence)))
               .set("detail", json::Value::number(int64_t(m.detail)))
               .set("exit_reason", json::Value::number(int64_t(reason)));
-        analytics::event(previous ? "startup_previous" : "startup_stage", json::dump(fields));
+        analytics::diagnostic(previous ? "startup_previous" : "startup_stage", json::dump(fields));
         if (previous || m.stage == "screen_present" || m.stage == "screen_error" || m.stage == "egl_terminal")
             analytics::flush();
     };

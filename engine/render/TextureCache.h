@@ -62,6 +62,7 @@ public:
         error_.swap(other.error_);
         swap(dev_,other.dev_);
         swap(gpuRetirement_,other.gpuRetirement_);
+        swap(period_,other.period_);
     }
     // Optional editor hot-reload owner; retained by Editor across TextureCache
     // asset reloads. Doesn't own borrowed atlased sprite references.
@@ -78,6 +79,10 @@ public:
     // `dropPrefetched` frees what nobody asked for.
     void prefetch(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");
     void dropPrefetched();
+    // resolve() for a list of images that are needed soon, decoded on several cores (prefetch) a dozen at a time, so
+    // that the pixels of a long list are never in memory together. Returns how many threads helped the caller: 0 where
+    // there are none (WebAssembly), the list then costs what resolve() of each costs.
+    size_t preload(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");
     // For shape-drawing renderers (sprites through SpriteBatch): an image the build trimmed,
     // rotated, meshed or split into frames is drawn from its atlas page (TextureRef::sprite) instead
     // of being rebuilt as its own texture. frameW / frameH: the renderer's frame grid (0 = image
@@ -87,6 +92,16 @@ public:
     // Procedural texture registered under a logical name (e.g. "builtin:shadow").
     TextureRef addGenerated(const std::string& name, int w, int h, const std::vector<uint32_t>& rgba, bool nearest);
     const std::string& lastError() const { return error_; }
+    // A store that lives longer than what it is needed for (a match, a scene) gives back what nobody asks for any more. Every
+    // resolve() of a picture, resolveSprite() and preload() mark it with the period set here; forget(since) destroys the textures
+    // whose last mark is older. `held`: textures the caller keeps a TextureRef of and still draws. Generated pictures (addGenerated)
+    // and atlas pages stay. A forgotten picture is read again by the next resolve(). Render thread, between two frames. Returns
+    // how many textures went.
+    static constexpr uint32_t kAlways = 0xffffffffu;   // a period no forget() reaches: for what is loaded once and kept
+    void setPeriod(uint32_t period) { period_ = period; }
+    size_t forget(uint32_t since, const std::vector<gfx::TextureHandle>& held = {});
+    void touch(const std::vector<std::string>& paths, bool nearest = true, const std::string& base = "");   // marks those that are loaded, reads none
+    bool holds(gfx::TextureHandle texture) const;
     // Owned sprite/atlas textures, not their borrowed AtlasFrame aliases.
     // Render-thread only; GPU retirement owns quarantined old textures.
     // Shared atlas pages are de-duplicated against cache references.
@@ -114,7 +129,11 @@ private:
     std::map<std::string, gfx::TextureHandle> atlasPages_;
     gfx::Device* dev_ = nullptr;
     GpuResourceRetirement* gpuRetirement_ = nullptr;
-    std::map<std::string, TextureRef> cache_;
+    struct Entry : TextureRef { uint32_t period = 0; };   // period: the last one that asked for it (setPeriod)
+    TextureRef keep(const std::string& key, const TextureRef& ref) { Entry& e = cache_[key]; static_cast<TextureRef&>(e) = ref; e.period = period_; return ref; }
+    TextureRef again(Entry& e) const { if (e.period != kAlways) e.period = period_; return e; }
+    uint32_t period_ = 0;
+    std::map<std::string, Entry> cache_;
     std::map<std::string, atlas::Image> prefetched_;   // base + path -> pixels
     std::string error_;
 };

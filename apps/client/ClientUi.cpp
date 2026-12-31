@@ -88,6 +88,7 @@ void GameClient::initUi() {
         if (ui::parseUiBlend(manifest_, &err) == ui::UiBlend::Linear) ui_.setLinearBlending(true);
         if (!err.empty()) std::fprintf(stderr, "[ui] %s\n", err.c_str());
     }
+    ui_.setPictureMemory(size_t(std::clamp<int64_t>(manifest_["ui"].getInt("pictureMemory", 0), 0, 4096)) << 20);
     const auto& portrait = manifest_["ui"]["portrait"];
     showPortrait_ = portrait.isObject() ? portrait.getBool("enabled",true) : manifest_["ui"].getBool("portrait");
     portraitSize_ = int(std::clamp<int64_t>(portrait.getInt("size",192),16,1024));
@@ -299,6 +300,8 @@ void GameClient::shutdownUi() {
     minimapListener_.reset();
 }
 
+void GameClient::keepScreenOn() { platform::keepScreenOn(screen_ == Screen::Playing || scriptScreenOn_); }
+
 void GameClient::setScreen(Screen s) {
     const bool changed = screen_ != s;
     screen_ = s;
@@ -308,6 +311,7 @@ void GameClient::setScreen(Screen s) {
         boxing_ = panning_ = sendDrag_ = false; mode_ = Mode::Normal;
     }
     if (!changed) return;
+    keepScreenOn();
     if (s == Screen::Over && sim_) {   // UI scripts: rewards, progress (game.on("matchEnd", fn))
         const int res = sim_->result();
         auto* me = sim_->player(human_);

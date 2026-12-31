@@ -567,7 +567,8 @@ Clavier à l’écran : `platform::startTextInput(area)` / `stopTextInput()` l�
 navigateurs mobiles (sur ordinateur, ils ne font rien). Le texte arrive sous forme d’événements `Char` dans n’importe quelle
 langue, Retour arrière/Entrée comme `KeyDown`/`KeyUp` ; `softKeyboardHeight()` et l’événement `KeyboardChanged` indiquent
 quelle part de l’écran est masquée en bas, `TextInputEnded` que l’utilisateur a fermé le clavier lui-même. L’interface
-(`UiLayer`) appelle cela elle-même au focus dans `<input type="text|password|search|email|number">` et `<textarea>`.
+(`UiLayer`) appelle cela elle-même au focus dans `<input type="text|password|search|email|number">` et `<textarea>`. Un appui
+dans le champ ramène un clavier fermé ; sous Android, le système est sollicité plusieurs fois jusqu’à ce qu’il soit là.
 
 Autres fonctions mobiles et navigateur de `Platform.h` :
 - `safeAreaInsets()` — marges pour l’encoche de la caméra, les coins arrondis, l’indicateur d’accueil et les barres système

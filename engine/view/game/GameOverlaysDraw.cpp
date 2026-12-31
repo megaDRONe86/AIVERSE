@@ -206,6 +206,7 @@ void GameOverlays::initGpu(gfx::Device& dev) {
         stagedWhite=dev.createTexture(td);
         if(!stagedWhite.valid())
             throw std::runtime_error("GameOverlays GPU init: white texture creation failed");
+        stagedTextures.setPeriod(TextureCache::kAlways);   // images_ keeps these for good
         for(size_t i=0;i<set_.defs.size();++i) {
             if(set_.defs[i].image.empty())continue;
             stagedImages[i]=stagedTextures.resolve(set_.defs[i].image,false,base_);
@@ -240,6 +241,7 @@ void GameOverlays::initGpu(gfx::Device& dev) {
     // TextureCache map nodes own AtlasSprite pointers referred to by
     // TextureRef. Swapping both owners preserves those heap allocations.
     textures_.swap(stagedTextures);
+    textures_.setPeriod(match_);
     images_.swap(stagedImages);
     set_.warnings.swap(stagedWarnings);
     buckets_.clear();
@@ -1020,6 +1022,7 @@ void GameOverlays::drawScreenInst(const OverlayDef& d, size_t di, const Inst& in
 namespace aiverse::game {
 void GameOverlays::drawCanvas(const std::vector<ViewDrawBatch>& batches, float ox, float oy, void* drawList) {
     if (batches.empty() || !dev_) return;
+    if (swept_ != match_) { swept_ = match_; textures_.forget(match_ - 1); }
     ImDrawList* dl = drawList ? static_cast<ImDrawList*>(drawList) : ImGui::GetBackgroundDrawList();
     std::vector<size_t> order(batches.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;

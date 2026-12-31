@@ -134,6 +134,8 @@ bool isFullscreen();
 // (web places its hidden input there, so the browser doesn't scroll or zoom).
 // Web: call it while handling the touch/mouse event that focused the field — mobile browsers open
 // the keyboard only inside a user gesture.
+// Called again for the same field (UiLayer does so when it is tapped and softKeyboardHeight() is 0) it
+// brings back a keyboard that was put away. Android asks the system several times until it is there.
 struct TextInputArea { float x = 0, y = 0, w = 0, h = 0; };
 void startTextInput(const TextInputArea& area = {});
 void stopTextInput();
@@ -229,6 +231,10 @@ inline bool setClipboardPng(const std::vector<uint8_t>&) { return false; }
 // Other schemes are refused (false). Web: a new tab (call it from a click handler or the popup blocker may stop it).
 bool openUrl(const std::string& url);
 namespace detail { bool urlAllowed(const std::string& url); }
+// true: a phone's screen neither dims nor locks while nobody touches it (a battle that is watched, a film); false: the
+// phone's own setting again. Android, iOS and the web (Screen Wake Lock, where the browser and the page's frame allow
+// it; asked for again when the page comes back). A desktop takes no notice.
+void keepScreenOn(bool on);
 
 // --- hosted view ---
 // A game view hosted inside another app's window (the editor's Game window runs the game client in

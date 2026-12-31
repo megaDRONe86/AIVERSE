@@ -673,6 +673,40 @@ view.on_frame(function() if frame == 3 then error('bug') end; view.notice('fails
     CHECK(sim.checksum() == before);
 }
 
+TEST(view_preload_hands_the_pictures_to_the_host) {
+    Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/warm.lua"]})");
+    Json sources = Json::object();
+    sources.set("scripts/view/warm.lua", Json::string(R"LUA(
+local frame, helped = 0, nil
+view.on_frame(function()
+ frame = frame + 1
+ if frame == 1 then
+  helped = view.preload{ sprites = { "sprites/a.png", "sprites/b.png" }, pictures = { "ui/c.png" } }
+  assert(helped == 3)
+ elseif frame == 2 then assert(view.preload{ pictures = { "ui/d.png" } } == 0)     -- no host: nothing is loaded
+ elseif frame == 3 then view.preload{ sprites = { "sprites/a.png" }, keep = { "sprites/b.png" } }
+ elseif frame == 4 then view.preload{ sprites = { "sprites/a.png", {} } } end
+end)
+)LUA"));
+    rules.set("$scriptSources", sources);
+    Json map = Json::parse(flatMap(8,8,""));
+    Simulation sim(SimConfig{}, std::make_unique<game::GameCore>()); sim.setup(rules, map);
+    game::ViewScripts view; CHECK(view.load(sim, rules, map, 1));
+    std::vector<std::string> sprites, pictures, stay; int calls = 0; bool complete = false;
+    const auto host = [&](const std::vector<std::string>& a, const std::vector<std::string>& b, const std::vector<std::string>* keep) {
+        sprites = a; pictures = b; complete = keep; if (keep) stay = *keep; ++calls; return size_t(3); };
+    view.setPreloader(host);
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 1 && !complete && sprites == std::vector<std::string>({"sprites/a.png", "sprites/b.png"}) && pictures == std::vector<std::string>{"ui/c.png"});
+    view.setPreloader({});
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 1 && view.log().empty());
+    view.setPreloader(host);
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 2 && complete && stay == std::vector<std::string>{"sprites/b.png"} && view.log().empty());
+    view.update(sim, 1.f / 60);
+    CHECK(calls == 2 && view.log().size() == 1 && view.log()[0].error && view.log()[0].text.find("view.preload: sprites") != std::string::npos);
+}
 TEST(view_visual_position_follows_presented_unit) {
     Json rules = Json::parse(R"({"types":{"scout":{"health":{"max":10}}},"viewScripts":["scripts/view/follow.lua"]})");
     Json sources = Json::object();
@@ -1256,8 +1290,11 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
       "tower":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"size":[4,4],"anchor":[0.5,1],
         "head":{"sheet":"gun.png","frame":[10,10],"facings":8,"size":[2,2],"anchor":[0.5,0.5],"at":[0.5,0.25],"turn":90,
           "muzzle":[[1,0.5],[0.9,0.9],[0.5,1],[0.1,0.9],[0,0.5],[0.1,0.1],[0.5,0],[0.9,0.1]]}}},
+      "roofgun":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"facings":8,"size":[2,2],"anchor":[0.5,2],"turn":90,
+        "muzzle":[[1,0.5,0],[0.9,0.9,45],[0.5,1,90],[0.1,0.9,135],[0,0.5,170],[0.1,0.1,225],[0.5,0,270],[0.9,0.1,315]]}},
       "plain":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"size":[1,1],"body":[0.5,0.5]}},
-      "wrong":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[[0,0],[1,1],[1,0]]}}}})"));
+      "wrong":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[[0,0],[1,1],[1,0]]}},
+      "wronger":{"health":{"max":10},"sprite":{"sheet":"gun.png","frame":[10,10],"muzzle":[0.5,0.5,"up"]}}}})"));
     fogfaulttest::Device dev;
     render::Renderer3D renderer; CHECK(renderer.init(dev));
     game::Rts2DView view; CHECK(view.init(dev, R, ""));
@@ -1265,6 +1302,7 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
     CHECK(view.look(type("tower")).head && view.look(type("tower")).head->muzzle.size() == 8 && !view.look(type("soldier")).head);
     CHECK(view.look(type("soldier")).muzzle.size() == 4 && view.look(type("soldier")).muzzle[0].size() == 2 && view.look(type("soldier")).muzzle[1].size() == 1);
     CHECK(!view.look(type("wrong")).hasMuzzle && !view.look(type("plain")).hasMuzzle);   // three sides are no sides
+    CHECK(!view.look(type("wronger")).hasMuzzle && view.look(type("roofgun")).muzzle[3][0].aimed && !view.look(type("soldier")).muzzle[0][0].aimed);
     render::Camera camera; camera.target = {8, 0, 8}; camera.distance = 40; camera.pitch = 1.3f; camera.yaw = 0;
     renderer.beginScene(camera, 320, 240);
     game::MapGrid grid; grid.init(16, 16);
@@ -1319,6 +1357,19 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
         o.build = .5f; CHECK(shown(-1) == game::kActIdle);
         L.anims[game::kActBuild].defined = true; CHECK(shown(-1) == game::kActBuild && shown(game::kActWork) == game::kActWork);
     }
+    {   // what has fallen: an offset it had stays in its place, one it is given afterwards moves it on, and it stays there when the values are dropped
+        game::EntityFxStore store;
+        game::Rts2DView::Corpse body{type("soldier"), 1, {4, 0, 4}, {1, 0, 0}, 0, S};
+        const auto lies = [&](float x, float y, float z) { const render::float3 p = body.at(&store); return std::fabs(p.x - x) + std::fabs(p.y - y) + std::fabs(p.z - z) < 1e-4f; };
+        body.fall(nullptr); CHECK(lies(4, 0, 4));
+        store.entries[S].to.v[game::EntityFxValues::kOffset] = 1;
+        body.fall(&store); CHECK(lies(4, 0, 4));
+        auto& e = store.entries[S];
+        e.from = e.to; e.to.v[game::EntityFxValues::kOffset] = 3; e.to.v[game::EntityFxValues::kOffset + 1] = -1; e.to.v[game::EntityFxValues::kLift] = .5f; e.time = 1; e.age = .5f;
+        CHECK(lies(5, .25f, 3.5f));
+        store.advance(1); CHECK(lies(6, .5f, 3));
+        store.entries.erase(store.entries.find(S)); CHECK(lies(6, .5f, 3));
+    }
     // "turn": 90 degrees a second, the shorter way round
     view.forgetObjects(); frame(10);
     CHECK(seen(tower, 1, 3));
@@ -1336,6 +1387,29 @@ TEST(sprite_muzzles_heads_and_turning_guns) {
     frame(14); CHECK(seen(tower, 0, 4));                 // two seconds after the last shot it lets go
     tower.facing = {1, 0, 0};
     frame(15); CHECK(seen(tower, 1, 3));                 // the simulation turns it elsewhere
+    {   // a gun that is a picture of its own and stands high on the screen: it aims as a head does, and its barrels say where they point ([x, y, degrees])
+        game::SceneObject gun = object("roofgun", 4, 8, 10, {1, 0, 0});
+        const uint64_t G = gun.entity.packed();
+        const auto draw = [&](double time, bool shot) {
+            view.beginFrame(camera, time, renderer, nullptr, 0);
+            if (shot) view.onShot(G, P);
+            for (const auto* o : {&target, &soldier, &gun}) view.addObject(*o, 0);
+            view.endFrame(grid);
+        };
+        const auto points = [&](const game::SceneObject& o, float right, float up) {
+            render::float3 at{}, to{}, along{9, 9, 9};
+            if (!view.muzzlePoint(o.entity.packed(), at, to, -1, P, &along)) return false;
+            return std::fabs(along.x - right) < 1e-3f && std::fabs(dot(along, view.screenUp()) - up) < 1e-3f;
+        };
+        view.forgetObjects();
+        target.pos = {14, 0, 7.4f};
+        draw(20, false); CHECK(seen(gun, 1, 3, -1, P) && points(gun, 1, 0));             // level with it on the screen, behind it on the ground
+        target.pos = {2, 0, 7.4f};
+        draw(20.05, true); CHECK(seen(gun, -1, 3, -1, P) && points(gun, -std::cos(10 * 3.14159265f / 180), -std::sin(10 * 3.14159265f / 180)));   // as drawn, ten degrees down
+        target.pos = {8, 0, 14};
+        draw(20.1, true); CHECK(seen(gun, 0, 2, -1, P) && points(gun, 0, -1));
+        CHECK(points(soldier, 0, 0));                                                    // nothing said: the caller takes the way to the target
+    }
     platform::testContent().clear();
     view.shutdown(dev);
     renderer.shutdown();
@@ -1877,6 +1951,76 @@ TEST(texture_cache_swap_transfers_gpu_owner_without_invalidating_handles) {
     first.shutdown();
     second.shutdown();
     CHECK(dev.destroyedTextures==2);
+}
+
+TEST(texture_cache_gives_back_what_no_period_asked_for) {
+    for (const char* f : {"one.png", "two.png", "three.png"}) platform::testContent()[f] = atlas::encodePng(atlasTestImage(8, 8, 0, 0, 8, 8, 3, true));
+    fogfaulttest::Device dev;
+    render::TextureCache cache; cache.init(dev);
+    cache.setPeriod(render::TextureCache::kAlways);
+    const auto always = cache.resolve("three.png", false, "");
+    cache.setPeriod(1);
+    const auto one = cache.resolve("one.png", false, ""), two = cache.resolve("two.png", false, ""), sprite = cache.resolveSprite("two.png", true, "", 4, 4);
+    const auto made = cache.addGenerated("made", 2, 2, std::vector<uint32_t>(4, 0xffffffffu), false);
+    CHECK(!cache.resolve("missing.png", false, "").valid());
+    CHECK(one.valid() && two.valid() && sprite.valid() && made.valid() && always.valid() && two.tex.id != sprite.tex.id);
+    cache.setPeriod(2);
+    CHECK(cache.resolve("one.png", false, "").tex.id == one.tex.id && cache.resolve("three.png", false, "").tex.id == always.tex.id);
+    CHECK(cache.forget(1) == 0 && dev.destroyedTextures == 0);   // everything was asked for in the first or the second
+    CHECK(cache.forget(2, {sprite.tex}) == 1 && dev.destroyedTextures == 1);
+    CHECK(cache.holds(one.tex) && !cache.holds(two.tex) && cache.holds(sprite.tex) && cache.holds(made.tex) && cache.holds(always.tex));
+    CHECK(cache.forget(2) == 1 && !cache.holds(sprite.tex));     // one entry of two names (the sheet itself, its frame grid): one texture
+    CHECK(cache.forget(3) == 1 && !cache.holds(one.tex) && cache.holds(made.tex) && cache.holds(always.tex));
+    const auto again = cache.resolve("two.png", false, "");
+    CHECK(again.valid() && cache.holds(again.tex) && dev.destroyedTextures == 3);
+    cache.shutdown();
+    CHECK(dev.destroyedTextures == 6);
+}
+
+TEST(sprite_sheets_of_a_match_before_the_last_are_given_back) {
+    for (const char* f : {"walker.png", "house.png", "roof.png"}) platform::testContent()[f] = atlas::encodePng(atlasTestImage(80, 80, 0, 0, 80, 80, 3, true));
+    game::Rules R = game::loadRules(Json::parse(R"({"types":{
+      "walker":{"health":{"max":10},"sprite":{"sheet":"walker.png","frame":[10,10],"size":[2,2]}},
+      "house":{"health":{"max":10},"sprite":{"sheet":"house.png","frame":[10,10],"size":[4,4],
+        "head":{"sheet":"roof.png","frame":[10,10],"facings":8,"size":[2,2],"at":[0.5,0.25],"turn":90}}}}})"));
+    fogfaulttest::Device dev;
+    render::Renderer3D renderer; CHECK(renderer.init(dev));
+    game::Rts2DView view; CHECK(view.init(dev, R, ""));
+    const uint16_t walker = uint16_t(R.findType("walker")), house = uint16_t(R.findType("house"));
+    render::Camera camera; camera.target = {8, 0, 8}; camera.distance = 40; camera.pitch = 1.3f; camera.yaw = 0;
+    renderer.beginScene(camera, 320, 240);
+    game::MapGrid grid; grid.init(16, 16);
+    double time = 0;
+    const auto frame = [&](std::initializer_list<uint16_t> types) {
+        view.beginFrame(camera, time += .1, renderer, nullptr, 0);
+        uint32_t index = 1;
+        for (const uint16_t t : types) {
+            game::SceneObject o; o.type = t; o.owner = 1; o.entity = Entity{index++, 1}; o.pos = {float(index) * 3, 0, 6}; o.facing = {1, 0, 0};
+            view.addObject(o, 0);
+        }
+        view.endFrame(grid);
+    };
+    const auto drawn = [&](uint16_t t) { return view.look(t).valid && view.look(t).tex.valid() && (!view.look(t).head || view.look(t).head->tex.valid()); };
+    frame({walker, house});
+    view.forgetObjects(); frame({walker});   // the second match: the first one drew both
+    CHECK(drawn(walker) && drawn(house) && dev.destroyedTextures == 0);
+    const uint32_t kept = view.look(walker).tex.tex.id;
+    view.forgetObjects(); frame({walker});   // the third: no house in the second one
+    CHECK(dev.destroyedTextures == 2 && !view.look(house).tex.valid() && !view.look(house).head->tex.valid());
+    CHECK(view.hasSprite(house) && view.look(walker).tex.tex.id == kept);
+    frame({walker, house});                  // and here is one again: body and head
+    CHECK(drawn(house) && dev.destroyedTextures == 2);
+    view.forgetObjects();                    // a script that knows all this match needs: what it does not name goes at once, what it does stays
+    const std::vector<std::string> keep{"house.png"};
+    view.preload({"roof.png"}, &keep);
+    CHECK(dev.destroyedTextures == 3 && !view.look(walker).tex.valid() && drawn(house));
+    frame({walker, house});
+    CHECK(drawn(walker) && drawn(house) && dev.destroyedTextures == 3);
+    view.forgetObjects(); frame({});
+    view.forgetObjects(); frame({});         // two matches later both are gone, and the view can be shut down
+    CHECK(dev.destroyedTextures == 6 && view.hasSprite(walker));
+    view.shutdown(dev);
+    renderer.shutdown();
 }
 
 TEST(road_view_staged_rebuild_preserves_old_gpu_and_wheel_surface_on_failure) {

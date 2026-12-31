@@ -51,6 +51,7 @@ struct ViewScripts::Impl {
     ViewScripts::MuzzleReader muzzle;
     ViewScripts::BodyReader body;
     ViewScripts::NodeReader node;
+    ViewScripts::Preloader preloader;
     std::string screen = "playing";   // host screen state (view.screen()): playing | paused | over
     ViewCameraRequest cameraRequest{};
     bool cameraRequested = false;
@@ -204,13 +205,21 @@ int vPaintLayer(lua_State* L,Vm& vm) {
     lua_getfield(L,1,"color");if(lua_istable(L,-1))for(int i=0;i<3;++i){lua_rawgeti(L,-1,i+1);float v=float(toDouble(L,-1));lua_pop(L,1);if(!std::isfinite(v)){lua_pop(L,1);return fail(vm,"invalid paint color");}p.color[i]=std::clamp(v,0.f,1.f);}lua_pop(L,1);
     lua_getfield(L,1,"landOnly");if(!lua_isnil(L,-1))p.landOnly=lua_toboolean(L,-1);lua_pop(L,1);
     lua_getfield(L,1,"landSmooth");p.landSmooth=lua_toboolean(L,-1);lua_pop(L,1);
-    // image = "<game file>", imageScale, edgeNoise, edgeScale, rimColor = {r, g, b [, a]} (render::PaintLayer)
-    lua_getfield(L,1,"image");
-    if(!lua_isnil(L,-1)){
-        if(lua_type(L,-1)!=LUA_TSTRING){lua_pop(L,1);return fail(vm,"paint image must be a file path");}
-        p.image=lua_tostring(L,-1);
-        if(p.image.empty()||p.image.size()>256||p.image.find("..")!=std::string::npos||p.image[0]=='/'){lua_pop(L,1);return fail(vm,"invalid paint image path");}
+    // image = "<game file>", imageScale, edgeNoise, edgeScale, rimColor = {r, g, b [, a]}, stencil = "<game file>", stencilBounds = {x, z, width, height}
+    // (render::PaintLayer)
+    for(auto [key,path]:{std::pair<const char*,std::string*>{"image",&p.image},{"stencil",&p.stencil}}){
+        lua_getfield(L,1,key);
+        if(!lua_isnil(L,-1)){
+            if(lua_type(L,-1)!=LUA_TSTRING){lua_pop(L,1);return fail(vm,std::string("paint ")+key+" must be a file path");}
+            *path=lua_tostring(L,-1);
+            if(path->empty()||path->size()>256||path->find("..")!=std::string::npos||(*path)[0]=='/'){lua_pop(L,1);return fail(vm,std::string("invalid paint ")+key+" path");}
+        }
+        lua_pop(L,1);
     }
+    p.stencilBounds={p.x,p.z,p.w,p.h};
+    lua_getfield(L,1,"stencilBounds");
+    if(lua_istable(L,-1))for(int i=0;i<4;++i){lua_rawgeti(L,-1,i+1);const float v=float(toDouble(L,-1));lua_pop(L,1);
+        if(!std::isfinite(v)||std::abs(v)>100000||(i>1&&v<=0)){lua_pop(L,1);return fail(vm,"paint stencilBounds must be {x,z,width,height}");}p.stencilBounds[size_t(i)]=v;}
     lua_pop(L,1);
     p.imageScale=numberField(L,1,"imageScale",4);p.edgeNoise=numberField(L,1,"edgeNoise",0);p.edgeScale=numberField(L,1,"edgeScale",2);
     if(!std::isfinite(p.imageScale)||p.imageScale<0.1f||p.imageScale>1000||!std::isfinite(p.edgeNoise)||!std::isfinite(p.edgeScale)||p.edgeScale<0.1f||p.edgeScale>1000)
@@ -287,7 +296,7 @@ int vPaintLayer(lua_State* L,Vm& vm) {
         if(store.layers.at(p.textureId).textureId){lua_pop(L,1);return fail(vm,"cannot chain paint texture references");}
     }lua_pop(L,1);
     if(p.categorical&&p.textureId)return fail(vm,"a categorical layer has its own cells (no texture)");
-    if(p.categorical&&(!p.image.empty()||p.edgeNoise>0))return fail(vm,"a categorical layer takes no image or edgeNoise");
+    if(p.categorical&&(!p.image.empty()||p.edgeNoise>0||!p.stencil.empty()))return fail(vm,"a categorical layer takes no image, stencil or edgeNoise");
     size_t pixels=p.textureId?0:size_t(p.width)*p.height;
     for(auto& [id,l]:store.layers)if(!l.textureId)pixels+=size_t(l.width)*l.height;
     if(pixels>8*1024*1024)return fail(vm,"paint layers exceed 8 million pixels");
@@ -553,6 +562,32 @@ int vBody(lua_State* L, Vm& vm) {
     if (!argEntity(L, 1, e) || !e.valid() || !read || !read(e, attacker, p)) { lua_pushnil(L); return 1; }
     lua_pushnumber(L, p.x); lua_pushnumber(L, p.z); lua_pushnumber(L, p.y);
     return 3;
+}
+// view.preload{ sprites = { image, ... }, pictures = { image, ... }, keep = { image, ... } } -> how many threads helped (0: none, e.g. a browser)
+int vPreload(lua_State* L, Vm& vm) {
+    constexpr size_t kMost = 512;
+    if (!lua_istable(L, 1)) return fail(vm, "view.preload({sprites = {image, ...}, pictures = {image, ...}})");
+    std::vector<std::string> lists[3];
+    const char* names[3] = {"sprites", "pictures", "keep"};
+    bool complete = false;
+    for (int k = 0; k < 3; ++k) {
+        lua_getfield(L, 1, names[k]);
+        const bool given = !lua_isnil(L, -1), list = lua_istable(L, -1);
+        const size_t n = list ? size_t(lua_rawlen(L, -1)) : 0;
+        bool images = list && n <= kMost;
+        for (size_t i = 1; images && i <= n; ++i) {
+            lua_rawgeti(L, -1, lua_Integer(i));
+            images = lua_type(L, -1) == LUA_TSTRING;
+            if (images) lists[k].emplace_back(lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        if (given && !images) return fail(vm, std::string("view.preload: ") + names[k] + " is not a list of at most 512 image paths");
+        complete = given;   // keep, the last one
+    }
+    const auto& preloader = viewOf(vm).preloader;
+    lua_pushinteger(L, preloader ? lua_Integer(preloader(lists[0], lists[1], complete ? &lists[2] : nullptr)) : 0);
+    return 1;
 }
 int vToScreen(lua_State* L, Vm& vm) {
     const auto& c = viewOf(vm).camera;
@@ -1071,6 +1106,7 @@ void ViewScripts::setCamera(const ViewCamera& camera) { impl_->camera = camera; 
 void ViewScripts::setVisualPositionReader(std::function<bool(uint64_t,render::float3&)> reader) { impl_->visualPosition=std::move(reader); }
 void ViewScripts::setShotReaders(MuzzleReader muzzle, BodyReader body) { impl_->muzzle = std::move(muzzle); impl_->body = std::move(body); }
 void ViewScripts::setNodeReader(NodeReader node) { impl_->node = std::move(node); }
+void ViewScripts::setPreloader(Preloader preloader) { impl_->preloader = std::move(preloader); }
 void ViewScripts::setScreen(const std::string& screen) { impl_->screen = screen.empty() ? "playing" : screen; }
 bool ViewScripts::fogDisabled() const { return impl_->fogDisabled; }
 const std::string& ViewScripts::cursor() const { return impl_->cursor; }
@@ -1150,7 +1186,7 @@ bool ViewScripts::load(Simulation& sim, const Json& rules, const Json& map, uint
                                      {"progression_choose", bind<vProgressionChoose>}, {"progression_reroll", bind<vProgressionReroll>},
                                      {"render_texture", bind<vRenderTexture>}, {"paint_layer", bind<vPaintLayer>}, {"targeting", bind<vTargeting>}, {"set_map_drag_offset", bind<vSetMapDragOffset>}, {"set_cursor", bind<vSetCursor>},
                                      {"camera", bind<vCamera>}, {"set_camera", bind<vSetCamera>}, {"control_button", bind<vControlButton>}, {"set_fog", bind<vSetFog>}, {"hold_corpses", bind<vHoldCorpses>},
-                                     {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
+                                     {"visual_position", bind<vVisualPosition>}, {"muzzle", bind<vMuzzle>}, {"body", bind<vBody>}, {"preload", bind<vPreload>}, {"to_screen", bind<vToScreen>}, {"draw", bind<vDraw>},
                                      {"draw_ground", bind<vDrawGround>}, {"node", bind<vNode>}, {"entity_parent", bind<vEntityParent>}, {"entity_fx", bind<vEntityFx>}, {"animation", bind<vAnimation>}, {"animation_trait", bind<vAnimationTrait>},
                                      {"animation_load", bind<vAnimationLoad>}, {"animation_define", bind<vAnimationDefine>}, {"animation_use", bind<vAnimationUse>}, {"animation_status", bind<vAnimationStatus>}, {"animation_notifies", bind<vAnimationNotifies>}, {nullptr, nullptr}};
     luaL_newlib(vm.L, funcs);

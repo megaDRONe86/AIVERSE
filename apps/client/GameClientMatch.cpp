@@ -319,7 +319,7 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         matchSetup_ = std::move(setup); matchContentHash_ = content.value();
         mapCamera_ = map["camera"];
         startPlayers_ = startDeck_ = Json(); startRuleSets_.clear();
-        hostPaused_ = false; pendingHostSteps_ = 0;
+        hostPaused_ = false; pendingHostSteps_ = 0; scriptSpeed_ = 1;
         if (!file && !city_) for (const auto& seat : sim_->players()) {
             const auto& authored = map["players"][size_t(seat.slot - 1)];
             const auto controller = authored.has("controller") ? seat.controller :
@@ -369,9 +369,14 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         }
         qualityStepWaits_ = false;
         qualityBetweenMatches_ = manifest_.getStr("adaptiveQuality", "live") == "between-matches";
+        {   // "quality": { "resolutionSlowMs", "resolutionChanges" } of the project: how readily the resolution steps are taken
+            const Json& q = manifest_["quality"];
+            quality_.setResolutionPolicy({float(q.getInt("resolutionSlowMs", 0)), int(q.getInt("resolutionChanges", 0))});
+        }
+        const int startResolution = quality_.nextStartResolution();
         quality_.reset(int(r3d_->shadowQuality()), int(r3d_->lights.quality()), int(r3d_->materialQuality()));
         // resolution steps after the tiers where the platform can change the render size at run time (Android);
-        // every match starts at the device's default resolution
+        // a match starts at the device's default resolution, with a limit of changes at the level the last one has settled on
         // On by default; AIVERSE_RESOLUTION_GOVERNOR=0 turns it off. Galaxy A05s (09-terrain-gles-a05s, NEREID wet ocean):
         // the governor settles at 2/3 (800x360), wet 38.7 / 38.0 fps GLES and 37.2 fps Vulkan, dry stays 1200x540 at 60 fps.
         static const bool resolutionRung = [] { const char* e = std::getenv("AIVERSE_RESOLUTION_GOVERNOR"); return !(e && *e == '0'); }();
@@ -385,6 +390,9 @@ bool GameClient::startMatch(size_t idx, const Json& initialVars, const MatchFile
         quality_.setResolutionSteps(qualityBetweenMatches_ ? 0 : resolutionSteps);
         if (!keepResolution) matchResolution_.reset(1, 1, 0);   // every tier at its floor: only the resolution is left to step
         matchResolution_.setResolutionSteps(qualityBetweenMatches_ ? resolutionSteps : 0);
+        // "quality.resolutionChanges": the live ladder begins at the level of the last match (level 0 with between-matches)
+        quality_.startResolution(startResolution);
+        if (quality_.resolutionLevel() > 0) platform::setRenderScaleFactor(quality_.resolutionScale());
     } catch (const std::exception& e) {
         error_ = e.what();
         // Nonfatal load failure: keep the existing UI error and expose the

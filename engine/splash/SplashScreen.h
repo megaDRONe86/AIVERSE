@@ -1,7 +1,8 @@
 // In-engine splash / loading screen: draws the game.json "splash" block (SplashData.h) through the
 // RHI from the very first frame while the client loads content step by step, then crossfades to
-// the game. Images are decoded one per frame so the first frame never waits for them; everything
-// is a handful of textured quads (one pipeline, no render targets), fine for the weakest GPUs.
+// the game. Images are decoded a few per frame, the first one of every layer before all others, so the
+// first frame never waits for them and a title made of many pictures is soon complete; everything is a
+// handful of textured quads (one pipeline, no render targets), fine for the weakest GPUs.
 #pragma once
 #include "engine/gfx/StartupImage.h"
 #include <cstdint>
@@ -28,8 +29,11 @@ public:
     bool init(gfx::Device& dev, const Json& splashBlock, ReadFn read);
     void shutdown();
 
-    // Per frame: advances the clocks and decodes at most one pending image.
+    // Per frame: decodes pending images (one at least, more while the frame has time) and advances the clocks.
     void update(double dt, bool stillLoading);
+    // The clocks run: every layer has its first image, or the wait for them has been long enough. The host's
+    // heavy load steps wait for it: between steps of a second each a title of many pictures would come in bits.
+    bool opened() const { return opened_; }
     void setProgress(float p);             // 0..1, real loading progress (shown smoothed, never backwards)
     // Complete the bar only. Boot timing, fades and pending image work stay intact.
     void finishProgress() { if (imagesLoaded()) shown_ = progress_ = 1.0f; }
@@ -49,7 +53,8 @@ public:
     float shownProgress() const { return shown_; }
 
 private:
-    struct LayerTex { std::vector<gfx::TextureHandle> frames; gfx::TextureHandle sheet; int w = 0, h = 0, sheetW = 0, sheetH = 0; std::shared_ptr<gfx::StartupImage> shared; };
+    struct LayerTex { std::vector<gfx::TextureHandle> frames; gfx::TextureHandle sheet; int w = 0, h = 0, sheetW = 0, sheetH = 0; bool opaque = false;   // opaque: one still picture without a transparent pixel
+                      std::shared_ptr<gfx::StartupImage> shared; };
     void loadImage(int index);
     void quad(float cx, float cy, float w, float h, float rot, const float uv[4], uint32_t color);
 
@@ -59,8 +64,10 @@ private:
     std::string error_;
     std::vector<std::string> warnings_;
     std::vector<LayerTex> tex_;
-    std::vector<std::pair<int, int>> pending_;   // (layer, frame index or -1 = sheet)
-    int nextImage_ = 0;
+    std::vector<std::pair<int, int>> pending_;   // (layer, frame index or -1 = sheet), first images of all layers first
+    int nextImage_ = 0, firstImages_ = 0;        // firstImages_: how many of pending_ the screen opens with
+    double openWait_ = 0;                        // seconds since the first image was there
+    bool opened_ = false;
     gfx::ShaderHandle shader_;
     gfx::PipelineHandle pipe_;
     gfx::BufferHandle vb_;

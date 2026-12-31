@@ -512,7 +512,8 @@ Web 빌드에서는 명령줄 인수를 URL로 전달합니다: `index.html?map=
 화면 키보드: `platform::startTextInput(area)` / `stopTextInput()`은 iOS, Android, 모바일 브라우저에서 키보드를 열고 닫습니다(데스크톱에서는
 아무것도 하지 않음). 텍스트는 어떤 언어든 `Char` 이벤트로 오고, Backspace/Enter는 `KeyDown`/`KeyUp`으로 옵니다. `softKeyboardHeight()`와
 `KeyboardChanged` 이벤트는 화면 아래가 얼마나 가려졌는지를, `TextInputEnded`는 사용자가 직접 키보드를 닫았음을 알려 줍니다. UI(`UiLayer`)는
-`<input type="text|password|search|email|number">`와 `<textarea>`에 포커스할 때 이를 자동으로 호출합니다.
+`<input type="text|password|search|email|number">`와 `<textarea>`에 포커스할 때 이를 자동으로 호출합니다. 필드를 누르면 닫힌 키보드가
+다시 나타나며, Android에서는 키보드가 나타날 때까지 시스템에 여러 번 요청합니다.
 
 `Platform.h`에 있는 모바일과 브라우저용 기타 기능:
 - `safeAreaInsets()` — 카메라 노치, 둥근 모서리, 홈 인디케이터, 시스템 바를 위한 여백(iOS, Android, 모바일 Safari/Chrome, 데스크톱에서는 0,

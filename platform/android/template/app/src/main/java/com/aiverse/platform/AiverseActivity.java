@@ -14,6 +14,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.InputType;
@@ -59,6 +60,17 @@ public class AiverseActivity extends NativeActivity {
     private boolean active;     // the game asked for text input
     private int keyboardPx;     // last reported keyboard height
 
+    // The keyboard does not always come at the first asking, and what comes does not always stay: its process may still have to start, the view may not be
+    // connected to it yet, or the system puts it away again at once. So it is asked for until it is there, and fetched back when it goes in a moment. One that
+    // the player has put away himself stays away until he taps the field.
+    private static final int[] ASK_AGAIN_MS = {150, 300, 600, 1000, 1500};
+    private static final int AT_ONCE_MS = 800;  // gone so soon after it came: that was not the player
+    private static final int FETCH_BACK = 2;    // no more often than that: the system may mean it
+    private int asking;         // which showTextInput it is: a later one ends the asking of the one before
+    private int fetched;        // how often the keyboard was fetched back since then
+    private long upAt;          // when it came
+    private boolean keyboardUp; // a floating keyboard is up and has no height
+
     @Override
     protected void onCreate(Bundle state) {
         readPluginManifest(); // before super.onCreate: the game thread may ask about plugins right away
@@ -76,7 +88,10 @@ public class AiverseActivity extends NativeActivity {
         final View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((v, insets) -> {
             reportSafeArea(insets);
-            if (Build.VERSION.SDK_INT >= 30) onKeyboardHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
+            if (Build.VERSION.SDK_INT >= 30) {
+                keyboardUp = insets.isVisible(WindowInsets.Type.ime());
+                onKeyboardHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
+            }
             return v.onApplyWindowInsets(insets);
         });
         if (Build.VERSION.SDK_INT < 30) {
@@ -304,10 +319,15 @@ public class AiverseActivity extends NativeActivity {
 
     private void onKeyboardHeight(int px) {
         if (px == keyboardPx) return;
-        boolean hidden = keyboardPx > 0 && px == 0;
+        final long now = SystemClock.uptimeMillis();
+        if (keyboardPx == 0) upAt = now;
         keyboardPx = px;
         nativeKeyboard(px);
-        if (hidden && active) { // Back / hide key: the user is done with the field
+        if (px > 0 || !active) return;
+        if (now - upAt < AT_ONCE_MS && fetched < FETCH_BACK) {
+            ++fetched;
+            askForKeyboard(++asking, 1);
+        } else { // Back / hide key: the user is done with the field
             active = false;
             sink.clearFocus();
             nativeTextInputEnded();
@@ -319,17 +339,30 @@ public class AiverseActivity extends NativeActivity {
         runOnUiThread(() -> {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             active = show;
+            ++asking;
+            fetched = 0;
             if (show) {
                 sink.setFocusable(true);
                 sink.setFocusableInTouchMode(true);
                 sink.requestFocus();
                 imm.restartInput(sink);
-                imm.showSoftInput(sink, 0);
+                askForKeyboard(asking, 0);
             } else {
                 imm.hideSoftInputFromWindow(sink.getWindowToken(), 0);
                 sink.clearFocus();
             }
         });
+    }
+
+    // UI thread.
+    private void askForKeyboard(final int which, final int step) {
+        if (which != asking || !active || (step > 0 && (keyboardUp || keyboardPx > 0))) return;
+        ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(sink, 0);
+        if (step > 0 && Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) c.show(WindowInsets.Type.ime());
+        }
+        if (step < ASK_AGAIN_MS.length) sink.postDelayed(() -> askForKeyboard(which, step + 1), ASK_AGAIN_MS[step]);
     }
 
     /** Invisible 1x1 view that owns the IME connection. */

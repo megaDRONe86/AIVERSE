@@ -226,6 +226,25 @@ struct LuaApi {
     static int screen(lua_State* L) { lua_pushstring(L, client(L).screenName()); return 1; }
     static int pause(lua_State* L) { auto& c = client(L); if (c.screen_ == GameClient::Screen::Playing) c.setScreen(GameClient::Screen::Paused); return 0; }
     static int resume(lua_State* L) { auto& c = client(L); if (c.screen_ == GameClient::Screen::Paused) c.setScreen(GameClient::Screen::Playing); return 0; }
+    // game.speed([n]) -> n: so many times faster than the clock the match runs (0.25 .. 16; 1 again with the next match): time that goes by
+    // before the player's eyes. nil where the pace is not this device's own: a match with others, a city, a replay, no match
+    static int speed(lua_State* L) {
+        auto& c = client(L);
+        const bool set = !lua_isnoneornil(L, 1);
+        const double n = set ? luaL_checknumber(L, 1) : 1;
+        luaL_argcheck(L, n > 0, 1, "a speed above 0");
+        if (!c.sim_ || c.netMatch_ || c.city_ || c.playback_) { lua_pushnil(L); return 1; }
+        if (set) c.scriptSpeed_ = std::clamp(n, 0.25, 16.0);
+        lua_pushnumber(L, c.scriptSpeed_);
+        return 1;
+    }
+    // game.keepScreenOn([on]) -> on: a page that is watched and not touched (a film) keeps the phone's screen on; a match does so by itself
+    static int keepScreenOn(lua_State* L) {
+        auto& c = client(L);
+        if (!lua_isnoneornil(L, 1)) { c.scriptScreenOn_ = lua_toboolean(L, 1); c.keepScreenOn(); }
+        lua_pushboolean(L, c.scriptScreenOn_);
+        return 1;
+    }
     // game.announce(text[, interrupt]): read a message aloud when the screen reader is on -> true when read
     static int announce(lua_State* L) {
         lua_pushboolean(L, client(L).ui_.screenReader().announce(luaL_checkstring(L, 1), lua_toboolean(L, 2)));
@@ -561,6 +580,7 @@ void GameClient::initLua() {
         {"tr", LuaApi::tr}, {"hasText", LuaApi::hasText}, {"language", LuaApi::language}, {"languages", LuaApi::languages},
         {"setLanguage", LuaApi::setLanguage}, {"name", LuaApi::name}, {"maps", LuaApi::maps}, {"start", LuaApi::start},
         {"difficulty", LuaApi::difficulty}, {"screen", LuaApi::screen}, {"pause", LuaApi::pause}, {"resume", LuaApi::resume},
+        {"speed", LuaApi::speed}, {"keepScreenOn", LuaApi::keepScreenOn},
         {"menu", LuaApi::menu}, {"online", LuaApi::online}, {"connect", LuaApi::connect}, {"joinBattle", LuaApi::joinBattle}, {"howto", LuaApi::howto}, {"engineMenu", LuaApi::engineMenu},
         {"notice", LuaApi::notice}, {"safeArea", LuaApi::safeArea}, {"lastResult", LuaApi::lastResult}, {"touch", LuaApi::touch}, {"openUrl", LuaApi::openUrl}, {"playVideo", LuaApi::playVideo},
         {"platform", LuaApi::platformName}, {"preview", LuaApi::preview}, {"time", LuaApi::time}, {"json", LuaApi::json}, {"decode", LuaApi::decode}, {"encode", LuaApi::encode},

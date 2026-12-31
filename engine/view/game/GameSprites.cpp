@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include "Game2DView.h"
 #include "engine/render/SpriteDeformation.h"
 #include "GameView.h"
@@ -95,6 +96,7 @@ bool Rts2DView::init(gfx::Device& dev, const Rules& rules, const std::string& ba
         base_ = base;
         defaults_ = defaults;
         textures_.init(dev);
+        textures_.setPeriod(match_);
         if (!batch_.init(dev)) {
             std::fprintf(stderr, "[sprites] pipeline: %s\n", dev.lastError().c_str());
             if (!shutdownAfterGpuIdle(dev))
@@ -119,6 +121,7 @@ bool Rts2DView::init(gfx::Device& dev, const Rules& rules, const std::string& ba
         shadowTex_ = textures_.addGenerated("builtin:shadow", S, S, px, false);
         looks_.assign(rules.types.size(), {});
         loadedTypes_.assign(rules.types.size(), false);
+        usedIn_.assign(rules.types.size(), 0);
         if (!deferTypes)
             for (size_t i = 0; i < rules.types.size(); ++i) loadType(uint16_t(i));
         ready_ = true;
@@ -256,7 +259,8 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
     if (L.sheet.empty()) return;
     L.nearest = s.getStr("filter", "nearest") != "linear";
     // atlased sprites are drawn from their pages (trimmed / rotated / meshed frames: spriteShape)
-    L.tex = textures_.resolveSprite(L.sheet, L.nearest, base_, int(s["frame"][0].integer(0)), int(s["frame"][1].integer(0)));
+    L.askedW = int(s["frame"][0].integer(0)); L.askedH = int(s["frame"][1].integer(0));
+    L.tex = textures_.resolveSprite(L.sheet, L.nearest, base_, L.askedW, L.askedH);
     if (!L.tex.valid()) return;
     L.frameW = int(s["frame"][0].integer(L.tex.width));
     L.frameH = int(s["frame"][1].integer(L.frameW));
@@ -317,21 +321,37 @@ void Rts2DView::loadLook(SpriteLook& L, const UnitType& t, const Json& s) {
         at = {f(j[0], 0.5f), f(j[1], 0.5f)};
         return true;
     };
-    auto barrels = [&place](const Json& j, std::vector<float2>& at) {   // one point or a list of them
+    using Barrel = SpriteLook::Barrel;
+    auto barrel = [](const Json& j, Barrel& b) {   // [x, y] or [x, y, degrees]
+        if (!j.isArray() || (j.size() != 2 && j.size() != 3)) return false;
+        for (size_t i = 0; i < j.size(); ++i) if (!j[i].isNumber()) return false;
+        b.at = {f(j[0], 0.5f), f(j[1], 0.5f)};
+        b.aimed = j.size() == 3;
+        b.way = b.aimed ? f(j[2], 0) * (kPi / 180.0f) : 0;
+        return true;
+    };
+    auto barrels = [&barrel](const Json& j, std::vector<Barrel>& at) {   // one point or a list of them
         at.clear();
-        float2 p;
-        if (place(j, p)) { at.push_back(p); return true; }
-        for (size_t i = 0; j.isArray() && i < j.size(); ++i) { if (!place(j[i], p)) return false; at.push_back(p); }
+        Barrel b;
+        if (barrel(j, b)) { at.push_back(b); return true; }
+        for (size_t i = 0; j.isArray() && i < j.size(); ++i) { if (!barrel(j[i], b)) return false; at.push_back(b); }
         return !at.empty();
     };
     L.muzzle.clear();
     const Json& mz = s["muzzle"];
-    if (float2 p; place(mz, p)) L.muzzle = {{p}};   // the same whichever way it faces
+    if (Barrel b; barrel(mz, b)) L.muzzle = {{b}};   // the same whichever way it faces
     else if (mz.isArray() && (mz.size() == 1 || (mz.size() > 0 && mz.size() % 4 == 0))) {   // one entry a side
         L.muzzle.resize(mz.size());
         for (size_t i = 0; i < mz.size(); ++i) if (!barrels(mz[i], L.muzzle[i])) { L.muzzle.clear(); break; }
     }
     L.hasMuzzle = !L.muzzle.empty();
+    L.pivot = {0.5f, 0.5f};
+    if (L.hasMuzzle) {
+        float2 sum{0, 0};
+        float n = 0;
+        for (const auto& side : L.muzzle) for (const Barrel& b : side) { sum.x += b.at.x; sum.y += b.at.y; ++n; }
+        L.pivot = {sum.x / n, sum.y / n};
+    }
     L.turn = std::max(0.0f, f(s["turn"], 0));
     L.hasBody = place(s["body"], L.body);
     L.bodySpread = f(s["bodySpread"], 0);
@@ -384,6 +404,51 @@ void Rts2DView::beginFrame(const Camera& cam, double time, const Renderer3D& r, 
     secondaryGeometryValid_ = false;
     emittingBatch_ = &batch_;
     replayingPrepared_ = false;
+    if (swept_ != match_) sweepPictures(match_ - 1);   // the match before this one keeps its own
+}
+
+// SIMD: exempt — a walk over a few hundred names once a match. No GPU twin: see game.sprite_lifetime in Game2DView.h.
+void Rts2DView::sweepPictures(uint32_t since) {
+    swept_ = match_;
+    std::vector<gfx::TextureHandle> held{shadowTex_.tex, whiteTex_.tex, atlas_.tex};
+    for (size_t t = 0; t < looks_.size(); ++t)
+        for (const SpriteLook* l = usedIn_[t] >= since ? &looks_[t] : nullptr; l; l = l->head.get()) held.push_back(l->tex.tex);
+    if (!textures_.forget(since, held)) return;
+    for (SpriteLook& look : looks_)
+        for (SpriteLook* l = &look; l; l = l->head.get())
+            if (l->tex.valid() && !l->tex.sprite && !textures_.holds(l->tex.tex)) { l->tex = {}; l->asleep = true; }
+}
+
+size_t Rts2DView::preload(const std::vector<std::string>& images, const std::vector<std::string>* keep) {
+    if (!rules_) return 0;
+    std::set<std::string> sharp;   // the store holds a sheet under its filter: one without smoothing is another texture
+    for (const UnitType& t : rules_->types)
+        for (const Json* s = &t.view["sprite"]; s->isObject(); s = &(*s)["head"])
+            if (s->getStr("filter", "nearest") != "linear") sharp.insert(s->getStr("sheet"));
+    const auto split = [&](const std::vector<std::string>& paths, const auto& f) {
+        std::vector<std::string> part[2];
+        for (const std::string& path : paths) part[sharp.count(path)].push_back(path);
+        f(part[0], false); f(part[1], true);
+    };
+    if (keep) {
+        const auto touch = [&](const std::vector<std::string>& paths, bool nearest) { textures_.touch(paths, nearest, base_); };
+        split(images, touch); split(*keep, touch);
+        sweepPictures(match_);
+    }
+    size_t helped = 0;
+    split(images, [&](const std::vector<std::string>& paths, bool nearest) { helped = textures_.preload(paths, nearest, base_); });
+    return helped;
+}
+
+void Rts2DView::use(uint16_t type) {
+    usedIn_[type] = match_;
+    for (SpriteLook* l = &looks_[type]; l; l = l->head.get()) {
+        if (!l->asleep) continue;
+        l->tex = textures_.resolveSprite(l->sheet, l->nearest, base_, l->askedW, l->askedH);
+        l->asleep = false;
+        l->valid = l->tex.valid();
+    }
+    if (looks_[type].head && !looks_[type].head->valid) looks_[type].head.reset();
 }
 
 void Rts2DView::corners(const SpriteLook& L, float3 ground, float3 (&c)[4], float& key) const {
@@ -509,8 +574,8 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
     const bool haze = haze_ > 0;           // moving air in the shape of the picture, over all other sprites: no shadow, no caster, no second view
     if (haze && L.mode == SpriteLook::Ground) return;
     if (!replayingPrepared_ && !outline && !haze)
-        preparedSprites_.push_back({sourceLook, L.width, L.height, L.lift, ground, facing, act, t0, team, tint, corpse, fade,
-                                    sourceBody, body ? body->width : 1, body ? body->height : 1, body ? body->lift : 0, hp, L.deformation, L.meshFrame});
+        preparedSprites_.push_back({sourceLook, L.width, L.height, L.lift, ground, facing, act, t0, team, tint, corpse, fade, hp, L.deformation, L.meshFrame,
+                                    sourceBody, body ? body->width : 1, body ? body->height : 1, body ? body->lift : 0});
     const SpriteLook::Anim& an = L.anims[act];
     int k = an.fps > 0 ? int(std::floor((time_ - t0) * an.fps)) : 0;
     k = an.loop ? ((k % an.count) + an.count) % an.count : std::clamp(k, 0, an.count - 1);
@@ -568,7 +633,7 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
         // the drawn shape: the whole frame, or an atlased frame's trimmed content / mesh (spriteShape)
         SpriteShape sh;
         if (!spriteShape(L.tex, uv, sh)) sh.count = 0;
-        const bool casts=sd.cast && fade>=1 && quality_!=ShadowQuality::Off;
+        const bool casts=!haze && !outline && sd.cast && fade>=1 && quality_!=ShadowQuality::Off;
         float3 back[4];
         if(casts && L.shadow.castDepth>0){if(L.meshFrame)std::copy_n(c,4,back);else casterAt(offF+lead-L.shadow.castDepth,back);}
         const auto submit=[&](const float2* src,const float2* dst,int count){
@@ -653,7 +718,7 @@ void Rts2DView::emit(const SpriteLook& L, float3 ground, float3 facing, int act,
             });
         }
     }
-    if (L.shadow.mode != SpriteShadowMode::None && !corpse) {
+    if (L.shadow.mode != SpriteShadowMode::None && !corpse && !haze && !outline) {
         // blob + the contact darkening the lighting system gives 3D objects (GameLights: its flat
         // decal is skipped for sprites), folded into one projected decal
         const float contact = L.structure ? (quality_ == ShadowQuality::Off ? 0.45f : 0.3f)
@@ -690,6 +755,8 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
     const float haze = fx ? std::clamp(fx->v[EntityFxValues::kHaze], 0.0f, 1.0f) : 0.0f;
     const bool airOnly = !o.visible && o.cloaked && haze > 0;   // a cloaked enemy nobody detects: only the air that bends round it
     if (!o.visible && !airOnly) return;
+    use(o.modelType());
+    if (!L.valid) return;
     float4 tc = GameView::playerColor(o.colorOwner());
     uint32_t team = L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0;
     uint32_t tint = rgba(255, 255, 255);
@@ -708,21 +775,21 @@ void Rts2DView::addObject(const SceneObject& o, float groundY, const EntityFxVal
               : act == kActBuild && L.anims[kActBuild].defined && !L.anims[kActBuild].loop
                     ? time_ - double(std::clamp(o.build, 0.0f, 1.0f)) * L.anims[kActBuild].count / std::max(0.01f, L.anims[kActBuild].fps)
                     : -double(o.entity.index % 97) * 0.37;   // desynchronise identical units
-    if(o.parented&&rules_&&dynamicDeformationMesh(rules_->types[o.modelType()].view["sprite"]["deformation"])){
+    if(!airOnly&&o.parented&&rules_&&dynamicDeformationMesh(rules_->types[o.modelType()].view["sprite"]["deformation"])){
         SpriteLook custom=L;
         custom.meshFrame=o.parentFrame;
         if(overrideMesh)custom.deformation=*overrideMesh;
         const float alpha=std::clamp(o.fade,0.f,1.f)*(fx?std::clamp(fx->opacity(),0.f,1.f):1.f);
-        if(alpha>0)emit(custom,o.pos,o.facing,act,t0,team,tint,false,alpha,&L,o.hp);
+        if(alpha>0)emit(custom,o.pos,facing,act,t0,team,tint,false,alpha,&L,o.hp);
         return;
     }
-    if(overrideMesh&&L.mode!=SpriteLook::Ground){
+    if(!airOnly&&overrideMesh&&L.mode!=SpriteLook::Ground){
         SpriteLook custom=L;
         custom.deformation=*overrideMesh;
         if(fx){custom.width*=fx->scale(0);custom.height*=fx->scale(1);}
         const float alpha=std::clamp(o.fade,0.f,1.f)*(fx?std::clamp(fx->opacity(),0.f,1.f):1.f);
         if(alpha>0&&custom.width>0&&custom.height>0)
-            emit(custom,ground,o.facing,act,t0,team,tint,false,alpha,&L,o.hp);
+            emit(custom,ground,facing,act,t0,team,tint,false,alpha,&L,o.hp);
         return;
     }
     if (fx) {   // view.entity_fx: width (x) / height (y) scale, lift up the picture, opacity, tint (multiplies; a sprite cannot get brighter)
@@ -833,15 +900,16 @@ float3 Rts2DView::turnedFacing(const SpriteLook& L, uint64_t entity, const Sprit
     return {std::cos(t.angle), s.facing.y, std::sin(t.angle)};
 }
 
-// The way a shot of `s` at `target` is seen to go, as a direction on the ground. From a head (a gun on a roof) it is the way on
-// the screen from the head to the body it hits, however high the one stands above the other.
+// The way a shot of `s` at `target` is seen to go, as a direction on the ground. From a head, and from a gun that turns and is a
+// picture of its own (drawn on a roof), it is the way on the screen from it to the body it hits, however high the one stands above the other.
 bool Rts2DView::wayTo(const SpriteHistory::Sample& s, uint64_t target, float3& way) const {
     const SpriteHistory::Sample* to = target ? seen_.find(target) : nullptr;
     if (!to || !to->visible) return false;
     way = {to->pos.x - s.pos.x, 0, to->pos.z - s.pos.z};
     const SpriteLook& L = looks_[s.type];
-    if (float3 body; L.head && bodyPointAt(to->type, to->pos, 0, body)) {
-        const float3 d = body - framePoint(L, s.pos, L.headAt);
+    const bool gun = L.turn > 0 && L.hasMuzzle;
+    if (float3 body; (L.head || gun) && bodyPointAt(to->type, to->pos, 0, body)) {
+        const float3 d = body - framePoint(L, s.pos, L.head ? L.headAt : L.pivot);
         way = groundRight_ * dot(d, camRight_) - groundFront_ * dot(d, camUp_);
     }
     return length(way) > 1e-3f;
@@ -883,7 +951,7 @@ float3 Rts2DView::framePoint(const SpriteLook& L, float3 ground, float2 at) cons
     return c[0] + (c[1] - c[0]) * at.x + (c[3] - c[0]) * at.y - camFwd_ * 0.3f;
 }
 
-bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int barrel, uint64_t target) const {
+bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int barrel, uint64_t target, float3* along) const {
     const SpriteHistory::Sample* s = seen_.find(entity);
     if (!s || !s->visible || !hasSprite(s->type)) return false;
     const SpriteLook& body = looks_[s->type];
@@ -897,7 +965,9 @@ bool Rts2DView::muzzlePoint(uint64_t entity, float3& pos, float3& facing, int ba
     const auto& from = L.muzzle[size_t(((int(std::lround(a / (2 * kPi / float(sides)))) % sides) + sides) % sides)];
     size_t n = size_t(std::max(barrel, 0));
     if (barrel < 0) if (const auto it = shots_.find(entity); it != shots_.end()) n = it->second.count + (barrel == kNextBarrel ? 1 : 0);
-    pos = framePoint(L, onHead ? framePoint(body, s->pos, body.headAt) : s->pos, from[n % from.size()]);
+    const SpriteLook::Barrel& b = from[n % from.size()];
+    pos = framePoint(L, onHead ? framePoint(body, s->pos, body.headAt) : s->pos, b.at);
+    if (along) *along = b.aimed ? camRight_ * std::cos(b.way) - camUp_ * std::sin(b.way) : float3{0, 0, 0};
     return true;
 }
 
@@ -922,7 +992,20 @@ bool Rts2DView::bodyPoint(uint64_t entity, uint64_t attacker, float3& pos) const
     return false;
 }
 
-void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
+static bool fxPlace(const EntityFxStore* fx, uint64_t entity, float3& out) {
+    EntityFxValues v;
+    if (!fx || !fx->lookup(entity, v)) return false;
+    out = {v.v[EntityFxValues::kOffset], v.v[EntityFxValues::kLift], v.v[EntityFxValues::kOffset + 1]};
+    return true;
+}
+void Rts2DView::Corpse::fall(const EntityFxStore* fx) { fxPlace(fx, entity, had); }
+float3 Rts2DView::Corpse::at(const EntityFxStore* fx) {
+    if (float3 now; fxPlace(fx, entity, now)) moved = now - had;
+    return pos + moved;
+}
+
+void Rts2DView::endFrame(const MapGrid&, const EntityFxStore* fx) {
+    const bool holdCorpses = fx && fx->holdCorpses;
     for (auto it = gone_.begin(); it != gone_.end();) {
         if (time_ - it->second.time > 1.0 || time_ < it->second.time) it = gone_.erase(it); else ++it;
     }
@@ -930,7 +1013,10 @@ void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
         if (s.visible && gone_.size() < 1024) gone_[key] = {s.type, s.pos, time_};
         if (const auto it = shots_.find(key); it != shots_.end()) shots_.erase(it);
         if (const auto it = turns_.find(key); it != turns_.end()) turns_.erase(it);
-        if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_});
+        if (s.visible && hasSprite(s.type) && looks_[s.type].anims[kActDie].defined) {
+            corpses_.push_back({s.type, s.owner, s.pos, s.facing, time_, key});
+            corpses_.back().fall(fx);
+        }
     });
     for (auto it = corpses_.begin(); it != corpses_.end();) {
         const SpriteLook& L = looks_[it->type];
@@ -940,7 +1026,7 @@ void Rts2DView::endFrame(const MapGrid&, bool holdCorpses) {
         if (age > len + L.corpseTime + 1.0) { it = corpses_.erase(it); continue; }
         float fade = age < len + L.corpseTime ? 1.0f : float(1.0 - (age - len - L.corpseTime));
         float4 tc = GameView::playerColor(it->owner);
-        emit(L, it->pos, it->facing, kActDie, it->start, L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0, rgba(255, 255, 255), true, fade, &L,0.f);
+        emit(L, it->at(fx), it->facing, kActDie, it->start, L.team ? rgbaf({tc.x, tc.y, tc.z, 1}) : 0, rgba(255, 255, 255), true, fade, &L, 0.0f);
         ++it;
     }
     if (corpses_.size() > 256) corpses_.erase(corpses_.begin(), corpses_.begin() + 64);
@@ -1066,11 +1152,11 @@ void Rts2DView::submitPrepared(Renderer3D& r) {
                 body.width=packet.bodyWidth; body.height=packet.bodyHeight; body.lift=packet.bodyLift;
                 emit(head,packet.ground,packet.facing,packet.action,packet.startTime,packet.team,packet.tint,
                      packet.corpse,packet.fade,packet.look,packet.hp,&body,packet.body);
-            } else if(!packet.meshFrame&&packet.deformation==packet.look->deformation&&packet.width==packet.look->width && packet.height==packet.look->height && packet.lift==packet.look->lift) {
+            } else if(!packet.meshFrame&&packet.width==packet.look->width && packet.height==packet.look->height && packet.lift==packet.look->lift && packet.deformation==packet.look->deformation) {
                 emit(*packet.look,packet.ground,packet.facing,packet.action,
                      packet.startTime,packet.team,packet.tint,packet.corpse,packet.fade,packet.look,packet.hp);
             } else {
-                // Keep the exact immutable override sampled for the primary camera.
+                // Scale, lift and the exact immutable mesh sampled for the primary camera are the only overrides to the canonical look.
                 // Construct this inexpensive temporary only when necessary.
                 SpriteLook scaled=*packet.look;
                 scaled.meshFrame=packet.meshFrame;

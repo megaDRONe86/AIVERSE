@@ -45,7 +45,7 @@ EM_JS(void, aiverse_web_text_input, (int show, float x, float y, float w, float 
         };
         el.addEventListener('input', function (e) { if (!e.isComposing) flush(); });
         el.addEventListener('compositionend', flush);
-        el.addEventListener('blur', function () { if (R.active) { R.active = false; _aiverse_web_ended(); } });
+        el.addEventListener('blur', function () { if (R.active && !R.again) { R.active = false; _aiverse_web_ended(); } });
         var vv = window.visualViewport;
         var report = function () {
             var covered = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
@@ -62,7 +62,9 @@ EM_JS(void, aiverse_web_text_input, (int show, float x, float y, float w, float 
         s.left = (r.left + x) + 'px'; s.top = (r.top + y) + 'px';
         s.width = Math.max(1, w) + 'px'; s.height = Math.max(1, h) + 'px';
         R.active = true;
-        if (document.activeElement !== R.el) { R.el.focus({preventScroll: true}); R.sentinel(); }
+        // It has the focus already and is asked for again: Back on Android puts the keyboard away and leaves the focus, and only a new focus brings it back.
+        if (document.activeElement === R.el) { R.again = true; R.el.blur(); R.again = false; }
+        R.el.focus({preventScroll: true}); R.sentinel();
     } else if (!show && R.active) {
         R.active = false;
         R.el.blur();
@@ -94,6 +96,28 @@ EM_JS(void, aiverse_web_clipboard_write, (const char* text), {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).catch(function () {});
 });
 EM_JS(void, aiverse_web_open_url, (const char* url), { window.open(UTF8ToString(url), '_blank', 'noopener'); });
+// Screen Wake Lock. The browser takes the lock away whenever the page is hidden: asked for again when it is back.
+EM_JS(void, aiverse_web_keep_screen_on, (int on), {
+    if (!navigator.wakeLock) return;
+    var W = Module.aiverseWake;
+    if (!W) {
+        W = Module.aiverseWake = { on: false, asking: false, lock: null };
+        W.ask = function () {
+            if (!W.on || W.lock || W.asking || document.visibilityState !== 'visible') return;
+            W.asking = true;
+            navigator.wakeLock.request('screen').then(function (lock) {
+                W.asking = false;
+                if (!W.on) { lock.release(); return; }
+                W.lock = lock;
+                lock.addEventListener('release', function () { if (W.lock === lock) W.lock = null; });
+            }, function () { W.asking = false; });
+        };
+        document.addEventListener('visibilitychange', W.ask);
+    }
+    W.on = !!on;
+    if (on) W.ask();
+    else if (W.lock) { var gone = W.lock; W.lock = null; gone.release(); }   // at once: the next "on" may come in the same frame
+});
 EM_JS(void, aiverse_web_clipboard_init, (), {
     document.addEventListener('paste', function (e) {
         if (Module.aiverseText && document.activeElement === Module.aiverseText.el) return; // hidden input types it
@@ -768,6 +792,7 @@ bool openUrl(const std::string& url) {
     aiverse_web_open_url(url.c_str());
     return true;
 }
+void keepScreenOn(bool on) { aiverse_web_keep_screen_on(on ? 1 : 0); }
 void setClipboardText(const std::string& s) {
     state().clipboard = s;
     aiverse_web_clipboard_write(s.c_str());

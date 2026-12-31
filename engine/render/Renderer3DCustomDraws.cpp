@@ -51,6 +51,44 @@ bool CustomDrawQueue::drawOpaqueReplayable(Renderer3D& r, Renderer3D::Replayable
     customOpaque_.push_back({{},std::move(draw),std::move(bind)});return true;
 }
 
+void CustomDrawQueue::drawOverlays(Renderer3D& r, const gfx::PassDesc& mainPass, int w, int h) {
+    overlayPass_ = &mainPass; overlayW_ = w; overlayH_ = h;
+    for (auto& fn : custom_) fn(*r.dev_);
+    overlayPass_ = nullptr;
+}
+
+gfx::TextureHandle CustomDrawQueue::pictureSoFar(Renderer3D& r) {
+    gfx::Device& dev = *r.dev_;
+    constexpr int kGiveUp = 8;   // (Metal: the screen can be read from the frame after setScreenReadable on)
+    if (!overlayPass_ || soFarFailed_ >= kGiveUp || overlayW_ <= 0 || overlayH_ <= 0) return {};
+    const gfx::PassDesc& pass = *overlayPass_;
+    gfx::TextureInfo is{}, want{};
+    if (pass.colorTarget.valid()) { if (!dev.textureInfo(pass.colorTarget, want) || want.sampleCount != 1) return {}; }
+    else { want.width = overlayW_; want.height = overlayH_; dev.setScreenReadable(true); }
+    const gfx::PixelFormat format = pass.colorTarget.valid() && want.format == gfx::PixelFormat::RGBA16F ? gfx::PixelFormat::RGBA16F : gfx::PixelFormat::RGBA8;
+    if (!soFar_.valid() || !dev.textureInfo(soFar_, is) || is.width != want.width || is.height != want.height || is.format != format) {
+        if (soFar_.valid()) { r.retireRenderTargets(soFar_); soFar_ = {}; }
+        gfx::TextureDesc d;
+        d.width = want.width; d.height = want.height; d.format = format; d.renderTarget = true; d.filter = gfx::Filter::Linear; d.label = "picture so far";
+        soFar_ = dev.createTexture(d);
+        if (!soFar_.valid()) { ++soFarFailed_; return {}; }
+    }
+    dev.endPass();
+    const bool copied = dev.copyColor(pass.colorTarget, soFar_);
+    gfx::PassDesc resume = pass;
+    resume.clearColorEnabled = false;
+    resume.clearDepthEnabled = false;
+    dev.beginPass(resume);
+    dev.setViewport({0, 0, overlayW_, overlayH_});
+    soFarFailed_ = copied ? 0 : soFarFailed_ + 1;
+    return copied ? soFar_ : gfx::TextureHandle{};
+}
+
+void CustomDrawQueue::shutdown(Renderer3D& r) {
+    r.retireRenderTargets(soFar_);
+    soFar_ = {};
+}
+
 void CustomDrawQueue::clearScene() noexcept {
     custom_.clear();customOpaque_.clear();customShadow_.clear();
     sunVsmRoadOverlayCount_=sunVsmGroundOverlayCount_=sunVsmGameplayOverlayCount_=0;

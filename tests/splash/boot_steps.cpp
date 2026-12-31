@@ -1,14 +1,20 @@
 // splash::Boot multi-frame steps (Hooks::stepUntil / stepProgress / overlayFades) on the headless CPU device:
 // a step that needs several frames is called again until it finishes, the bar takes its real share,
 // steps run in order, the game frame and the overlay run through the fade, Off runs every step in init.
+// A screen of many pictures: the first one of every layer comes before the rest, and the steps wait for them, but not for ever.
 #include "engine/gfx/Gfx.h"
 #include "engine/splash/SplashBoot.h"
+#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 using namespace aiverse;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string(__FILE__)+":"+std::to_string(__LINE__)+": " #x);}while(false)
+namespace {
+std::string tga(){std::string s(18,'\0');s[2]=2;s[12]=s[14]=1;s[16]=32;s[17]=8;return s+std::string(4,'\xff');}   // one white pixel
+}
 int main(){
     try{
         auto dev=gfx::createCpuDevice();
@@ -111,6 +117,30 @@ int main(){
             std::printf("the bar after 22 s of a silent step: %.3f\n",double(seen));
             wait=false;run(60);
             CHECK(!boot.loading());
+        }
+        {   // a title in pieces: the base alone in the first frame, then the first picture of every layer, then the other frames; no step before
+            // the screen has opened
+            const Json pieces=Json::parse(R"({"image":"base.tga","minSeconds":0,"fadeOut":0,"logos":[
+                {"frames":["walk0.tga","walk1.tga","walk2.tga"],"fps":8},{"image":"letter_a.tga"},{"image":"letter_b.tga"}]})");
+            for(const bool slow:{false,true}){
+                std::vector<std::string> read;size_t first=0,second=0,open=0,steps=0;
+                splash::Boot boot;splash::Boot::Hooks h;h.steps=1;
+                h.stepUntil=[&](gfx::Device&,int){CHECK(open);++steps;return read.size()>=6;};
+                boot.init(*dev,pieces,splash::Boot::Mode::LoadingOnly,[&](const std::string& path,std::string& out){
+                    if(path.size()<4||path.substr(path.size()-4)!=".tga")return false;   // no atlas in this game
+                    read.push_back(path);out=tga();if(slow)std::this_thread::sleep_for(std::chrono::milliseconds(40));return true;},std::move(h));
+                for(int i=0;i<200&&boot.loading();++i){
+                    // slow: one picture is all a frame has time for, and with 0.3 s a frame half a second is over before the letters are there
+                    dev->beginFrame(64,64);boot.frame(*dev,slow?0.3:1.0/60.0);dev->endFrame();
+                    if(i==0)first=read.size();
+                    if(i==1)second=read.size();
+                    if(!open&&boot.step()>=0)open=read.size();
+                }
+                CHECK((read==std::vector<std::string>{"base.tga","walk0.tga","letter_a.tga","letter_b.tga","walk1.tga","walk2.tga"}));
+                CHECK(!boot.loading()&&steps>0&&first==1);
+                CHECK(slow?second==2&&open==3:second>=4&&open>=4);
+                std::printf("a title in pieces%s: it opens with %zu pictures of 6\n",slow?" on a slow phone":"",open);
+            }
         }
         {   // Off: every step (including the multi-call one) finishes inside init
             splash::Boot boot;int step1=0;std::vector<int> calls;

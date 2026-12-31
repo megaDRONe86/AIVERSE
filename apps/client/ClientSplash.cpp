@@ -1,11 +1,11 @@
-#ifdef __ANDROID__
-#include "engine/platform/android/StartupTrace.h"
-#endif
 #include "ClientSplash.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#ifdef __ANDROID__
+#include "engine/platform/android/StartupTrace.h"
+#endif
 
 namespace aiverse::client {
 

@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <map>
+#include <utility>
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
@@ -182,6 +183,17 @@ Rml::Element* scrollContainer(Rml::Element* e, bool vertical) {
     return nullptr;
 }
 
+// A page that turns with the finger by itself says so with the attribute swipe="x" (or "y", "both") on the element that listens
+// to the pointer. A gesture along that axis then stays with the page unless a box under the finger scrolls that way: without it a
+// sideways swipe over a list that only scrolls up and down was taken by the list, the page never heard the finger lift and stood
+// still half way.
+bool pageSwipes(Rml::Element* e, bool vertical) {
+    for (; e; e = e->GetParentNode())
+        if (const Rml::String way = e->GetAttribute<Rml::String>("swipe", ""); !way.empty())
+            return way == "both" || way == (vertical ? "y" : "x");
+    return false;
+}
+
 // Widgets that follow the finger themselves: scrollbars, sliders, text fields and anything with `drag`.
 bool ownsDrag(Rml::Element* e) {
     for (; e; e = e->GetParentNode()) {
@@ -245,6 +257,7 @@ struct UiLayer::Impl {
     bool debuggerReady = false;
     bool rtl = false;   // right-to-left UI language (class "rtl" on documents)
     Rml::Element* textField = nullptr; // field the on-screen keyboard was opened for
+    bool fieldTapped = false;          // a tap has ended on it: see syncTextInput
     bool owner = false;    // this layer initialised RmlUi (and shuts it down)
     bool shared = false;   // a further layer: own context and renderer on the first layer's RmlUi
     std::string contextName;
@@ -453,8 +466,11 @@ void UiLayer::syncTextInput() {
     if (!context()) return;
     Rml::Element* f = impl_->context->GetFocusElement();
     if (!isTextField(f)) f = nullptr;
+    // A tap on the field that is typed in already asks once more while no keyboard is there: it was put away (Back on Android leaves the field its focus in a
+    // browser), or the system has not heard the first asking. The fields of a phone do the same.
+    const bool again = std::exchange(impl_->fieldTapped, false) && platform::softKeyboardHeight() <= 0;
     if (f) {
-        if (f != impl_->textField || !platform::textInputActive()) {
+        if (f != impl_->textField || again || !platform::textInputActive()) {
             const float s = platform::dpiScale();
             const Rml::Vector2f pos = f->GetAbsoluteOffset(Rml::BoxArea::Border);
             const Rml::Vector2f size = f->GetBox().GetSize(Rml::BoxArea::Border);
@@ -535,6 +551,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
         return !c.ProcessMouseButtonDown(e.button, mods);
     case EventType::MouseUp:
         c.ProcessMouseMove(x, y, mods);
+        m.fieldTapped = m.textField && within(c.GetHoverElement(), m.textField);
         return !c.ProcessMouseButtonUp(e.button, mods);
     case EventType::MouseWheel:
         m.touchScroll.stop();
@@ -573,6 +590,9 @@ bool UiLayer::processEvent(const platform::Event& e) {
     case EventType::TouchMove: case EventType::TouchEnd: case EventType::TouchCancel: {
         if (e.touchId != m.primaryTouch) return false;
         const double now = m.system.GetElapsedTime();
+        // a finger that has left the window is at its edge: released out there, it is still released over the page
+        const Rml::Vector2i size = c.GetDimensions();
+        const int tx = std::clamp(x, 0, std::max(0, size.x - 1)), ty = std::clamp(y, 0, std::max(0, size.y - 1));
         m.scrollInput.onEvent(e);
         m.scrollFlow.update(float(std::max(0.0, now - m.inputClock)));
         m.inputClock = now;
@@ -590,7 +610,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
                 const bool vertical = std::abs(total.y) >= std::abs(total.x);
                 Rml::Element* from = m.scrollFrom.get();
                 Rml::Element* t = from ? scrollContainer(from, vertical) : nullptr;
-                if (!t && from) t = scrollContainer(from, !vertical);
+                if (!t && from && !pageSwipes(from, vertical)) t = scrollContainer(from, !vertical);
                 if (t) {
                     m.scrollTarget = t->GetObserverPtr();
                     m.scrollX = t->GetScrollLeft(); m.scrollY = t->GetScrollTop();
@@ -605,7 +625,7 @@ bool UiLayer::processEvent(const platform::Event& e) {
             }
         }
         if (!released) {
-            if (pressLive) c.ProcessMouseMove(x, y, 0);
+            if (pressLive) c.ProcessMouseMove(tx, ty, 0);
             return true;
         }
         m.primaryTouch = -1;
@@ -615,7 +635,9 @@ bool UiLayer::processEvent(const platform::Event& e) {
             m.touchScroll.cancel();
         }
         if (pressLive) {
-            c.ProcessMouseMove(x, y, 0);
+            // taken away by the system (its own edge gesture, a call): neither a tap nor the end of a swipe, the page only hears `mouseout`
+            if (e.type == EventType::TouchCancel) c.ProcessMouseLeave(); else c.ProcessMouseMove(tx, ty, 0);
+            m.fieldTapped = m.textField && within(c.GetHoverElement(), m.textField);
             c.ProcessMouseButtonUp(0, 0);
         }
         c.ProcessMouseLeave(); // no hover state on touch screens
@@ -715,6 +737,10 @@ bool UiLayer::setLinearBlending(bool on) {
 
 bool UiLayer::linearBlending() const { return impl_ && impl_->renderer.linear(); }
 
+void UiLayer::setPictureMemory(size_t bytes) { if (impl_) impl_->renderer.setPictureMemory(bytes); }
+
+size_t UiLayer::pictureBytes() const { return impl_ ? impl_->renderer.pictureBytes() : 0; }
+
 void UiLayer::setTarget(gfx::TextureHandle color, gfx::TextureHandle depth) {
     if (impl_) { impl_->targetColor = color; impl_->targetDepth = depth; }
 }
@@ -750,6 +776,7 @@ void UiLayer::render() {
         if (layer) {
             m.renderer.beginFrame(dims.x, dims.y);
             m.context->Render();
+            m.renderer.trimPictures();
             m.dev->setScissor({});
             m.dev->endPass();
         }
@@ -770,6 +797,7 @@ void UiLayer::render() {
 #ifdef __ANDROID__
     startupTrace.renderEnd(m.renderer.draws() != 0);
 #endif
+    m.renderer.trimPictures();
     m.dev->setScissor({});
 }
 
